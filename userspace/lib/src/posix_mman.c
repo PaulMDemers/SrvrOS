@@ -10,9 +10,9 @@ void *mmap(void *address, size_t length, int protection, int flags, int fd, off_
         errno = EINVAL;
         return MAP_FAILED;
     }
-    if ((flags & MAP_SHARED) != 0 ||
-        (flags & MAP_PRIVATE) == 0 ||
-        (flags & ~(MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE)) != 0) {
+    if (!!(flags & MAP_SHARED) == !!(flags & MAP_PRIVATE) ||
+        ((flags & MAP_SHARED) && (flags & MAP_ANONYMOUS)) ||
+        (flags & ~(MAP_SHARED | MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE)) != 0) {
         errno = ENOSYS;
         return MAP_FAILED;
     }
@@ -28,7 +28,7 @@ void *mmap(void *address, size_t length, int protection, int flags, int fd, off_
     int kernel_flags = flags & ~MAP_NORESERVE;
     long result = srv_mmap(address, length, protection, kernel_flags, fd, offset);
     if (result < 0) {
-        errno = ENOMEM;
+        errno = result == SRV_ERR_ACCES ? EACCES : ENOMEM;
         return MAP_FAILED;
     }
     return (void *)(uintptr_t)result;
@@ -67,8 +67,9 @@ int mprotect(void *address, size_t length, int protection) {
         errno = EINVAL;
         return -1;
     }
-    if (srv_mprotect(address, length, protection) < 0) {
-        errno = EINVAL;
+    long result = srv_mprotect(address, length, protection);
+    if (result < 0) {
+        errno = result == SRV_ERR_ACCES ? EACCES : EINVAL;
         return -1;
     }
     return 0;
@@ -83,8 +84,9 @@ int msync(void *address, size_t length, int flags) {
         errno = EINVAL;
         return -1;
     }
-    if (srv_msync(address, length, flags) < 0) {
-        errno = EINVAL;
+    long result = srv_msync(address, length, flags);
+    if (result < 0) {
+        errno = result == SRV_ERR_IO ? EIO : EINVAL;
         return -1;
     }
     return 0;
@@ -96,11 +98,16 @@ int madvise(void *address, size_t length, int advice) {
         return -1;
     }
     switch (advice) {
+    case MADV_DONTNEED:
+        if (srv_discard_pages(address, length) < 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        return 0;
     case MADV_NORMAL:
     case MADV_RANDOM:
     case MADV_SEQUENTIAL:
     case MADV_WILLNEED:
-    case MADV_DONTNEED:
     case MADV_FREE:
     case MADV_REMOVE:
     case MADV_DONTFORK:

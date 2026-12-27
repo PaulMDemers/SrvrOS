@@ -140,8 +140,13 @@ In a persistent profile, Files' **Open With** lists applicable built-in apps,
 the shipped Sketch bundle for BMP, and installed bundles that declare the
 extension. Select an app under **Open once** for a single invocation. Choose
 **Always use** to save that app for the extension and open the file. **Use
-System Default** restores the built-in route. Legacy desktop sessions retain
-the built-in chooser.
+System Default** restores the built-in route. When installed, [GTK Editor and Qt Editor](wayland.md#desktop-image)
+appear alongside Text for their declared extensions. They use the released
+system bundle roots, independent of the profile catalog.
+
+In a session without a persistent profile, the built-in chooser offers
+**More apps…** for those extensions. It opens the desktop chooser for a
+single invocation. The system leaves the default unchanged.
 
 Each record in `$XDG_CONFIG_HOME/srvros/handlers` uses the lowercase extension
 as its filename and contains the stable app ID followed by a newline. The

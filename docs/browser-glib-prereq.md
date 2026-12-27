@@ -1,6 +1,6 @@
 # GLib 2.90.1 prerequisites on SrvrOS
 
-Updated November 23, 2026. The original target configure stopped at GLib's
+Updated December 26, 2026. The original target configure stopped at GLib's
 `sys/poll.h` lookup. A diagnostic copy using the SDK's `<poll.h>` reached
 the missing `iconv` dependency. GLib now configures through the SrvrOS
 poll fallback, GNU libiconv, PCRE2 8-bit, bundled GVDB, libffi, zlib,
@@ -844,6 +844,63 @@ and lookup. Live monitor signal delivery and mounting or ejecting through
 GIO remain unqualified.
 [Verification receipt](assets/evidence/gio-unix-mounts/receipt.json)
 
+## GTK development prefix
+
+Use the matched SrvrOS checkout and its pinned ports. On Ubuntu install
+the [normal host prerequisites](development.md) plus Meson, Ninja,
+pkg-config, curl and patch. Run from the OS root.
+
+```sh
+tools/host-env.sh make -j3 srvros-sysroot build/kernel/srvros.elf \
+  build/userspace/init.elf build/limine-binary/.ready
+tools/host-env.sh python3 tools/gtk_glib.py --fetch --test
+```
+
+The [builder](../tools/gtk_glib.py) uses the same six archive hashes,
+patches and cross configuration as the prerequisite probes. Omit
+`--fetch` to require the cache under `build/glib/archives/`. It checks
+all archive hashes even on a cache hit. Each invocation configures a
+fresh tree, then builds the static archives with Ninja (default three
+jobs, adjustable with `--jobs`). Omit `--test` to skip the guest and its
+probe builds. The SDK is sufficient for the library build alone.
+
+The builder takes the installed header names and paths from Meson,
+including the target-generated `glibconfig.h`. It stages GLib, GObject,
+GModule, GIO, the GioUnix headers and the five support libraries in
+one prefix. The public link `build/glib/prefix` changes only after all
+requested steps succeed. Keep its target under
+`build/browser-glib-iconv/run-*/` while using it. That directory contains
+the configure receipt, logs, `prefix.json` with hashes and the linked
+test executables when requested.
+
+To query target flags without discovering host libraries, run the following
+in a subshell. Pass C flags to the SDK compile and static library flags to
+the SDK link. These files describe target headers and libraries only. Use
+independent host tools for generating resources or schemas.
+
+```sh
+(
+  unset PKG_CONFIG_PATH PKG_CONFIG_SYSROOT_DIR
+  export PKG_CONFIG_LIBDIR="$PWD/build/glib/prefix/lib/pkgconfig"
+  pkg-config --static --cflags gio-2.0
+  pkg-config --static --libs gio-2.0
+)
+```
+
+With `--test`, the builder compiles and links against that prefix using
+the SrvrOS compiler driver. The normal Q35 guest runs the platform
+control and four linked tests twice each with a disposable exFAT disk
+and no NIC. They cover GLib child watches, GObject properties and weak
+references, GioUnix mount enumeration and a
+[document operation](../tools/test_glib_linked_files_guest.c) through
+GIO. The document test creates a file, replaces its contents with a
+shorter UTF-8 string and activates a GSimpleAction. It checks asynchronous
+readback on the main context, cancellation and deletion. Each run must
+return to the monitor with its expected marker and exit status zero. The runner prints its evidence path under
+`build/browser-glib-prereq/guest-*/`. See the
+[GTK probe](wayland.md#native-glib-gobject-and-gio) for the separate
+host bridge and SDK compilation checks.
+
 ## Verification
 
 - **Original target configure.** Meson used `system='srvros'`, x86_64, Zig 0.15.2, the
@@ -878,7 +935,9 @@ GIO remain unqualified.
   fixture verifies nonblocking close-on-exec pipes, two pthread wakes, draining
   to `EAGAIN`, a measured quiet timeout, fd retirement, and synthetic eventfd
   readiness and counter drain. It checks socket/eventfd refusal by native GUI
-  wait and confirms `dlopen` returns `ENOSYS` despite linking. The existing
+  wait. The original SDK returned `ENOSYS` for `dlopen(NULL, RTLD_NOW)`.
+  The current fixture checks opening and closing the main handle, a
+  missing symbol and consumption of the loader error. The existing
   GUI peer fixture separately verifies deadlines, delayed pipe wake, cancellation,
   descriptor replacement, simultaneous GUI/pipe readiness, and peer exit.
   Both probe executions returned exit 0 and the monitor prompt. QEMU stopped.
@@ -967,7 +1026,8 @@ WPE's GLib launcher requests `SOCK_SEQPACKET`. The guest-verified SrvrOS
 pair now provides records up to 4096 bytes with four descriptor attachments
 per record. WPE's receiver allows up to 254 attachments. The actual Web/UI
 process exchange and its attachment budget still need qualification.
-SrvrOS `mmap` also rejects `MAP_SHARED`. UI frame release versus publication
+SrvrOS now supports [shared regular-file mappings](posix-supported-profile.md#shared-regular-file-mappings).
+Anonymous shared mappings remain unsupported. UI frame release versus publication
 continues to require explicit outcome and cancellation design.
 [Pinned GLib launcher](https://github.com/WebKit/WebKit/blob/wpewebkit-2.54.2/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp#L112)
 

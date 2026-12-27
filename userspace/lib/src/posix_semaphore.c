@@ -24,7 +24,20 @@ int sem_destroy(sem_t *sem) {
     return 0;
 }
 
-__attribute__((noinline)) int sem_wait(sem_t *sem) {
+/* Check the absolute deadline only after an unsuccessful acquisition.
+ * An already available token wins even when the deadline has passed. */
+static int deadline_error(const struct timespec *deadline) {
+    if (!deadline) return 0;
+    if (deadline->tv_nsec < 0 || deadline->tv_nsec >= 1000000000L) return EINVAL;
+    struct timespec now;
+    if (clock_gettime(CLOCK_REALTIME, &now) < 0) return errno;
+    if (now.tv_sec > deadline->tv_sec ||
+        (now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec))
+        return ETIMEDOUT;
+    return 0;
+}
+
+static __attribute__((noinline)) int wait_token(sem_t *sem, const struct timespec *deadline) {
     if (sem == 0) {
         errno = EINVAL;
         return -1;
@@ -49,6 +62,8 @@ __attribute__((noinline)) int sem_wait(sem_t *sem) {
             }
             __posix_signal_io_local_end(&root, (uint64_t)guard);
             if (consumed) { __posix_signal_io_end(&root); return 0; }
+            int error = deadline_error(deadline);
+            if (error) { __posix_signal_io_end(&root); errno = error; return -1; }
             int restartable = 0;
             int dispatched = __posix_signal_dispatch_pending_io(&restartable);
             if (dispatched && !restartable) {
@@ -71,8 +86,19 @@ __attribute__((noinline)) int sem_wait(sem_t *sem) {
         if (value > 0 && __atomic_compare_exchange_n(&sem->__value, &value, value - 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             return 0;
         }
+        int error = deadline_error(deadline);
+        if (error) { errno = error; return -1; }
         sched_yield();
     }
+}
+
+int sem_wait(sem_t *sem) {
+    return wait_token(sem, 0);
+}
+
+int sem_timedwait(sem_t *sem, const struct timespec *abs_timeout) {
+    if (!abs_timeout) { errno = EINVAL; return -1; }
+    return wait_token(sem, abs_timeout);
 }
 
 int sem_trywait(sem_t *sem) {

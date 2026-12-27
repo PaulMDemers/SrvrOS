@@ -7,8 +7,10 @@
 #include "test_syscall_poll.c"
 #undef main
 static bool info_pending;
-static uint64_t generations[32];
-uint64_t process_fd_generation(struct process *p,uint64_t fd) {assert(p==(struct process *)1);return fd<32?generations[fd]:UINT64_MAX;}
+bool process_file_nonblocking(struct process *p,uint64_t fd) {
+    struct process_file *f=process_file_at(p,fd);
+    return f && (f->flags&SRV_FD_NONBLOCK);
+}
 bool process_signal_info_pending_current(void) {return info_pending;}
 bool process_signal_experimental_fd_allowed(uint64_t fd) {return fd!=31;}
 bool timer_reference_ready(void) {return true;}
@@ -23,7 +25,7 @@ int64_t process_wait_checked(int64_t selector,uint64_t flags,process_wait_copy_f
     if(!copy(ctx,0x12345678))return SRV_ERR_FAULT;
     wait_claims++;return selector;
 }
-void scheduler_io_handoff(void) {}
+void scheduler_io_handoff(void) { assert(allow_handoff && safe); }
 void scheduler_io_request_turn(void) {}
 static bool inject_retire,allow_input;static unsigned consumed_chars;
 int keyboard_read_char_commit(char *out,bool wait,int (*eligible)(void *),void (*commit)(void *,char),void *ctx) {
@@ -41,6 +43,7 @@ void console_putc(char c) {(void)c;}
 
 int main(void) {
     legacy_poll_fixture();
+    files[0]=(struct process_file){.used=true,.type=PROCESS_FILE_STDIO};
     redirected=false;redirect_on_wait=false;safe=true;buffered=0;serial_ready=false;signal_pending=false;
     struct syscall_pollfd captured={.fd=0,.events=SRV_POLLIN};uint64_t expected=9;generations[0]=9;
     user[0]=captured;info_pending=true;
@@ -96,6 +99,8 @@ int main(void) {
     elapsed=(struct signal_sleep_elapsed){0};signal_pending=true;
     assert(syscall_sleep_ticks_measured(100,&elapsed)==SRV_ERR_INTR && elapsed.ticks==0 && elapsed.us==0 && elapsed.mono_valid);
     signal_pending=false;
+    /* Only wait's gated fallback hands off with user-safe set. */
+    allow_handoff=true;
     wait_child_ready=true;wait_fast=false;memset(user,0,sizeof user);
     assert(syscall_wait(42,(uint64_t *)user,0)==42 && wait_claims==1);
     uint64_t wait_status;memcpy(&wait_status,user,sizeof wait_status);assert(wait_status==0x12345678);
@@ -103,6 +108,7 @@ int main(void) {
     wait_fast=true;assert(syscall_wait(42,NULL,0)==42 && wait_claims==2);
     wait_fast=false;wait_child_ready=false;memset(user,0x5a,sizeof user);
     assert(syscall_wait(42,(uint64_t *)user,SRV_WAIT_NOHANG)==0 && wait_claims==2 && ((unsigned char *)user)[0]==0x5a);
+    allow_handoff=false;assert(!safe);
     /* Checked TTY consumes NUL as real data, and retirement/signal refuses
      * before the primitive consumes; checked console returns committed prefix. */
     char byte=9;generations[0]=9;signal_pending=false;inject_retire=false;allow_input=true;
@@ -113,6 +119,8 @@ int main(void) {
     inject_retire=false;generations[0]=9;struct srv_iovec viov={.base=user,.length=1};
     memset(user,0x5a,sizeof user);assert(tty_read_console_sink(0,NULL,1,false,&viov,1)==1 && ((char *)user)[0]==0 && consumed_chars==2);
     viov.base=(void *)1;assert(tty_read_console_sink(0,NULL,1,false,&viov,1)==SRV_ERR_FAULT && consumed_chars==2);
-    /* This model treats fd 0 as console output for the eligibility callback. */
+    files[0].flags=SRV_FD_NONBLOCK;
+    allow_input=false;viov.base=user;
+    assert(tty_read_console_sink(0,NULL,1,false,&viov,1)==SRV_ERR_AGAIN && consumed_chars==2);
     puts("signal-io-backend: actual poll and descriptor coverage model PASS");
 }

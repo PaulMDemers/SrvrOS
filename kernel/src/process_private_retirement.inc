@@ -53,6 +53,10 @@ static bool process_private_exit_admit(void) {
        console_framebuffer_owned_by(p->pid))goto refused;
     uint64_t audio_owner=0;audio_stream_snapshot(NULL,&audio_owner);
     if(audio_owner==p->pid)goto refused;
+    /* A mapping can be the last file reference after close. Retiring it
+     * can revoke peer translations and flush to disk, even with no PTEs. */
+    for (unsigned i=0;i<PROCESS_MAX_MMAP_REGIONS;i++)
+        if (p->mmap_regions[i].used && p->mmap_regions[i].shared) goto refused;
     /* Even a clean-looking VFS fd or a pipe with queued rights may flush on
      * final release. Retain all of those descriptors on the gated path. */
     for(unsigned i=0;i<PROCESS_MAX_OPEN_FILES;i++)if(p->files[i].used &&

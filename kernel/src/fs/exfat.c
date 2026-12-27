@@ -18,14 +18,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define EXFAT_MAX_VOLUMES 4
-#define EXFAT_MAX_FILES 8192
-#define EXFAT_MAX_DIRS 2048
+#define EXFAT_MAX_VOLUMES SRV_MOUNT_VOLUME_MAX
+/* Files and directories draw from the same VFS budget. The blocks below
+ * are allocated on demand. Neither type has a separate per-volume quota. */
 #define EXFAT_MAX_PATH SRV_PATH_MAX
 #define EXFAT_MAX_FILE_ENTRIES 19
 /* Every mounted node can require a path, eight full-width decimal fields,
  * separators and a newline. Keep serialization capacity tied to node limits. */
-#define EXFAT_METADATA_MAX_BYTES ((EXFAT_MAX_FILES + EXFAT_MAX_DIRS) * (EXFAT_MAX_PATH + 8 * 21 + 1) + 16)
+#define EXFAT_METADATA_MAX_BYTES ((VFS_MAX_NODES) * (EXFAT_MAX_PATH + 8 * 21 + 1) + 16)
 #define EXFAT_ENTRY_SIZE 32
 #define EXFAT_ENTRY_END 0x00
 #define EXFAT_ENTRY_BITMAP 0x81
@@ -197,9 +197,10 @@ struct exfat_mount {
     bool boot_image,portable;
     uint64_t block_claim;
     struct exfat_volume volume;
-    struct exfat_file_slot *file_blocks[EXFAT_MAX_FILES/EXFAT_NODE_BLOCK];
-    struct exfat_directory *dir_blocks[EXFAT_MAX_DIRS/EXFAT_NODE_BLOCK];
+    struct exfat_file_slot *file_blocks[VFS_MAX_NODES/EXFAT_NODE_BLOCK];
+    struct exfat_directory *dir_blocks[VFS_MAX_NODES/EXFAT_NODE_BLOCK];
     uint64_t file_capacity, dir_capacity;
+    uint64_t first_free_file, first_free_dir;
     char *metadata_buffer;
     uint64_t metadata_capacity;
     const struct vfs_node **metadata_nodes;
@@ -253,7 +254,7 @@ static struct exfat_directory *dir_slot(const struct exfat_mount *m,uint64_t i) 
     return &m->dir_blocks[i/EXFAT_NODE_BLOCK][i%EXFAT_NODE_BLOCK];
 }
 static bool reserve_tables(struct exfat_mount *m,uint64_t files,uint64_t dirs) {
-    if(files>EXFAT_MAX_FILES || dirs>EXFAT_MAX_DIRS) return false;
+    if(files>VFS_MAX_NODES || dirs>VFS_MAX_NODES) return false;
     while(m->file_capacity<files) {
         struct exfat_file_slot *block=kcalloc(EXFAT_NODE_BLOCK,sizeof(*block));
         if(!block) return false;
@@ -277,7 +278,7 @@ static uint64_t used_dirs(const struct exfat_mount *m) {
     return n;
 }
 static bool reserve_metadata(struct exfat_mount *m,uint64_t nodes) {
-    if(nodes>EXFAT_MAX_FILES+EXFAT_MAX_DIRS)return false;
+    if(nodes>VFS_MAX_NODES)return false;
     /* Reserve before the outer dirty marker; serialization never allocates or
      * reorders live VFS slots. Retained pointers are refilled under FS ownership. */
     if(nodes>m->metadata_node_capacity) {
@@ -301,7 +302,6 @@ static bool reserve_metadata(struct exfat_mount *m,uint64_t nodes) {
 
 static uint16_t entry_set_checksum(const uint8_t *entries, uint64_t entry_count);
 static bool streq(const char *a, const char *b);
-static bool name_conflicts(const char *path, const char *ignore);
 static bool allocate_contiguous_clusters(struct exfat_volume *volume, uint64_t count, uint32_t *first_cluster);
 static bool allocate_clusters(struct exfat_volume *volume, uint64_t count, uint32_t *first_cluster, bool *no_fat_chain);
 static bool free_file_clusters(struct exfat_file *file);
@@ -749,7 +749,7 @@ bool exfat_readonly_memory_view(const struct vfs_node *node,const uint8_t **data
     for(unsigned m=0;m<EXFAT_MAX_VOLUMES;m++) {
         struct exfat_mount *mount=&mounts[m];
         if(!mount->used || !mount->ready || mount->volume.mutation_depth ||
-           mount->file_count>mount->file_capacity || mount->file_capacity>EXFAT_MAX_FILES)continue;
+           mount->file_count>mount->file_capacity || mount->file_capacity>VFS_MAX_NODES)continue;
         struct exfat_volume *v=&mount->volume;
         const uint8_t *image=v->image;uint64_t bytes=v->image_size;
         if(v->device) {
@@ -782,10 +782,10 @@ static bool mount_has_file_slot(const struct exfat_mount *mount) {
     if (mount == NULL) {
         return false;
     }
-    if (mount->file_count < EXFAT_MAX_FILES) {
+    if (mount->file_count < VFS_MAX_NODES) {
         return true;
     }
-    for (uint64_t i = 0; i < EXFAT_MAX_FILES; i++) {
+    for (uint64_t i = 0; i < VFS_MAX_NODES; i++) {
         if (path_slot(mount, i)[0] == '\0') {
             return true;
         }
@@ -809,22 +809,10 @@ static bool register_file(struct exfat_mount *mount,
 
     char child_path[EXFAT_MAX_PATH];
     if (!build_child_path(child_path, sizeof(child_path), parent, stream, names,
-            name_entry_count) || name_conflicts(child_path, NULL)) return false;
+            name_entry_count) || vfs_ascii_name_conflicts(child_path, NULL)) return false;
 
-    uint64_t index = EXFAT_MAX_FILES;
-    for (uint64_t i = 0; i < mount->file_count; i++) {
-        if (path_slot(mount, i)[0] == '\0') {
-            index = i;
-            break;
-        }
-    }
-    if (index == EXFAT_MAX_FILES) {
-        if (mount->file_count >= EXFAT_MAX_FILES) {
-            return false;
-        }
-        index = mount->file_count;
-    }
-
+    uint64_t index = mount->first_free_file;
+    while (index < mount->file_count && path_slot(mount,index)[0]) index++;
     if(!reserve_tables(mount,index+1,mount->dir_count) || !vfs_reserve_nodes(1)) return false;
     copy_cstr(path_slot(mount, index), EXFAT_MAX_PATH, child_path);
 
@@ -850,6 +838,7 @@ static bool register_file(struct exfat_mount *mount,
         return false;
     }
 
+    mount->first_free_file=index+1;
     if (index == mount->file_count) {
         mount->file_count++;
     }
@@ -866,10 +855,10 @@ static bool register_directory(struct exfat_mount *mount,
     if (mount == NULL || path == NULL || path[0] == '\0') {
         return false;
     }
-    if (name_conflicts(path, NULL)) return false;
-    uint64_t index=0;
+    if (vfs_ascii_name_conflicts(path, NULL)) return false;
+    uint64_t index=mount->first_free_dir;
     while(index<mount->dir_count && dir_slot(mount,index)->path[0]) index++;
-    if(index>=EXFAT_MAX_DIRS || !reserve_tables(mount,mount->file_count,index+1) ||
+    if(index>=VFS_MAX_NODES || !reserve_tables(mount,mount->file_count,index+1) ||
        !vfs_reserve_nodes(1)) return false;
     uint64_t i = 0;
     while (path[i] != '\0' && i + 1 < sizeof(dir_slot(mount, index)->path)) {
@@ -892,6 +881,7 @@ static bool register_directory(struct exfat_mount *mount,
     if (!registered) {
         dir_slot(mount,index)->path[0]=0;return false;
     }
+    mount->first_free_dir=index+1;
     if(index==mount->dir_count) mount->dir_count++;
     return true;
 }
@@ -1321,14 +1311,6 @@ static bool ascii_case_equal(const char *a, const char *b) {
     }
     return *a == *b;
 }
-static bool name_conflicts(const char *path, const char *ignore) {
-    for (uint64_t i = 0; i < vfs_count(); i++) {
-        const struct vfs_node *node = vfs_node_at(i);
-        if (node && (!ignore || !streq(node->path, ignore)) && ascii_case_equal(node->path, path)) return true;
-    }
-    return false;
-}
-
 static const char *path_basename(const char *path) {
     const char *name = path;
     for (uint64_t i = 0; path[i] != '\0'; i++) {
@@ -1731,9 +1713,7 @@ static bool mutation_capacity(struct exfat_mount *mount, const char *path,
         if (!metadata_temp_path(mount, name, sizeof(name))) return false;
         if (!vfs_lookup(name)) files++;
     }
-    uint64_t free_files = EXFAT_MAX_FILES - used_files(mount);
-    bool ok = free_files >= files && EXFAT_MAX_DIRS - used_dirs(mount) >= dirs &&
-        vfs_free_nodes() >= files + dirs;
+    bool ok = vfs_free_nodes() >= files + dirs;
     if (!ok) console_write("exfat: node capacity exhausted; mutation refused\n");
     return ok;
 }
@@ -1759,7 +1739,7 @@ static bool reserve_mutation(struct exfat_mount *mount,const char *path,uint64_t
 }
 
 bool exfat_creation_capacity(const char *path, uint64_t files, uint64_t dirs) {
-    if (!path || files > EXFAT_MAX_FILES || dirs > EXFAT_MAX_DIRS) return false;
+    if (!path || files > VFS_MAX_NODES || dirs > VFS_MAX_NODES) return false;
     return mutation_capacity(find_mount_for_path(path), path, files, dirs);
 }
 
@@ -1861,7 +1841,7 @@ static bool exfat_sync_mount_metadata_impl(struct exfat_mount *mount) {
     /* No pending recovery name or live client may have its normal replacement
      * checks bypassed. Read every matching byte from media; never use a hint or
      * persistent equality cache. A failed proof refuses, rather than rewriting. */
-    if(ok && !name_conflicts(temp_path,NULL) &&
+    if(ok && !vfs_ascii_name_conflicts(temp_path,NULL) &&
        !process_has_open_vfs_prefix(path) && !process_has_open_vfs_prefix(temp_path) &&
        !exfat_stream_busy(path,true) && !exfat_stream_busy(temp_path,true)) {
         struct exfat_file *existing=find_file(path);
@@ -2030,7 +2010,7 @@ static bool load_mount_metadata(struct exfat_mount *mount, enum exfat_admission 
         return false;
     }
     /* Treat any case variant or node type as pending. Do not invoke replay. */
-    if (clean && name_conflicts(temp_path, NULL)) return false;
+    if (clean && vfs_ascii_name_conflicts(temp_path, NULL)) return false;
 
     metadata_syncing = true;
     /* Registration time is not a file modification date. Until native exFAT
@@ -2053,7 +2033,7 @@ static bool load_mount_metadata(struct exfat_mount *mount, enum exfat_admission 
     }
     if (clean) {
         bool complete = admission == EXFAT_ADMIT_AUTH;
-        bool ok = (!complete && !name_conflicts(path, NULL)) ||
+        bool ok = (!complete && !vfs_ascii_name_conflicts(path, NULL)) ||
             parse_metadata_file(mount, path, complete);
         metadata_syncing = false;
         return ok;
@@ -2422,52 +2402,67 @@ static void bitmap_clear_bit(uint8_t *bitmap, uint64_t index) {
     bitmap[index / 8] &= (uint8_t)~(1u << (index % 8));
 }
 
+/* Bound both the bitmap scratch and the independent ownership map.
+ * Larger volumes can still be inspected and counted a cluster at a time. */
+#define EXFAT_BITMAP_MAX_BYTES (1024u*1024u)
 static uint64_t allocation_bitmap_bytes(const struct exfat_volume *volume) {
-    if (volume == NULL) {
-        return 0;
-    }
-
-    uint64_t bytes = (volume->cluster_count + 7) / 8;
-    if (volume->allocation_bitmap_size != 0 && volume->allocation_bitmap_size < bytes) {
-        bytes = volume->allocation_bitmap_size;
-    }
-    if (bytes > volume->cluster_size) {
-        bytes = volume->cluster_size;
-    }
+    if (!volume || !volume->cluster_size) return 0;
+    uint64_t bytes = ((uint64_t)volume->cluster_count + 7) / 8;
+    if (bytes > volume->allocation_bitmap_size ||
+        (bytes > EXFAT_BITMAP_MAX_BYTES && bytes > volume->cluster_size)) return 0;
     return bytes;
 }
 
-/* Only declared bitmap bytes contain allocation bits. The writable layout
- * already requires that bitmap to fit one cluster; slack is not ownership. */
 static uint64_t allocation_bitmap_io_bytes(const struct exfat_volume *volume) {
     uint64_t bytes=allocation_bitmap_bytes(volume);
-    if(!bytes || bytes>volume->cluster_size)return 0;
+    if(!bytes)return 0;
 #if defined(SRVROS_EXFAT_HOST_TEST) && (defined(SRVROS_EXFAT_BITMAP_CLUSTER_READS) || defined(SRVROS_EXFAT_BITMAP_SPAN_OFF))
-    /* A full-cluster write control also needs full, initialized scratch. */
-    return volume->cluster_size; /* Original read/scratch work for comparison. */
+    uint64_t block=volume->cluster_size;
 #else
     uint64_t block=volume->device?volume->device->block_size:0;
-    /* One aligned request avoids splitting the final physical sector. Its
-     * padding stays outside the bit count and is never treated as ownership. */
+#endif
+    /* Padding stays outside the bit count and is never treated as ownership. */
     if(block && block<=volume->cluster_size && !(volume->cluster_size%block))
         bytes+=(block-bytes%block)%block;
     return bytes;
-#endif
 }
 
-/* Only bitmap bytes covering changed bits are published. block_write retains
- * its partial-sector read/modify/write protection for neighbouring bits/sectors.
- * The owner still holds the same mutation, FAT ordering and flush boundaries. */
-static bool write_bitmap_span(struct exfat_volume *volume, uint64_t offset,
+/* System streams are FAT-linked even if they look physically contiguous.
+ * Walk from the first cluster to locate a logical byte range. The mount
+ * check validates chain length and exclusive ownership before mutation. */
+static bool bitmap_transfer(struct exfat_volume *v, uint8_t *dst, const uint8_t *src,
+                            uint64_t first, uint64_t end) {
+    uint32_t cluster=v->allocation_bitmap_cluster;
+    for(uint64_t pos=0;pos<end;pos+=v->cluster_size) {
+        uint64_t offset;
+        if((pos && !next_cluster(v,cluster,&cluster)) || !cluster_offset(v,cluster,&offset))
+            return false;
+        uint64_t limit=pos+v->cluster_size;
+        if(limit<=first) continue;
+        if(limit>end) limit=end;
+        uint64_t start=first>pos?first:pos;
+        offset+=start-pos;
+        if(src) {
+            if(!volume_write(v,offset,src+start,limit-start)) return false;
+        } else if(!volume_read(v,offset,dst+start,limit-start)) return false;
+    }
+    return true;
+}
+
+/* Only publish changed bytes. Preserve the existing sector read/modify/write
+ * and quarantine even if a FAT lookup fails between two partial writes. */
+static bool write_bitmap_span(struct exfat_volume *volume,
     const uint8_t *bitmap, uint64_t first_bit, uint64_t last_bit) {
     uint64_t bytes=allocation_bitmap_bytes(volume);
-    if (!bytes || first_bit>last_bit || last_bit/8>=bytes) return false;
+    if (!bytes || !bitmap || first_bit>last_bit || last_bit>=volume->cluster_count) return false;
 #if defined(SRVROS_EXFAT_HOST_TEST) && defined(SRVROS_EXFAT_BITMAP_SPAN_OFF)
-    return volume_write(volume,offset,bitmap,volume->cluster_size);
+    uint64_t first=0, end=allocation_bitmap_io_bytes(volume);
 #else
-    uint64_t first=first_bit/8, last=last_bit/8;
-    return volume_write(volume,offset+first,bitmap+first,last-first+1);
+    uint64_t first=first_bit/8, end=last_bit/8+1;
 #endif
+    if(bitmap_transfer(volume,NULL,bitmap,first,end)) return true;
+    volume->write_blocked=true;
+    return false;
 }
 
 static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint64_t count,
@@ -2483,9 +2478,7 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
         return false;
     }
 
-    uint64_t bitmap_offset;
-    if (!cluster_offset(volume, volume->allocation_bitmap_cluster, &bitmap_offset) ||
-        !volume_read(volume, bitmap_offset, bitmap, io_bytes)) {
+    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
         kfree(bitmap);
         return false;
     }
@@ -2509,7 +2502,7 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
                 for (uint64_t i = 0; i < count; i++) bitmap_set_bit(bitmap, run_start + i);
                 uint32_t first = (uint32_t)(run_start + 2);
                 if ((initialize_fat && !fill_fat_range(volume, first, count, 0xffffffffu)) ||
-                    !write_bitmap_span(volume,bitmap_offset,bitmap,run_start,run_start+count-1)) {
+                    !write_bitmap_span(volume,bitmap,run_start,run_start+count-1)) {
                     /* A failed write blocks further mutation, as before. The
                      * dirty volume must be recovered before it can be reused. */
                     kfree(bitmap);
@@ -2579,9 +2572,7 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
         return false;
     }
 
-    uint64_t bitmap_offset;
-    if (!cluster_offset(volume, volume->allocation_bitmap_cluster, &bitmap_offset) ||
-        !volume_read(volume, bitmap_offset, bitmap, io_bytes)) {
+    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
         kfree(clusters);
         kfree(bitmap);
         return false;
@@ -2611,7 +2602,7 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
             return false;
         }
     }
-    if (!write_bitmap_span(volume,bitmap_offset,bitmap,clusters[0]-2,clusters[count-1]-2)) {
+    if (!write_bitmap_span(volume,bitmap,clusters[0]-2,clusters[count-1]-2)) {
         clear_fat_entries(volume, clusters, count);
         kfree(clusters);
         kfree(bitmap);
@@ -2685,9 +2676,7 @@ static bool free_file_clusters_impl(struct exfat_file *file) {
         return false;
     }
 
-    uint64_t bitmap_offset;
-    if (!cluster_offset(volume, volume->allocation_bitmap_cluster, &bitmap_offset) ||
-        !volume_read(volume, bitmap_offset, bitmap, io_bytes)) {
+    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
         kfree(bitmap);
         return false;
     }
@@ -2738,7 +2727,7 @@ static bool free_file_clusters_impl(struct exfat_file *file) {
 #endif
     /* NoFatChain FAT entries are invalid by format; freeing the bitmap is the
      * same ownership publication without rewriting ignored stale cells. */
-    bool ok = write_bitmap_span(volume,bitmap_offset,bitmap,first_bit,last_bit);
+    bool ok = write_bitmap_span(volume,bitmap,first_bit,last_bit);
     kfree(bitmap);
     return ok;
 }
@@ -3051,6 +3040,7 @@ static bool write_deleted_entry_set(struct exfat_file *file) {
 }
 
 static void clear_file_slot(struct exfat_mount *mount, uint64_t index) {
+    if(index<mount->first_free_file) mount->first_free_file=index;
     path_slot(mount, index)[0] = '\0';
     uint8_t *file_bytes = (uint8_t *)file_slot(mount, index);
     for (uint64_t i = 0; i < sizeof((*file_slot(mount, index))); i++) {
@@ -3063,6 +3053,7 @@ static void clear_file_slot(struct exfat_mount *mount, uint64_t index) {
 }
 
 static void clear_directory_slot(struct exfat_mount *mount, uint64_t index) {
+    if(index<mount->first_free_dir) mount->first_free_dir=index;
     uint8_t *dir_bytes = (uint8_t *)dir_slot(mount, index);
     for (uint64_t i = 0; i < sizeof((*dir_slot(mount, index))); i++) {
         dir_bytes[i] = 0;
@@ -3260,7 +3251,7 @@ static bool exfat_create_directory_impl(const char *path,uint64_t mode,uint64_t 
     if (mount == NULL ||
         parent == NULL ||
         name == NULL ||
-        used_dirs(mount) >= EXFAT_MAX_DIRS ||
+        used_dirs(mount) >= VFS_MAX_NODES ||
         mount->volume.image != NULL ||
         vfs_lookup(path) != NULL) {
         return false;
@@ -3631,10 +3622,9 @@ static void check_bitmap_leaks(struct exfat_check_result *result,
  * do not interpret an unreferenced free cluster's old FAT value as ownership. */
 static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *result) {
     struct exfat_volume *volume = &mount->volume;
-    uint64_t bitmap_offset = 0;
     uint64_t bitmap_bytes = allocation_bitmap_bytes(volume);
     uint64_t bitmap_bits = bitmap_bytes * 8;
-    uint64_t seen_bytes = (volume->cluster_count + 7) / 8;
+    uint64_t seen_bytes = bitmap_bytes;
     uint8_t *bitmap = NULL;
     uint8_t *seen = NULL;
     bool ok = true;
@@ -3648,15 +3638,6 @@ static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *re
         check_error(result, mount->mountpoint, "missing allocation bitmap");
         return false;
     }
-    if (volume->allocation_bitmap_size > volume->cluster_size) {
-        check_error(result,mount->mountpoint,"multi-cluster bitmap checking unsupported");
-        return false;
-    }
-    if (!cluster_offset(volume, volume->allocation_bitmap_cluster, &bitmap_offset) || bitmap_bytes == 0) {
-        check_error(result, mount->mountpoint, "allocation bitmap out of range");
-        return false;
-    }
-
     uint64_t io_bytes=allocation_bitmap_io_bytes(volume);
     if(!io_bytes){check_error(result,mount->mountpoint,"unsupported allocation bitmap size");ok=false;goto out;}
     bitmap = kmalloc(io_bytes);
@@ -3666,7 +3647,7 @@ static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *re
         ok = false;
         goto out;
     }
-    if (!volume_read(volume, bitmap_offset, bitmap, io_bytes)) {
+    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
         check_error(result, mount->mountpoint, "could not read allocation bitmap");
         ok = false;
         goto out;
@@ -4266,7 +4247,7 @@ static bool statfs_impl(const char *path, struct fs_info *info) {
     info->blocks_free = volume->cluster_count - used_clusters;
     info->blocks_available = info->blocks_free;
     info->files = used_files(mount) + used_dirs(mount);
-    info->files_free = EXFAT_MAX_FILES + EXFAT_MAX_DIRS - info->files;
+    info->files_free = vfs_free_nodes();
 
     const char *fs = "exfat";
     uint64_t i = 0;
@@ -4475,8 +4456,6 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
         clear_mount(mount);
         return false;
     }
-    if (mount->volume.allocation_bitmap_size > mount->volume.cluster_size)
-        mount->volume.write_blocked = true;
     /* Before sidecar recovery or any user mutation, establish allocation
      * ownership. Unsupported or inconsistent media remains available read-only. */
     if (!mount->volume.write_blocked) {
@@ -4497,7 +4476,7 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     if (mount->portable) {
         char directory[EXFAT_MAX_PATH];
         if (!metadata_directory_path(mount,directory,sizeof directory) ||
-            name_conflicts(directory,NULL) || !device->write || !parent || !parent->flush)
+            vfs_ascii_name_conflicts(directory,NULL) || !device->write || !parent || !parent->flush)
             mount->volume.write_blocked=true;
     }
     bool inspect = admission == EXFAT_ADMIT_INSPECT;
@@ -4599,7 +4578,7 @@ static bool write_file_mode_result(const char *path, const uint8_t *data, uint64
     if(mode!=UINT64_MAX && (mode&~07777ull)) return false;
     if(path && exfat_stream_busy(path,false)) return false;
     if (!valid_ascii_basename(path) || !mutation_shape(path,size) || (!data && size) ||
-        (!find_file(path) && name_conflicts(path, NULL))) return false;
+        (!find_file(path) && vfs_ascii_name_conflicts(path, NULL))) return false;
     struct mutation_scope scope;
     if (!mutation_begin_result(find_mount_for_path(path), &scope, path, find_file(path)?0:1, 0, retryable,"write")) return false;
     return mutation_end_result(&scope, mutation_capacity(find_mount_for_path(path), path,
@@ -4626,7 +4605,7 @@ bool exfat_create_directory_mode(const char *path,uint64_t mode) {
 bool exfat_create_directory_owned(const char *path,uint64_t mode,uint64_t uid,uint64_t gid) {
     if(mode!=UINT64_MAX && (mode&~07777ull)) return false;
     if(path && exfat_stream_busy(path,false)) return false;
-    if (!valid_ascii_basename(path) || !mutation_shape(path,0) || name_conflicts(path, NULL)) return false;
+    if (!valid_ascii_basename(path) || !mutation_shape(path,0) || vfs_ascii_name_conflicts(path, NULL)) return false;
     struct mutation_scope scope;
     if (!mutation_begin(find_mount_for_path(path), &scope, path, 0, 1,"mkdir")) return false;
     return mutation_end(&scope, mutation_capacity(find_mount_for_path(path), path, 0, 1) &&
@@ -4647,7 +4626,7 @@ bool exfat_delete_directory(const char *path) {
         exfat_delete_directory_impl(path));
 }
 bool exfat_rename(const char *old_path, const char *new_path) {
-    if (!old_path || !valid_ascii_basename(new_path) || !mutation_shape(new_path,0) || name_conflicts(new_path, old_path) ||
+    if (!old_path || !valid_ascii_basename(new_path) || !mutation_shape(new_path,0) || vfs_ascii_name_conflicts(new_path, old_path) ||
         exfat_stream_busy(old_path,true) || exfat_stream_busy(new_path,true)) return false;
     struct mutation_scope scope;
     if (!mutation_begin(find_mount_for_path(old_path), &scope, old_path, 0, 0,"rename")) return false;
@@ -4787,6 +4766,7 @@ void exfat_print_costs(void) {
 }
 
 #include "exfat_stream.inc"
+#include "exfat_range.inc"
 
 static bool exfat_volume_at(unsigned i,struct fs_volume *out) {
     if(i>=EXFAT_MAX_VOLUMES || !mounts[i].used) return false;

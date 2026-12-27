@@ -13,6 +13,10 @@ bool workspace_sync(void);
 bool workspace_flush_committed(void);
 bool workspace_unmount(void);
 bool workspace_active(void);
+#ifdef SRVROS_SELFHOST
+bool workspace_deploy(bool commit);
+#endif
+const char *workspace_mountpoint(void);
 bool workspace_suspend_ready(void);
 /* CPU0 exclusive sleep owner, after quiescing all clients. Nonzero
  * generation identifies one unmounted, write-revoked USB lifetime.

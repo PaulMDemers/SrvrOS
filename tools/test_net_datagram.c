@@ -24,6 +24,7 @@ bool process_should_exit_current(void) { return false; }
 bool process_signal_pending_current(void) { return false; }
 void scheduler_yield(void) {}
 void scheduler_wake_all(struct scheduler_wait_queue *q) { if(q==&udp_wait_queue)udp_wakes++; }
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void) { poll_wakes++; }
 uint64_t net_device_poll(uint64_t budget,bool verbose) {
     (void)budget;(void)verbose;if(poll_hook) { void (*fn)(void)=poll_hook;poll_hook=NULL;fn(); }return 0;

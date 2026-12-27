@@ -47,16 +47,16 @@ class Reader:
         if len(data) != size: raise ValueError('Short read')
         return data
 
-    def chunks(self, cluster, size=None, contiguous=False):
+    def chunks(self, cluster, size=None, contiguous=False, *, limit=4*1024*1024):
         seen, used = set(), 0
-        if size is not None and size > 4*1024*1024: raise ValueError('Oversized stream')
+        if size is not None and size > limit: raise ValueError('Oversized stream')
         while cluster < 0xfffffff8 and (size is None or used < size):
             if not 2 <= cluster < self.count+2 or cluster in seen:
                 raise ValueError('Invalid or looping cluster chain')
             seen.add(cluster)
             length = self.cluster if size is None else min(self.cluster, size-used)
             used += length
-            if used > 4*1024*1024: raise ValueError('Directory exceeds recovery bound')
+            if used > limit: raise ValueError('Directory exceeds recovery bound')
             offset = self.heap + (cluster-2)*self.cluster
             yield offset, self.read(offset, length)
             if size is not None and used == size: return

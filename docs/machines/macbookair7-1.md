@@ -3,6 +3,303 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Toolkit document associations
+
+2026-12-26. OS base `a61d27c99`, ports `f50e279`, SrvrApps `07efad7b9`
+with the companion Files changes and SrvrUI `7ddcbd3e6`. The desktop,
+Files, bundle, launch-owner, lifecycle and Wayland host checks passed.
+Built the toolkit ISO and ext4 payload with the updated bridge and
+editors. The Qt client was relinked against the staged native archives.
+
+The Files regression and diskless editor launcher checks passed. Both
+[document tests](../wayland.md#desktop-image) passed in Q35 with
+disposable AHCI disks. A live session opened both editors through
+**More apps…**. A persistent profile switched defaults, reopened through
+Enter and restored Text. Neither chooser offered an editor for `.bin`.
+Both disk checks preserved UTF-8 and CRLF while appending edits to
+`Notes sample.TXT`. See `build/review/desktop-toolkits/` for screenshots
+and mode logs. No physical boot or DisplayPort work.
+
+## Toolkit editors on the standard desktop
+
+2026-12-26. OS base `11206fad6`, ports `f50e279`, SrvrApps `4ffe2abfd`
+and SrvrUI `7ddcbd3e6`. Added both editors to the [desktop image](../wayland.md#desktop-image)
+and the launcher's background catalog. The first diskless Q35 run
+found a read-only system volume. With the toolkit ISO's volatile
+fallback, both editors opened from Super+Space, displayed Find and
+closed cleanly on a 512 MiB diskless guest. The attached AHCI run
+selected the disk. A disposable UEFI installation also passed with
+the ext4 system partition on `ahci0p2`.
+
+Verified the 14-app base and 16-app toolkit images, including all 94
+staged editor files. Larger ext4 payloads use a 160 MiB volume to
+retain free space after the journal and reserved blocks. The desktop
+host suite, QEMU runner tests, installer unit tests and `e2fsck` passed.
+The shared bundle builder also passed `wayland_smoke.py --gtk-editor --editor`
+with the same kernel and exact saved-file checks for both clients.
+Evidence is in `build/review/desktop-toolkits/`. No physical boot,
+device-specific image or DisplayPort changes.
+
+## GTK 3 text editor
+
+2026-12-26. OS base `45b12d762`, ports `f50e279`, SrvrApps `4ffe2abfd`
+and SrvrUI `7ddcbd3e6`. Added a native [GTK text editor](../wayland.md#gtk-text-editor)
+and Wayland input regions for its menus. The Linux GTK bridge, SDK
+header probe, region and document tests passed. Q35
+`wayland_smoke.py --gtk --gtk-editor --gtk-deps --extend --kernel build/kernel/srvros.elf`
+passed clipboard transfer through focus changes, File menu activation,
+Save As, undo and redo, replacement, reopening, Find, Cut and cancel
+with unsaved changes. Verified the 14-byte file on exFAT, retirement
+of all six native windows, ATK, GdkPixbuf and VirtIO hotplug.
+The final `--gtk-editor --qt --editor` run also passed file selection
+by mouse, both editors' disk comparisons and the Qt Widgets checks.
+The saved ISO and clean exFAT disk are in `build/gtk3/editors/`.
+Launch with `run /fat/bin/deskd --bundle /fat/apps/GtkEditor.app`.
+`make -j3 test-desktop` passed. No physical boot or DisplayPort changes.
+
+## Native GTK 3 Wayland client
+
+2026-12-26. OS base `7bc67a9c2`, ports `f50e279` (tested tree `52b00bd`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Cross-built GTK and GDK 3.24.52
+with Wayland, Cairo and embedded Adwaita resources. The client uses
+the bridge's US keymap before the first compositor keymap arrives.
+A fixed-size fallback cursor pool avoids the unsupported pool remap.
+Bundled GTK schemas eliminated the GIO warnings during key repeat.
+
+Verified seven archives, four patches and 1,051 staged files. Checked
+39 relocated pkg-config entries and linked the sample against the
+relocated SDK. The Linux GTK bridge, SDK header probe and
+`make -j3 test-desktop` passed.
+Q35 `wayland_smoke.py --gtk --gtk-deps --extend --kernel build/kernel/srvros.elf`
+passed typing, Enter, button activation, greeting and title changes,
+window retirement, ATK focus, both PNG comparisons and VirtIO hotplug.
+The disposable demo pair is under `build/gtk3/preview/`. Launch with
+`run /fat/bin/deskd --bundle /fat/apps/HelloGtk.app`. No physical
+boot or DisplayPort changes.
+
+## Native ATK and GdkPixbuf for GTK
+
+2026-12-26. OS base `a7c42cb01`, ports `880e2a8` (tested tree `0d0706c`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Built ATK 2.58.9, GdkPixbuf
+2.44.8 and libpng 1.6.59 on the native Pango prefix. Verified 619
+staged files and 27 relocated pkg-config entries. The larger client
+initially failed text setup with ENOMEM. The ELF loader now selects
+the existing high stack when the low stack would leave less than
+8 MiB of brk space. The stack size and guard are unchanged.
+
+Q35 `wayland_smoke.py --gtk-deps --extend --kernel build/kernel/srvros.elf`
+passed ATK image, title, description and focus changes, hotplug and PNG
+round trips at 480×320 and 1262×623. Both files matched the client area
+pixel for pixel. The GTK bridge and unlinked SDK object passed in all
+five header configurations. The libc and process smokes passed on a
+disposable ISO with the same kernel. ATK is local to the client and
+the only enabled image codec is PNG. Native GDK and GTK remain pending.
+No physical boot or DisplayPort work.
+
+## Native Pango for GTK
+
+2026-12-26. OS base `5a55babc6`, ports `8dcb4ac` (tested tree `813890d`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Built Pango 1.56.4, PangoFT2,
+PangoCairo, FriBidi 1.0.16 and HarfBuzz 10.2.0 with FreeType support.
+Verified 560 staged files and 24 relocated pkg-config entries.
+Q35 `wayland_smoke.py --pango --extend --kernel build/kernel/srvros.elf`
+passed mixed English and Arabic layout, character positions, wrapping,
+editing, resizing and VirtIO hotplug. All four GTK smoke modes passed.
+The GTK SDK object remains unlinked. No physical boot or DisplayPort work.
+
+## Pixman and Cairo for GTK
+
+2026-12-26. OS base `4812caf8e`, ports `3b44205` (tested tree `2dc49d4`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Built static Pixman 0.46.4, Cairo
+1.18.4 and Cairo-GObject. Verified all 444 staged files and relocated
+pkg-config queries. Q35 exercised both the original Alpine Lake demo and
+the [Cairo renderer](../wayland.md#native-pixman-and-cairo). With the
+current `build/kernel/srvros.elf`, the extended guest passed pixel checks,
+title editing, resize, movement across the output seam and VirtIO monitor
+removal and reconnect. The older staged ISO kernel did not expose the
+second display. The GTK 3 sample compiled to an SDK object with native Cairo and GLib headers and
+passed the Linux bridge test. No physical boot or DisplayPort work.
+
+## Native GLib for GTK
+
+2026-12-26. OS base `360c561a4`, ports `a319b10`. Built the
+[static GLib 2.90.1 prefix](../browser-glib-prereq.md#gtk-development-prefix)
+from pinned sources. Verified all 313 staged files by hash. The platform,
+child watch, GObject, GIO document and mount probes each passed twice
+on Q35 with disposable exFAT. The diskless platform control passed twice
+as well. The Linux GTK bridge passed with both the original SDK header
+probe and the target GLib headers. The GTK sample remains unlinked on
+SrvrOS. No physical boot or DisplayPort work.
+
+## GTK 3 bring-up
+
+2026-12-26. OS base `9dfd36033`, ports `a319b10`. Linux GTK 3.24.52
+passed the Wayland bridge test with keyboard entry, UTF-8 clipboard
+transfers, pointer activation, resize and close. All eight buffer transforms
+passed at scales 1–3. The sample compiled to an unlinked SrvrOS object
+against host toolkit headers. Native GTK libraries remain outstanding.
+Linux Qt and Q35 `wayland_smoke.py --qt --editor --extend` passed
+with the revised bridge. No physical boot or DisplayPort work.
+
+## Wayland and Qt applications
+
+2026-12-26. Rechecked the Wayland and Qt editor changes on OS base
+`1be3c6092` with ports `33223e4` (identical tree at merge `a319b10`),
+SrvrApps `4ffe2abfd` and SrvrUI `7ddcbd3e6`. Rebuilt the kernel and
+C sysroot and reused the static Qt clients built on `df3c86d9c`. Linux Qt passed the clipboard socket and size tests,
+wheel and popup pixel checks, modal dialogs, file editing and close
+cancellation. Q35 passed `wayland_smoke.py --qt --editor --extend` with
+the rebuilt kernel, including VirtIO hotplug, Weston and Hello Qt.
+The native editor copied and pasted via deskd across a focus change,
+opened Find, Save As and Open as modal windows, replaced and reopened
+a file, and retired all four windows. The test verified the exact bytes
+on the disposable disk. Preview under `build/wayland/editor-preview/`.
+No physical boot or DisplayPort trial.
+
+## Native display outputs
+
+2026-12-25. OS baseline `df6c2c44d`, ports `d2be59c1`. Host and Q35
+[external link trials](../display-presentation.md#broadwell-external-link-trial)
+passed with simulated DDI B and C on a pre-staged pipe B. Both ordered
+register I/O and synthetic pages exercised four lanes at 1.62 Gbit/s,
+a drive adjustment, 1920×1080 scanout checks and dark-source retirement.
+All 18 source write positions were tested for uncertain completion.
+Host ASan, UBSan, freestanding compilation and VMM alias tests passed.
+Both physical DP outputs remained disconnected. Next correlate a cable
+cycle, qualify the owner, pinned mappings, PHY and inactive pipe image,
+then rehearse recovery before any physical trial. No live register access,
+native boot or media changes.
+
+2026-12-25. OS baseline `dfe22e520`, ports `d2be59c1`. The
+[external AUX provider](../display-presentation.md#broadwell-external-aux-provider)
+completed simulated B/C discovery on the host and in Q35. Both ordered
+register callbacks and aligned test pages returned the two-block EDID.
+Host ASan, UBSan and a freestanding compile passed. Read faults and
+uncertain writes were injected at every step of the successful transfer.
+Lost ownership, unplug and clock stalls after launch kept exclusion pinned.
+Ubuntu still reported both DP and HDMI pairs disconnected. Next correlate
+one cable cycle with a specific HPD pin, then qualify the native grant,
+raw clock, UC mappings and recovery. No live AUX, panel or source writes,
+physical trial or boot media changes.
+
+2026-12-25. OS baseline `6c34c8236`, ports `d2be59c1`. Ubuntu reported
+DP-1 on AUX B and DP-2 on AUX C. Both external DP and both HDMI connectors
+were disconnected. The [external DisplayPort model](../display-presentation.md#external-displayport-diagnostic-model)
+decoded the internal panel's 128-byte EDID as 1366×768, 72 MHz with totals
+1500×800. Host and Q35 fixtures passed simulated one-, two- and four-lane
+training, scanout checks, unplug and rollback. Host ASan and UBSan passed.
+Next correlate a physical cable cycle with the HPD signal and AUX channel
+before qualifying an external hardware provider. No native display writes,
+physical trial or boot media changes.
+
+2026-12-25. OS baseline `556ac562c`, ports `d2be59c1`. Q35 ran the
+Wayland demo across two virtual displays. It entered both during a drag,
+left the first, then left the second before registry removal. The second
+display returned as `SRV-2`. Native Qt Widgets input and close passed.
+The [read-only hotplug diagnostic](../display-presentation.md#external-hotplug-signal-diagnostic)
+is host tested only. Simulated B transitions survived noise on C, and
+failed reads and uncertain cleanup emitted no levels. Next verify port
+wiring and a cable cycle in an attended observation with recovery
+confirmed. No physical trial, hardware writes or boot media changes.
+
+2026-12-25. OS baseline `471eb6ec4`, ports `d2be59c1`. A disposable Q35
+guest with the [extended layout](../display-presentation.md#multiple-virtio-outputs)
+went from two displays to one, two, three and back to two without further
+input. The third display produced an L-shaped layout with two 640×500 views
+and one 640×300 view. The snapped client resized at every transition.
+Idle mirror reconnect, single-display recovery and GPU reset passed.
+The explicit boot layout supplies geometry when host positions overlap.
+No physical trial or boot media changes. Physical Intel hotplug and
+Wayland per-monitor membership remain open.
+
+2026-12-24. OS `0cbd6cded`, ports `d2be59c1`. A disposable Q35 guest
+added and reconnected a second mirror while the desktop was running.
+The extended test snapped a window across two 640×800 outputs to
+(964, 52) at 308×668. Primary-only recovery passed after teaching the
+test to recognize the shell stop message interrupted by teardown logs.
+Host fixtures checked read-only Broadwell routes, including eDP, DP and
+HDMI. No physical connector test or boot media changes. See the
+[display contract](../display-presentation.md#multiple-virtio-outputs).
+Further work includes arbitrary layouts, idle hotplug and Intel cable
+detection.
+
+2026-12-24. OS `89ae74d46`, ports `d2be59c1`. The host VirtIO model
+verified independent images and damage in slots 0 and 3, resource budgets,
+reset and quarantine. The sanitizer run and display lease tests passed.
+Q35 with two 1280×800 VirtIO outputs mirrored the desktop before and after
+a window move and restored the console. The primary-only guest also passed
+scrolling, compositor and supervisor termination and reacquisition with
+the same kernel. See [multiple outputs](../display-presentation.md#multiple-virtio-outputs).
+No physical trial or boot media changes. Next steps include live connector
+refresh and extended desktop placement.
+
+## Wayland desktop experiment
+
+2026-12-24. Wayland output lifecycle and stale runtime cleanup from OS
+`129adf847` with ports `d2be59c1`. Linux Qt checked a simulated second
+display, repositioning, unplug, reconnect and surface membership. A paired
+client and server checked a bind racing with unplug and a late release.
+The disposable Q35 guest exercised one framebuffer, keyboard, C demo,
+Weston, Qt and collection of a deliberately abandoned runtime. The disk
+check found no leftovers. Hardware connector discovery and physical
+hotplug remain untested. See the [bridge contract](../wayland.md#display-output).
+
+2026-12-24. Wayland output and runtime directories from OS `6f738500b`
+and ports `d2be59c1`. The disposable Q35 guest checked output versions
+1 and 4 at 1280×800, owner-only runtime permissions, keyboard input
+and clean client shutdown. The Linux Qt fixture observed a second mode
+at 1440×900 logical pixels and checked failed launches and safe cleanup.
+No physical display or storage testing. See the [bridge contract](../wayland.md#display-output).
+
+2026-12-24. Qt XKB integration from OS `60f256b42` and ports `28482b66`,
+with the tested ports tree merged in `d2be59c1` (SrvrPorts #42).
+Qt consumed the Wayland seat's US map through static libxkbcommon in a
+disposable Q35 guest. Shift, Caps Lock, Backspace, punctuation and Return
+produced `Hello, Qt Widgets!`. Ctrl+A, Backspace and a button click restored
+`Hello, SrvrOS`. The window retired and both client and bridge exited
+cleanly. No physical trials or changes to the default image.
+
+2026-12-24. Native Qt build from OS `a3f66ef40`, rebased on
+`505f425fc` with merged ports `28482b66` (SrvrPorts #41).
+The static QtCore executable passed the [event loop test](../wayland.md#native-qt-event-loop)
+in a disposable Q35 guest with KVM. It received the worker's queued signal
+and UTF-8 socket data, then exited with status 0. The host Qt Widgets
+interaction test passed again. The [Widgets client](../wayland.md#native-qt-widgets-window)
+linked with the static Wayland platform and xdg-shell plugins. QEMU
+rendered the greeting, text field and button. Clicking changed the
+native title. The client and bridge exited cleanly. The combined
+C demo, Weston and Qt smoke passed. Qt keyboard mapping remains open.
+No changes to the default ISO or physical hardware.
+
+2026-12-24. Qt Widgets bring-up from OS `0dbe6a14d` and ports `c15818d`.
+Widgets `7ddcbd3e6` and apps `4ffe2abfd` remain pinned. The Linux
+Qt 6.10.2 client passed typing, clicking, resize and shutdown through the
+bridge with a test desktop. The QEMU Wayland regression passed with the
+C client and Weston. Early runs hit interleaved serial records. The
+[Qt check](../wayland.md#qt-widgets-bring-up) compiles the sample and
+QCoreApplication for SrvrOS. Linking and running guest Qt remain open.
+No physical or default image changes.
+
+2026-12-24. Local font experiment on OS `e26d9f797` and ports `5ac836255`
+with widgets `7ddcbd3e6` and apps `4ffe2abfd`. The desktop host suite and
+[Wayland guest](../wayland.md) passed. QEMU/KVM exercised Fontconfig
+family selection, HarfBuzz ligatures and Arabic shaping, FreeType grayscale
+rendering, editing and resize. An earlier run split a retirement message
+across serial writers. The rerun captured all three retirements and clean
+exits. No physical or system-wide font changes.
+
+2026-12-24. Keyboard follow-up from OS `15cf1a7d0` and ports `7ce034550`.
+The host and disposable guest checked the 85-key US map. QEMU/KVM passed
+modifier combinations, title editing, native focus changes and Escape in
+Weston simple-shm. The desktop ABI and standard image are unchanged.
+
+2026-12-24. The opt-in [Wayland bridge](../wayland.md) passed the desktop
+host suite and disposable QEMU/KVM test with the upstream simple-shm
+client and native Text. Local work is based on OS `cc7b0298d`, ports
+`c17707b05`, apps `4ffe2abfd` and widgets `7ddcbd3e6`. The port
+adaptation and OS consumer were tested together. No physical staging
+or shared scanout changes.
+
 ## Saved Home trackpad timing
 
 Release `18fa2a5ff5669a6e` passed battery preflight and recorded 1,169

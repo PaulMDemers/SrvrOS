@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_HOME_SCAN
+#include "../../drivers/pro121_home_scan.h"
+#endif
 #if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
 #include "../../drivers/air62_input.h"
 #endif
@@ -38,6 +41,7 @@
 #include <srvros/block.h>
 #include <srvros/console.h>
 #include <srvros/display_present.h>
+#include <srvros/display_layout.h>
 #include <srvros/display_access.h>
 #include <srvros/display_profile.h>
 #include <srvros/gui.h>
@@ -52,6 +56,8 @@
 #include <srvros/virtio_rng.h>
 #include <srvros/random.h>
 #include <srvros/process.h>
+#include <srvros/inotify.h>
+#include "../../process_cache.h"
 #include <srvros/process_credentials.h>
 #include <srvros/pty.h>
 #include <srvros/scheduler.h>
@@ -72,6 +78,7 @@
 #define MAX_SYSCALL_COPY (256 * 1024)
 #define MAX_POLL_FDS 64
 #include <srvros/exec_limits.h>
+#include <srvros/spawn_actions.h>
 #define MAX_EXEC_ARGS SRV_EXEC_ARGS_MAX
 #define MAX_EXEC_ENV SRV_EXEC_ENV_MAX
 
@@ -131,6 +138,7 @@ struct syscall_gfx_info {
     uint64_t scale_den;
     uint64_t accel_backend;
     uint64_t reserved;
+    struct srv_display_layout layout;
 };
 
 struct syscall_mouse_event {
@@ -231,7 +239,14 @@ static bool user_buffer_ok(const void *buffer, uint64_t length, bool writable) {
         return false;
     }
 
-    return vmm_user_range_mapped((uint64_t)buffer, length, writable);
+    if (vmm_user_range_mapped((uint64_t)buffer,length,writable)) return true;
+#if defined(SRVROS_SYSCALL_POLL_HOST_TEST) || defined(SRVROS_SYSCALL_IO_HOST_TEST) || defined(SRVROS_SYSCALL_SLEEP_HOST_TEST)
+    /* The isolated syscall models have no process address space. */
+    return false;
+#else
+    return process_prepare_anonymous((uint64_t)buffer,length,writable) &&
+           vmm_user_range_mapped((uint64_t)buffer,length,writable);
+#endif
 }
 
 /* Keep each validation and its access indivisible with CPU0 mapping changes.
@@ -610,15 +625,15 @@ static int64_t network_send_mode(uint64_t fd, const void *buffer, uint64_t lengt
     uint64_t flags = irq_save();
     struct network_user_io io = {0};
     int64_t result = SRV_ERR_BADF;
-    uint8_t small[1536], *snapshot = small;
-    _Static_assert(sizeof(small) == SRV_SOCKET_TCP_TRY_COPY_MAX, "finite TCP snapshot bound");
+    uint8_t snapshot[SRV_SOCKET_TCP_TRY_COPY_MAX];
+    _Static_assert(SRV_NET_UDP_PAYLOAD_MAX <= sizeof(snapshot), "UDP snapshot bound");
     if (!network_init(&io, fd) || io.type != (udp ? PROCESS_FILE_NET_UDP : PROCESS_FILE_NET_CONNECTION)) goto done;
     if (udp && length > SRV_NET_UDP_PAYLOAD_MAX) { result = SRV_ERR_INVAL; goto done; }
-    if (!udp && length > MAX_SYSCALL_COPY) length = MAX_SYSCALL_COPY;
-    if (finite_tcp && length > sizeof(small)) length = sizeof(small);
+    /* Both TCP backends return after sending one segment. Preserve the
+     * caller's range checks, but snapshot only the prefix we can send.
+     * Large HTTP responses otherwise copy up to 256 KiB per segment. */
+    if (!udp && length > sizeof(snapshot)) length = sizeof(snapshot);
     if (!owned) {
-        if (length > sizeof(small)) snapshot = kmalloc(length);
-        if (!snapshot) { result = SRV_ERR_NOMEM; goto done; }
         if (!copy_from_user(snapshot, buffer, length)) { result = SRV_ERR_FAULT; goto done; }
         buffer = snapshot;
     }
@@ -627,7 +642,6 @@ static int64_t network_send_mode(uint64_t fd, const void *buffer, uint64_t lengt
         finite_tcp ? net_respond_try_checked(io.handle, buffer, length, &transfer) :
         net_respond_checked(io.handle, buffer, length, nonblock, &transfer);
  done:
-    if (snapshot != small) kfree(snapshot);
     irq_restore(flags);
     return result;
 }
@@ -646,7 +660,8 @@ static int64_t write_buffer(uint64_t fd, const char *buffer, uint64_t length, bo
         return console_write_checked(fd,buffer,length,owned);
     }
 #ifndef SRVROS_SIGNAL_EXPERIMENTAL_INFO
-    if(file->type==PROCESS_FILE_VFS_WRITE || file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE)
+    if(file->type==PROCESS_FILE_VFS_WRITE || file->type==PROCESS_FILE_NULL ||
+       file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE)
         return process_file_write(process_current(),fd,(const uint8_t *)buffer,length);
 #endif
     if(syscall_pipe_write_type(file->type))
@@ -678,30 +693,52 @@ static bool pty_kernel_copyin(void *context,uint64_t offset,uint8_t *first,uint6
     return true;
 }
 #endif
-/* Process file data operations are nonblocking and already execute with IRQs
- * masked internally. Include the mapping check in the same CPU0 exclusion so
+/* Cached descriptors may acquire the storage owner on a miss.
+ * Sibling mapping changes remain gated while that owner runs. Include the mapping check in the same CPU0 exclusion so
  * the descriptor and mapping cannot change before their commit. */
 static int64_t regular_user_io(uint64_t fd, void *buffer, uint64_t length,
     bool writing, bool positional, int64_t offset) {
     uint64_t flags = irq_save();
     int64_t result;
     struct process_file *file = process_file_at(process_current(), fd);
-    if (!user_buffer_ok(buffer, length, !writing)) result = SRV_ERR_FAULT;
+    void *user=buffer;
+    bool staged=process_file_buffer((uint64_t)user,length);
+    if (staged) {
+        if (length>65536) length=65536;
+        if (!process_file_prepare_buffer((uint64_t)user,length,!writing) ||
+            !user_buffer_ok(user,length,!writing)) {
+            irq_restore(flags);
+            return SRV_ERR_FAULT;
+        }
+        buffer=kmalloc(length);
+        if (!buffer) {irq_restore(flags);return SRV_ERR_NOMEM;}
+        if (writing) ram_copy(buffer,user,length);
+    }
+    if (!staged && !user_buffer_ok(buffer, length, !writing)) result = SRV_ERR_FAULT;
     else if (!positional && (!file || (file->type != PROCESS_FILE_VFS &&
-             file->type != PROCESS_FILE_VFS_WRITE))) result = SRV_ERR_BADF;
+             file->type != PROCESS_FILE_VFS_WRITE && file->type != PROCESS_FILE_NULL))) result = SRV_ERR_BADF;
     else if (positional) result = writing ?
         process_file_pwrite(process_current(), fd, buffer, length, offset) :
         process_file_pread(process_current(), fd, buffer, length, offset);
     else result = writing ? process_file_write(process_current(), fd, buffer, length) :
         process_file_read(process_current(), fd, buffer, length);
+    if (staged) {
+        if (!writing && result>0 && (!process_file_prepare_buffer((uint64_t)user,result,true) ||
+            !copy_to_user(user,buffer,result))) result=SRV_ERR_FAULT;
+        kfree(buffer);
+    }
     irq_restore(flags);
     return result;
 }
 
 static int64_t syscall_write(uint64_t fd, const char *buffer, uint64_t length) {
     if(io_defer_pipe_write(fd,length)) return length?SRV_ERR_AGAIN:0;
-    if(!user_buffer_ok(buffer,length,false)) return SRV_ERR_FAULT;
     struct process_file *file = process_file_at(process_current(), fd);
+#ifndef SRVROS_SIGNAL_EXPERIMENTAL_INFO
+    if (file && file->type == PROCESS_FILE_VFS_WRITE)
+        return regular_user_io(fd, (void *)buffer, length, true, false, 0);
+#endif
+    if(!user_buffer_ok(buffer,length,false)) return SRV_ERR_FAULT;
     if (file && (syscall_pipe_write_type(file->type))) {
         return process_file_pipe_write_checked(process_current(), fd, length, false,
             pipe_user_copyin, (void *)buffer);
@@ -709,8 +746,6 @@ static int64_t syscall_write(uint64_t fd, const char *buffer, uint64_t length) {
 #ifndef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     if(file && (file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE))
         return process_file_pty_write_checked(process_current(),fd,length,pipe_user_copyin,(void *)buffer);
-    if (file && file->type == PROCESS_FILE_VFS_WRITE)
-        return regular_user_io(fd, (void *)buffer, length, true, false, 0);
 #endif
     return write_buffer(fd,buffer,length,false);
 }
@@ -835,12 +870,15 @@ static int64_t tty_read_console_sink(uint64_t fd,char *buffer,uint64_t length,bo
     struct tty_checked_read r={.guard={.process=process_current(),.fd=fd},.buffer=buffer,.length=length,
         .owned=owned,.canonical=(console_termios.lflag&SRV_TTY_LFLAG_ICANON)!=0,.iov=iov,.iov_count=iov_count};
     r.guard.generation=process_fd_generation(r.guard.process,fd);
+    /* Raw readers (including libuv) can race another reader after a
+     * readiness notification. An empty try-read is neither EOF nor a wait. */
+    bool nonblock=!r.canonical && process_file_nonblocking(r.guard.process,fd);
     irq_restore(UINT64_C(1)<<9);
     while(r.count<length && !r.finished) {
-        char c;bool wait=r.canonical || console_termios.cc[SRV_TTY_VMIN]!=0;
+        char c;bool wait=!nonblock && (r.canonical || console_termios.cc[SRV_TTY_VMIN]!=0);
         int got=keyboard_read_char_commit(&c,wait,tty_read_eligible,tty_read_commit,&r);
         if(got<0)return r.count?(int64_t)r.count:got;
-        if(!got)return (int64_t)r.count;
+        if(!got)return nonblock ? SRV_ERR_AGAIN : (int64_t)r.count;
         if(console_termios.lflag&SRV_TTY_LFLAG_ECHO) {
             for(uint64_t i=0;i<r.erase_echo;i++){console_putc('\b');console_putc(' ');console_putc('\b');}
             if(r.echo_valid)console_putc(r.echo);
@@ -899,7 +937,7 @@ static int64_t read_buffer(uint64_t fd, char *buffer, uint64_t length, bool owne
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     return SRV_ERR_NOTSUP;
 #else
-    if (file->type != PROCESS_FILE_VFS && file->type != PROCESS_FILE_VFS_WRITE &&
+    if (file->type != PROCESS_FILE_VFS && file->type != PROCESS_FILE_VFS_WRITE && file->type != PROCESS_FILE_NULL &&
         file->type != PROCESS_FILE_PTY_MASTER && file->type != PROCESS_FILE_PTY_SLAVE) {
         return SRV_ERR_BADF;
     }
@@ -941,8 +979,16 @@ static bool pipe_user_copyout(void *context, const uint8_t *first, uint64_t firs
 
 static int64_t syscall_read(uint64_t fd, char *buffer, uint64_t length) {
     if(io_defer_pipe_read(fd,length)) return length?SRV_ERR_AGAIN:0;
-    if(!user_buffer_ok(buffer,length,true)) return SRV_ERR_FAULT;
     struct process_file *file = process_file_at(process_current(), fd);
+#ifndef SRVROS_SIGNAL_EXPERIMENTAL_INFO
+    if (file && (file->type == PROCESS_FILE_VFS || file->type == PROCESS_FILE_VFS_WRITE))
+        return regular_user_io(fd, buffer, length, false, false, 0);
+#endif
+    if(!user_buffer_ok(buffer,length,true)) return SRV_ERR_FAULT;
+    if(file && file->type==PROCESS_FILE_INOTIFY) {
+        struct srv_iovec iov={.base=buffer,.length=length};
+        return process_inotify_read(process_current(),fd,length,&iov,1,copy_to_user);
+    }
     if (file && (syscall_pipe_read_type(file->type))) {
         struct srv_iovec iov = { .base = buffer, .length = length };
         struct pipe_user_iov out = { &iov, 1 };
@@ -954,8 +1000,6 @@ static int64_t syscall_read(uint64_t fd, char *buffer, uint64_t length) {
         struct pipe_user_iov out={&iov,1};
         return process_file_pty_read_checked(process_current(),fd,length,pipe_user_copyout,&out);
     }
-    if (file && (file->type == PROCESS_FILE_VFS || file->type == PROCESS_FILE_VFS_WRITE))
-        return regular_user_io(fd, buffer, length, false, false, 0);
 #endif
     return read_buffer(fd,buffer,length,false);
 }
@@ -984,6 +1028,8 @@ static int64_t syscall_vector_io_prepared(uint64_t fd, const struct srv_iovec *u
         if(!user_buffer_ok(iov[i].base,iov[i].length,!writing)) return SRV_ERR_FAULT;
     uint64_t length=total>MAX_SYSCALL_COPY?MAX_SYSCALL_COPY:total;
     struct process_file *file = process_file_at(process_current(), fd);
+    if(operation==SRV_VECTOR_READ && file && file->type==PROCESS_FILE_INOTIFY)
+        return process_inotify_read(process_current(),fd,length,iov,count,copy_to_user);
     if(operation==SRV_VECTOR_READ && file && file->type==PROCESS_FILE_STDIO && file->handle==0)
         return tty_read_console_sink(fd,NULL,length,false,iov,count);
     if (operation == SRV_VECTOR_READ && file &&
@@ -1005,6 +1051,11 @@ static int64_t syscall_vector_io_prepared(uint64_t fd, const struct srv_iovec *u
 #endif
     }
 #endif
+    /* Gather the same bounded TCP prefix for writev after checking every
+     * vector. Leave file, pipe and datagram operations unchanged. */
+    if (operation == SRV_VECTOR_WRITE && file && file->type == PROCESS_FILE_NET_CONNECTION &&
+        length > SRV_SOCKET_TCP_TRY_COPY_MAX)
+        length = SRV_SOCKET_TCP_TRY_COPY_MAX;
     uint8_t small[4096];
     uint8_t *buffer=length>sizeof(small)?kmalloc(length):small;
     if(!buffer) return SRV_ERR_NOMEM;
@@ -1335,13 +1386,9 @@ static int64_t syscall_open(const char *user_path) {
 
     if(fs_stream_busy(path,false))return SRV_ERR_BUSY;
     const struct vfs_node *node = vfs_lookup(path);
-    const uint8_t *data;
-    uint64_t size;
-    if (node == NULL || !vfs_read_all(node, &data, &size)) {
-        return -1;
-    }
-
-    return process_file_alloc(process_current(), node, data, size);
+    if (node && node->type == VFS_NODE_NULL)
+        return process_file_alloc(process_current(), node, NULL, 0);
+    return process_open_node(process_current(),node);
 }
 
 static int64_t syscall_open_mode(const char *user_path, uint64_t flags) {
@@ -1566,7 +1613,7 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     if(isolated)for(uint64_t i=0;i<request.file_action_count;i++)
         if(file_actions[i].type!=SRV_SPAWN_FILE_ACTION_DUP2 &&
            file_actions[i].type!=SRV_SPAWN_FILE_ACTION_CLOSE) return SRV_ERR_PERM;
-    for(uint64_t i=0;i<request.file_action_count;i++) if(file_actions[i].type==SRV_SPAWN_FILE_ACTION_OPEN) {
+    for(uint64_t i=0;i<request.file_action_count;i++) if(srv_spawn_action_has_path(file_actions[i].type)) {
         error=copy_exec_string(file_actions[i].path,action_paths[i],sizeof(action_paths[i]),SRV_ERR_NAMETOOLONG);
         if(error) return error;
         file_actions[i].path=action_paths[i];
@@ -1897,12 +1944,19 @@ static int64_t syscall_statfs(const char *user_path, struct syscall_fsinfo *info
 }
 
 static int64_t syscall_mount_snapshot(struct srv_mount_snapshot *out, uint64_t size) {
-    if (size != sizeof(*out)) return SRV_ERR_INVAL;
+    /* Older callers supply a shorter array with the same entry layout. */
+    unsigned version=SRV_MOUNT_SNAPSHOT_VERSION, capacity=SRV_MOUNT_SNAPSHOT_MAX;
+    if (size == offsetof(struct srv_mount_snapshot, entries[SRV_MOUNT_SNAPSHOT_V1_MAX])) {
+        version=1; capacity=SRV_MOUNT_SNAPSHOT_V1_MAX;
+    } else if (size == offsetof(struct srv_mount_snapshot, entries[SRV_MOUNT_SNAPSHOT_V2_MAX])) {
+        version=2; capacity=SRV_MOUNT_SNAPSHOT_V2_MAX;
+    } else if (size != sizeof(*out)) return SRV_ERR_INVAL;
     if (!user_buffer_ok(out, size, true)) return SRV_ERR_FAULT;
-    struct srv_mount_snapshot snapshot = {.version = SRV_MOUNT_SNAPSHOT_VERSION};
+    struct srv_mount_snapshot snapshot = {.version = version};
     struct process_credentials credentials = process_get_credentials(process_current());
     int64_t result = fs_mount_snapshot(&snapshot, credentials.uid, credentials.gid);
     if (result < 0) return result;
+    if (snapshot.count > capacity) return SRV_ERR_OVERFLOW;
     uint64_t irq = irq_save();
     bool copied = user_buffer_ok(out, size, true) && copy_to_user(out, &snapshot, size);
     irq_restore(irq);
@@ -1947,6 +2001,20 @@ static int64_t copy_entry_path(const char *input,char *out,uint64_t capacity) {
     unsigned n=0;while(requested[n]) n++;
     if(n && requested[n-1]=='/' && vfs_link_node(out)) return SRV_ERR_NOTDIR;
     return 0;
+}
+static int64_t create_hardlink(const char *input,const char *destination) {
+    if(process_get_credentials(process_current()).uid) return SRV_ERR_PERM;
+    char from[MAX_PATH_LENGTH],to[MAX_PATH_LENGTH];
+    int64_t error=copy_entry_path(input,from,sizeof(from));
+    if(!error) error=copy_entry_path(destination,to,sizeof(to));
+    if(error) return error;
+    const struct vfs_node *node=vfs_link_node(from);
+    if(!node) node=vfs_lookup(from);
+    if(!node) return SRV_ERR_NOENT;
+    if(node->type==VFS_NODE_DIRECTORY) return SRV_ERR_PERM;
+    if(vfs_link_node(to) || vfs_lookup(to)) return SRV_ERR_EXIST;
+    if(node->metadata.nlink>=65000) return SRV_ERR_MLINK;
+    return fs_hardlink(from,to);
 }
 static int64_t create_link(const char *input,const char *target) {
     if(process_get_credentials(process_current()).uid) return SRV_ERR_PERM;
@@ -2002,14 +2070,13 @@ static int64_t syscall_rmdir(const char *user_path) {
     const struct vfs_node *directory=vfs_lookup(path);
     if(!directory) return SRV_ERR_NOENT;
     if(directory->type!=VFS_NODE_DIRECTORY) return SRV_ERR_NOTDIR;
-    if(process_has_open_vfs_prefix(path)) return SRV_ERR_BUSY;
     uint64_t length=0;while(path[length]) length++;
     for(uint64_t i=0;;i++) {
         const struct vfs_node *node=vfs_node_at(i);if(!node) break;
         uint64_t j=0;while(j<length && path[j]==node->path[j]) j++;
         if(j==length && node->path[j]=='/') return SRV_ERR_NOTEMPTY;
     }
-    return fs_delete_directory(path) ? 0 : SRV_ERR_IO;
+    return process_remove_empty_directory(path);
 }
 
 static int64_t syscall_rename(const char *user_old_path, const char *user_new_path) {
@@ -2070,6 +2137,10 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
     if(process_has_open_vfs_prefix(path) || (q.operation!=SRV_FILE_DELETE && process_has_open_vfs_prefix(destination))) return SRV_FILE_BUSY;
     if(q.operation==SRV_FILE_RENAME) return fs_rename(path,destination)?0:-1;
     if(q.operation==SRV_FILE_DELETE) return (q.expected_type==VFS_NODE_DIRECTORY?fs_delete_directory(path):fs_delete_file(path))?0:-1;
+    /* Both copy paths create a new inode. Keep the caller's identity and
+     * mask the source access bits, even for a privileged desktop. Never
+     * propagate set-ID or sticky bits to a new owner. */
+    uint64_t mode=process_creation_mode(destination,node->metadata.mode&0777);
     if(q.operation==SRV_FILE_DUPLICATE) {
         const uint8_t *snapshot=NULL;uint64_t length=0;
         bool read=vfs_read_all(node,&snapshot,&length);
@@ -2079,15 +2150,13 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
         /* The source owns this immutable read buffer until release. The syscall
          * gate spans both operations, including owned I/O continuations, so no
          * other filesystem syscall can replace either guarded path in between. */
-        bool ok=credentials.uid ?
-            fs_write_file_owned(destination,snapshot,length,process_creation_mode(destination,0666),
-                credentials.uid,credentials.gid) :
-            fs_write_file(destination,snapshot,length);
+        bool ok=fs_write_file_owned(destination,snapshot,length,mode,credentials.uid,credentials.gid);
         vfs_release_data(node,snapshot);return ok?0:-1;
     }
     uint8_t *data=q.length?kmalloc(q.length):NULL;
     if(q.length && (!data || !copy_from_user(data,q.data,q.length))) { kfree(data);return -1; }
-    bool ok=fs_write_file(destination,data,q.length);kfree(data);return ok?0:-1;
+    bool ok=fs_write_file_owned(destination,data,q.length,mode,credentials.uid,credentials.gid);
+    kfree(data);return ok?0:-1;
 }
 
 static int64_t syscall_seek(uint64_t fd, int64_t offset, uint64_t whence) {
@@ -2833,6 +2902,17 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
         (display_mode_switch_available() ? 0x20ull : 0) |
         (display_present_active() ? 0x40ull : 0) |
         (display_present_pro112_desktop() ? 0x80ull : 0);
+    if (display_present_viewports(&copy.layout)) {
+        copy.flags |= 0x400ull;
+        /* Preserve the old two-equal-halves hint only for that geometry. */
+        const struct srv_display_rect *r = copy.layout.outputs;
+        if (r[0].width && !r[0].x && !r[0].y && r[1].x == r[0].width && !r[1].y &&
+            r[0].width == r[1].width && 2ull * r[0].width == copy.width &&
+            r[0].height == copy.height && r[1].height == copy.height) copy.flags |= 0x200ull;
+    }
+#ifdef SRVROS_PRO121_HOME_SCAN
+    if(pro121_home_hints() && !(copy.flags&0xf0ull))copy.flags|=0x100ull;
+#endif
     copy.accel_backend = intel_gfx_backend();
     return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : -1;
 }
@@ -2986,6 +3066,17 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #ifdef SRVROS_PRO121_UPLOAD
         if(!row)upload_token=pro121_upload_begin(x,y,width,height,scale);
 #endif
+#ifdef SRVROS_PRO121_HOME_SCAN
+        if(!row && scale==1 && pro121_home_hints() &&
+           gui_server_is_owner(pid) && console_framebuffer_muted_by(pid)) {
+            int hint=pro121_home_try(pid,x,y,width,height);
+            if(hint) {
+                if(kernel && previous!=kernel)vmm_switch_address_space(previous);
+                kfree(copy);
+                return hint;
+            }
+        }
+#endif
 #ifdef SRVROS_PRO121_JITTER
         jitter_mask_begin(JITTER_BLIT);
 #endif
@@ -2995,6 +3086,9 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #endif
 #ifdef SRVROS_PRO121_UPLOAD
         if(ok && row+rows==height)pro121_upload_end(upload_token);
+#endif
+#ifdef SRVROS_PRO121_HOME_SCAN
+        if(scale==1 && row+rows==height)pro121_home_done(pid);
 #endif
 #if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
         if(ok && kernel && previous)air62_input_poll(AIR62_UPLOAD);
@@ -3031,6 +3125,17 @@ static int64_t syscall_gfx_blit_rect(const struct srv_gfx_blit_rect *user_reques
     struct srv_gfx_blit_rect request;
     if (abi_user_struct_size(user_request, sizeof(request), SRV_ABI_VERSION) != sizeof(request) ||
         !copy_from_user(&request, user_request, sizeof(request))) return -1;
+#ifdef SRVROS_PRO121_HOME_SCAN
+    /* The desktop may declare its nonempty rectangles, never a scanline or
+     * register address. Ordinary and scaled blits have their original ABI. */
+    if(request.x>=0x44534c41 && request.x<=0x44534c50 && !request.y &&
+       !request.width && !request.height && !request.pixels && !request.stride) {
+        uint64_t pid;
+        if(!gfx_writer_pid(&pid) || !gui_server_is_owner(pid) ||
+           !console_framebuffer_muted_by(pid))return -1;
+        return pro121_home_begin(pid,(unsigned)(request.x-0x44534c40));
+    }
+#endif
     return syscall_gfx_blit_copy(request, 1);
 }
 
@@ -3445,7 +3550,10 @@ static int64_t syscall_proc_control(uint64_t operation, uint64_t pid, uint64_t v
 }
 
 static bool io_defer_wait(uint64_t flags) {
-    if((flags & SRV_WAIT_NOHANG) && scheduler_io_busy()) {
+    /* Native polling callers can retry after a service turn. POSIX callers
+     * may already have consumed their only child-exit notification. Serialize
+     * the status lookup even with WNOHANG, which still never waits for exit. */
+    if((flags & SRV_WAIT_NOHANG) && !(flags & SRV_WAIT_POSIX) && scheduler_io_busy()) {
         scheduler_io_request_turn();
         return true;
     }
@@ -3555,7 +3663,7 @@ static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_
 
     int64_t handle, fd;
     if (op == SRV_NET_TTL_LISTEN) {
-        if (!a || a > UINT16_MAX || !b || b > UINT8_MAX || c || d)
+        if (a > UINT16_MAX || !b || b > UINT8_MAX || c || d)
             return SRV_ERR_INVAL;
         uint64_t irq = irq_save();
         handle = net_listen_with_ttl((uint16_t)a, (uint8_t)b);
@@ -4175,7 +4283,7 @@ static int64_t syscall_sync(void) {
 static bool io_snapshot_read(uint64_t fd,uint64_t length) {
     if(fd<3 || length>16384)return false;
     struct process_file *file=process_file_at(process_current(),fd);
-    return file && file->type==PROCESS_FILE_VFS;
+    return file && file->type==PROCESS_FILE_VFS && !process_read_cached(file->handle);
 }
 
 /* Only independently synchronized paths with no filesystem or process-lifetime
@@ -4208,7 +4316,8 @@ bool syscall_io_safe(const struct isr_frame *frame) {
     case SYS_NET_STATUS_INFO: return true; /* Validated prelude, gated fallback. */
     case SYS_DIRECTORY: return frame->rdi==SRV_DIRECTORY_READ_INFO; /* Validated metadata attempt only. */
     case SYS_FCNTL: return frame->rsi==SRV_F_SETFL; /* Scalar pipe attempt; all other controls retain the original entry gate. */
-    case SYS_READ: return process_fd_is_console(process_current(),frame->rdi,true) || io_try_pipe_read(frame->rdi) || io_snapshot_read(frame->rdi,frame->rdx);
+    case SYS_READ: return process_fd_is_console(process_current(),frame->rdi,true) || io_try_pipe_read(frame->rdi) ||
+        (io_snapshot_read(frame->rdi,frame->rdx) && !process_file_buffer(frame->rsi,frame->rdx));
     case SYS_WRITE: return process_fd_is_console(process_current(),frame->rdi,false) || io_try_pipe_write(frame->rdi);
     case SYS_WAIT: return true; /* Validated retired-child claim; gated fallback. */
     case SYS_CONSOLE_INFO: case SYS_CONSOLE_CLEAR: case SYS_CONSOLE_GOTOXY:
@@ -4293,6 +4402,17 @@ static int64_t syscall_directory(uint64_t operation,uint64_t fd,void *out,uint64
 static int64_t syscall_path_context(uint64_t operation,const char *input,char *out,uint64_t capacity) {
     char path[MAX_PATH_LENGTH],result[MAX_PATH_LENGTH];
     if(operation==SRV_PATH_SYMLINK) return create_link(input,out);
+    if(operation==SRV_PATH_HARDLINK) return create_hardlink(input,out);
+    if(operation==SRV_PATH_REALPATH) {
+        int64_t error=copy_storage_path(input,result,sizeof(result),false);
+        if(error) return error;
+        struct process_credentials c=process_get_credentials(process_current());
+        if(c.uid && (error=vfs_check_access(result,c.uid,c.gid,0))<0) return error;
+        if(!vfs_lookup(result)) return SRV_ERR_NOENT;
+        uint64_t n=0;while(result[n]) n++;
+        if(n>=capacity) return SRV_ERR_NAMETOOLONG;
+        return copy_to_user(out,result,n+1)?0:SRV_ERR_FAULT;
+    }
     if(operation>SRV_PATH_READLINK) return SRV_ERR_INVAL;
     if(operation!=SRV_PATH_GETCWD) {
         int64_t error=copy_exec_string(input,path,sizeof(path),SRV_ERR_NAMETOOLONG);
@@ -4516,7 +4636,7 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         frame->rax = (uint64_t)syscall_spawn((const char *)frame->rdi);
         return;
     case SYS_NET_LISTEN:
-        frame->rax = (uint64_t)syscall_net_listen((uint16_t)frame->rdi);
+        frame->rax = frame->rdi > UINT16_MAX ? (uint64_t)-1 : (uint64_t)syscall_net_listen((uint16_t)frame->rdi);
         return;
     case SYS_NET_ACCEPT:
         frame->rax = (uint64_t)syscall_net_accept(frame->rdi, (char *)frame->rsi, frame->rdx, (uint64_t *)frame->rcx);
@@ -4849,6 +4969,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_MUNMAP:
         frame->rax = (uint64_t)syscall_munmap(frame->rdi, frame->rsi);
         return;
+    case SYS_DISCARD_PAGES:
+        frame->rax = (uint64_t)process_discard_pages(process_current(),frame->rdi,frame->rsi);
+        return;
     case SYS_MPROTECT:
         frame->rax = (uint64_t)syscall_mprotect(frame->rdi, frame->rsi, frame->rdx);
         return;
@@ -4901,6 +5024,57 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
             (int64_t)frame->rdx,
             (int64_t)frame->rcx);
         return;
+    case SYS_INOTIFY_INIT:
+        frame->rax=(uint64_t)process_inotify_init(process_current(),frame->rdi);
+        return;
+    case SYS_INOTIFY_REMOVE:
+        frame->rax=(uint64_t)process_inotify_remove(process_current(),frame->rdi,(int64_t)frame->rsi);
+        return;
+    case SYS_INOTIFY_ADD:
+    case SYS_WATCH_ADD: {
+        char path[MAX_PATH_LENGTH];
+        bool linux_watch=frame->rax==SYS_INOTIFY_ADD;
+        bool nofollow=linux_watch && (frame->rdx&IN_DONT_FOLLOW);
+        int64_t error=nofollow?copy_entry_path((const char *)frame->rsi,path,sizeof(path)):
+            copy_storage_path((const char *)frame->rsi,path,sizeof(path),false);
+        if(error) { frame->rax=(uint64_t)error; return; }
+        const struct vfs_node *node=nofollow?vfs_link_node(path):NULL;
+        if(!node) node=vfs_lookup(path);
+        if(!node) { frame->rax=(uint64_t)SRV_ERR_NOENT; return; }
+        /* Start classifying writes on first use, under namespace admission. */
+        fs_set_observer(process_watch_publish);
+        bool directory=node->type==VFS_NODE_DIRECTORY;
+        frame->rax=linux_watch ?
+            (uint64_t)process_inotify_add(process_current(),frame->rdi,node,directory,frame->rdx):
+            (uint64_t)process_watch_add(process_current(),frame->rdi,node->path,directory,frame->rdx);
+        return;
+    }
+    case SYS_WATCH_REMOVE:
+        frame->rax=(uint64_t)process_watch_remove(process_current(),frame->rdi,frame->rsi);
+        return;
+    case SYS_WATCH_NEXT:
+        frame->rax=(uint64_t)process_watch_next(process_current(),frame->rdi,(void *)frame->rsi,copy_to_user);
+        return;
+    case SYS_EVENT_CREATE:
+        frame->rax=(uint64_t)process_event_create(process_current());
+        return;
+    case SYS_EVENT_CLOSE:
+        frame->rax=(uint64_t)process_event_close(process_current(),frame->rdi);
+        return;
+    case SYS_EVENT_SET:
+        frame->rax=(uint64_t)process_event_set(process_current(),frame->rdi,frame->rsi,frame->rdx,frame->rcx);
+        return;
+    case SYS_EVENT_WAIT: {
+        struct srv_event events[SRV_EVENT_BATCH];
+        void *dest=(void *)frame->rsi;
+        if(!frame->rdx || frame->rdx>SRV_EVENT_BATCH) { frame->rax=(uint64_t)SRV_ERR_INVAL;return; }
+        if(!user_buffer_ok(dest,frame->rdx*sizeof(*events),true)) { frame->rax=(uint64_t)SRV_ERR_FAULT;return; }
+        __asm__ volatile ("sti" : : : "memory");
+        int64_t n=process_event_wait(process_current(),frame->rdi,events,frame->rdx,(int64_t)frame->rcx);
+        if(n>0 && !copy_to_user(dest,events,n*sizeof(*events))) n=SRV_ERR_FAULT;
+        frame->rax=(uint64_t)n;
+        return;
+    }
     case SYS_POLL:
         frame->rax = (uint64_t)syscall_poll((struct syscall_pollfd *)frame->rdi,
             frame->rsi,
@@ -5062,7 +5236,7 @@ static bool namespace_syscall(const struct isr_frame *frame) {
     case SYS_FS_WRITE: case SYS_FS_APPEND: case SYS_STAT: case SYS_STATFS: case SYS_MOUNT_SNAPSHOT:
     case SYS_CHMOD: case SYS_UTIME: case SYS_UNLINK: case SYS_MKDIR:
     case SYS_MKDIR_MODE: case SYS_RMDIR: case SYS_RENAME: case SYS_FILE_CHANGE:
-    case SYS_PATH_CONTEXT: case SYS_DIRECTORY: return true;
+    case SYS_INOTIFY_ADD: case SYS_WATCH_ADD: case SYS_PATH_CONTEXT: case SYS_DIRECTORY: return true;
     default: return false;
     }
 }
@@ -5127,7 +5301,7 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_EXIT: case SYS_FORK: case SYS_EXEC:
     case SYS_GETPID: case SYS_GETPPID: case SYS_EXEPATH:
     case SYS_YIELD: case SYS_TICKS: case SYS_SLEEP_TICKS: case SYS_REALTIME_US: case SYS_MONOTONIC_US:
-    case SYS_SBRK: case SYS_MUNMAP: case SYS_MPROTECT:
+    case SYS_SBRK: case SYS_MUNMAP: case SYS_MPROTECT: case SYS_DISCARD_PAGES:
     case SYS_THREAD_SELF: case SYS_FUTEX_WAIT: case SYS_FUTEX_WAKE:
     case SYS_SIGNAL_PENDING: case SYS_SIGNAL_CONSUME: case SYS_SIGNAL_MASK:
     case SYS_PATH_CONTEXT: case SYS_STAT: case SYS_STATFS: case SYS_UMASK: case SYS_CHMOD: case SYS_FCHMOD:

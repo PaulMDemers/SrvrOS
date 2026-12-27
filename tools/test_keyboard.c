@@ -117,6 +117,12 @@ static void normalized(void) {
 }
 int main(void) {
     struct keyboard_hid_state a = {0}, b = {0};
+    char enter;
+    tap(&a,0,0x28);
+    assert(keyboard_take_raw(&enter) && enter=='\r');
+    keyboard_decode_scancode(0x1c);
+    assert(keyboard_take_raw(&enter) && enter=='\r');
+    tap(&a,0,0x28); expect("\n");
     tap(&a,0,4); tap(&a,2,4); tap(&a,0x20,0x1d); expect("aAZ");
     report(&a,0,0x39); report(&a,0,0x39); report(&a,0,0);
     tap(&a,0,4); tap(&a,2,4); tap(&a,0,0x1e); tap(&a,2,0x1e); expect("Aa1!");

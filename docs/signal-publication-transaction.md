@@ -175,10 +175,11 @@ Local pending precedes shared, with main/lowest live owner-matching publicTID
 priority. Inactive/foreign-owner/masked peers do not qualify. A current-only
 duplicate remains pending while self-blocked and is evaluated on private return.
 
-RESET uses a separate internal copy entry with at most12 exclusions; the old
-three-object API still refuses count4. Its ten generated objects are the complete
-selected state, process prefix from0 through main_signal_state (including kill
-flags/cause), and all eight worker mask/pending extents, including inactive slots.
+RESET uses a separate internal copy entry with two exclusions plus one per
+worker slot (18 in the current build). The three-object API still refuses
+a count of four. RESET covers the complete selected state, the process prefix
+through main_signal_state (including kill flags and cause), and every worker
+mask/pending extent, including inactive slots.
 All extents/translations/physical aliases validate before output. After copying,
 only prepared state/pending/mask/RESET/kill/frame stores and the typed FPU commit
 remain. Result138 means committed delivery plus fatal default; the opt-in caller

@@ -7,6 +7,10 @@
 #endif
 #include "drivers/bcm43602_probe.h"
 #include "drivers/pro121_display.h"
+#include "drivers/pro121_home.h"
+#ifdef SRVROS_PRO121_HOME_SCAN
+#include "drivers/pro121_home_scan.h"
+#endif
 #ifdef SRVROS_PRO121_AUTO
 #include "arch/x86_64/pro121_tick.h"
 #endif
@@ -86,6 +90,7 @@
 #include <srvros/initramfs.h>
 #include <srvros/installed_root.h>
 #include <srvros/usb_storage.h>
+#include <srvros/usb_media.h>
 #include <srvros/intel_gfx.h>
 #include <srvros/virtio_gpu_probe.h>
 #include <srvros/virtio_input.h>
@@ -771,7 +776,7 @@ static void partition_name(char *out, uint64_t out_size, const char *base, uint6
     out[pos] = '\0';
 }
 
-static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only) {
+static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only, bool ram_fallback) {
     bool copy_ram = diagnostic_ram || live_ram;
     struct block_device *disk = (copy_ram || boot_image_only) ? NULL : block_find("ahci0");
     if (!disk && !copy_ram && !boot_image_only) disk=block_find("virtio0");
@@ -807,7 +812,10 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_ima
     }
 
     console_printf("exfat: fallback image size=%u bytes\n", size);
-    if (copy_ram) {
+    /* Desktop applications need a writable temporary directory. Only
+     * allow a volatile fallback on diskless boots, never after a failed
+     * disk mount or during a read-only storage trial. */
+    if (copy_ram || (ram_fallback && !disk && !boot_image_only)) {
         struct block_device *ram = block_register_ram_copy(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
         if (diagnostic_ram) {
             console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n", ram ? "ready" : "FAILED", size);
@@ -991,12 +999,17 @@ static void report_virtio_present_end(bool restored) {
         stats.transferred_bytes, restored ? "ok" : "failed");
 }
 
-static const struct display_present_backend virtio_present_backend = {
+static enum virtio_gpu_layout virtio_layout;
+static bool begin_virtio_present(void) {
+    return virtio_gpu_present_begin_layout(virtio_layout);
+}
+
+static struct display_present_backend virtio_present_backend = {
     .use_inherited_staging = true,
     .prepare = virtio_gpu_present_prepare,
     .available = virtio_gpu_present_available,
     .active = virtio_gpu_present_active,
-    .begin = virtio_gpu_present_begin,
+    .begin = begin_virtio_present,
     .frame = virtio_gpu_present_frame,
     .end = virtio_gpu_present_end,
     .configure = virtio_gpu_present_configure,
@@ -1045,8 +1058,28 @@ extern void intel_air_desktop_report(void);
 #ifdef SRVROS_AIR_DESKTOP
 static bool home_attached;
 static const char *home_options;
+/* Only the two ordinary Air7,2 RAM Home recipes. The controller still
+ * validates the board, disk, GPT and filesystem before publishing /ssd. */
+static bool home_ssd_requested(const char *options) {
+    /* The S3 trial uses the ordinary desktop command line, but only the
+     * parked USB workspace has a suspend and resume path. Leave AHCI off. */
+    if (initramfs_find("/Air72-S3.entry")) return false;
+    return cmdline_has_token(options,"srvros.storage=ram") &&
+        cmdline_has_token(options,"srvros.desktop=session") &&
+        cmdline_has_token(options,"srvros.smc=read-only") &&
+        !cmdline_has_token(options,"srvros.aml=probe") &&
+        (cmdline_has_token(options,"srvros.bcm4360=desktop") ||
+         cmdline_has_token(options,"srvros.usb-network=ecm")) &&
+        ahci_air72_platform();
+}
+
 static bool home_open(void) {
     if (home_attached) return false;
+    if (home_ssd_requested(home_options) && !initramfs_find("/cfg/usb-write-trial.bin") &&
+        !monitor_air72_home_open()) {
+        console_sync();
+        halt_forever();
+    }
     home_attached=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
     bool clean=home_attached || (display_access_allowed() && display_present_handoff_idle());
 #ifdef SRVROS_AIR71_HOME
@@ -1064,11 +1097,12 @@ static bool home_open(void) {
 #endif
     console_printf("desktop-home: display=%s early=%s\n",
         home_attached?backend:clean?"framebuffer":"blocked",early_stop);
+    if (!clean && !monitor_air72_home_close()) halt_forever();
     return clean;
 }
 
 static bool home_close(void) {
-    bool finished=true;
+    bool finished=monitor_air72_home_close();
 #ifdef SRVROS_AIR71_SERVICES
     struct gui_light_stats keys=gui_light_stop();
     if(cmdline_has_token(home_options,"srvros.smc=air71-keys") ||
@@ -1188,6 +1222,57 @@ static bool scratch_take(const char **cursor, const char *literal) {
     while (*literal) if (*next++ != *literal++) return false;
     *cursor = next;
     return true;
+}
+
+static void air72_ssd_trial(const char *p) {
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    char volume[9]={0}, release[17]={0};
+    char receipt[]="/work/srvros-work/air72-ssd-0000000000000000.log";
+    char *digits=receipt+sizeof(receipt)-sizeof("0000000000000000.log");
+    if (!ahci_air72_platform() ||
+        !scratch_take(&p,"srvros.storage=ram srvros.capture=air72-ssd-")) goto refuse;
+    bool write=scratch_take(&p,"write");
+    if ((!write && !scratch_take(&p,"read-only")) ||
+        !scratch_take(&p," srvros.workspace-volume=")) goto refuse;
+    for (unsigned i=0;i<8;i++) {
+        if (scratch_hex(*p)>=16) goto refuse;
+        volume[i]=*p++;
+    }
+    if (!scratch_take(&p," srvros.ssd-release=")) goto refuse;
+    for (unsigned i=0;i<16;i++) {
+        if (scratch_hex(*p)>=16) goto refuse;
+        digits[i]=release[i]=*p++;
+    }
+    if (*p) goto refuse;
+    console_write(write ? "Air7,2 Ubuntu SSD write trial. Keep AC and the USB connected.\n" :
+                  "Air7,2 automatic read-only SSD test. Keep the USB connected.\n");
+    xhci_init();
+    arch_enable_interrupts();
+    if (!workspace_mount(volume) || vfs_lookup(receipt)) {
+        if (workspace_active() && !workspace_unmount()) goto unsafe;
+        console_write("air72-check: USB unavailable or receipt already exists. SSD untouched.\n");
+    } else {
+        console_printf("air72-check: release=%s workspace=%s\n",release,volume);
+        console_write("Checking Ubuntu files and SSD shutdown.\n");
+        bool passed=false;
+        if (!monitor_air72_check(&passed,write ? release : NULL)) goto unsafe;
+        console_printf("air72-check: release=%s result=%s\n",release,passed ? "PASS" : "FAIL");
+        bool saved=bootlog_persist(receipt);
+        if (!workspace_unmount() || !saved) goto unsafe;
+        console_write("air72-check: report saved, USB unmounted\n");
+    }
+    console_write("Returning to Ubuntu.\n");
+    console_sync();
+    arch_reboot_unattended();
+refuse:
+    console_write("air72-check: REFUSED platform or invalid profile\n");
+    console_sync();
+    halt_forever();
+unsafe:
+    console_write("air72-check: HALTED. Stop or report unverified. Photograph this screen and power off.\n");
+    console_sync();
+    halt_forever();
 }
 
 static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4, bool walk,
@@ -2896,6 +2981,15 @@ void kmain(void) {
     serial_init();
     console_write("\n\nsrvros: entering kernel\n");
     const char *cmdline = kernel_cmdline();
+    const bool pro_home=cmdline_has_token(cmdline,"srvros.desktop=pro121-home");
+    bool pro_native=false;
+#ifdef SRVROS_PRO121_HOME_SCAN
+    if(!pro_home)halt_forever();
+#endif
+    if(pro_home && !pro121_home_recipe(cmdline)) {
+        console_write("pro121-home: refused conflicting boot options\n");
+        halt_forever();
+    }
 #ifdef SRVROS_PRO121_AUTO
     if(!p121_recipe(cmdline)) {
         console_write("pro121-cycle: invalid recipe, stopped\n");
@@ -3196,6 +3290,10 @@ void kmain(void) {
     test_heap();
     /* VFS imports may grow beyond the bootstrap node block. */
     vfs_init();
+    if (!vfs_register_null_device()) {
+        console_write("vfs: cannot register /dev/null\n");
+        halt_forever();
+    }
     scheduler_init();
     workqueue_init();
     if (!scheduler_start_idle_worker()) {
@@ -3522,7 +3620,9 @@ void kmain(void) {
         if(r->state!=ECAM_ACTIVE)haswell_ecam_boot_failure_report();
     }
 #endif
-    if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") && cmdline_has_token(cmdline,"srvros.desktop=trial")) {
+    pro_native=pro_home && laptop_pro121_identity();
+    if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") &&
+       (pro_native || cmdline_has_token(cmdline,"srvros.desktop=trial"))) {
         bool copy=cmdline_has_token(cmdline,"srvros.bcm43602-fw=copy");
         bool start=cmdline_has_token(cmdline,"srvros.bcm43602-fw=start");
         bool rings=cmdline_has_token(cmdline,"srvros.bcm43602-fw=rings");
@@ -3542,6 +3642,9 @@ void kmain(void) {
     const bool cycle_pro=laptop_pro121_identity();
 #endif
     bool pro121_panel=cmdline_has_token(cmdline,"srvros.pro121-display=observe");
+#ifdef SRVROS_PRO121_HOME_SCAN
+    pro121_panel=pro_native;
+#endif
     unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
          cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
@@ -3574,9 +3677,13 @@ void kmain(void) {
            r && r->framebuffer_count==1 && r->framebuffers && r->framebuffers[0]) {
             console_write("pro121-display: observing inherited scanout\n");
             pro121_display_observe(r->framebuffers[0],laptop_pro121_identity,
+#ifdef SRVROS_PRO121_HOME_SCAN
+                bcm43602_engine_fenced,true,true);
+#else
                 cmdline_has_token(cmdline,"srvros.pro121-ggtt=read-only")?bcm43602_engine_fenced:NULL,
                 cmdline_has_token(cmdline,"srvros.pro121-fences=read-only"),
                 cmdline_has_token(cmdline,"srvros.pro121-private=ram"));
+#endif
         } else console_write("pro121-display: refused prerequisites\n");
     }
 #ifdef SRVROS_PRO112_DISPLAY
@@ -3882,6 +3989,11 @@ void kmain(void) {
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
     if (ehci_s3_desktop) ehci_desktop_lid_trial(trial_release, ehci_log_volume);
     if (ehci_s3_regular && !display_profile_is_pro81()) ehci_lid_trial(trial_release, ehci_log_volume, false, true);
+    if (cmdline_has_token(cmdline,"srvros.capture=air72-ssd-read-only") ||
+        cmdline_has_token(cmdline,"srvros.capture=air72-ssd-write")) {
+        air72_ssd_trial(cmdline);
+        halt_forever();
+    }
     bool ssd_work = cmdline_has_token(cmdline, "srvros.capture=air61-ssd-work");
     if (ssd_work || cmdline_has_token(cmdline, "srvros.capture=air61-ssd-scratch")) {
         air61_scratch_trial(cmdline, ssd_work);
@@ -3989,7 +4101,25 @@ void kmain(void) {
             virtio_rng_stop();
         }
     }
-    if (cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
+    if (cmdline_has_token(cmdline, "srvros.virtio-gpu=extend")) {
+        virtio_layout = VGPU_EXTENDED;
+        static const char key[] = "srvros.virtio-layout=";
+        for (const char *p = cmdline; *p;) {
+            while (*p && char_is_separator(*p)) ++p;
+            const char *start = p;
+            while (!char_is_separator(*p)) ++p;
+            size_t i = 0;
+            while (i < sizeof(key) - 1 && start + i < p && start[i] == key[i]) ++i;
+            if (i != sizeof(key) - 1) continue;
+            if (!virtio_gpu_set_geometry(start + i, p))
+                console_write("virtio-gpu: invalid layout, using device suggestions\n");
+            break;
+        }
+    } else if (cmdline_has_token(cmdline, "srvros.virtio-gpu=mirror")) {
+        virtio_layout = VGPU_MIRROR;
+    }
+    if (virtio_layout != VGPU_PRIMARY) virtio_present_backend.viewports = virtio_gpu_present_viewports;
+    if (virtio_layout != VGPU_PRIMARY || cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
         struct limine_framebuffer_response *r = framebuffer_request.response;
         bool ready = r && r->framebuffer_count && r->framebuffers &&
             display_present_prepare(r->framebuffers[0], &virtio_present_backend);
@@ -4144,7 +4274,11 @@ void kmain(void) {
     if (trial_flash) {
         console_write("storage: EHCI system disk trial; AHCI disabled\n");
     } else if (cmdline_has_token(cmdline, "srvros.storage=ram")) {
-        console_write(ssd_browse ? "storage: RAM system, SSD check deferred\n" : "storage: RAM-only mode; AHCI disabled\n");
+        bool deferred=ssd_browse || monitor_air72_console(cmdline);
+#ifdef SRVROS_AIR_DESKTOP
+        deferred=deferred || home_ssd_requested(cmdline);
+#endif
+        console_write(deferred ? "storage: RAM system, SSD check deferred\n" : "storage: RAM-only mode; AHCI disabled\n");
     } else {
         ahci_init();
         if(virtio_baseline) {
@@ -4172,17 +4306,17 @@ void kmain(void) {
             halt_forever();
         }
     }
+    const char *installed_driver = NULL;
     enum installed_root_result installed = installed_root_select(cmdline,
-        &installed_volume, &installed_reason);
+        &installed_volume, &installed_driver, &installed_reason);
     if(trial_flash && (installed!=INSTALLED_ROOT_SELECTED || block_parent(installed_volume)!=trial_disk ||
         !usb_storage_enable_volume_writes(installed_volume))) {
         installed=INSTALLED_ROOT_INVALID;
         installed_reason="trial-flash-selection";
     }
     if (installed == INSTALLED_ROOT_SELECTED) {
-        bool mounted = authenticated_boot
-            ? fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_AUTHENTICATED)
-            : fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_CLEAN);
+        bool mounted = fs_mount_block(fs_driver_named(installed_driver), "/fat", installed_volume,
+            authenticated_boot ? FS_AUTHENTICATED : FS_CLEAN);
         if (!mounted) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
@@ -4190,8 +4324,8 @@ void kmain(void) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
         } else {
-            console_printf("installed-root: selected device=%s format=exfat-v1 role=system\n",
-                installed_volume->name);
+            console_printf("installed-root: selected device=%s format=%s-v1 role=system\n",
+                installed_volume->name, installed_driver);
         }
     }
     if (installed == INSTALLED_ROOT_INVALID) {
@@ -4211,7 +4345,8 @@ void kmain(void) {
         /* The USB metadata was saved without a writable system disk.
          * Keep /fat in the reserved boot inode range during this trial. */
         mount_exfat_volume(ram_boot && cmdline_has_token(cmdline,"srvros.capture=posix"),
-            ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse);
+            ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse,
+            !ram_boot && cmdline_has_token(cmdline,"srvros.ram-fallback=on"));
     }
 #ifdef SRVROS_SELFHOST
     if (cmdline_has_token(cmdline,"srvros.storage=ram") &&
@@ -4864,7 +4999,15 @@ void kmain(void) {
             console_sync();
             arch_reboot_unattended();
         }
-        console_write("Wi-Fi test stopped. Photograph this screen and restart manually.\n");
+#ifndef SRVROS_AIR71_WIFI_HOME
+        if(home_services) {
+            console_printf("Home shutdown: logging=%u safe=%u media=%u audio=%u display=%u battery=%u\n",
+                (uint64_t)logging,(uint64_t)safe,(uint64_t)home_media_ok,(uint64_t)home_audio_ok,
+                (uint64_t)home_display_ok,(uint64_t)home_battery_ok);
+            if(home_hotplug)usb_media_report();
+        }
+#endif
+        console_write("Shutdown stopped. Photograph this screen and restart manually.\n");
         console_sync();
         __asm__ volatile("cli"::: "memory");
         halt_forever();
@@ -5067,7 +5210,9 @@ void kmain(void) {
 #ifndef SRVROS_AIR71_SERVICES
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
 #endif
-    if(cmdline_has_token(cmdline,"srvros.audio=pro121") && cmdline_has_token(cmdline,"srvros.desktop=trial"))
+    if(pro_native && !bcm43602_engine_fenced())pro_native=false;
+    if(cmdline_has_token(cmdline,"srvros.audio=pro121") &&
+       (pro_native || cmdline_has_token(cmdline,"srvros.desktop=trial")))
         audio_init_pro121();
     else if(cmdline_has_token(cmdline,"srvros.audio=hda")) {
 #ifdef SRVROS_AIR71_SERVICES
@@ -5076,14 +5221,16 @@ void kmain(void) {
         audio_init();
 #endif
     }
-    if(cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
-       cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines")) bcm43602_requesters_after_drivers();
+    if((!pro_home || pro_native) && (cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
+       cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines"))) bcm43602_requesters_after_drivers();
+    if(pro_native && !bcm43602_exit_fenced())pro_native=false;
     if(!automatic_aml && cmdline_has_token(cmdline,"srvros.aml=probe")) aml_probe_run(rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
     bool pro121_keys=cmdline_has_token(cmdline,"srvros.smc=pro121-keys") &&
         !cmdline_has_token(cmdline,"srvros.smc=read-only") &&
         cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only");
     bool pro121_power=(pro121_keys || cmdline_has_token(cmdline,"srvros.smc=read-only")) &&
-        cmdline_has_token(cmdline,"srvros.desktop=trial") && cmdline_has_token(cmdline,"srvros.pro121-power=read-only");
+        (pro_native || cmdline_has_token(cmdline,"srvros.desktop=trial")) &&
+        cmdline_has_token(cmdline,"srvros.pro121-power=read-only");
     bool pro121_brightness=pro121_power && cmdline_has_token(cmdline,"srvros.pro121-brightness=trial") &&
         !cmdline_has_token(cmdline,"srvros.laptop-services=brightness");
     if(pro121_brightness) laptop_pro121_brightness_init();
@@ -6013,9 +6160,40 @@ void kmain(void) {
         __asm__ volatile ("cli" : : : "memory");
         desktop_lid_finish(passed, retired);
     }
-    /* The SSD mount spans desktop exits and reopens. The monitor owns
-     * retirement and the USB report for every power transition. */
-    if (home62) {
+    if(pro_home) {
+        if(!pro_native || !bcm43602_exit_fenced()) {
+            console_write("pro121-home: refused identity or DMA fence\n");
+        } else {
+            console_write("pro121-home: offline, inherited display, Ctrl+Alt+Esc exits Home\n");
+#ifdef SRVROS_PRO121_HOME_SCAN
+            static const struct desktop_display scan_display={
+                .open=pro121_home_open,.close=pro121_home_close
+            };
+            desktop_session_set_display(&scan_display,false);
+#endif
+            bool returned=desktop_home_session_run();
+#ifdef SRVROS_PRO121_HOME_SCAN
+            desktop_session_set_display(NULL,false);
+#endif
+            console_printf("pro121-home: returned=%u\n",(uint64_t)returned);
+        }
+        if(pro121_brightness) {
+            struct backlight_trial light=backlight_pro121_finish();
+            console_printf("pro121-home: panel writes=%u restored=%u\n",
+                (uint64_t)light.writes,(uint64_t)light.restored);
+        }
+        if(pro121_power) {
+            bool quiet=smc_quiesce();
+            if(pro121_controls)gui_light_stop();
+            console_printf("pro121-home: SMC quiet=%u\n",(uint64_t)quiet);
+        }
+        if(pro_native)console_printf("pro121-home: audio idle=%u fenced=%u\n",
+            (uint64_t)audio_home_finish(),(uint64_t)bcm43602_exit_fenced());
+        if(workspace_active() && workspace_unmount())
+            console_write("pro121-home: USB unmounted, type reboot for Ubuntu\n");
+    } else if (home62) {
+        /* The SSD mount spans desktop exits and reopens. The monitor owns
+         * retirement and the USB report for every power transition. */
         boot_set_framebuffer_quiet(false);
         if ((!scoped_init62 && !init_ready) || !timer_running) {
             console_write("Air6,2 Home requires init and timer. Restart manually.\n");

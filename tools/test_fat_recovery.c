@@ -74,7 +74,8 @@ int main(int argc,char **argv) {
     if(!strcmp(fault,"tear")) tear_at=at;
     if(!strcmp(fault,"write")) fail_at=at;
     if(!strcmp(fault,"flush")) fail_flush_at=at;
-    bool admitted=fs_mount_block(driver,"/vol",&d,ro?FS_NORMAL:FS_REQUIRE_WRITE);
+    bool automatic=!strcmp(mode,"pending-usb");
+    bool admitted=fs_mount_block(driver,"/vol",&d,automatic?FS_REMOVABLE:ro?FS_NORMAL:FS_REQUIRE_WRITE);
     bool after=false;
     if(!strcmp(mode,"reject")) assert(!admitted && !writes && !flushes);
     else if(!admitted) assert(!strcmp(mode,"recover") && at && failed);
@@ -89,7 +90,7 @@ int main(int argc,char **argv) {
         } else {
             assert(!at);
             after=state(op);
-            if(ro) assert(!writes && !flushes && !fs_is_writable("/vol"));
+            if(ro || automatic) assert(!writes && !flushes && !fs_is_writable("/vol"));
         }
         assert(fs_unmount("/vol"));
     }

@@ -20,7 +20,7 @@ int main(int argc,char **argv) {
     struct block_device d={.used=true,.name="fat-test",.block_size=512,
         .block_count=st.st_size/512,.read=block_read,.write=block_write,.flush=flush};
     const struct fs_driver *driver=fs_driver_named(argv[2]);
-    assert(driver && !driver->removable_writes && vfs_register_directory("/"));
+    assert(driver && driver->removable_writes && vfs_register_directory("/"));
     uint64_t baseline=live_bytes;
     if(!strcmp(argv[3],"reject")) {
         assert(!fs_mount_request(NULL,"/vol",&d));
@@ -78,6 +78,11 @@ int main(int argc,char **argv) {
     assert(fs_unmount("/ex"));free(image);
     d.offline=false;
     retired(&d,baseline);
+    assert(fs_mount_block(driver,"/vol",&d,FS_REMOVABLE));
+    bool writable=driver->removable_writes && strcmp(argv[3],"readonly");
+    assert(fs_is_writable("/vol")==writable && fs_unmount("/vol"));
+    retired(&d,baseline);
+    d.flush=NULL;
     assert(fs_mount_block(driver,"/vol",&d,FS_REMOVABLE));
     assert(!fs_is_writable("/vol") && fs_unmount("/vol"));
     retired(&d,baseline);

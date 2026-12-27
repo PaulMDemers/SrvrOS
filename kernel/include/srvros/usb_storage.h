@@ -31,6 +31,9 @@ struct usb_storage {
     void (*diagnose)(void *);
     void (*transfer_timing)(void *, struct usb_bulk_timing *);
     bool failed, busy, services, retiring, retired, initializing, probe_only;
+    /* The transport confirms any controller hint before publishing a disk. */
+    bool check_udisk_sync;
+    enum { USB_SYNC10, USB_SYNC10_RANGE, USB_SYNC16, USB_SYNC16_RANGE, USB_SYNC_UNAVAILABLE } sync_method;
 #ifdef SRVROS_SELFHOST
     bool removable;
 #endif
@@ -112,9 +115,18 @@ bool usb_storage_retire(struct usb_storage *storage);
 #ifdef SRVROS_SELFHOST
 /* Monitor only. Caller holds the storage owner for the entire installation. */
 void usb_storage_install(struct block_device *device, uint32_t sectors);
+bool usb_storage_deploy(struct block_device *work,uint32_t serial,unsigned running,bool commit);
 #endif
 bool usb_storage_is_device(struct block_device *device);
 void usb_storage_print_status(struct block_device *device);
+/* The checked FAT12 view is private to a removable mount. The caller owns
+ * its descriptor through unmount, including on physical removal. */
+bool usb_storage_checked_open(struct block_device *root,struct block_device *view);
+bool usb_storage_checked_verify(struct block_device *view);
+bool usb_storage_checked_close(struct block_device *view);
+/* Scoped to a registered partition of the removable owner's disk. */
+bool usb_storage_partition_writes(struct block_device *device,bool enable,
+    struct block_device *const *mounts,unsigned count);
 bool usb_storage_enable_volume_writes(struct block_device *device);
 bool usb_storage_disable_volume_writes(struct block_device *device);
 /* Storage-only boot after controller reset. The caller must first match

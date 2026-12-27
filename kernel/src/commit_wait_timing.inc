@@ -13,8 +13,8 @@ static void commit_wait_add(uint64_t *v,uint64_t n) {
 bool sync_commit_wait_begin(uint64_t pid,uint64_t start,uint64_t target,uint64_t base,uint64_t size,uint64_t bytes,bool borrowed) {
     if(!observed.enabled)return false;
     uint64_t f=lock();unsigned free=SYNC_TIMING_RECORDS;
-    if(!pid || !start || !target || base>size || size>16u*1024u*1024u ||
-       !bytes || bytes>65536 || bytes>16u*1024u*1024u-size || size+bytes-base<=262144) {commit_wait_retained.invalid=1;unlock(f);return false;}
+    if(!pid || !start || !target || base>size || size>PROCESS_WRITE_BUFFER_MAX ||
+       !bytes || bytes>65536 || bytes>PROCESS_WRITE_BUFFER_MAX-size || size+bytes-base<=262144) {commit_wait_retained.invalid=1;unlock(f);return false;}
     for(unsigned i=0;i<SYNC_TIMING_RECORDS;i++) {
         if(commit_wait_live[i].pid==pid) {commit_wait_retained.invalid=1;unlock(f);return false;}
         if(!commit_wait_live[i].pid && free==SYNC_TIMING_RECORDS)free=i;

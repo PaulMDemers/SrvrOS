@@ -444,19 +444,68 @@ size_t wcsftime(wchar_t *s, size_t max, const wchar_t *format, const struct tm *
     return wide;
 }
 
+/* The SDK's C locale maps one wide character to one ASCII byte. Reuse
+ * stdio's format parser so precision, va_list and conversion rules agree. */
+static char *narrow_copy(const wchar_t *text) {
+    if (!text) { errno = EINVAL; return NULL; }
+    size_t n = wcslen(text) + 1;
+    char *result = malloc(n);
+    if (result && wcstombs(result, text, n) == (size_t)-1) {
+        free(result);
+        return NULL;
+    }
+    return result;
+}
+
 int vswprintf(wchar_t *s, size_t n, const wchar_t *format, va_list args) {
-    (void)args;
-    if (s == 0 || n == 0 || format == 0) {
-        errno = EINVAL;
-        return -1;
+    if (!s || !n) { errno = EINVAL; return -1; }
+    char *fmt = narrow_copy(format);
+    if (!fmt) return -1;
+    char *buf = malloc(n);
+    int count = buf ? vsnprintf(buf, n, fmt, args) : -1;
+    if (count >= 0 && (size_t)count < n) {
+        for (int i = 0; i < count; ++i) s[i] = (unsigned char)buf[i];
+        s[count] = 0;
+    } else {
+        s[0] = 0;
+        count = -1;
     }
-    size_t count = 0;
-    while (format[count] != 0 && count + 1 < n) {
-        s[count] = format[count];
-        count++;
-    }
-    s[count] = 0;
-    return (int)count;
+    free(buf);
+    free(fmt);
+    return count;
+}
+
+int vfwprintf(FILE *stream, const wchar_t *format, va_list args) {
+    char *fmt = narrow_copy(format);
+    if (!fmt) return -1;
+    int rc = fwide(stream, 1) > 0 ? vfprintf(stream, fmt, args) : -1;
+    free(fmt);
+    return rc;
+}
+
+int vwprintf(const wchar_t *format, va_list args) {
+    return vfwprintf(stdout, format, args);
+}
+
+int vfwscanf(FILE *stream, const wchar_t *format, va_list args) {
+    char *fmt = narrow_copy(format);
+    if (!fmt) return EOF;
+    int rc = fwide(stream, 1) > 0 ? vfscanf(stream, fmt, args) : EOF;
+    free(fmt);
+    return rc;
+}
+
+int vwscanf(const wchar_t *format, va_list args) {
+    return vfwscanf(stdin, format, args);
+}
+
+int vswscanf(const wchar_t *s, const wchar_t *format, va_list args) {
+    char *fmt = narrow_copy(format);
+    char *buf = narrow_copy(s);
+    int rc = fmt && buf ? vsscanf(buf, fmt, args) : EOF;
+    free(buf);
+    free(fmt);
+    return rc;
 }
 
 int swprintf(wchar_t *s, size_t n, const wchar_t *format, ...) {
@@ -467,7 +516,48 @@ int swprintf(wchar_t *s, size_t n, const wchar_t *format, ...) {
     return result;
 }
 
+int swscanf(const wchar_t *s, const wchar_t *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int result = vswscanf(s, format, args);
+    va_end(args);
+    return result;
+}
+
+int wscanf(const wchar_t *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int result = vwscanf(format, args);
+    va_end(args);
+    return result;
+}
+
+int fwscanf(FILE *stream, const wchar_t *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int result = vfwscanf(stream, format, args);
+    va_end(args);
+    return result;
+}
+
+int wprintf(const wchar_t *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int result = vwprintf(format, args);
+    va_end(args);
+    return result;
+}
+
+int fwprintf(FILE *stream, const wchar_t *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int result = vfwprintf(stream, format, args);
+    va_end(args);
+    return result;
+}
+
 wint_t fputwc(wchar_t wc, FILE *stream) {
+    fwide(stream, 1);
     int c = wctob(wc);
     if (c == EOF) {
         return WEOF;
@@ -476,11 +566,13 @@ wint_t fputwc(wchar_t wc, FILE *stream) {
 }
 
 wint_t getwc(FILE *stream) {
+    fwide(stream, 1);
     int c = fgetc(stream);
     return c == EOF ? WEOF : (wint_t)(unsigned char)c;
 }
 
 wint_t ungetwc(wint_t wc, FILE *stream) {
+    fwide(stream, 1);
     int c = wctob(wc);
     if (c == EOF) {
         return WEOF;

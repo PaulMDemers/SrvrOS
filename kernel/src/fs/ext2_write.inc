@@ -12,7 +12,7 @@ static unsigned group_size(struct volume *v,unsigned index) {
 }
 static bool validate_ownership(struct volume *v) {
     if(v->writable && !transport(v)) return false;
-    unsigned free=0,used=9+(v->orphan!=0); /* reserved inodes 1..10 excluding root */
+    unsigned free=0,used=9+(v->orphan!=0)+v->audited_inodes; /* reserved inodes 1..10 excluding root */
     for(unsigned i=0;i<v->orphan_count;i++) {
         struct inode *f=v->orphans[i];
         if(f->links!=f->refs) return false;
@@ -35,10 +35,28 @@ static bool publish_entry(struct entry *e) {
     bool rw=e->volume->writable && !e->inode->protected;
     const struct vfs_metadata dir={.mode=VFS_MODE_IFDIR|(rw?0755:0555),.nlink=2};
 
-    if(e->inode->directory) return vfs_register_directory_with_metadata(e->path,rw?&e->inode->metadata:&dir);
-    if(e->inode->link) return vfs_register_readonly_symlink(e->path,e->inode->link,e->inode->size);
-    if(!rw) return vfs_register_readonly_file(e->path,e->inode->size,e,read_all,release);
-    return vfs_register_file_with_metadata(e->path,e->inode->size,e,read_all,release,&e->inode->metadata);
+    bool ok;
+    if(e->volume->credential_mount && rw && !e->inode->link) {
+        /* Native inode numbers are local to this filesystem. Allocate the
+         * VFS identity in the boot range so a growing system cannot occupy
+         * a saved /work sidecar ID before the workspace is mounted. */
+        ok=e->inode->directory?vfs_register_boot_directory(e->path):
+           vfs_register_boot_file(e->path,e->inode->size,e,read_all,release);
+        if(!ok) return false;
+        struct vfs_metadata m=e->inode->metadata;
+        m.inode=vfs_lookup(e->path)->metadata.inode;
+        ok=vfs_set_metadata(e->path,&m);
+    } else {
+        if(e->inode->directory) return vfs_register_directory_with_metadata(e->path,rw?&e->inode->metadata:&dir);
+        ok=e->inode->link?vfs_register_readonly_symlink(e->path,e->inode->link,e->inode->size):
+           rw?vfs_register_file_with_metadata(e->path,e->inode->size,e,read_all,release,&e->inode->metadata):
+           vfs_register_readonly_file(e->path,e->inode->size,e,read_all,release);
+    }
+    if(!ok || e->owner) return ok;
+    for(struct entry *a=e->volume->head;a && a!=e;a=a->next)
+        if(a->inode==e->inode && a->owner)
+            return vfs_bind_file_alias(e->path,a->path,e->inode->links);
+    return false;
 }
 static bool store_block(struct volume *v,unsigned b,const uint8_t *p) {
     return b && b<v->blocks && store(v,(uint64_t)b*v->unit,p,v->unit);
@@ -312,7 +330,7 @@ static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsig
     return save_groups(v);
 }
 
-enum operation { WRITE, APPEND, SYMLINK, MKDIR, UNLINK, RMDIR, RENAME };
+enum operation { WRITE, APPEND, SYMLINK, MKDIR, UNLINK, RMDIR, RENAME, HARDLINK };
 static struct entry *lookup(struct volume *v,const char *path) {
     for(struct entry *e=v->head;e;e=e->next) if(same(e->path,path)) return e;
     return NULL;
@@ -454,6 +472,41 @@ static bool move_entry(struct volume *v,const char *path,const char *to,bool *pu
     return ok;
 }
 
+/* Insert a second directory entry and raise i_links_count in the same
+ * metadata transaction. No payload or inode allocation is needed. */
+static bool add_name(struct volume *v,const char *path,const char *to,uint8_t *buf) {
+    struct entry *e=lookup(v,path);
+    if(!e || e->inode->directory || e->inode->protected ||
+       e->inode->links>=65000 || lookup(v,to) || v->nodes>=tree_node_limit(v)) return false;
+    const char *name;
+    struct entry *parent=parent_of(v,to,&name);
+    struct slot slot;
+    if(!parent || !locate(v,parent->inode,name,0,buf,&slot) ||
+       slot.growth>v->free || slot.growth>MAP_LIMIT-v->mapped || !vfs_reserve_nodes(1)) return false;
+    struct inode *f=e->inode;
+    uint8_t *raw=buf+v->unit;
+    if(!meta_read(v,inode_pos(v,f->number),raw,v->isize) || le16(raw+26)!=f->links) return false;
+    struct entry *alias=kcalloc(1,sizeof(*alias)+SRV_PATH_MAX);
+    if(!alias) return false;
+    copy(alias->path,to);
+    alias->volume=v;alias->parent=parent->inode->number;alias->inode=f;
+    put16(raw+26,f->links+1);
+    put32(raw+12,now());
+    bool ok=journal_begin(v) && edit_dir(v,parent->inode,name,f,slot,INSERT,buf) &&
+        save_inode(v,f,raw) && journal_commit(v);
+    if(ok) {
+        f->links++;
+        uint64_t flags=vfs_view_write_begin();
+        ok=publish_entry(alias);
+        if(ok) {
+            v->tail->next=alias;v->tail=alias;v->nodes++;v->files++;
+        } else vfs_unregister_path(to);
+        vfs_view_write_end(flags);
+    }
+    if(!ok) { v->failed=true;kfree(alias); }
+    return ok;
+}
+
 static bool mutate(struct volume *v,enum operation op,const char *path,
                    const uint8_t *data,unsigned size,unsigned mode,uint32_t uid,uint32_t gid,bool *retryable,uint8_t *buf) {
     struct entry *e=lookup(v,path);
@@ -484,7 +537,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     bool staging=staged_write(v,count,flagged);
     if(v->mapped+count+grow-((op==WRITE || op==APPEND) && old?old->count:0)>MAP_LIMIT ||
        v->dir_bytes+(grow+(op==MKDIR))*v->unit>DIRECTORY_LIMIT ||
-       (create && (v->nodes>=NODE_LIMIT || vfs_lookup(path) || !vfs_reserve_nodes(1)))) return false;
+       (create && (v->nodes>=tree_node_limit(v) || vfs_lookup(path) || !vfs_reserve_nodes(1)))) return false;
     struct entry *added=NULL;
     if(create) {
         added=kcalloc(1,sizeof(*added)+SRV_PATH_MAX);
@@ -575,7 +628,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
 }
 
 /* Update all names only after a durable transaction. Never replace the
- * per-path VFS identity while refreshing an existing hard link. */
+ * shared VFS identity while refreshing an existing hard link. */
 static void refresh_metadata(struct volume *v) {
     for(struct entry *e=v->head;e;e=e->next) {
         if(!e->inode->metadata_dirty || e->inode->link) continue;
@@ -627,22 +680,26 @@ static bool ext_metadata_changed(const char *path,const struct vfs_metadata *m) 
 }
 
 static bool change(enum operation op,const char *path,const char *to,const uint8_t *data,
-                   uint64_t size,uint64_t mode,bool *retryable,bool *published) {
+                   uint64_t size,uint64_t mode,uint64_t uid,uint64_t gid,
+                   bool *retryable,bool *published) {
     if(!path || length(path)>=SRV_PATH_MAX || size>READ_LIMIT || (!data && size) ||
-       (op==RENAME && (!to || length(to)>=SRV_PATH_MAX))) return false;
+       ((op==RENAME || op==HARDLINK) && (!to || length(to)>=SRV_PATH_MAX))) return false;
     if(mode==UINT64_MAX) mode=op==MKDIR?0755:0644;
-    if(mode&~0777ull) return false;
+    if((mode&~0777ull) || uid>UINT32_MAX || gid>UINT32_MAX) return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
     bool ok=false;
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=mounts+i;
         if(!can_write(v) || v->active || !under(path,v->path) || (to && !under(to,v->path))) continue;
+        if((uid || gid) && !v->credential_mount) break;
         if(reader_busy(path,true) || (to && reader_busy(to,true))) break;
         v->active=true;
         uint8_t *buf=kmalloc(2*v->unit);
-        if(buf) ok=op==RENAME?move_entry(v,path,to,published,buf):
-                              mutate(v,op,path,data,size,mode,0,0,retryable,buf);
+        if(buf && large_prepare(v,path,op==RMDIR) && (!to || large_prepare(v,to,true)))
+            ok=op==HARDLINK?add_name(v,path,to,buf):
+                    op==RENAME?move_entry(v,path,to,published,buf):
+                              mutate(v,op,path,data,size,mode,uid,gid,retryable,buf);
         if(ok) refresh_metadata(v);
         kfree(buf);v->active=false;break;
     }
@@ -651,24 +708,28 @@ static bool change(enum operation op,const char *path,const char *to,const uint8
 }
 static bool write_ext2(const char *path,const uint8_t *data,uint64_t size,uint64_t mode,
                        uint64_t uid,uint64_t gid,bool *retryable) {
-    return !uid && !gid && change(WRITE,path,NULL,data,size,mode,retryable,NULL);
+    return change(WRITE,path,NULL,data,size,mode,uid,gid,retryable,NULL);
 }
 static bool mkdir_ext2(const char *path,uint64_t mode,uint64_t uid,uint64_t gid) {
-    return !uid && !gid && change(MKDIR,path,NULL,NULL,0,mode,NULL,NULL);
+    return change(MKDIR,path,NULL,NULL,0,mode,uid,gid,NULL,NULL);
+}
+static bool hardlink_ext(const char *from,const char *to) {
+    return change(HARDLINK,from,to,NULL,0,0,0,0,NULL,NULL);
 }
 static bool symlink_ext(const char *target,const char *path) {
     if(!target || !*target || length(target)>=SRV_PATH_MAX) return false;
-    return change(SYMLINK,path,NULL,(const uint8_t *)target,length(target),0777,NULL,NULL);
+    return change(SYMLINK,path,NULL,(const uint8_t *)target,length(target),0777,0,0,NULL,NULL);
 }
-static bool unlink_ext2(const char *path) { return change(UNLINK,path,NULL,NULL,0,0,NULL,NULL); }
-static bool rmdir_ext2(const char *path) { return change(RMDIR,path,NULL,NULL,0,0,NULL,NULL); }
-static bool rename_ext2(const char *path,const char *to) { return change(RENAME,path,to,NULL,0,0,NULL,NULL); }
+static bool unlink_ext2(const char *path) { return change(UNLINK,path,NULL,NULL,0,0,0,0,NULL,NULL); }
+static bool rmdir_ext2(const char *path) { return change(RMDIR,path,NULL,NULL,0,0,0,0,NULL,NULL); }
+static bool rename_ext2(const char *path,const char *to) { return change(RENAME,path,to,NULL,0,0,0,0,NULL,NULL); }
 static bool replace_ext2(const char *path,const char *to,bool *published) {
-    return published && change(RENAME,path,to,NULL,0,0,NULL,published);
+    return published && change(RENAME,path,to,NULL,0,0,0,0,NULL,published);
 }
 
 static int64_t stream_new(struct volume *v,char *path,unsigned mode,uint64_t uid,uint64_t gid) {
     if(uid>UINT32_MAX || gid>UINT32_MAX || mode>0777) return SRV_ERR_INVAL;
+    if(!large_prepare(v,path,false)) return SRV_ERR_IO;
     if(lookup(v,path) || vfs_lookup(path)) return SRV_ERR_EXIST;
     uint8_t *buf=kmalloc(2*v->unit);
     if(!buf) return SRV_ERR_NOMEM;

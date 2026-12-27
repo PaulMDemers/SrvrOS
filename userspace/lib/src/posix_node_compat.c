@@ -5,7 +5,6 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
-#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -80,7 +79,7 @@ static struct posix_epoll epolls[POSIX_EPOLL_MAX];
 /* Libc-owned identities cover the native table and existing pseudo namespaces.
  * All public close/dup variants serialize their syscall plus bookkeeping here.
  * Direct srv_* descriptor mutations are outside this adapter contract. */
-#define EVENT_NATIVE_FDS 67
+#define EVENT_NATIVE_FDS SRV_OPEN_MAX
 #define EVENT_SOCKET_BASE 1000
 #define EVENT_SOCKET_FDS 8
 #define EVENT_FDS (EVENT_NATIVE_FDS + EVENT_SOCKET_FDS + POSIX_EVENTFD_MAX)
@@ -939,26 +938,26 @@ int epoll_pwait(int epfd, struct epoll_event *events, int maxevents, int timeout
 }
 
 int inotify_init1(int flags) {
-    (void)flags;
-    errno = ENOSYS;
-    return -1;
+    long result=srv_syscall1(SYS_INOTIFY_INIT,flags);
+    if(result<0) { errno=(int)-result; return -1; }
+    return (int)result;
+}
+
+int inotify_init(void) {
+    return inotify_init1(0);
 }
 
 int inotify_add_watch(int fd, const char *path, uint32_t mask) {
-    (void)fd;
-    (void)path;
-    (void)mask;
-    errno = ENOSYS;
-    return -1;
+    long result=srv_syscall3(SYS_INOTIFY_ADD,fd,(long)path,mask);
+    if(result<0) { errno=(int)-result; return -1; }
+    return (int)result;
 }
 
 int inotify_rm_watch(int fd, int wd) {
-    (void)fd;
-    (void)wd;
-    errno = ENOSYS;
-    return -1;
+    long result=srv_syscall2(SYS_INOTIFY_REMOVE,fd,wd);
+    if(result<0) { errno=(int)-result; return -1; }
+    return (int)result;
 }
-
 
 int pthread_getaffinity_np(pthread_t thread, size_t cpusetsize, cpu_set_t *mask) {
     return sched_getaffinity((pid_t)thread, cpusetsize, mask) == 0 ? 0 : errno;
@@ -1037,24 +1036,6 @@ int getifaddrs(struct ifaddrs **ifap) {
 
 void freeifaddrs(struct ifaddrs *ifa) {
     (void)ifa;
-}
-
-int dl_iterate_phdr(int (*callback)(struct dl_phdr_info *info, size_t size, void *data), void *data) {
-    if (callback == 0) {
-        return 0;
-    }
-    struct dl_phdr_info info = {
-        .dlpi_addr = 0,
-        .dlpi_name = "srvros",
-        .dlpi_phdr = 0,
-        .dlpi_phnum = 0,
-    };
-    return callback(&info, sizeof(info), data);
-}
-
-int sem_timedwait(sem_t *sem, const struct timespec *abs_timeout) {
-    (void)abs_timeout;
-    return sem_wait(sem);
 }
 
 int recvmmsg(int fd, struct mmsghdr *messages, unsigned int vlen, int flags, struct timespec *timeout) {

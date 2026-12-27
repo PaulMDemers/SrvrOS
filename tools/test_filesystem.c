@@ -3,8 +3,24 @@
 #include <stdio.h>
 #include <string.h>
 #include <srvros/block.h>
+#include <srvros/mount_snapshot.h>
 #include <srvros/fs_driver.h>
 #include <srvros/vfs.h>
+#include <srvros/syscall_numbers.h>
+
+static unsigned notices;
+const struct vfs_node *vfs_lookup(const char *path) {
+    (void)path;
+    return NULL;
+}
+const struct vfs_node *vfs_link_node(const char *path) { (void)path;return NULL; }
+static void observe(const char *path,uint32_t kind,const char *to) {
+    assert(!strcmp(path,"/vol/x"));
+    if(!notices) assert(kind==SRV_WATCH_CREATE && !to);
+    else if(notices<3) assert(kind==SRV_WATCH_FROM && to && !strcmp(to,"/vol/y"));
+    else assert(kind==SRV_WATCH_ATTRIB && !to);
+    notices++;
+}
 
 static bool (*access_hook)(const char *);
 static vfs_metadata_changed_fn metadata_hook;
@@ -19,6 +35,9 @@ static struct fs_volume volumes[]={
     {"/pending","three",false,false,0,0}, {"/ro","four",true,false,0,0}
 };
 static bool spare;
+static unsigned extra;
+static const char *const paths[]={"/six","/seven","/eight","/nine","/ten"};
+_Static_assert(5+sizeof paths/sizeof paths[0]==SRV_MOUNT_VOLUME_MAX,"exercise the full volume table");
 static bool volume(unsigned i,struct fs_volume *out) {
     assert(i<4);
     if(spare && (i==1 || i==3)) return false;
@@ -26,7 +45,12 @@ static bool volume(unsigned i,struct fs_volume *out) {
     return true;
 }
 static bool other_volume(unsigned i,struct fs_volume *out) {
-    assert(!i);
+    assert(i<SRV_MOUNT_VOLUME_MAX-4);
+    if(i) {
+        if(i>extra)return false;
+        *out=(struct fs_volume){paths[i-1],"extra",true,true,0,0};
+        return true;
+    }
     *out=(struct fs_volume){"/other/fs","other",true,true,0,0};
     return true;
 }
@@ -74,7 +98,7 @@ static const struct fs_driver alpha={
     .write=write_fixture,.rename=rename_fixture,.replace=replace_fixture
 };
 static const struct fs_driver beta={
-    .name="beta",.slots=1,.volume=other_volume,.probe=second,.mount=mount_fixture,
+    .name="beta",.slots=SRV_MOUNT_VOLUME_MAX-4,.volume=other_volume,.probe=second,.mount=mount_fixture,
     .recognize_backup=backup,.streams=&streams
 };
 const struct fs_driver *const fs_drivers[]={&alpha,&beta,NULL};
@@ -94,7 +118,12 @@ int main(void) {
     b=FS_PROBE_ERROR;assert(!fs_probe(&device));
     b=FS_NO_MATCH;assert(fs_probe(&device)==&alpha);
     assert(!mounts && !writes);
+    assert(fs_mountpoint_free("/new")); /* Five live or pending volumes. */
+    extra=SRV_MOUNT_VOLUME_MAX-6;
+    assert(fs_mountpoint_free("/new"));
+    extra++;
     assert(!fs_mount_block(&alpha,"/new",&device,FS_CLEAN) && !mounts);
+    extra=0;
     spare=true;
     const char *bad[]={NULL,"","/","rel","/a/","/a/./x","/a//x","/a/..","/vol",
                        "/vol/nested","/pending","/other","/other/fs/nested"};
@@ -126,6 +155,7 @@ int main(void) {
     assert(!fs_probe(&device) && !backups);
     assert(fs_mount_request(NULL,"/new",&device)==&beta && backups==1);
     spare=false;
+    fs_set_observer(observe);
     assert(fs_is_writable("/vol") && !fs_is_writable("/vol/x"));
     assert(!fs_can_symlink("/vol/link") && !fs_symlink("target","/vol/link"));
     assert(!fs_is_writable("/pending") && !fs_same_mount("/pending","/pending/x"));
@@ -141,9 +171,12 @@ int main(void) {
     assert(!fs_replace_file("/vol/x","/vol/y",&published) && published && renames==2);
     assert(fs_stream_for("/other/fs/x")==&streams && !fs_stream_for("/vol/x"));
     assert(fs_stream_busy("/",true) && !fs_stream_busy("/",false));
+    assert(notices==3 && metadata_hook("/vol/x",&metadata));
+    assert(!metadata_hook("/vol/y",&metadata) && notices==4);
     volumes[0].writable=false;
     assert(!fs_rename("/vol/x","/vol/y") && renames==2);
     volumes[0].ready=false;
     assert(!fs_same_mount("/vol/x","/vol/y"));
+    assert(notices==4);
     puts("filesystem dispatch: PASS");
 }

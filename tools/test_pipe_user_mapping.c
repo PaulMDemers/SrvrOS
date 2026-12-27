@@ -5,6 +5,7 @@
 #include <string.h>
 #define SRVROS_SYSCALL_IO_HOST_TEST
 #include "../kernel/src/arch/x86_64/syscall.c"
+#include "test_resident_buffer.inc"
 
 static struct process_file file;
 static const void *bad;
@@ -26,7 +27,8 @@ bool process_file_pipe_io_safe(struct process *p,uint64_t fd,uint64_t n,bool w) 
 bool scheduler_io_busy(void) { return false; }
 void scheduler_io_request_turn(void) {}
 void scheduler_io_set_user_safe(bool safe) { (void)safe; }
-void *kmalloc(size_t n) { return malloc(n); }
+static bool forbid_allocation;
+void *kmalloc(size_t n) { assert(!forbid_allocation); return malloc(n); }
 void kfree(void *p) { free(p); }
 int64_t process_file_pipe_read_checked(struct process *p,uint64_t fd,uint64_t n,bool nw,process_pipe_copyout copy,void *ctx) {
     assert(p==(struct process *)1 && fd==7 && n>=4 && !nw);
@@ -52,20 +54,45 @@ int64_t process_file_pty_read_checked(struct process *p,uint64_t fd,uint64_t n,p
 int64_t process_file_pty_write_checked(struct process *p,uint64_t fd,uint64_t n,process_pipe_copyin copy,void *ctx) {
     return process_file_pipe_write_checked(p,fd,n,false,copy,ctx);
 }
-uint64_t process_fd_generation(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return 0; }
+uint64_t process_fd_generation(struct process *p,uint64_t fd) {
+    assert(p==(struct process *)1 && fd==7 && file.type==PROCESS_FILE_NET_CONNECTION);
+    return 1;
+}
 int64_t process_handle_alloc(struct process *p,enum process_file_type type,uint64_t h) { (void)p;(void)type;(void)h;assert(0);return -1; }
 int64_t net_close(uint64_t h) { (void)h;assert(0);return -1; }
 int64_t net_accept_checked(uint64_t h,uint64_t n,bool b,const struct net_transfer *t) { (void)h;(void)n;(void)b;(void)t;assert(0);return -1; }
 int64_t net_read_checked(uint64_t h,uint64_t n,bool b,bool peek,const struct net_transfer *t) { (void)h;(void)n;(void)b;(void)peek;(void)t;assert(0);return -1; }
 int64_t net_udp_recv_checked(uint64_t h,uint64_t n,bool b,const struct net_transfer *t) { (void)h;(void)n;(void)b;(void)t;assert(0);return -1; }
-int64_t net_respond_checked(uint64_t h,const char *d,uint64_t n,bool b,const struct net_transfer *t) { (void)h;(void)d;(void)n;(void)b;(void)t;assert(0);return -1; }
+int64_t net_respond_checked(uint64_t h,const char *d,uint64_t n,bool b,const struct net_transfer *t) {
+    assert(h==42 && !b && t->current(t->context) && n==SRV_SOCKET_TCP_TRY_COPY_MAX);
+    assert(!memcmp(d,"HTTP",4));
+    for(uint64_t i=4;i<n;i++) assert(d[i]=='v');
+    return 1400;
+}
 int64_t net_udp_send_checked(uint64_t h,uint32_t ip,uint16_t port,const uint8_t *d,uint64_t n,bool b,const struct net_transfer *t) { (void)h;(void)ip;(void)port;(void)d;(void)n;(void)b;(void)t;assert(0);return -1; }
 /* Other descriptor branches are unreachable in this fixture. */
+int64_t net_respond_try_checked(uint64_t h,const char *d,uint64_t n,const struct net_transfer *t) {
+    (void)h;(void)d;(void)n;(void)t;assert(0);return -1;
+}
+bool process_fd_is_console(struct process *p,uint64_t fd,bool input) {
+    (void)p;(void)fd;(void)input;assert(0);return false;
+}
+size_t console_write_n_checked(const char *b,size_t n,bool(*ready)(void *),void *ctx) {
+    (void)b;(void)n;(void)ready;(void)ctx;assert(0);return 0;
+}
+int keyboard_read_char_commit(char *out,bool wait,int (*eligible)(void *),void(*commit)(void *,char),void *ctx) {
+    (void)out;(void)wait;(void)eligible;(void)commit;(void)ctx;assert(0);return 0;
+}
 int64_t process_file_pipe_read(struct process *p,uint64_t f,uint8_t *b,uint64_t n) {
     assert(p==(struct process *)1 && f==7 && n>=4);
     if (mutate_iov) mutate_iov[1].base=replacement;
     if (mutate) bad=mutate;
     memcpy(b,"abcd",4); committed++; return 4;
+}
+int64_t process_inotify_read(struct process *p,uint64_t fd,uint64_t length,
+    const struct srv_iovec *iov,uint64_t count,bool (*copy)(void *,const void *,uint64_t)) {
+    (void)p;(void)fd;(void)length;(void)iov;(void)count;(void)copy;
+    assert(0);return SRV_ERR_BADF;
 }
 int64_t process_file_read(struct process *p,uint64_t f,uint8_t *b,uint64_t n) {(void)p;(void)f;(void)b;(void)n;assert(0);return 0;}
 int64_t process_file_write(struct process *p,uint64_t f,const uint8_t *b,uint64_t n) {(void)p;(void)f;(void)b;(void)n;assert(0);return 0;}
@@ -127,5 +154,16 @@ int main(int argc, char **argv) {
     assert(syscall_write(7,input,4)==SRV_ERR_FAULT);
     bad=mutate=NULL;assert(syscall_write(7,input,4)==4 && !memcmp(captured,"abcd",4));
     mutate=input;assert(syscall_vector_io(7,source,1,SRV_VECTOR_WRITE,0)==4 && !memcmp(captured,"abcd",4));
+    /* Vite writes a header and a multi-megabyte module in one writev.
+     * Check all ranges even when only the first segment can be sent. */
+    static char module[3*1024*1024];
+    memset(module,'v',sizeof module);
+    struct srv_iovec response[]={{"HTTP",4},{module,sizeof module},{a,1}};
+    file.type=PROCESS_FILE_NET_CONNECTION;file.handle=42;
+    forbid_allocation=true;bad=a;
+    assert(syscall_vector_io(7,response,3,SRV_VECTOR_WRITE,0)==SRV_ERR_FAULT);
+    bad=NULL;
+    assert(syscall_vector_io(7,response,3,SRV_VECTOR_WRITE,0)==1400);
+    puts("TCP writev: PASS bounded HTTP snapshot, full range checks and short write");
     puts("pipe-user-mapping: PASS scalar fault, scatter fault/commit, iovec snapshot, write fault, vector write snapshot/partial progress");
 }

@@ -17,6 +17,28 @@ static int fail(const char *step) {
     return 1;
 }
 
+static int check_heap_blocks(void) {
+    /* Exercise both sides of the former 8192-block traversal cutoff. */
+    enum { count = 9000 };
+    unsigned char *blocks[count];
+    for (int i = 0; i < count; ++i) {
+        blocks[i] = malloc(32);
+        if (!blocks[i]) return fail("many-small-blocks");
+        blocks[i][31] = (unsigned char)i;
+    }
+    for (int i = 0; i < count; i += 2) free(blocks[i]);
+    for (int i = count - 1; i >= 0; i -= 2) {
+        if (blocks[i][31] != (unsigned char)i) return fail("block-contents");
+        free(blocks[i]);
+    }
+    void *end = sbrk(0);
+    void *large = malloc(count * 32);
+    if (!large || sbrk(0) != end) return fail("merged-blocks");
+    free(large);
+    puts("libcprobe: heap blocks ok");
+    return 0;
+}
+
 static int check_alloc_overflow(void) {
     volatile size_t huge = SIZE_MAX;
     errno = 0;
@@ -301,7 +323,7 @@ static int check_process_info(void) {
 int check_posix_readiness(void);
 int main(void) {
     puts("libcprobe: start");
-    if (check_alloc_overflow() != 0 || check_string_helpers() != 0 ||
+    if (check_heap_blocks() != 0 || check_alloc_overflow() != 0 || check_string_helpers() != 0 ||
         check_number_bounds() != 0 || check_format_scan_convert() != 0 ||
         check_locale_helpers() != 0 ||
         check_stdio_lines() != 0 ||

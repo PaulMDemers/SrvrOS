@@ -16,6 +16,11 @@
 static struct block_device *active, *parked;
 static char active_uuid[9];
 static bool failed;
+static bool developer;
+
+/* Saved POSIX metadata, Git links and package prefixes on the native
+ * development disk are rooted at /out. Never remap a mounted disk. */
+const char *workspace_mountpoint(void) { return developer ? "/out" : "/work"; }
 static bool comparison_poisoned;
 static uint64_t mount_generation, hold_serial;
 static struct {
@@ -86,9 +91,9 @@ static struct block_device *find_volume(uint32_t serial, struct block_device *on
     }
     return found;
 }
-static bool marker_valid(const char uuid[9]) {
-    const struct vfs_node *dir = vfs_lookup("/work/srvros-work");
-    const struct vfs_node *node = vfs_lookup("/work/srvros-work/.workspace");
+static bool marker_valid(const char uuid[9], bool dev) {
+    const struct vfs_node *dir = vfs_lookup(dev ? "/out/srvros-work" : "/work/srvros-work");
+    const struct vfs_node *node = vfs_lookup(dev ? "/out/srvros-work/.workspace" : "/work/srvros-work/.workspace");
     char expected[] = "SRVROS-WORKSPACE-V1 00000000\n";
     for (unsigned i = 0; i < 8; i++) expected[sizeof("SRVROS-WORKSPACE-V1 ") - 1 + i] = uuid[i];
     if (!dir || dir->type != VFS_NODE_DIRECTORY || !node || node->type != VFS_NODE_FILE ||
@@ -129,7 +134,7 @@ bool workspace_suspend_ready(void) {
     bool ready = !mount_hold.token && !workspace_image_busy() && !scratch.open &&
         !scratch.poisoned && !comparison_poisoned && !scheduler_io_active() &&
         (!active || (!failed && parent && block_claim_available(parent, active) &&
-            fs_is_writable("/work") && !process_has_open_vfs_prefix("/work")));
+            fs_is_writable(workspace_mountpoint()) && !process_has_open_vfs_prefix(workspace_mountpoint())));
     hold_unlock(flags);
     return ready;
 }
@@ -142,7 +147,7 @@ uint64_t workspace_mount_hold_acquire(void) {
     struct block_device *parent=block_parent(active);
     if(!mount_hold.token && hold_serial!=UINT64_MAX && active && parent && !failed &&
        !scheduler_io_active() && !workspace_image_busy() && !scratch.open && !scratch.poisoned &&
-       active->write && parent->write && parent->flush && fs_is_writable("/work")) {
+       active->write && parent->write && parent->flush && fs_is_writable(workspace_mountpoint())) {
         token=++hold_serial;
         mount_hold.token=token;mount_hold.generation=mount_generation;
         mount_hold.volume=active;mount_hold.parent=parent;
@@ -176,8 +181,8 @@ struct block_device *workspace_parked_device(void) {
 
 void workspace_status(void) {
     if (!active) console_write("workspace: not mounted\n");
-    else console_printf("workspace: UUID=%s path=/work/srvros-work state=%s\n",
-        active_uuid, failed || !fs_is_writable("/work") ? "write-failed" : "ready");
+    else console_printf("workspace: UUID=%s path=%s/srvros-work state=%s\n",
+        active_uuid, workspace_mountpoint(), failed || !fs_is_writable(workspace_mountpoint()) ? "write-failed" : "ready");
 }
 bool workspace_sleep_parked(uint64_t generation) {
     return generation && generation == sleep_park.generation && generation == mount_generation &&
@@ -187,7 +192,7 @@ bool workspace_sleep_parked(uint64_t generation) {
 }
 
 uint64_t workspace_sleep_park(void) {
-    if (!active || sleep_park.generation || mount_generation == UINT64_MAX ||
+    if (developer || !active || sleep_park.generation || mount_generation == UINT64_MAX ||
         !workspace_suspend_ready()) return 0;
     uint64_t generation = mount_generation;
     struct block_device *volume = active, *parent = block_parent(volume);
@@ -212,7 +217,7 @@ bool workspace_sleep_inspect(struct block_device *parent, bool (*check)(void)) {
     bool ok = false;
     if (find_volume(serial, parent) == volume && workspace_sleep_parked(ticket) &&
         exfat_mount_inspection("/work", volume)) {
-        bool valid = !fs_is_writable("/work") && marker_valid(compact) && (!check || check());
+        bool valid = !fs_is_writable("/work") && marker_valid(compact, false) && (!check || check());
         ok = fs_unmount("/work") && valid && !vfs_lookup("/work") &&
             block_claim_available(parent, NULL) && workspace_sleep_parked(ticket);
     }
@@ -220,13 +225,14 @@ bool workspace_sleep_inspect(struct block_device *parent, bool (*check)(void)) {
     return ok;
 }
 
-static bool mount_checked(const char *uuid, uint64_t generation) {
+static bool mount_volume(const char *uuid, bool dev, uint64_t generation) {
+    const char *path = dev ? "/out" : "/work";
     char compact[9]; uint32_t serial;
     if (!parse_uuid(uuid, compact, &serial)) { console_write("workspace: invalid UUID\n"); return false; }
     struct scope scope;
     if (!begin(&scope)) { end(&scope); return false; }
     bool ok = false;
-    if (mount_hold.token || mount_generation==UINT64_MAX || workspace_image_busy() || scratch.open || scratch.poisoned || comparison_poisoned || active || vfs_lookup("/work")) { console_write("workspace: /work is busy\n"); goto out; }
+    if (mount_hold.token || mount_generation==UINT64_MAX || workspace_image_busy() || scratch.open || scratch.poisoned || comparison_poisoned || active || vfs_lookup(path)) { console_printf("workspace: %s is busy\n", path); goto out; }
     if (generation != sleep_park.generation) goto out;
     if (generation) {
         if (!workspace_sleep_parked(generation)) goto out;
@@ -239,34 +245,35 @@ static bool mount_checked(const char *uuid, uint64_t generation) {
         console_write("workspace: USB volume absent, ambiguous or already writable\n"); goto out;
     }
     if (generation && (device != sleep_park.volume || parent != sleep_park.parent)) goto out;
-    if (!fs_mount_block(fs_driver_named("exfat"), "/work", device, FS_NORMAL)) goto out;
-    if (!marker_valid(compact) || (generation && !workspace_sleep_parked(generation))) {
+    if (!fs_mount_block(fs_driver_named("exfat"), path, device, FS_NORMAL)) goto out;
+    if (!marker_valid(compact, dev) || (generation && !workspace_sleep_parked(generation))) {
         console_write("workspace: prepared marker missing or invalid\n");
-        fs_unmount("/work"); goto out;
+        fs_unmount(path); goto out;
     }
     bool enabled = usb_storage_enable_volume_writes(device);
-    if (!enabled || !fs_is_writable("/work")) {
+    if (!enabled || !fs_is_writable(path)) {
         console_write(enabled ? "workspace: filesystem refused writes after USB enable; check it offline\n" :
                                 "workspace: USB write enable refused; check device and claims\n");
-        usb_storage_disable_volume_writes(device); fs_unmount("/work"); goto out;
+        usb_storage_disable_volume_writes(device); fs_unmount(path); goto out;
     }
+    developer = dev;
     active = device; parked = NULL; failed = false;
     sleep_park.generation = 0;
     sleep_park.volume = sleep_park.parent = NULL;
     mount_generation++;
     for (unsigned i = 0; i < 9; i++) active_uuid[i] = compact[i];
-    console_write("workspace: ready at /work/srvros-work\n");
+    console_printf("workspace: ready at %s/srvros-work\n", path);
     console_write("workspace: type 'workspace shell' to open your saved environment\n");
     ok = true;
 out:
     end(&scope); return ok;
 }
 bool workspace_mount(const char *uuid) {
-    return mount_checked(uuid, 0);
+    return mount_volume(uuid, false, 0);
 }
 
 bool workspace_sleep_reopen(uint64_t generation) {
-    return generation && mount_checked(active_uuid, generation);
+    return generation && mount_volume(active_uuid, false, generation);
 }
 
 /* Isolated boot probe only. Revoke write authority before readback.
@@ -285,7 +292,7 @@ uint64_t workspace_sleep_commit(struct block_device *parent, bool (*write)(void)
 static bool flush_locked(bool process_files) {
     if (!active || failed) return false;
     struct block_device *parent = block_parent(active);
-    if ((process_files && process_file_sync_all() < 0) || !fs_is_writable("/work") ||
+    if ((process_files && process_file_sync_all() < 0) || !fs_is_writable(workspace_mountpoint()) ||
         !parent || !parent->flush || !parent->flush(parent)) {
         failed = true; console_write("workspace: flush failed; remains mounted\n"); return false;
     }
@@ -311,12 +318,12 @@ bool workspace_unmount(void) {
     bool ok = false;
     if (!active) { console_write("workspace: not mounted\n"); goto out; }
     if (mount_hold.token) { console_write("workspace: busy; mounted lifetime is held\n"); goto out; }
-    if (process_has_open_vfs_prefix("/work")) { console_write("workspace: busy; close files first\n"); goto out; }
+    if (process_has_open_vfs_prefix(workspace_mountpoint())) { console_write("workspace: busy; close files first\n"); goto out; }
     if (!block_claim_available(block_parent(active),active) || !sync_locked()) goto out;
-    if (!fs_unmount("/work") || !usb_storage_disable_volume_writes(active)) {
+    if (!fs_unmount(workspace_mountpoint()) || !usb_storage_disable_volume_writes(active)) {
         failed = true; goto out;
     }
-    parked = active; active = NULL; failed = false;
+    parked = active; active = NULL; failed = false; developer = false;
     console_write("workspace: unmounted; USB writes disabled\n");
     ok = true;
 out:
@@ -328,8 +335,8 @@ bool workspace_scratch_prepare(void) {
     struct scope scope;
     if(!begin(&scope)){end(&scope);return false;}
     bool ok=false;
-    if(mount_hold.token||scratch.open||scratch.poisoned||comparison_poisoned||!active||failed||
-       !block_claim_available(block_parent(active),active)||process_has_open_vfs_prefix("/work"))goto out;
+    if(developer||mount_hold.token||scratch.open||scratch.poisoned||comparison_poisoned||!active||failed||
+       !block_claim_available(block_parent(active),active)||process_has_open_vfs_prefix(workspace_mountpoint()))goto out;
     char path[]="/work/srvros-work/battery-io-0000000000000000.bin";
     uint64_t nonce=timer_monotonic_us();
     for(unsigned i=0;i<16;i++)path[sizeof("/work/srvros-work/battery-io-")-1+i]="0123456789abcdef"[(nonce>>(60-i*4))&15];
@@ -391,21 +398,64 @@ bool workspace_storage_compare(void) {return false;}
 bool workspace_storage_compare_trace(void) {return false;}
 #endif
 
+#ifdef SRVROS_SELFHOST
+static unsigned running_slot=3;
+bool workspace_deploy(bool commit) {
+    char compact[9]; uint32_t serial;
+    if (!developer || !active || running_slot>2 || !parse_uuid(active_uuid,compact,&serial))
+        return false;
+    struct block_device *volume=active;
+    if (!workspace_unmount()) return false;
+    struct scope scope;
+    if (!begin(&scope)) { end(&scope); return false; }
+    bool ok=workspace_parked_device()==volume &&
+        usb_storage_deploy(volume,serial,running_slot,commit);
+    end(&scope);
+    return ok;
+}
+#endif
+
 void workspace_boot(const char *cmdline) {
-    static const char key[] = "srvros.workspace-volume=";
+    static const char *const keys[] = {
+        "srvros.workspace-volume=",
+#ifdef SRVROS_SELFHOST
+        "srvros.developer-volume=",
+#endif
+    };
+#ifdef SRVROS_SELFHOST
+    static const char slot_key[]="srvros.slot=";
+    unsigned slot=3;
+#endif
+    bool dev = false;
     char uuid[10]; unsigned matches = 0;
     for (const char *p = cmdline; p && *p;) {
         while (*p == ' ' || *p == '\t' || *p == '\n') p++;
         const char *start = p;
         while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
-        unsigned i = 0;
-        while (i < sizeof(key) - 1 && start + i < p && start[i] == key[i]) i++;
-        if (i != sizeof(key) - 1) continue;
-        if (++matches != 1 || p - start - i != 8) {
-            console_write("workspace: invalid boot option\n"); return;
+#ifdef SRVROS_SELFHOST
+        unsigned n=0;
+        while (slot_key[n] && start+n<p && start[n]==slot_key[n]) n++;
+        if (!slot_key[n]) {
+            if (slot!=3 || p-start!=n+1 || start[n]<'0' || start[n]>'2') {
+                console_write("workspace: invalid slot option\n"); return;
+            }
+            slot=start[n]-'0';
         }
-        for (unsigned j = 0; j < 8; j++) uuid[j] = start[i + j];
-        uuid[8] = 0;
+#endif
+        for (unsigned k = 0; k < sizeof(keys)/sizeof(keys[0]); k++) {
+            unsigned i = 0;
+            while (keys[k][i] && start+i < p && start[i] == keys[k][i]) i++;
+            if (keys[k][i]) continue;
+            if (++matches != 1 || p - start - i != 8) {
+                console_write("workspace: invalid boot option\n"); return;
+            }
+            dev = k != 0;
+            for (unsigned j = 0; j < 8; j++) uuid[j] = start[i+j];
+            uuid[8] = 0;
+        }
     }
-    if (matches == 1) workspace_mount(uuid);
+    if (matches != 1 || !mount_volume(uuid, dev, 0)) return;
+#ifdef SRVROS_SELFHOST
+    if (dev) running_slot=slot;
+#endif
 }

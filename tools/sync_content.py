@@ -1,5 +1,6 @@
 """Strict final SYS_SYNC/content joins; counters are software wall observations."""
 import re
+from file_buffer import PROCESS_WRITE_BUFFER_MAX
 from sync_timing import sync_timing
 
 _FIELDS = {
@@ -11,7 +12,7 @@ _FIELDS = {
 }
 _U64 = 1 << 64
 _CONTENTS = 192  # PROCESS_MAX_WRITE_FILES + PROCESS_MAX_READ_FILES.
-_BUFFER = 16 * 1024 * 1024  # PROCESS_WRITE_BUFFER_MAX, unchanged.
+_BUFFER = PROCESS_WRITE_BUFFER_MAX
 
 
 def _row(line):

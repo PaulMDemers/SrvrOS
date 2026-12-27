@@ -18,6 +18,7 @@ static void *measured_malloc(size_t n) {
 #undef block_read
 #undef block_write
 #include <srvros/exfat_stream.h>
+#include "../kernel/src/fs/file_range.h"
 #include <srvros/syscall_numbers.h>
 /* Fault only the bounded sidecar proof allocation after this append has
  * changed media. Equality can skip COW, so a global allocation ordinal no
@@ -33,14 +34,17 @@ void *kmalloc(uint64_t n) {
     return fixture_legacy_kmalloc(n);
 }
 static uint64_t max_read_transfer,max_write_transfer;
+/* Metadata I/O can cover a whole cluster. Payload requests retain the
+ * stream ABI limit, including on the large removable fixture. */
+static uint64_t block_limit=65536;
 static bool fail_after_mutation_write;
 bool block_read(struct block_device *d,uint64_t o,void *p,uint64_t n) {
     if(n>max_read_transfer)max_read_transfer=n;
-    assert(n<=65536);return stream_mock_read(d,o,p,n);
+    assert(n<=block_limit);return stream_mock_read(d,o,p,n);
 }
 bool block_write(struct block_device *d,uint64_t o,const void *p,uint64_t n) {
     if(n>max_write_transfer)max_write_transfer=n;
-    assert(n<=65536);
+    assert(n<=block_limit);
     bool ok=stream_mock_write(d,o,p,n);
     /* Fault by publication event, not a fragile heap-call ordinal. */
     if(ok && fail_after_mutation_write && o!=106) {
@@ -59,10 +63,46 @@ int main(int argc,char **argv) {
     struct stat st;assert(fstat(fd,&st)==0);
     struct block_device d={.used=true,.name="stream-fixture",.block_size=512,.block_count=(uint64_t)st.st_size/512,
         .read=block_read,.write=block_write,.flush=flush};
-    assert(exfat_mount_block_device("/vol",&d));
+    bool large=!strcmp(argv[3],"portable-128k");
+    if(large) block_limit=131072;
+    bool (*mount_volume)(const char *,struct block_device *)=large?exfat_mount_removable:exfat_mount_block_device;
+    assert(mount_volume("/vol",&d));
     assert(vfs_register_file("/ram-file",0,NULL,ram_read));
     assert(exfat_stream_open_read("/ram-file")==SRV_ERR_NOTSUP && !ram_reads);
     assert(exfat_stream_open_read("/absent")==SRV_ERR_NOENT);
+    if(!strcmp(argv[3],"range-fragment")) {
+        const char *path="/vol/fixture/input";
+        const struct vfs_node *node=vfs_lookup(path);
+        assert(node && exfat_range_supported(node) && node->size==7000);
+        struct file_cursor cursor={0};
+        unsigned char data[8192],expected[8192];
+        for (unsigned i=0;i<7000;i++) expected[i]=pattern(i);
+        assert(!exfat_range(node,&cursor,RANGE_READ,0,data,7000));
+        assert(!memcmp(data,expected,7000));
+        /* Partial sectors straddle a noncontiguous FAT boundary. */
+        memset(expected+4000,0x81,200);
+        assert(!exfat_range(node,&cursor,RANGE_WRITE,4000,expected+4000,200));
+        memset(expected+6900,0x72,1292);
+        assert(!exfat_range(node,&cursor,RANGE_WRITE,6900,expected+6900,1292));
+        assert(node->size==8192 && !exfat_range(node,&cursor,RANGE_READ,0,data,8192));
+        assert(!memcmp(data,expected,8192));
+        /* Grow through a stride change. A backwards seek into the warmed
+         * chain needs one FAT link and one data read, independent of EOF. */
+        static unsigned char extra[1024*1024];
+        memset(extra,0x4f,sizeof(extra));
+        assert(!exfat_range(node,&cursor,RANGE_WRITE,8192,extra,sizeof(extra)));
+        assert(!exfat_range(node,&cursor,RANGE_READ,256*4096,data,1) && *data==0x4f);
+        assert(cursor.stride==2);
+        uint64_t before=read_calls;
+        assert(!exfat_range(node,&cursor,RANGE_READ,255*4096,data,1) && *data==0x4f);
+        assert(read_calls-before<=2);
+        assert(!exfat_range(node,&cursor,RANGE_SHRINK,4010,NULL,0));
+        assert(node->size==4010 && !cursor.cluster);
+        assert(!exfat_range(node,&cursor,RANGE_READ,0,data,4010) && !memcmp(data,expected,4010));
+        assert(exfat_range(node,&cursor,RANGE_READ,4010,data,1)<0);
+        assert(exfat_unmount("/vol"));
+        puts("range-fragment PASS");close(fd);return 0;
+    }
     if(!strcmp(argv[3],"read-fragment") || !strcmp(argv[3],"read-zero") || !strcmp(argv[3],"read-alias") || !strcmp(argv[3],"read-nlink") || !strcmp(argv[3],"read-fault")) {
         bool alias=!strcmp(argv[3],"read-alias"), zero=!strcmp(argv[3],"read-zero");
         if(!strcmp(argv[3],"read-nlink")) {
@@ -73,7 +113,7 @@ int main(int argc,char **argv) {
             printf("nlink PASS\n");close(fd);return 0;
         }
         int64_t rh=exfat_stream_open_read("/vol/fixture/input");
-        if(alias) { assert(rh<0);printf("alias PASS\n");close(fd);return 0; }
+        if(alias) { assert(!exfat_range_supported(vfs_lookup("/vol/fixture/input")));assert(rh<0);printf("alias PASS\n");close(fd);return 0; }
         assert(rh>0);unsigned char bytes[8192];
         if(!strcmp(argv[3],"read-fault")) {
             const char *target=getenv("STREAM_READ_FAULT_OFFSET");assert(target);
@@ -100,7 +140,7 @@ int main(int argc,char **argv) {
         free(fill);
     }
     uint64_t baseline=live_bytes;peak_bytes=live_bytes;measured_max_malloc=0;
-    uint64_t count=strtoull(argv[2],NULL,10);const char *mode=fragmented?"ok":argv[3];
+    uint64_t count=strtoull(argv[2],NULL,10);const char *mode=fragmented || large?"ok":argv[3];
     int64_t h=exfat_stream_create("/vol/stream.bin",0640);assert(h>0);
     assert(exfat_stream_append((uint64_t)h,NULL,0)==0);
     assert(exfat_stream_busy("/VOL/STREAM.BIN",false));
@@ -110,7 +150,8 @@ int main(int argc,char **argv) {
     assert(!exfat_write_file("/vol/stream.bin",(const uint8_t *)"x",1));
     assert(!exfat_delete_file("/vol/stream.bin"));assert(!exfat_rename("/vol/stream.bin","/vol/renamed"));
     assert(!exfat_unmount("/vol"));
-    unsigned char *buf=malloc(65536);assert(buf);
+    unsigned char *buf=malloc(65537);assert(buf);
+    assert(exfat_stream_append((uint64_t)h,buf,65537)==SRV_ERR_INVAL);
     uint64_t at=0;
     while(at<count) {
         uint64_t n=count-at;if(n>65536)n=65536;if(!at && n>24)n=24;
@@ -182,6 +223,7 @@ int main(int argc,char **argv) {
     assert(exfat_stream_close((uint64_t)h)<0);
     h=exfat_stream_open_read("/vol/stream.bin");assert(h>0);
     struct srv_file_stream_stat info;assert(exfat_stream_stat((uint64_t)h,&info)==0 && info.size==count && (info.mode&0777)==0640);
+    assert(exfat_stream_pread((uint64_t)h,buf,65537,0)==SRV_ERR_INVAL);
     for(at=0;at<count;) {
         uint64_t n=count-at;if(n>65536)n=65536;
         assert(exfat_stream_pread((uint64_t)h,buf,n,at)==(int64_t)n);
@@ -193,7 +235,8 @@ int main(int argc,char **argv) {
     h=exfat_stream_open_read("/vol/stream.bin");assert(h>0 && h!=stale);
     assert(exfat_stream_pread((uint64_t)stale,buf,1,0)<0);assert(exfat_stream_close((uint64_t)h)==0);
     assert(exfat_unmount("/vol"));
-    assert(exfat_mount_block_device("/vol",&d));h=exfat_stream_open_read("/vol/stream.bin");assert(h>0);
+    assert(mount_volume("/vol",&d));h=exfat_stream_open_read("/vol/stream.bin");assert(h>0);
+    if(large)assert(!vfs_lookup("/vol/.srvros"));
     for(at=0;at<count;) {
         uint64_t n=count-at;if(n>65536)n=65536;
         assert(exfat_stream_pread((uint64_t)h,buf,n,at)==(int64_t)n);

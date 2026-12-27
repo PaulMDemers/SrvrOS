@@ -23,7 +23,7 @@ static uint32_t released_value;
 static int error_value, last_clock, futex_calls, dispatches, wait_mode, clock_error;
 static pthread_mutex_t *clock_mutex_probe;
 static int clock_probes, clock_calls, wake_calls;
-static int creates, mappings, unmappings, fail_mapping;
+static int creates, mappings, unmappings, fail_mapping, protections, fail_guard;
 static int slot_model,slot_next=100,slot_live[1024];
 static uint64_t submitted_stack, largest_ticks;
 static int inspect_early, expected_detach, lifecycle, model_detach = 1;
@@ -159,6 +159,17 @@ void *mmap(void *address, size_t size, int protection, int flags, int fd, off_t 
     if (inspect_early || lifecycle) { expected_stack = memory; expected_size = size; }
     return memory;
 }
+int mprotect(void *address,size_t length,int prot) {
+    CHECK(length==4096 && prot==PROT_NONE);
+    protections++;
+    if (fail_guard) return -1;
+    if (inspect_early || lifecycle) {
+        CHECK(address==expected_stack);
+        expected_stack=(char *)address+length;
+        expected_size-=length;
+    }
+    return 0;
+}
 int munmap(void *address, size_t size) { (void)size; unmappings++; free(address); return 0; }
 static void *never_started(void *arg) { return arg; }
 
@@ -213,6 +224,17 @@ static void stack_tests(void) {
     int unmaps = unmappings;
     for (int i = 0; i < 20; i++) CHECK(pthread_create(&thread, &attr, never_started, NULL) == EAGAIN);
     CHECK(creates == before + 20 && unmappings == unmaps + 20);
+    size_t guard;
+    CHECK(!pthread_attr_getguardsize(&attr,&guard) && guard==4096);
+    CHECK(pthread_attr_setguardsize(&attr,SIZE_MAX)==EINVAL);
+    fail_guard=1;
+    CHECK(pthread_create(&thread,&attr,never_started,NULL)==ENOMEM);
+    CHECK(creates==before+20 && unmappings==unmaps+21);
+    int guards=protections;
+    CHECK(!pthread_attr_setguardsize(&attr,0));
+    CHECK(pthread_create(&thread,&attr,never_started,NULL)==EAGAIN);
+    CHECK(protections==guards && creates==before+21 && unmappings==unmaps+22);
+    fail_guard=0;
     puts("sync-contracts: stack bounds, invalid ranges, overflow and failure cleanup PASS");
 }
 
@@ -372,6 +394,7 @@ static void *inspect_worker(void *arg) {
     pthread_attr_t attr;
     CHECK(pthread_getattr_np(pthread_self(), &attr) == 0);
     CHECK(attr.stackaddr == expected_stack && attr.stacksize == expected_size);
+    CHECK(attr.guardsize == (expected_size == PTHREAD_STACK_MIN + 1 ? 0u : 4096u));
     CHECK(attr.detachstate == expected_detach);
     if (lifecycle) {
         char name[16];
@@ -557,23 +580,23 @@ static void futex_interruption_tests(void) {
 }
 int main(int argc, char **argv) {
     if(argc>1 && !strcmp(argv[1],"record-slots")) {
-        static _Alignas(16) unsigned char stacks[17][PTHREAD_STACK_MIN];
-        pthread_t tids[17];pthread_attr_t attr,readback;slot_model=1;
+        static _Alignas(16) unsigned char stacks[PTHREAD_THREADS_MAX][PTHREAD_STACK_MIN];
+        pthread_t tids[PTHREAD_THREADS_MAX];pthread_attr_t attr,readback;slot_model=1;
         for(unsigned round=0;round<12;round++) {
             CHECK(!pthread_attr_init(&attr));
-            for(unsigned i=0;i<16;i++) {
+            for(unsigned i=0;i<PTHREAD_THREADS_MAX-1;i++) {
                 CHECK(!pthread_attr_setstack(&attr,stacks[i],sizeof(stacks[i])));
                 CHECK(!pthread_create(&tids[i],&attr,never_started,(void *)(uintptr_t)i));
                 CHECK(!pthread_getattr_np(tids[i],&readback) && readback.stackaddr==stacks[i]);
             }
-            int before=creates;tids[16]=(pthread_t)77;
-            CHECK(pthread_create(&tids[16],&attr,never_started,NULL)==EAGAIN && tids[16]==(pthread_t)77 && creates==before);
-            for(unsigned i=0;i<16;i++) {
+            int before=creates;tids[PTHREAD_THREADS_MAX-1]=(pthread_t)77;
+            CHECK(pthread_create(&tids[PTHREAD_THREADS_MAX-1],&attr,never_started,NULL)==EAGAIN && tids[PTHREAD_THREADS_MAX-1]==(pthread_t)77 && creates==before);
+            for(unsigned i=0;i<PTHREAD_THREADS_MAX-1;i++) {
                 void *value=NULL;CHECK(!pthread_join(tids[i],&value) && (uintptr_t)value==(uintptr_t)tids[i]);
                 CHECK(pthread_getattr_np(tids[i],&readback)==ESRCH);
             }
         }
-        CHECK(!mappings && !unmappings);puts("pthread inline slots: capacity refusal,192 verified joins and supplied-stack slot reuse PASS");return 0;
+        CHECK(!mappings && !unmappings);printf("pthread inline slots: capacity refusal, %d verified joins and supplied-stack slot reuse PASS\n",12*(PTHREAD_THREADS_MAX-1));return 0;
     }
     if(argc>1 && !strcmp(argv[1],"creation-trace")) {
         trace_enabled=1;supplied_stack(PTHREAD_STACK_MIN);trace_enabled=0;

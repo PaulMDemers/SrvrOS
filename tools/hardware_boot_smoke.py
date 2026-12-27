@@ -450,6 +450,9 @@ def main():
     desktop=boot.DESKTOP_RE.fullmatch(manifest.get("config_version", ""))
     if bool(desktop) != args.desktop_check:
         parser.error("Native desktop stages require --desktop-check; other stages cannot use it")
+    pro_home = manifest["config_version"].startswith("ram-usb-v1-pro121-home-")
+    if pro_home and args.desktop_no_headroom:
+        parser.error("Pro Home requires a writable workspace for the monitor rehearsal")
     retina_desktop = bool(desktop and manifest["config_version"].startswith("ram-usb-v1-retina-"))
     sound_trial = bool(desktop and manifest["config_version"].startswith("ram-usb-v1-sound-"))
     desktop_auto_return = retina_desktop or sound_trial
@@ -688,7 +691,10 @@ def main():
         else:
             command += ["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0"]
         if hfw_capture or hsw_capture or ap_capture or coord_capture: command += ["-smp",str(args.ap_cpus)]
-        if scaled_desktop:
+        if pro_home:
+            command += ["-vga", "none", "-device", "VGA,vgamem_mb=64,xres=2560,yres=1600",
+                        "-smbios", "type=1,manufacturer=Apple Inc.,product=MacBookPro12,,1"]
+        elif scaled_desktop:
             command += ["-vga","none","-device","VGA,vgamem_mb=64,xres=2880,yres=1800"]
         if retina_desktop:
             command += ["-smbios", "type=1,manufacturer=Apple Inc.,product=MacBookPro11,,2"]
@@ -805,13 +811,15 @@ def main():
                     return
                 work = boot.AIR61_WORK_RE.fullmatch(manifest["config_version"])
                 air62 = boot.AIR62_SSD_RE.fullmatch(manifest["config_version"])
-                if air62 or work or boot.AIR61_SSD_RE.fullmatch(manifest["config_version"]):
-                    marker = ("air61-scratch: REFUSED platform or invalid profile" if work else
+                air72 = boot.AIR72_SSD_RE.fullmatch(manifest["config_version"])
+                if air72 or air62 or work or boot.AIR61_SSD_RE.fullmatch(manifest["config_version"]):
+                    marker = ("air72-check: REFUSED platform or invalid profile" if air72 else
+                              "air61-scratch: REFUSED platform or invalid profile" if work else
                               "air62-ssd: REFUSED platform or invalid profile; restart manually" if air62 else
                               "air61-ssd: REFUSED platform or invalid profile; restart manually")
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     assert "SRVROS_GRUB_CHAINLOAD_TEST" in text and not has_fatal_exception(text)
-                    assert not any(s in text for s in ("ahci: abar=", "air62-ssd-sample:", "air62-ssd-controller:",
+                    assert not any(s in text for s in ("ahci: abar=", "air72-ssd:", "air72-check: release=", "air62-ssd-sample:", "air62-ssd-controller:",
                                                        "air62-ssd-mounted:", "air62-ssd-vfs:", "air62-ssd-mount:", "air62-ssd-file:", "air62-ssd-ext4:",
                                                        "air62-ssd-parent:", "air62-ssd-map:",
                                                        "air62-ssd-regular:", "air62-ssd-files:", "air62-ssd-file-io:",
@@ -823,7 +831,7 @@ def main():
                                   manifest_sha256=boot.digest(source/"manifest.json"),
                                   foreign_platform_refused=True, native_acceptance=False)
                     (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
-                    print(f"Air6 SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
+                    print(f"Air SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
                     return
                 apps_trial = "-pro112-apps-" in manifest["config_version"]
                 interactive = "-pro112-interactive-" in manifest["config_version"]
@@ -1991,6 +1999,57 @@ def main():
                     return
                 if args.desktop_check:
                     from desktop_foundation_smoke import QMP
+                    if pro_home:
+                        text = wait_for(serial, lambda s: s.endswith("srv> "), process, args.boot_wait)
+                        assert "pro121-home: refused identity or DMA fence" in text
+                        assert "pro121-home: USB unmounted" in text and "/fat/bin/deskd" not in text
+                        ui = QMP(qmp_path)
+                        def enter(line):
+                            for c in line:
+                                ui.key("spc" if c == " " else c)
+                            ui.key("ret")
+                        def send(keys):
+                            ui.call("human-monitor-command", {"command-line": "sendkey " + keys})
+                            time.sleep(.4)
+                        # Q35 has no Pro providers. Exercise the same Home command
+                        # explicitly, without bypassing any of their hardware gates.
+                        enter("workspace mount " + workspace[1])
+                        wait_for(serial, lambda s: s.count("workspace: ready at /work/") == 2 and
+                                 s.endswith("srv> "), process, 30)
+                        enter("desktop home")
+                        wait_for(serial, lambda s: "desktools: starting role=text" in s and
+                                 "deskd: opened pid=" in s, process, 60)
+                        time.sleep(1)
+                        assert "deskd: display physical=2560x1600 logical=1280x800 scale=2" in serial.read_text(errors="replace")
+                        for c in "unifiedhome":
+                            ui.key(c)
+                            time.sleep(.2)
+                        send("ctrl-s")
+                        wait_for(serial, lambda s: "picker ready mode=2" in s, process, 30)
+                        ui.key("ret")
+                        wait_for(serial, lambda s: "file-result role=text op=2 status=0" in s, process, 60)
+                        send("ctrl-alt-esc")
+                        wait_for(serial, lambda s: "desktop-home: returned complete=yes" in s and
+                                 s.endswith("srv> "), process, 60)
+                        enter("workspace unmount")
+                        text = wait_for(serial, lambda s: s.count("workspace: unmounted; USB writes disabled") == 2 and
+                                        s.endswith("srv> "), process, 30)
+                        assert not has_fatal_exception(text) and "desktop-home: log save failed" not in text
+                        assert not any(tag in text for tag in ("pro121-home-scan:", "pro121-cache:",
+                            "pro121-scan-check:", "deskd: Pro Home scanline hints"))
+                        with stick.open("rb") as stream:
+                            stream.seek(2048*512)
+                            volume.write_bytes(stream.read(len(fixture.data)))
+                        check_clean_image(volume)
+                        stored = ExfatFixture(volume.read_bytes())
+                        assert stored.read("srvros-work/Untitled.txt") == b"unifiedhome"
+                        assert stored.read("srvros-work/.workspace") == files[".workspace"]
+                        result = dict(status="PASS", release=release, manifest_sha256=boot.digest(source/"manifest.json"),
+                                      workspace_table=args.workspace_table, pro121_refused=True,
+                                      monitor_home=True, saved=True, unmounted=True)
+                        (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
+                        print(f"Pro Home VM PASS ({release}) foreign profile refused, monitor Home saved Text and unmounted")
+                        return
                     guide = "deskhelp: page=" + ("sound-trial" if sound_trial else "retina-trial" if retina_desktop else "laptop-trial")
                     wait_for(serial,lambda s:("deskterm: ready" if network_desktop else guide) in s and "deskd: opened" in s,process,args.boot_wait)
                     ui=QMP(qmp_path)

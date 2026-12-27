@@ -1,5 +1,6 @@
 """Strict fixed-record screenshot write observations; no inferred CPU time."""
 import re
+from file_buffer import PROCESS_WRITE_BUFFER_MAX
 SITES=('call','gate','handler','handoff','reserve','copy')
 FAST_FIELDS=('fast_calls','fast_requested','fast_bytes','fast_failures','fast_max_request','fast_max_bytes')
 _V2_FIELDS={
@@ -158,7 +159,7 @@ def _gate_sync_context(blobs,at,pid,owner,final):
     else:
         if owner['syscall']!=87 or not owner['thread'] or q['owner_pid']!=owner['owner_pid'] or not q['owner_pid'] or q['phase'] not in (0,1) or not 0<q['sync_id']<=owner['scope_start_us']<=owner['scope_end_us']:raise ValueError('Unbound gate sync parent')
         if state==2 and any(q[k] for k in content):raise ValueError('Parent-only gate has content attribution')
-        if state==3 and (q['phase'] or not q['identity'] or q['size']>16*1024*1024 or not q['sync_id']<=q['content_start_us']<=owner['scope_start_us']):raise ValueError('Unbound gate sync content')
+        if state==3 and (q['phase'] or not q['identity'] or q['size']>PROCESS_WRITE_BUFFER_MAX or not q['sync_id']<=q['content_start_us']<=owner['scope_start_us']):raise ValueError('Unbound gate sync content')
     elapsed=0
     counters=('reads','read_bytes','read_us','writes','write_bytes','write_us','flushes','flush_us','failures')
     for row in roles.values():

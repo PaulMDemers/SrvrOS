@@ -8,8 +8,10 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
+import struct
 import tarfile
 import tempfile
 
@@ -630,6 +632,7 @@ AUTOTEST_RE = re.compile(r"ram-usb-v[5689]-autotest-([0-9a-f]{8})-([0-9a-f]{16})
 # group 1 as the volume for the boot recipe and the VM refusal check.
 AIR62_SSD_RE = re.compile(
     r"ram-usb-(?:v(?:[1-9]|1[0-9]|2[0-9])-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
+AIR72_SSD_RE = re.compile(r"ram-usb-v1-air72-ssd-(?P<write>write-)?(?P<volume>[0-9a-f]{8})")
 AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
@@ -637,7 +640,7 @@ WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
 AIR72_PEER = "ram-usb-v1-ap-owner-air72-laptop-probe-0ef50236-auto-return"
 LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156)|wifi-cal-v1|rtl8188cu-v[123456]|rtl8822bu-v(?:[123456789]|10)|v(?:1-intel-stolen|2-intel-stolen|3-intel-stolen|4-intel-stolen|5-intel-stolen|6-intel-stolen|7-intel-stolen|8-intel-stolen|9-intel-stolen|10-intel-stolen|11-intel-stolen|12-intel-stolen|13-intel-stolen|14-intel-stolen|15-intel-stolen|16-intel-stolen|1-intel-memory-fixture|1-intel-memory|1-intel-paired-shutdown|1-intel-gt-bootstrap(?:-(?:seconds|practical|memory|arena|context|range|primary|aux|ring-check|entry-check|wake-check(?:-rc6-idle|-vcs1(?:-c3|-rtc|-depth|-wpulse|-hreset|-hwake|-widget|-vendor|-transfer|-d3idle|-d3hot|-preack|-crst|-restart|-routes|-codec|-bcs|-pch|-c7s)?)?|handoff|progress(?:-desktop(?:-input(?:-paced)?)?)?|present|scanout|flush(?:-rc6-(?:ggtt|drain))?))?|1-intel-command-ownership|1-intel-command-memory|1-intel-ggtt-invalidate|2-intel-ggtt-invalidate|3-intel-ggtt-invalidate|1-intel-vtd-drain|1-intel-source-audit|1-intel-source-engines|1-intel-source-requester|1-intel-startup-transfer|1-intel-startup-buffers|1-intel-startup-source|1-intel-nonzero-source|1-intel-nonzero-reset|1-intel-entry-requester|1-intel-ring-reset|1-intel-ring-entry|1-intel-ring-transition|1-intel-joint-admit|1-intel-gpu-hold|1-intel-joint|1-intel-rehold|1-intel-held-interval|1-intel-held-reset|1-intel-held-requester|1-intel-requester|1-intel-engine-prepare|1-intel-takeover|1-intel-bcs-shutdown|1-intel-shutdown|1-intel-bcs-reset|1-intel-reset-ready|1-intel-completion|1-intel-readers|1-intel-hda-lease|1-intel-hda-owner|1-intel-hda|1-intel-blitter|1-intel-engines|1-intel-wake|1-intel-gt-firmware|1-intel-gt-preflight|1-intel-handoff|1-intel-window|1-intel-cache|1-intel-dma|1-intel-lifetime-fixture|2-intel-lifetime-fixture|1-intel-lifetime|1-intel-edp-baseline|1-intel-edp-cycle|1-intel-edp-flr-preflight|1-intel-edp-dark-well|1-intel-edp-pci-hold|1-intel-edp-dark-pwm|1-intel-edp-dark-pps|1-intel-edp-span-handoff(?:-drain|-flip|-peer-dma|-peer-preflight|-peer-identity|-peer-scanout|-peer-gfx-drain|-peer-rc6|-peer-display-bars|-peer-bars-drain|-peer-io-decode|-peer-fresh-range|-peer-frame|-peer-color|-peer-order|-peer-mask|-peer-signals|-peer-trace|-peer-watch|-peer-owner|-peer-bar|-peer-plan|-peer-shadow|-peer-route|-peer-retire|-peer-isolate|-peer-split|-peer-mailbox|-peer-proxy|-peer-surface|-peer-fenced-drain|-peer-upper-drain)?|1-intel-backing|1-intel-display|1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|16-hsw-stationary|16-hsw-stationary-three|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|1-air71-battery|1-air71-smbus|1-air71-ac|1-air71-monitor|1-air71-home-ac|1-air71-power|1-ap-timer|1-ap-single|1-ap-cycles|1-ap-allidle|1-ap-owner|1-ap-owner-air72|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 
-DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-telemetry|1-pro121-power|1-pro121-brightness|1-pro121-audio|1-pro121-wifi-inventory|1-pro121-wifi-layout|1-pro121-wifi-halted|1-pro121-wifi-start|1-pro121-wifi-copy|1-pro121-wifi-rings|1-pro121-wifi-control|1-pro121-wifi-isolation|1-pro121-wifi-requesters|1-pro121-wifi-engines|1-pro121-display|1-pro121-ggtt|1-pro121-fences|1-pro121-events|1-pro121-keys|1-pro121-illumination|1-pro121-auto|1-pro121-wake|1-pro121-private|1-retina|1-retina-pro112-interactive(?:-home(?:-unified)?)?|1-retina-pro112-apps|1-retina-pro112-forced|1-retina-pro112-live|1-retina-pro112-present|1-retina-pro112-broker|1-retina-pro112-composite|1-retina-pro112-immediate|1-retina-pro112-startup|1-retina-pro112-motion|1-retina-pro112-dual|1-retina-pro112-pair|1-retina-pro112-flip|1-retina-pro112-rehearse|1-retina-pro112-park|1-retina-pro112-wake|1-retina-pro112-series|1-retina-pro112-sample|1-retina-shot|1-sound|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
+DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-telemetry|1-pro121-power|1-pro121-brightness|1-pro121-audio|1-pro121-wifi-inventory|1-pro121-wifi-layout|1-pro121-wifi-halted|1-pro121-wifi-start|1-pro121-wifi-copy|1-pro121-wifi-rings|1-pro121-wifi-control|1-pro121-wifi-isolation|1-pro121-wifi-requesters|1-pro121-wifi-engines|1-pro121-display|1-pro121-ggtt|1-pro121-fences|1-pro121-home|1-pro121-events|1-pro121-keys|1-pro121-illumination|1-pro121-auto|1-pro121-wake|1-pro121-private|1-retina|1-retina-pro112-interactive(?:-home(?:-unified)?)?|1-retina-pro112-apps|1-retina-pro112-forced|1-retina-pro112-live|1-retina-pro112-present|1-retina-pro112-broker|1-retina-pro112-composite|1-retina-pro112-immediate|1-retina-pro112-startup|1-retina-pro112-motion|1-retina-pro112-dual|1-retina-pro112-pair|1-retina-pro112-flip|1-retina-pro112-rehearse|1-retina-pro112-park|1-retina-pro112-wake|1-retina-pro112-series|1-retina-pro112-sample|1-retina-shot|1-sound|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50|150|151|152|153|154|155|156)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
 
 
@@ -704,6 +707,99 @@ Keep the charger and workspace USB connected.
 """
 
 
+AIR72_USB_GUIDE = b"""USB hub and drive check
+Keep AC, the workspace drive and its hub connected.
+If unsure which hub is safe, skip steps 3 and 4.
+
+1. Open Files. Use Next to check all three USB drives.
+   Open each in turn. Empty folders are OK.
+2. Note the USB numbers. Leave files unchanged.
+3. Eject all three. Wait for Safe to remove on each.
+   If any drive is missing or busy, skip to step 5.
+4. Unplug ONLY the hub without the workspace drive.
+   Plug it back in. Wait for two new USB numbers.
+   Browse both in Files, then eject each safely.
+5. Leave Wi-Fi on. Choose SrvrOS > Return to console.
+   Sign in to Ubuntu and report what you saw.
+"""
+
+
+AIR72_USB_WRITE_GUIDE = b"""USB write check - keep all drives and AC connected
+SrvrOS tests all three spares automatically.
+It creates %s on each, remounts it
+and checks the contents. FAT12 uses sector
+readback if flush is unavailable. Keep power on.
+
+1. Wait 30 seconds. Leave Wi-Fi on.
+2. Optional: open Files and look for the new file
+   on each USB drive. Use Next to switch drives.
+   Close Files. Do not unplug anything.
+3. Choose SrvrOS > Return to console. This closes
+   the drives and restarts the Mac.
+4. Sign in to Ubuntu and tell me you're back.
+"""
+
+
+def usb_write_request(filename, targets):
+    """Pack three local (volume ID, disk sectors, view sectors) triples."""
+    if not re.fullmatch(rb"SR[0-9A-F]{6}\.TXT",filename) or len(targets)!=3:
+        raise ValueError("Invalid USB write trial name or volume count")
+    if len({t[0] for t in targets})!=3:
+        raise ValueError("USB write trial requires distinct volume IDs")
+    request=filename
+    for i,(serial,disk,view) in enumerate(targets):
+        if not (0<serial<2**32 and 0<view<=disk<2**32 and
+                (view==disk if i==0 else view+2048<=disk)):
+            raise ValueError("Invalid USB write trial layout")
+        request+=struct.pack("<III",serial,disk,view)
+    return request
+
+
+AIR72_USB_FOUR_GUIDE = b"""USB check - keep AC, all drives and hubs connected
+SrvrOS automatically tests four partitions on
+one spare drive. It writes %s to each,
+flushes, remounts and verifies the contents.
+
+1. Leave Wi-Fi on. Do not open Files or unplug
+   anything. Allow a minute for the test.
+2. Choose SrvrOS > Return to console. This saves
+   the log, closes the drives and restarts the Mac.
+3. Sign in to Ubuntu and report your return.
+"""
+
+
+def usb_four_request(filename, sectors, ids):
+    """FAT16 serial and ext2/3/4 UUIDs in on-disk byte order."""
+    if (not re.fullmatch(rb"SR[0-9A-F]{6}\.TXT", filename) or
+            not 2048+4*65536 <= sectors < 2**32 or
+            [len(x) for x in ids] != [4,16,16,16] or len(set(ids))!=4 or
+            not all(any(x) for x in ids)):
+        raise ValueError("Invalid partitioned USB trial identity")
+    return filename + struct.pack("<4sI", b"USR4", sectors) + b"".join(ids)
+
+
+def add_usb_write_trial(path, request):
+    if len(request)==72:
+        expected=usb_four_request(request[:12], struct.unpack_from("<I",request,16)[0],
+                                  [request[20:24],request[24:40],request[40:56],request[56:]])
+        guide=AIR72_USB_FOUR_GUIDE
+    elif len(request)==48:
+        expected=usb_write_request(request[:12], list(struct.iter_unpack("<III",request[12:])))
+        guide=AIR72_USB_WRITE_GUIDE
+    else:
+        raise ValueError("Invalid USB write trial request size")
+    if request!=expected:
+        raise ValueError("Invalid USB write trial request")
+    add_home_guide(path,guide % request[:12])
+    with tarfile.open(path,"a",format=tarfile.USTAR_FORMAT) as image:
+        entry=tarfile.TarInfo("cfg/usb-write-trial.bin")
+        if any(Path(item.name)==Path(entry.name) for item in image):
+            raise ValueError("Duplicate USB write trial")
+        entry.mode=0o400
+        entry.size=len(request)
+        image.addfile(entry,io.BytesIO(request))
+
+
 AIR61_HOME_GUIDE = b"""Air6,1 Home check - leave the USB drive connected
 SECOND BOOT ONLY: Stay on AC. Check Sand and Graphite in
 Settings without changing them. Check Wi-Fi and the screenshot.
@@ -755,7 +851,8 @@ AIR72_PREFLIGHT_MODES = {"s3-preflight": AIR72_PREFLIGHT, "s3-rehearse": "Air72-
                           "s3-controller": "Air72-S3.controller", "s3-return": "Air72-S3.return",
                           "s3-entry": "Air72-S3.entry"}
 AIR72_MARKERS = {Path(name): mode for mode, name in AIR72_PREFLIGHT_MODES.items()}
-AIR72_GUIDES = {Path("Home-check.txt"), Path("Sleep-check.txt")}
+AIR72_GUIDES = {Path(name) for name in ("Home-check.txt", "Sleep-check.txt", "Home-ssd-check",
+                                      "Home-ssd-rw", "Home-ssd-files", "cfg/usb-write-trial.bin")}
 
 
 def air72_preflight_mode(path):
@@ -790,11 +887,19 @@ def add_air72_home_guide(path, *, sleep=False):
     add_home_guide(path, AIR72_SLEEP_GUIDE if sleep else AIR72_HOME_GUIDE, sleep=sleep)
 
 
-def add_home_guide(path, content, *, sleep=False):
+def add_home_guide(path, content, name="Home-check.txt", *, sleep=False):
+    """Keep the sleep rehearsal separate from Home and storage trials."""
+    if sleep:
+        name = "Sleep-check.txt"
     with tarfile.open(path, "a", format=tarfile.USTAR_FORMAT) as image:
-        if any(Path(item.name) in AIR72_MARKERS or Path(item.name) in AIR72_GUIDES for item in image):
+        names = {Path(item.name) for item in image}
+        occupied = names & AIR72_GUIDES
+        # The writable mount request precedes the token in a Files trial.
+        if name == "Home-ssd-files":
+            occupied.discard(Path("Home-ssd-rw"))
+        if not names.isdisjoint(AIR72_MARKERS) or occupied or Path(name) in names:
             raise ValueError("Home checklist already present")
-        guide = tarfile.TarInfo("Sleep-check.txt" if sleep else "Home-check.txt")
+        guide = tarfile.TarInfo(name)
         guide.mode = 0o444
         guide.size = len(content)
         image.addfile(guide, io.BytesIO(content))
@@ -826,6 +931,12 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
     if re.fullmatch(r"ram-usb-v16-hsw-stationary-laptop-probe-[0-9a-f]{8}-auto-return", version):
         base = limine_config(release, version.replace("hsw-stationary-", "hsw-"))
         return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=stationary-cycle")
+    if version.startswith("ram-usb-v1-pro121-home-"):
+        if version != "ram-usb-v1-pro121-home-desktop-8adf57e0":
+            raise ValueError("Pro Home requires the qualified workspace")
+        base = limine_config(release, version.replace("pro121-home-", "pro121-events-", 1))
+        return base.replace("srvros.desktop=trial", "srvros.desktop=pro121-home").replace(
+            " srvros.pro121-wait=events", "")
     if version.startswith("ram-usb-v1-pro121-events-"):
         base=limine_config(release,version.replace("pro121-events-","pro121-keys-",1),
                            legacy_wifi_calibration=legacy_wifi_calibration)
@@ -1468,6 +1579,10 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
     if air61_work:
         cmdline = (f"srvros.storage=ram srvros.capture=air61-ssd-work "
                    f"srvros.workspace-volume={air61_work[1]} srvros.ssd-fixture={air61_work[2]}")
+    elif air72_ssd := AIR72_SSD_RE.fullmatch(version):
+        mode = "write" if air72_ssd["write"] else "read-only"
+        cmdline = (f"srvros.storage=ram srvros.capture=air72-ssd-{mode} "
+                   f"srvros.workspace-volume={air72_ssd['volume']} srvros.ssd-release={release}")
     elif air62_ssd := AIR62_SSD_RE.fullmatch(version):
         revision = int(version.split("-")[2][1:])
         mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29)
@@ -2178,6 +2293,12 @@ def verify_files(directory, expected_release=None):
                 hashes["loader/BOOTX64.EFI"] != PRO121_WAKE_LOADER or
                 b"pro121-wake: phase=" not in (directory / "srvros.elf").read_bytes()):
             raise ValueError("Wrong Pro wake volume, EFI loader or kernel")
+    if manifest.get("config_version", "").startswith("ram-usb-v1-pro121-home-"):
+        if b"pro121-home: refused" not in (directory / "srvros.elf").read_bytes():
+            raise ValueError("Pro Home kernel required")
+        with tarfile.open(directory / "initramfs.tar", "r:") as image:
+            if sorted(m.name for m in image) != ["./init", "./srvros.exfat"] or not all(m.isfile() for m in image):
+                raise ValueError("Pro Home requires only init and the compact desktop")
     if manifest.get("config_version", "").startswith(("ram-usb-v1-pro121-events-", "ram-usb-v1-pro121-wifi-isolation-", "ram-usb-v1-pro121-wifi-requesters-", "ram-usb-v1-pro121-keys-", "ram-usb-v1-pro121-illumination-", "ram-usb-v1-pro121-wifi-engines-", "ram-usb-v1-pro121-display-", "ram-usb-v1-pro121-ggtt-", "ram-usb-v1-pro121-fences-", "ram-usb-v1-pro121-wake-", "ram-usb-v1-pro121-private-")):
         with tarfile.open(directory / "initramfs.tar", "r:") as image:
             if any(m.name.lstrip("./") == BCM43602_PATH for m in image):
@@ -2276,14 +2397,14 @@ def verify(directory, expected_release=None):
     display_desktop = bool(display and display[2] == "-desktop")
     ehci_desktop = display_desktop or lid_desktop or sdxc_desktop or (isinstance(version, str) and EHCI_DESKTOP_RE.fullmatch(version))
     if not ehci_profile and not ehci_desktop and not pro81_wifi_desktop and version not in CONFIG_VERSIONS and not (isinstance(version, str) and
-            (AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or
+            (AIR72_SSD_RE.fullmatch(version) or AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or
              AUTOTEST_RE.fullmatch(version) or WORKSPACE_RE.fullmatch(version) or TRACKPAD_RE.fullmatch(version) or DESKTOP_RE.fullmatch(version) or AIR61_HOME_RE.fullmatch(version) or version.startswith(AIR_HOME_PREFIXES) or LAPTOP_PROBE_RE.fullmatch(version))):
         raise ValueError("Unknown boot configuration version")
     source = None
-    if version.startswith((*EDP_CONFIGS, "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-")) and manifest.get("source_bound") is not True:
+    if version.startswith((*EDP_CONFIGS, "ram-usb-v1-air72-ssd-", "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-")) and manifest.get("source_bound") is not True:
         raise ValueError("Missing boot payload source binding")
     if "source_bound" in manifest:
-        if manifest["source_bound"] is not True or not version.startswith((*EDP_CONFIGS, *AIR_HOME_PREFIXES, AIR_OBSERVER, AIR_RING_CHECK, AIR_ENTRY_CHECK, AIR_WAKE_CHECK, AIR_PROGRESS, AIR_PRESENT, AIR_SCANOUT, "ram-usb-v1-intel-engine-prepare-", "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-", "ram-usb-v1-intel-gt-bootstrap-range-", "ram-usb-v1-intel-gt-bootstrap-primary-", "ram-usb-v1-intel-gt-bootstrap-aux-", "ram-usb-v1-intel-gt-bootstrap-flush-")):
+        if manifest["source_bound"] is not True or not version.startswith((*EDP_CONFIGS, "ram-usb-v1-air72-ssd-", *AIR_HOME_PREFIXES, AIR_OBSERVER, AIR_RING_CHECK, AIR_ENTRY_CHECK, AIR_WAKE_CHECK, AIR_PROGRESS, AIR_PRESENT, AIR_SCANOUT, "ram-usb-v1-intel-engine-prepare-", "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-", "ram-usb-v1-intel-gt-bootstrap-range-", "ram-usb-v1-intel-gt-bootstrap-primary-", "ram-usb-v1-intel-gt-bootstrap-aux-", "ram-usb-v1-intel-gt-bootstrap-flush-")):
             raise ValueError("Unexpected boot payload source binding")
         source = manifest.get("git_head")
         if source is None:
@@ -2388,10 +2509,10 @@ def verify(directory, expected_release=None):
                 raise ValueError("Missing EHCI desktop checklist")
     if AIR62_SSD_RE.fullmatch(version) and int(version.split("-")[2][1:]) >= 8:
         verify_air62_browse_archive(directory / "initramfs.tar", home=int(version.split("-")[2][1:]) >= 19)
-    elif AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
+    elif AIR72_SSD_RE.fullmatch(version) or AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
         archive = directory / "initramfs.tar"
         if archive.stat().st_size != len(EMPTY_INITRAMFS) or archive.read_bytes() != EMPTY_INITRAMFS:
-            raise ValueError("Air6 SSD probe requires an empty boot archive")
+            raise ValueError("Air SSD probe requires an empty boot archive")
 
     if version.startswith(("ram-usb-wifi-fw-v1-","ram-usb-wifi-fw-v2-","ram-usb-wifi-fw-v3-","ram-usb-wifi-fw-v4-","ram-usb-wifi-fw-v5-","ram-usb-wifi-fw-v6-","ram-usb-wifi-fw-v7-","ram-usb-wifi-fw-v8-","ram-usb-wifi-fw-v9-","ram-usb-wifi-fw-v10-","ram-usb-wifi-fw-v11-","ram-usb-wifi-fw-v12-","ram-usb-wifi-fw-v13-","ram-usb-wifi-fw-v14-","ram-usb-wifi-fw-v15-","ram-usb-wifi-fw-v16-","ram-usb-wifi-fw-v17-","ram-usb-wifi-fw-v18-","ram-usb-wifi-fw-v19-","ram-usb-wifi-fw-v20-","ram-usb-wifi-fw-v21-","ram-usb-wifi-fw-v22-","ram-usb-wifi-fw-v23-","ram-usb-wifi-fw-v24-","ram-usb-wifi-fw-v25-","ram-usb-wifi-fw-v26-","ram-usb-wifi-fw-v27-","ram-usb-wifi-fw-v28-","ram-usb-wifi-fw-v29-","ram-usb-wifi-fw-v30-","ram-usb-wifi-fw-v31-","ram-usb-wifi-fw-v32-","ram-usb-wifi-fw-v33-","ram-usb-wifi-fw-v34-","ram-usb-wifi-fw-v35-","ram-usb-wifi-fw-v36-","ram-usb-wifi-fw-v37-","ram-usb-wifi-fw-v38-","ram-usb-wifi-fw-v39-","ram-usb-wifi-fw-v40-","ram-usb-wifi-fw-v41-","ram-usb-wifi-fw-v42-","ram-usb-wifi-fw-v43-","ram-usb-wifi-fw-v44-","ram-usb-wifi-fw-v45-","ram-usb-wifi-fw-v46-","ram-usb-wifi-fw-v47-","ram-usb-wifi-fw-v48-","ram-usb-wifi-fw-v49-","ram-usb-wifi-fw-v50-","ram-usb-wifi-fw-v51-","ram-usb-wifi-fw-v52-","ram-usb-wifi-fw-v53-","ram-usb-wifi-fw-v54-","ram-usb-wifi-fw-v55-","ram-usb-wifi-fw-v56-","ram-usb-wifi-fw-v57-","ram-usb-wifi-fw-v58-","ram-usb-wifi-fw-v59-","ram-usb-wifi-fw-v60-","ram-usb-wifi-fw-v61-","ram-usb-wifi-fw-v62-","ram-usb-wifi-fw-v63-","ram-usb-wifi-fw-v64-","ram-usb-wifi-fw-v65-","ram-usb-wifi-fw-v66-","ram-usb-wifi-fw-v67-","ram-usb-wifi-fw-v68-","ram-usb-wifi-fw-v69-","ram-usb-wifi-fw-v70-","ram-usb-wifi-fw-v71-","ram-usb-wifi-fw-v72-","ram-usb-wifi-fw-v73-","ram-usb-wifi-fw-v74-","ram-usb-wifi-fw-v75-","ram-usb-wifi-fw-v76-","ram-usb-wifi-fw-v77-","ram-usb-wifi-fw-v78-","ram-usb-wifi-fw-v79-","ram-usb-wifi-fw-v80-","ram-usb-wifi-fw-v81-","ram-usb-wifi-fw-v82-","ram-usb-wifi-fw-v83-","ram-usb-wifi-fw-v84-","ram-usb-wifi-fw-v85-","ram-usb-wifi-fw-v86-","ram-usb-wifi-fw-v87-","ram-usb-wifi-fw-v88-","ram-usb-wifi-fw-v89-","ram-usb-wifi-fw-v90-","ram-usb-wifi-fw-v91-","ram-usb-wifi-fw-v92-","ram-usb-wifi-fw-v93-","ram-usb-wifi-fw-v94-","ram-usb-wifi-fw-v95-","ram-usb-wifi-fw-v96-","ram-usb-wifi-fw-v97-","ram-usb-wifi-fw-v98-","ram-usb-wifi-fw-v99-","ram-usb-wifi-fw-v100-","ram-usb-wifi-fw-v101-","ram-usb-wifi-fw-v102-")) or version.startswith(("ram-usb-wifi-fw-v116-","ram-usb-wifi-fw-v117-","ram-usb-wifi-fw-v118-","ram-usb-wifi-fw-v119-","ram-usb-wifi-fw-v120-")):
         from wifi_firmware_package import verify_initramfs
@@ -2443,12 +2564,26 @@ def verify(directory, expected_release=None):
     return manifest
 
 
+def check_pro121_home_pair(kernel, image):
+    # Maintain verification of archived non-scanline releases while requiring
+    # the new capability pair for freshly staged Home sessions.
+    required = (b"pro121-home: refused", b"pro121-home-scan: v2 active=",
+                b"pro121-home-scan: updates=", b"pro121-cache: result=",
+                b"wake=0 writes=0 grants=0", b"pro121-scan-check: active=")
+    incompatible = (b"pro121-wake:", b"pro121-gt:", b"pro121-retire:", b"pro121-cycle:",
+                    b"pro121-pass:", b"pro121-publish:", b"pro121-shapes:")
+    if (not all(tag in kernel for tag in required) or any(tag in kernel for tag in incompatible)
+            or b"deskd: Pro Home scanline hints v2, shared wait 10000 us" not in image):
+        raise ValueError("Build the matched offline Pro Home image with make pro121-home")
+
+
 def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=None, repeat=1, trackpad_run=None, pointer=False, gestures=False, desktop_io=False, desktop_volume=None, air61_idle_trial=False, laptop_probe_volume=None, idle_capture=False, aml_capture=False, desktop_idle_capture=False, power_telemetry=False, battery_capture=False, battery_transitions=False, battery_service=False, hold_on_failure=False, battery_usb_read=False, battery_usb_write=False, battery_filesystem=False, keyboard_capture=False, cpu_load_capture=False, desktop_scale=1, desktop_brightness=False, desktop_audio=False, desktop_sensors=False, desktop_network=False, battery_desktop=False, battery_text=False, battery_load=False, battery_app_files=False, battery_controls=False, battery_query=False, battery_smbus=False, battery_smbus_files=False, battery_home=False, battery_home_session=False, wifi_capture=False, wifi_calibration=False, wifi_firmware_package=None, wifi_mac_startup=False, wifi_mcu_probe=False, wifi_radio_reset=False, wifi_write_probe=False, wifi_pair_probe=False, wifi_timing_probe=False, wifi_mac_basics=False, wifi_mac_format=False, wifi_bbp_ready=False, wifi_bbp_core=False, wifi_bbp_front=False, wifi_bbp_agc=False, wifi_bbp_batch=False, wifi_compact=False, wifi_agc_more=False, wifi_agc_next=False, wifi_agc_tail=False, wifi_rxc_start=False, wifi_rxc_tail=False, wifi_txbe_start=False, wifi_txbe_next=False, wifi_txbe_observe=False, wifi_txbe_first=False, wifi_txbe_second=False, wifi_txbe_access=False, wifi_txbe_direct=False, wifi_clock=False, wifi_clock_direct=False, wifi_clock_pair=False, wifi_bbp_table=False, wifi_mac_snapshot=False, wifi_mac_raw=False, wifi_mac_route=False, wifi_mac_policy=False, wifi_mac_policy_observe=False, wifi_mac_policy_validate=False, wifi_mac_protect=False, wifi_mac_contention=False, wifi_mac_txsw=False, wifi_mac_beacon=False, wifi_mac_vht=False, wifi_mac_buffer=False, wifi_mac_fce_observe=False, wifi_mac_fce_validate=False, wifi_mac_ampdu=False, wifi_bbp_after_mac=False, wifi_bbp_switch=False, wifi_dcoc=False, wifi_skey=False, wifi_wcid=False, wifi_mac_tail=False, wifi_mac_fixed=False, wifi_efuse_map=False, wifi_mac_address=False, wifi_mac_address_validate=False, wifi_mac_board=False, wifi_ant_snapshot=False, wifi_ant_init=False, wifi_rf_probe=False, wifi_rf_central=False, wifi_rf_six=False, wifi_rf_csr=False, wifi_rf_write=False, wifi_rf_state=False, wifi_rf_table=False, wifi_rf_bank5=False, wifi_rf_bank6=False, wifi_rf_vga=False, wifi_rf_g20=False, wifi_rf_trim=False, wifi_rf_cal=False, wifi_rf_wait=False, wifi_path=False, wifi_channel_state=False, wifi_channel_observe=False, wifi_vco_ready=False, wifi_usb_cycle=False, wifi_bw_observe=False, wifi_bbp20=False, wifi_channel_probe=False, wifi_band2g=False, wifi_synth1=False, wifi_post=False, wifi_gain=False, wifi_channel_bbp=False, wifi_post_vco=False, wifi_agc_state=False, wifi_rx_lifecycle=False, wifi_mac_cycle=False, wifi_cal_probe=False, wifi_poweron=False, wifi_passive=False, wifi_window=False, wifi_window_long=False, wifi_discovery=False, wifi_channel_preview=False, wifi_channel_tune=False, wifi_channel_receive=False, wifi_scan=False, wifi_scan_retry=False, wifi_scan_batch=False, wifi_desktop_trial=False, wifi_log_isolation=False, wifi_desktop_input=False, wifi_desktop_empty=False, wifi_channel_diagnosis=False, battery_home_desktop=False, battery_home_transitions=False, battery_home_work=False, tap_typing=False, desktop_basic=False, desktop_battery=False, desktop_services=False, desktop_device_checks=False, battery_preflight=False, battery_air61=False, storage_wait_capture=False, desktop_reopen_test=False, posix_capture=False, desktop_capacity_test=False, desktop_lifecycle_trial=False, desktop_audio_io_test=False, desktop_audio_io_attended=False, desktop_navigation_trial=False, desktop_power_test=False, mwait_wakeup_test=False, mwait_deep_test=False, ap_ownership_test=False, air72_peer_idle=False, ap_timer_test=False, ap_coordinated_c3=False, ap_package_audit=False, ap_platform_audit=False, wifi_5ghz_prereq=False, wifi_5ghz_band=False, wifi_5ghz_channel=False, wifi_a20_inventory=False, wifi_a20_cycle=False, wifi_frontend=False, wifi_pa5_cycle=False, wifi_bbp5_cycle=False, wifi_held_channel=False, wifi_trim5_channel=False, haswell_backing_capture=False, wifi_dac5=False, wifi_vco5=False, haswell_tilectl=False, wifi_channel_vco5=False, wifi_cal5=False, wifi_discovery5=False, haswell_home=False, haswell_sustained=False, haswell_drag=False, haswell_desktop=False, haswell_motion=False, haswell_flip_once=False, haswell_stationary=False, haswell_rehearse=False, haswell_park_once=False, haswell_wake_once=False, haswell_opregion=False, haswell_gt=False, haswell_flush=False, haswell_copy=False, haswell_ram=False, haswell_physical=False, haswell_route=False, haswell_table=False, haswell_slots=False, haswell_linux_fences=False, haswell_firmware_capture=False, wifi_power5=False, haswell_cache_context=False, wifi_handoff5=False, haswell_alias_context=False, haswell_alias_preinit=False, wifi_peer5=False, wifi_tx5_owner=False, wifi_join5=False, wifi_eapol5=False, haswell_ecam_boot=False, haswell_window=False, wifi_wpa5=False, wifi_wpa5_pmk=None, wifi_data5=False, wifi_provider5=False, wifi_reuse5=False, wifi_nop5=False, haswell_read_qualification=False, haswell_register_sample=False, audio_listen=False, desktop_capture_write_timing=False, wifi_stream5=False, wifi_stream5_dhcp=False, wifi_stack5=False, wifi_cal5_cleanup=False, wifi_http5=False, wifi_reconnect5=False, startup_journal=None, wifi_reconnect5_journal=False, wifi_reconnect5_http=False, wifi_early5=False, wifi_early5_timing=None, wifi_cal5_prime=False, storage_only_capture=False, storage_command_trace=False, wifi_survey5=False, wifi_first_auth5=False, storage_metadata_trace=False, wifi_desktop_owner=False, wifi_desktop_reconnect=False, wifi_desktop_auto_http=False, wifi_desktop_reattach=False, wifi_desktop_replug=False, wifi_desktop_active_remove=False, desktop_retina=False, desktop_retina_screenshot=False, desktop_sound_trial=False, rtl8188cu_identity=False, rtl8188cu_firmware=None, rtl8188cu_passive=None, rtl8188cu_wpa2=None, rtl8188cu_ip=False, rtl8188cu_desktop=False, rtl8822bu_identity=False, rtl8822bu_firmware=None, rtl8822bu_board=False, rtl8822bu_phy=None, rtl8822bu_passive=False, rtl8822bu_wpa2=None, rtl8822bu_desktop=False, rtl8822bu_auto=False, rtl8822bu_replug=False, rtl8822bu_replug_check=False, air62_ssd_probe_volume=None, air62_ssd_partition_read=False, air62_ssd_efi_fat32=False, air62_ssd_ext4_super=False, air62_ssd_ext4_walk=False, air62_ssd_ext4_files=False, air62_ssd_ext4_ranges=False, air62_ssd_browse=False, air62_ssd_auto=False, air62_ssd_general=False, air62_ssd_desktop=False, air61_ssd_probe_volume=None, air61_ssd_port_state=False, air61_ssd_reset=False, air61_ssd_partition_read=False, air61_ssd_discovery=False, air61_work_proof=None, *, ehci_bcm4331_volume=None, ehci_bcm4331_firmware=False, ehci_bcm4331_profile=None, ehci_bcm4331_station=False, ehci_bcm4331_station_key=None, ehci_bcm4331_reconnect=False, ehci_ethernet_volume=None, ehci_ethernet_dhcp=False, ehci_sdxc_volume=None, ehci_sdxc_run=None, ehci_sdxc_read=False, ehci_sdxc_mount=False, ehci_sdxc_write=False, ehci_sdxc_desktop=False, ehci_sdxc_auto=False, ehci_lid_volume=None, ehci_lid_run=None, ehci_lid_s3=False, ehci_lid_sleep=False, ehci_lid_desktop=False, ehci_lid_regular=False, ehci_lid_wired=False, ehci_lid_wifi=False, pro81_wifi_desktop=False, ehci_split_trial=False, ehci_keyboard_trial=False, ehci_keyboard_monitor=False, ehci_trackpad_trial=False, ehci_trackpad_log_volume=None, ehci_desktop_volume=None, ehci_desktop_run=None, ehci_desktop_cursor=False, ehci_desktop_file=False, ehci_desktop_brightness=False, ehci_desktop_audio=False, ehci_desktop_telemetry=False, ehci_desktop_battery=False, ehci_desktop_ethernet=False, ehci_desktop_wired=None, ehci_desktop_wifi=False, ehci_desktop_wifi_loss=False, ehci_desktop_wifi_gap=False, ehci_desktop_wifi_range=False, ehci_desktop_wifi_startup=False, intel_display_capture=False, intel_edp_baseline=False, intel_edp_cycle=False, intel_edp_flr_preflight=False, intel_edp_dark_well=False, intel_edp_pci_hold=False, intel_edp_dark_pwm=False, intel_edp_dark_pps=False, intel_edp_span_handoff=False, intel_backing_capture=False, intel_lifetime_capture=False, intel_lifetime_fixture=False, intel_dma_capture=False, intel_cache_capture=False, intel_window_capture=False, intel_handoff_capture=False, intel_gt_preflight_capture=False, intel_gt_firmware_capture=False, intel_requester=False, intel_engine_prepare=False, intel_takeover_preflight=False, intel_bcs_shutdown_trial=False, intel_shutdown_trial=False, intel_bcs_reset_trial=False, intel_reset_ready_trial=False, intel_completion_audit=False, intel_reader_audit=False, intel_hda_lease_trial=False, intel_hda_owner_trial=False, intel_hda_capture=False, intel_blitter_trial=False, intel_engine_capture=False, intel_wake_trial=False, intel_held_requester=False, intel_held_reset=False, intel_memory_capture=False, intel_memory_fixture=False, intel_held_interval=False, intel_rehold=False, intel_joint=False, intel_gpu_hold=False, intel_hda_shutdown=False, intel_joint_admit=False, intel_ring_transition=False, intel_gt_bootstrap=False, intel_ring_entry=False, intel_ring_reset=False, intel_entry_requester=False, intel_nonzero_reset=False, intel_nonzero_source=False, intel_startup_source=False, intel_startup_buffers=False, intel_startup_transfer=False, intel_source_requester=False, intel_source_engines=False, intel_source_audit=False, intel_vtd_drain=False, intel_ggtt_invalidate=False, intel_command_memory=False, intel_command_ownership=False, intel_gt_seconds=False, intel_gt_memory=False, intel_gt_range=False, intel_gt_primary=False, intel_gt_aux=False, intel_gt_flush=False, intel_gt_practical=False, intel_gt_arena=False, intel_bcs_context=False, intel_stolen_capture=False, air_edimax_package=None, air_bcm4360=False, air_edimax_auto=False, air_edimax_replug=False, air_edimax_surprise=False,
           ehci_display_volume=None, ehci_display_run=None, ehci_display_mode=None, compact_trackpad=False, regular_trackpad=False, air62_light=False, air62_power=False, air62_sensors=False, air62_keys=False, air62_range=False, air62_audio=False,
           pro121_power=False, pro121_brightness=False, pro121_audio=False, pro121_wifi_inventory=False, pro121_wifi_layout=False, pro121_wifi_halted=False, pro121_wifi_start=False, pro121_wifi_copy=False, pro121_wifi_rings=False, pro121_wifi_control=False, pro121_wifi_isolation=False, pro121_wifi_requesters=False, pro121_wifi_engines=False, pro121_display=False, pro121_ggtt=False, pro121_fences=False, pro121_events=False, pro121_keys=False, pro121_illumination=False, pro121_private=False, pro121_wake=False, pro121_auto=False,
           air71_keylight=False, air71_keylight_range=False, air71_cpu_wake=False,
           air62_ssd_run=None, air62_ssd_session=False, air62_desktop_volume=None,
-          air62_home_volume=None, air62_home_trial=False, air62_ssd_first=False, air62_scanout=False, air62_backing=False, air62_ggtt=False, air62_map=False, air62_flip=False, air62_motion=False, air62_present=False, air62_wifi=False, air62_saved=False):
+          air62_home_volume=None, air62_home_trial=False, air62_ssd_first=False, air62_scanout=False, air62_backing=False, air62_ggtt=False, air62_map=False, air62_flip=False, air62_motion=False, air62_present=False, air62_wifi=False, air62_saved=False, pro121_home=False,
+          air72_ssd_probe_volume=None, air72_ssd_write=False):
     if sum((air62_scanout, air62_backing, air62_ggtt, air62_map, air62_flip, air62_motion, air62_present, air62_wifi, air62_saved)) > 1:
         raise ValueError("Choose one Air6,2 display observation")
     if (air62_scanout or air62_backing or air62_ggtt or air62_map or air62_flip or air62_motion or air62_present or air62_wifi or air62_saved) and (air62_desktop_volume is None or air62_ssd_first or air62_home_trial):
@@ -2479,16 +2614,16 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if (not cpu_load_capture or not laptop_probe_volume or repeat != 1 or desktop_scale != 1 or
                 any(v for k, v in locals().copy().items() if k not in allowed and k != "allowed")):
             raise ValueError("Air7,1 wake tracing requires a standalone CPU load capture (v35 or C3)")
-    if pro121_power or pro121_brightness or pro121_audio or pro121_wifi_inventory or pro121_wifi_layout or pro121_wifi_halted or pro121_wifi_start or pro121_wifi_copy or pro121_wifi_rings or pro121_wifi_control or pro121_wifi_isolation or pro121_wifi_requesters or pro121_wifi_engines or pro121_display or pro121_ggtt or pro121_fences or pro121_events or pro121_keys or pro121_illumination or pro121_private or pro121_wake or pro121_auto:
-        if sum((pro121_power,pro121_brightness,pro121_audio,pro121_wifi_inventory,pro121_wifi_layout,pro121_wifi_halted,pro121_wifi_start,pro121_wifi_copy,pro121_wifi_rings,pro121_wifi_control,pro121_wifi_isolation,pro121_wifi_requesters,pro121_wifi_engines,pro121_display,pro121_ggtt,pro121_fences,pro121_events,pro121_keys,pro121_illumination,pro121_private,pro121_wake,pro121_auto))!=1:
+    if pro121_power or pro121_brightness or pro121_audio or pro121_wifi_inventory or pro121_wifi_layout or pro121_wifi_halted or pro121_wifi_start or pro121_wifi_copy or pro121_wifi_rings or pro121_wifi_control or pro121_wifi_isolation or pro121_wifi_requesters or pro121_wifi_engines or pro121_display or pro121_ggtt or pro121_fences or pro121_home or pro121_events or pro121_keys or pro121_illumination or pro121_private or pro121_wake or pro121_auto:
+        if sum((pro121_power,pro121_brightness,pro121_audio,pro121_wifi_inventory,pro121_wifi_layout,pro121_wifi_halted,pro121_wifi_start,pro121_wifi_copy,pro121_wifi_rings,pro121_wifi_control,pro121_wifi_isolation,pro121_wifi_requesters,pro121_wifi_engines,pro121_display,pro121_ggtt,pro121_fences,pro121_home,pro121_events,pro121_keys,pro121_illumination,pro121_private,pro121_wake,pro121_auto))!=1:
             raise ValueError("Choose one Pro12,1 desktop trial")
-        allowed = {"pro121_power", "pro121_brightness", "pro121_audio", "pro121_wifi_inventory", "pro121_wifi_layout", "pro121_wifi_halted", "pro121_wifi_start", "pro121_wifi_copy", "pro121_wifi_rings", "pro121_wifi_control", "pro121_wifi_isolation", "pro121_wifi_requesters", "pro121_wifi_engines", "pro121_display", "pro121_ggtt", "pro121_fences", "pro121_events", "pro121_keys", "pro121_illumination", "pro121_private", "pro121_wake", "pro121_auto", "desktop_volume", "repeat", "desktop_scale"}
+        allowed = {"pro121_power", "pro121_brightness", "pro121_audio", "pro121_wifi_inventory", "pro121_wifi_layout", "pro121_wifi_halted", "pro121_wifi_start", "pro121_wifi_copy", "pro121_wifi_rings", "pro121_wifi_control", "pro121_wifi_isolation", "pro121_wifi_requesters", "pro121_wifi_engines", "pro121_display", "pro121_ggtt", "pro121_fences", "pro121_home", "pro121_events", "pro121_keys", "pro121_illumination", "pro121_private", "pro121_wake", "pro121_auto", "desktop_volume", "repeat", "desktop_scale"}
         if not desktop_volume or repeat != 1 or desktop_scale != 1 or any(
                 value for key, value in locals().copy().items() if key not in allowed and key != "allowed"):
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-sleep", *AIR72_PREFLIGHT_MODES, "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-sleep", *AIR72_PREFLIGHT_MODES, "desktop-usb-guide", "desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files", "desktop-usb-writes", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3071,6 +3206,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             version = f"ram-usb-v1-pro121-wifi-isolation-desktop-{desktop_volume}"
         if pro121_wifi_requesters:
             version = f"ram-usb-v1-pro121-wifi-requesters-desktop-{desktop_volume}"
+        if pro121_home:
+            if desktop_volume != "8adf57e0":
+                raise ValueError("Pro Home requires the qualified workspace")
+            version = f"ram-usb-v1-pro121-home-desktop-{desktop_volume}"
         if pro121_events:
             version = f"ram-usb-v1-pro121-events-desktop-{desktop_volume}"
         if pro121_keys:
@@ -3419,6 +3558,15 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             version = f"ram-usb-v1-air61-work-{air61_ssd_probe_volume}-{air61_work_proof}"
         if not (AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version)):
             raise ValueError("Invalid Air6,1 SSD evidence volume")
+    if air72_ssd_write and air72_ssd_probe_volume is None:
+        raise ValueError("Air7,2 SSD writes require a USB workspace")
+    if air72_ssd_probe_volume is not None:
+        if version != CONFIG_VERSION or startup_journal or wifi_firmware_package or wifi_wpa5_pmk:
+            raise ValueError("Choose the standalone Air7,2 SSD check")
+        mode = "write-" if air72_ssd_write else ""
+        version = f"ram-usb-v1-air72-ssd-{mode}{air72_ssd_probe_volume}"
+        if not re.fullmatch("[0-9a-f]{8}",air72_ssd_probe_volume):
+            raise ValueError("Invalid Air7,2 evidence volume")
     if pro81_wifi_desktop:
         if version != CONFIG_VERSION or startup_journal or wifi_firmware_package or wifi_wpa5_pmk:
             raise ValueError("Choose the standalone MacBook Wi-Fi desktop profile")
@@ -3535,11 +3683,21 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["initramfs.tar"] = ROOT / "build" / image / "initramfs.tar"
     if pro121_events or pro121_keys:
         sources["initramfs.tar"] = ROOT / "build/pro121-keys/initramfs.tar"
+    if pro121_home:
+        sources["srvros.elf"] = ROOT / "build/pro121-home/srvros.elf"
+        sources["initramfs.tar"] = ROOT / "build/pro121-home/initramfs.tar"
+        check_pro121_home_pair(sources["srvros.elf"].read_bytes(), sources["initramfs.tar"].read_bytes())
+        if digest(sources["loader/BOOTX64.EFI"]) != PRO121_WAKE_LOADER:
+            raise ValueError("Unexpected Pro EFI loader")
     if ehci_display_mode == "regular":
         sources["initramfs.tar"] = ROOT / "build/pro81-regular/srvros.exfat"
     elif ehci_display_mode:
         sources["srvros.elf"] = ROOT / f"build/pro81-{ehci_display_mode}/srvros.elf"
     home = air_desktop_host() if desktop_volume and HOME_RE.fullmatch(version) else None
+    if air_bcm4360 in ("desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files") and home != AIR_HOME:
+        raise ValueError("The SSD profile requires MacBookAir7,2 Home")
+    if air_bcm4360=="desktop-usb-writes" and home!=AIR_HOME:
+        raise ValueError("The USB write trial requires MacBookAir7,2 Home")
     air61_guide = air_bcm4360 == "desktop-profiles-guide"
     if air61_guide:
         air_bcm4360 = "desktop-profiles"
@@ -3609,9 +3767,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
             air_bcm4360 = "desktop"
         if air_bcm4360:
-            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-sleep", *AIR72_PREFLIGHT_MODES) else air_bcm4360
+            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-sleep", *AIR72_PREFLIGHT_MODES, "desktop-usb-guide", "desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files", "desktop-usb-writes") else air_bcm4360
             prefix = AIR_BCM4360_MODES[profile][0]
             kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
+            if air_bcm4360=="desktop-usb-writes":
+                kernel="air72-usb-writes"
             sources["srvros.elf"] = ROOT / "build" / kernel / "srvros.elf"
         else:
             prefix = (AIR_EDIMAX_SURPRISE if air_edimax_surprise else
@@ -3686,7 +3846,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                         add_bcm4331_assets(image, ehci_bcm4331_profile, True, ehci_bcm4331_station_key)
                 if ehci_desktop_wifi or ehci_lid_wifi:
                     (target / name).chmod(0o600)
-            elif name == "initramfs.tar" and not air62_ssd_browse and (air62_ssd_probe_volume is not None or air61_ssd_probe_volume is not None):
+            elif name == "initramfs.tar" and not air62_ssd_browse and (air72_ssd_probe_volume is not None or air62_ssd_probe_volume is not None or air61_ssd_probe_volume is not None):
                 (target / name).write_bytes(EMPTY_INITRAMFS)
             elif name == "initramfs.tar":
                 copy_sparse_image(source, target / name)
@@ -3694,6 +3854,17 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                     add_air72_preflight(target / name, air_bcm4360)
                 elif air_bcm4360 in ("desktop-guide", "desktop-sleep"):
                     add_air72_home_guide(target / name, sleep=air_bcm4360 == "desktop-sleep")
+                elif air_bcm4360 in ("desktop-ssd-rw", "desktop-ssd-files"):
+                    add_home_guide(target / name, b"Ubuntu ext4 rw\n", "Home-ssd-rw")
+                    if air_bcm4360 == "desktop-ssd-files":
+                        add_home_guide(target / name, secrets.token_hex(8).encode(), "Home-ssd-files")
+                elif air_bcm4360 == "desktop-ssd-check":
+                    add_home_guide(target / name, b"Files\n", "Home-ssd-check")
+                elif air_bcm4360 == "desktop-usb-guide":
+                    add_home_guide(target / name, AIR72_USB_GUIDE)
+                elif air_bcm4360=="desktop-usb-writes":
+                    request=(ROOT/"build/air72-usb-writes/targets.bin").read_bytes()
+                    add_usb_write_trial(target/name,request)
                 elif air61_guide:
                     add_home_guide(target / name, AIR61_HOME_GUIDE)
                 shutil.copymode(source, target / name)
@@ -3702,7 +3873,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if pro121_wifi_start or pro121_wifi_copy or pro121_wifi_rings or pro121_wifi_control:
             (target / "initramfs.tar").chmod(0o600)
             add_bcm43602(target / "initramfs.tar")
-        if home or air62_ssd_probe_volume or air61_ssd_port_state or air61_work_proof is not None:
+        if home or air72_ssd_probe_volume or air62_ssd_probe_volume or air61_ssd_port_state or air61_work_proof is not None:
             # Keep the unstripped build locally. Strip only the EFI copy
             # before hashing it, retaining symbols for exact-stage VM checks.
             subprocess.run(["objcopy", "--strip-debug", str(target / "srvros.elf")], check=True)
@@ -3737,7 +3908,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             add_startup_journal(Path(startup_journal), target / "initramfs.tar")
         hashes = {name: digest(target / name) for name in sources}
         git_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-        bind_source = bool(home) or intel_engine_prepare or intel_stolen_capture in ("scanout-range","private-range","firmware-import","submission-guard") or intel_edp_baseline or intel_edp_cycle or intel_edp_flr_preflight or intel_edp_dark_well or intel_edp_pci_hold or intel_edp_dark_pwm or intel_edp_dark_pps or intel_edp_span_handoff or intel_gt_range or intel_gt_primary or intel_gt_aux or intel_gt_flush
+        bind_source = bool(home or air72_ssd_probe_volume) or intel_engine_prepare or intel_stolen_capture in ("scanout-range","private-range","firmware-import","submission-guard") or intel_edp_baseline or intel_edp_cycle or intel_edp_flr_preflight or intel_edp_dark_well or intel_edp_pci_hold or intel_edp_dark_pwm or intel_edp_dark_pps or intel_edp_span_handoff or intel_gt_range or intel_gt_primary or intel_gt_aux or intel_gt_flush
         release = release_id(hashes, version, source=git_head if bind_source else None)
         (target / "limine.conf").write_text(limine_config(release, version))
         # GRUB splits the EFI file path into directory and filename nodes.
@@ -4044,6 +4215,9 @@ def install(release=None, keep_previous=False, *, validate_menu=None):
         print("Wired headphone and Sound menu trial: Help checklist, USB log save and automatic Ubuntu return on exit.")
     elif DESKTOP_RE.fullmatch(manifest.get("config_version", "")):
         print("Native desktop trial: on-screen checklist, prepared USB workspace, no timed exit or automatic reboot.")
+    elif AIR72_SSD_RE.fullmatch(manifest.get("config_version", "")):
+        mode = "Ubuntu write" if AIR72_SSD_RE.fullmatch(manifest["config_version"])["write"] else "read-only"
+        print(f"Air7,2 {mode} SSD test. Keep the USB workspace connected for the report and automatic return.")
     elif WORKSPACE_RE.fullmatch(manifest.get("config_version", "")):
         print("Workspace profile: prepared UUID-selected USB volume mounted at /work; boot filesystem stays in RAM.")
     else:
@@ -4110,6 +4284,10 @@ def main():
                         help="discover both Air6,2 GPT views and sample the EFI partition")
     parser.add_argument("--air62-ssd-probe-volume", type=compact_volume_uuid,
                         help="standalone Air6,2 read-only SSD trial, USB receipt volume")
+    parser.add_argument("--air72-ssd-write-volume", type=compact_volume_uuid,
+                        help="Air7,2 one-shot Ubuntu write check with marker and USB receipt")
+    parser.add_argument("--air72-ssd-probe-volume", type=compact_volume_uuid,
+                        help="automatic Air7,2 read-only Ubuntu SSD check with USB receipt")
     parser.add_argument("--air61-ssd-probe-volume", type=compact_volume_uuid,
                         help="standalone read-only Air6,1 SSD probe; UUID names the USB receipt workspace")
     parser.add_argument("--air61-ssd-port-state", action="store_true",
@@ -4222,6 +4400,7 @@ def main():
     parser.add_argument("--capture-write-timing",action="store_true",help="separate versioned write-timing profile for automatic audio/disk stress")
     parser.add_argument("--desktop-audio-io-test",action="store_true",help="automatic 30-minute Air PCM and verified USB stress; listening only")
     parser.add_argument("--desktop-reopen-test",action="store_true",help="automated two-session Air startup diagnostic; fatal mounted faults halt")
+    parser.add_argument("--pro121-home", action="store_true", help="MacBookPro12,1 offline Unified Home on the qualified USB workspace")
     parser.add_argument("--pro121-events",action="store_true",help="Pro12,1 desktop event wait trial with F5/F6 enabled and Wi-Fi fenced")
     parser.add_argument("--pro121-keys",action="store_true",help="Pro12,1 attended keyboard brightness keys and sensor trial")
     parser.add_argument("--pro121-illumination",action="store_true",help="Pro12,1 read-only keyboard illumination and ambient light trial")
@@ -4337,6 +4516,21 @@ def main():
     bcm_group.add_argument(bcm4360_option("desktop-profiles"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles",
                            help="Use Settings and saved BCM4360 networks in private Air6,1 Home")
+    bcm_group.add_argument(bcm4360_option("desktop-ssd-files"), dest="air_bcm4360",
+                           action="store_const", const="desktop-ssd-files",
+                           help="Air7,2 only, automate Files on the writable Ubuntu SSD with a fresh fixture token")
+    bcm_group.add_argument(bcm4360_option("desktop-ssd-rw"), dest="air_bcm4360",
+                           action="store_const", const="desktop-ssd-rw",
+                           help="Mount the Ubuntu partition read-write in Air7,2 Home")
+    bcm_group.add_argument(bcm4360_option("desktop-ssd-check"), dest="air_bcm4360",
+                           action="store_const", const="desktop-ssd-check",
+                           help="Run the automatic Files and Text read-only SSD check in Air7,2 Home")
+    bcm_group.add_argument(bcm4360_option("desktop-usb-writes"), dest="air_bcm4360",
+                           action="store_const", const="desktop-usb-writes",
+                           help="Run the explicit three-volume write trial using the local targets.bin")
+    bcm_group.add_argument(bcm4360_option("desktop-usb-guide"), dest="air_bcm4360",
+                           action="store_const", const="desktop-usb-guide",
+                           help="Open the attended USB hub and drive checklist in Air7,2 Home")
     bcm_group.add_argument(bcm4360_option("desktop-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-guide",
                            help="Open a hardware checklist in Text in ordinary Air7,2 Wi-Fi Home")
@@ -4786,6 +4980,17 @@ def main():
     parser.add_argument("--storage-command-trace",action="store_true",help="attribute existing filesystem commands; requires --storage-only-capture")
     parser.add_argument("--air61-work-proof", help="pin both GPT hashes for the internal work partition")
     args = parser.parse_args()
+    if args.air72_ssd_probe_volume is not None or args.air72_ssd_write_volume is not None:
+        write = args.air72_ssd_write_volume is not None
+        volume = args.air72_ssd_write_volume if write else args.air72_ssd_probe_volume
+        option = "--air72-ssd-write-volume" if write else "--air72-ssd-probe-volume"
+        if args != parser.parse_args(["stage", option, volume]):
+            parser.error("Air7,2 SSD check requires a standalone stage")
+        try:
+            stage(air72_ssd_probe_volume=volume, air72_ssd_write=write)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"hardware-boot: {error}\n")
+        return
     if args.air62_home_volume is not None or args.air62_home_trial:
         if not args.air62_home_volume or args != parser.parse_args(
                 ["stage", "--air62-home-volume", args.air62_home_volume] +
@@ -5230,6 +5435,8 @@ def main():
         parser.error("--pro121-wifi-isolation applies only to stage")
     if args.pro121_wifi_requesters and args.action != "stage":
         parser.error("--pro121-wifi-requesters applies only to stage")
+    if args.pro121_home and args.action != "stage":
+        parser.error("--pro121-home applies only to stage")
     if args.pro121_events and args.action != "stage":
         parser.error("--pro121-events applies only to stage")
     if args.pro121_keys and args.action != "stage":
@@ -5339,7 +5546,7 @@ def main():
         parser.error("--ehci-keyboard-trial applies only to stage")
     try:
         if args.action == "stage":
-            stage(args.diagnostic, pro121_events=args.pro121_events, pro121_keys=args.pro121_keys, pro121_illumination=args.pro121_illumination, pro121_private=args.pro121_private, pro121_wake=args.pro121_wake, pro121_auto=args.pro121_auto, pro121_fences=args.pro121_fences, pro121_ggtt=args.pro121_ggtt, pro121_display=args.pro121_display, pro121_wifi_engines=args.pro121_wifi_engines, pro121_wifi_requesters=args.pro121_wifi_requesters, pro121_wifi_isolation=args.pro121_wifi_isolation, pro121_wifi_control=args.pro121_wifi_control, pro121_wifi_rings=args.pro121_wifi_rings, pro121_wifi_copy=args.pro121_wifi_copy, pro121_wifi_start=args.pro121_wifi_start, pro121_wifi_halted=args.pro121_wifi_halted, pro121_wifi_layout=args.pro121_wifi_layout, pro121_wifi_inventory=args.pro121_wifi_inventory, pro121_audio=args.pro121_audio, pro121_brightness=args.pro121_brightness, pro121_power=args.pro121_power,
+            stage(args.diagnostic, pro121_home=args.pro121_home, pro121_events=args.pro121_events, pro121_keys=args.pro121_keys, pro121_illumination=args.pro121_illumination, pro121_private=args.pro121_private, pro121_wake=args.pro121_wake, pro121_auto=args.pro121_auto, pro121_fences=args.pro121_fences, pro121_ggtt=args.pro121_ggtt, pro121_display=args.pro121_display, pro121_wifi_engines=args.pro121_wifi_engines, pro121_wifi_requesters=args.pro121_wifi_requesters, pro121_wifi_isolation=args.pro121_wifi_isolation, pro121_wifi_control=args.pro121_wifi_control, pro121_wifi_rings=args.pro121_wifi_rings, pro121_wifi_copy=args.pro121_wifi_copy, pro121_wifi_start=args.pro121_wifi_start, pro121_wifi_halted=args.pro121_wifi_halted, pro121_wifi_layout=args.pro121_wifi_layout, pro121_wifi_inventory=args.pro121_wifi_inventory, pro121_audio=args.pro121_audio, pro121_brightness=args.pro121_brightness, pro121_power=args.pro121_power,
                   air71_cpu_wake=args.air71_cpu_wake,
                   ehci_display_volume=display_volume, ehci_display_mode=display_mode, ehci_display_run=args.ehci_display_run,
                   air71_keylight=args.air71_keylight, air71_keylight_range=args.air71_keylight_range,

@@ -445,7 +445,17 @@ int main(int argc,char **argv) {
         assert(ntohl(addr->sin_addr.s_addr) == 0xc0000201u && ntohs(addr->sin_port) == 443);
         freeaddrinfo(info);
         assert(!dns_status_calls && !dns_fallback_calls && !dns_sends && !dns_polls);
-        puts("socket-calls: addrinfo-numeric PASS (no DNS calls)");
+        assert(getaddrinfo("localhost", NULL, &hints, &info) == EAI_NONAME && !info);
+        hints.ai_flags = 0;
+        hints.ai_family = AF_INET6;
+        assert(getaddrinfo("localhost", NULL, &hints, &info) == EAI_FAMILY && !info);
+        hints.ai_family = AF_UNSPEC;
+        assert(getaddrinfo("LocalHost.", "80", &hints, &info) == 0 && info);
+        addr = (struct sockaddr_in *)info->ai_addr;
+        assert(ntohl(addr->sin_addr.s_addr) == INADDR_LOOPBACK && ntohs(addr->sin_port) == 80);
+        freeaddrinfo(info);
+        assert(!dns_status_calls && !dns_fallback_calls && !dns_sends && !dns_polls);
+        puts("socket-calls: addrinfo-numeric and localhost PASS (no DNS calls)");
         return 0;
     }
     if (!strncmp(argv[1], "dns-", 4)) {

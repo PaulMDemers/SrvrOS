@@ -1,0 +1,163 @@
+# Single-drive developer workstation
+
+This experimental Q35 profile combines a self-hosted SrvrOS release and
+a copy of an installed [native package workspace](../tools/portkit/README.md).
+The firmware sees one removable USB disk. The live system and build area
+remain in RAM. Git checkouts, installed ports, Home and shell history survive
+a reboot on the same disk.
+
+## Initial assembly
+
+Use trusted sources and a private directory. Start with a guest-built
+208 MiB [UEFI image](selfhost.md) containing the developer kernel changes
+and a clean, unmounted exFAT image from a single-disk package installation.
+The disk must contain the Git checkout at `/out/os`, Ports at `/out/ports`
+and the installed tools at `/out/local`. The saved POSIX metadata is rooted
+at `/out`. A legacy `/devkit` volume is incompatible.
+
+The host needs QEMU, OVMF, mtools, gdisk and exfatprogs. The assembly tool
+builds the selector from the seed's Limine sources inside SrvrOS, using a
+temporary exchange disk for the source and result. It then creates the GPT
+and personalizes a private copy of the workspace on the host. Use a fresh
+output filename. The tool does not flash devices.
+
+```sh
+mkdir -p .local/devkit/workstation
+tools/host-env.sh python3 -B tools/developer_usb.py --kvm \
+  --image path/to/srvros.img --workspace path/to/work.exfat \
+  --output .local/devkit/workstation/developer.img
+```
+
+The selector is specific to this layout. The normal installer, two-stick
+trial and ordinary self-hosted images keep their current behavior.
+Do not pass this larger image to the single-partition USB writer.
+
+## Start a session
+
+```sh
+tools/host-env.sh python3 -B tools/run_developer_usb.py --kvm --persistent \
+  .local/devkit/workstation/developer.img
+```
+
+Omit `--persistent` to discard changes when QEMU exits. Omit `--kvm` to
+use emulation. Networking is disabled by default. Add `--online` for
+QEMU user networking and run `dhcp` in the workspace shell. Keep one
+writer per disk. Do not mount the image on the host during a session.
+
+At the monitor, check for `state=ready` before entering the saved shell.
+
+```text
+workspace status
+workspace shell
+```
+
+The shell starts in `/out/srvros-work`. Its profile puts the installed
+tools on PATH and provides the following commands.
+
+| Command | Effect |
+| --- | --- |
+| `srvr build app Sketch` | Compile and inspect the bundle in the persistent SrvrApps checkout. |
+| `srvr prepare` | In a fresh session, stage the current matched checkouts into the RAM SDK. |
+| `srvr build` | Rebuild the complete self-hosting image from the staged SDK. |
+| `srvr build kernel` | Compile changed SDK kernel units with the live compiler and relink. |
+| `srvr build kernel clean` | Bypass both caches, compile every kernel unit and refresh the snapshot after linking. |
+| `srvr package` | After a full build, replace the RAM image using the current kernel and existing userspace products. |
+
+Without `srvr prepare`, builds use the SDK embedded in the running system.
+Edit persistent sources first, then stage them. During a session, edit
+`/build/sdk/kernel` for a fast kernel iteration. Save any edits you need
+to keep under `/out` before restarting.
+
+To finish without installing, leave the shell with `exit`, run
+`workspace sync` and `workspace unmount`, and wait for
+`USB writes disabled` before shutting down.
+
+## Reuse a kernel build after reboot
+
+Run `srvr build kernel` and look for `kernel cache saved`. On the next
+boot, use the same SDK and repeat the command. Expect `kernel cache
+restored` followed by `compiled=0` if all inputs match. The driver
+relinks every time. It checks the live compiler, build driver, source,
+TinyCC dependency list, recorded headers and object contents with SHA-256.
+An edit only in RAM disappears on reboot and invalidates the matching
+cached objects. Use `srvr build kernel clean` after changing include
+search paths or introducing headers that shadow earlier ones.
+
+The snapshot at `/out/srvros-work/kernel.cache` is limited to 32 MiB.
+An unchanged build skips writing it. Leave space for a temporary copy
+during replacement. A damaged or incompatible snapshot causes a rebuild.
+A compile or link failure leaves the previous snapshot in place. A cache
+save failure leaves the linked kernel usable in RAM. Only use trusted
+workspaces. Checksums detect accidental damage but cannot authenticate
+code. Full `srvr build` runs its own bootstrap independently.
+
+Older workspaces keep their original scripts across slot upgrades. To
+enable caching there, first update the checkout and save any local script
+edits. From `/out/srvros-work`, copy the matching set together.
+
+```sh
+cp /out/os/tools/developer/incremental.c incremental.c
+cp /out/os/tools/developer/kernel.sh kernel.sh
+cp /out/os/tools/developer/srvr.sh srvr.sh
+```
+
+## Install and confirm
+
+After a successful full build or repack, exit the shell. At the monitor
+run `workspace install`. It unmounts the workspace, takes an exclusive
+claim on the same removable disk, checks both GPT copies and the boot
+state, and writes only the inactive system slot. It flushes and compares
+the slot before publishing the trial. Only reboot after `trial ready`.
+
+The selector consumes the trial on disk before starting the new kernel.
+Check the new system, including the saved checkout and tools. Exit the
+shell and run `workspace commit` to keep the trial. This also unmounts
+the workspace. Reboot to resume development. If the trial hangs, reset
+the VM. On the next boot the selector returns to the last confirmed
+system. There is no watchdog or automatic reset. A corrupt primary state
+record falls back to the recovery loader without enabling workspace writes.
+
+| GPT partition | Purpose |
+| --- | --- |
+| 1 | Original 206 MiB recovery system with the developer Limine variant |
+| 2, 3 | Alternating 206 MiB FAT32 system slots A and B |
+| 4 | 1 MiB reserved for a checksummed decision and trial receipt |
+| 5 | exFAT workspace, selected by its serial number and matching marker |
+
+Slot 0 denotes recovery. The selector stays on partition 1 across system
+installs. Updates replace a system slot's kernel and initramfs, leaving
+the running selector intact. CRCs detect damage and do not authenticate
+software. Retain an independent backup. The workspace has no power-loss
+guarantee.
+
+## Repeat the persistence check
+
+```sh
+tools/host-env.sh python3 -B tools/developer_usb_smoke.py --kvm --kernel \
+  .local/devkit/workstation/developer.img build/review/developer-cold-boots
+```
+
+Use a new log directory. The check works on a disposable copy, verifies
+filesystem integrity offline and compares the boot partitions across two
+cold starts. The optional kernel pass requires the updated workspace
+scripts. It forces a clean build, checks reuse in RAM and after reboot,
+compares the linked kernel byte for byte, then edits one source file.
+Run `tools/host-env.sh make test-developer-cache` on the host for
+invalidation, corruption and failed-build tests.
+Add `--catalog` for a workspace containing the complete package catalog.
+It checks installed receipts, compiles C++ and exercises CMake, Ninja,
+Python, GNU Binutils and GDB.
+
+For the install and rollback test, start with a fresh developer image
+whose checkout contains the same developer USB changes as the seed.
+
+```sh
+tools/host-env.sh python3 -B tools/developer_usb_trial.py --kvm \
+  .local/devkit/workstation/developer.img build/review/developer-upgrade
+```
+
+The trial edits a status message in a disposable guest checkout, rebuilds
+and installs slot A. It damages the new ELF signature on a separate test
+copy, requires a loader refusal, and starts that copy again to check
+fallback. The original test candidate must boot, show the changed message,
+commit and boot a second time. No physical media are passed through.

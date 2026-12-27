@@ -23,7 +23,14 @@ cd /build/sdk/bootstrap
 ./seedcc -nostdlib -o workcc workcc.o libtcc.o crt.o ../lib/libc.a
 ./workcc --version
 ./workcc -DSRVROS_ARCHIVES -c -o live.o tinycc/cc.c
-./workcc -o livecc live.o libtcc.o
+# Large translation units such as sqlite3.c need libtcc's mapped allocations.
+# Keep bootstrap compiler behavior unchanged, then use the same mapping
+# profile as the developer compiler for the installed driver.
+./workcc -Itinycc -DSRVROS_BIG_HEAP -c -o live-tcc.o tinycc/libtcc.c
+cd tinycc
+../workcc -r -o ../live-parts.o tccpp.o tccgen.o tccelf.o tccrun.o x86_64-gen.o x86_64-link.o i386-asm.o tccasm.o
+cd ..
+./workcc -o livecc live.o live-tcc.o live-parts.o
 ./workcc -o ../ar/livear ../ar/ar.c
 ./workcc -DRANLIB -o ../ar/liveranlib ../ar/ar.c
 echo SELFHOST_ARCHIVES

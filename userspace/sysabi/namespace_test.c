@@ -115,7 +115,13 @@ int namespace_test(void) {
     DIR *held = made ? opendir(base) : NULL;
     CHECK(!made || held, "open-directory-guard");
     if (held) {
-        CHECK(rmdir(base)<0, "open-directory-busy");
+        /* Empty directories may be removed with a stream open. The old
+         * descriptor must stay detached when the pathname is reused. */
+        CHECK(!rmdir(base), "remove-open-directory");
+        CHECK(stat(base,&st)<0 && errno==ENOENT, "removed-directory-gone");
+        CHECK(!mkdir(base,0700), "recreate-directory");
+        CHECK(!fstat(dirfd(held),&st) && !st.st_nlink, "removed-directory-stat");
+        CHECK(fchdir(dirfd(held))<0 && errno==ENOENT, "removed-directory-detached");
         CHECK(!closedir(held), "close-directory-guard");
     }
     int fd=made ? open(public_path,O_CREAT|O_EXCL|O_RDWR,0600) : -1;

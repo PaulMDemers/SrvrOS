@@ -43,8 +43,9 @@ int chdir(const char *path) {
 }
 
 char *realpath(const char *path,char *resolved_path) {
-    char full[POSIX_PATH_MAX];struct stat st;
-    if(__posix_make_path(path,full,sizeof(full))<0 || stat(full,&st)<0) return NULL;
+    char full[POSIX_PATH_MAX];
+    long result=srv_path_context(SRV_PATH_REALPATH,path,full,sizeof(full));
+    if(result<0) { errno=(int)-result;return NULL; }
     if(!resolved_path) {
         resolved_path=malloc(strlen(full)+1);
         if(!resolved_path) { errno=ENOMEM;return NULL; }
@@ -75,6 +76,22 @@ static int at_path_mode(int fd,const char *path,char *out,size_t capacity,uint64
 }
 int __posix_at_path(int fd,const char *path,char *out,size_t capacity) {
     return at_path_mode(fd,path,out,capacity,SRV_PATH_RESOLVE);
+}
+int linkat(int oldfd,const char *oldpath,int newfd,const char *newpath,int flags) {
+    char from[POSIX_PATH_MAX],to[POSIX_PATH_MAX],resolved[POSIX_PATH_MAX];
+    if(flags&~AT_SYMLINK_FOLLOW) { errno=EINVAL;return -1; }
+    if(__posix_at_path(oldfd,oldpath,from,sizeof(from))<0 ||
+       __posix_at_path(newfd,newpath,to,sizeof(to))<0) return -1;
+    if((flags&AT_SYMLINK_FOLLOW) && !realpath(from,resolved)) return -1;
+    return link(flags&AT_SYMLINK_FOLLOW?resolved:from,to);
+}
+int symlinkat(const char *target,int fd,const char *path) {
+    char full[POSIX_PATH_MAX];
+    return __posix_at_path(fd,path,full,sizeof(full))<0?-1:symlink(target,full);
+}
+ssize_t readlinkat(int fd,const char *path,char *buffer,size_t size) {
+    char full[POSIX_PATH_MAX];
+    return __posix_at_path(fd,path,full,sizeof(full))<0?-1:readlink(full,buffer,size);
 }
 int fchdir(int fd) {
     long result=srv_directory(SRV_DIRECTORY_CHDIR,fd,NULL,0);

@@ -31,7 +31,7 @@ def main():
     names = set()
     for header in headers:
         names.update(re.findall(r'\b((?:pthread|sem|sched)_[a-zA-Z0-9_]+)\s*\(', header.read_text()))
-    names.update(('__errno_location', 'clock_gettime', 'sched_yield', 'mmap', 'munmap'))
+    names.update(('__errno_location', 'clock_gettime', 'sched_yield', 'mmap', 'munmap', 'mprotect'))
     renamed = out / 'rename.h'
     renamed.write_text(''.join(f'#define {name} audit_{name}\n' for name in sorted(names)))
     sources = [ROOT / path for path in (

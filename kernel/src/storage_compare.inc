@@ -134,7 +134,7 @@ static bool storage_compare_run(unsigned version) {
     char uuid[9];for(unsigned i=0;i<9;i++)uuid[i]=active_uuid[i];
     char path[]="/work/srvros-work/storage-compare-0000000000000000.bin";
     uint64_t start=timer_monotonic_us(),nonce=start;
-    if(compare_ran || !timer_reference_ready() || !nonce || !volume || !parent || failed || comparison_poisoned ||
+    if(developer || compare_ran || !timer_reference_ready() || !nonce || !volume || !parent || failed || comparison_poisoned ||
        mount_hold.token || workspace_image_busy() || scratch.open || scratch.poisoned ||
        process_has_open_vfs_prefix("/work") || !block_claim_available(parent,volume))goto out;
     for(unsigned i=0;i<16;i++)path[sizeof("/work/srvros-work/storage-compare-")-1+i]="0123456789abcdef"[(nonce>>(60-i*4))&15];

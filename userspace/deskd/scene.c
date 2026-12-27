@@ -68,6 +68,58 @@ int desktop_window_drag(int width,int height,struct desk_rect original,
     *result=original;return 1;
 }
 
+void desktop_project(struct desktop_layout *layout,const struct srv_display_layout *physical,
+                     unsigned pw,unsigned ph,int width,int height) {
+    *layout=(struct desktop_layout){0};
+    if(!pw || !ph || width<=0 || height<=0 || width>16384 || height>16384)return;
+    for(unsigned i=0;i<SRV_DISPLAY_SLOTS;i++) {
+        const struct srv_display_rect *r=&physical->outputs[i];
+        if(!r->width || !r->height || r->x>=pw || r->y>=ph ||
+           r->width>pw-r->x || r->height>ph-r->y)continue;
+        int x=(uint64_t)r->x*width/pw,y=(uint64_t)r->y*height/ph;
+        int right=(uint64_t)(r->x+r->width)*width/pw,bottom=(uint64_t)(r->y+r->height)*height/ph;
+        if(right>x && bottom>y)layout->views[i]=(struct desk_rect){x,y,right-x,bottom-y};
+    }
+}
+
+unsigned desktop_nearest(const struct desktop_layout *layout,int x,int y) {
+    unsigned selected=0;
+    uint64_t best=UINT64_MAX;
+    for(unsigned i=0;i<SRV_DISPLAY_SLOTS;i++) {
+        struct desk_rect r=layout->views[i];
+        if(!r.w)continue;
+        int64_t dx=x-resize_clamp(x,r.x,r.x+r.w-1),dy=y-resize_clamp(y,r.y,r.y+r.h-1);
+        uint64_t distance=(uint64_t)(dx*dx)+(uint64_t)(dy*dy);
+        if(distance<best) {selected=i;best=distance;}
+        if(!distance)break;
+    }
+    return selected;
+}
+
+void desktop_project_point(const struct desktop_layout *layout,int *x,int *y) {
+    struct desk_rect r=layout->views[desktop_nearest(layout,*x,*y)];
+    if(!r.w)return;
+    *x=resize_clamp(*x,r.x,r.x+r.w-1);
+    *y=resize_clamp(*y,r.y,r.y+r.h-1);
+}
+
+struct desk_rect desktop_viewport(int width,int height,int pair,int64_t anchor) {
+    if(width<1 || height<1 || width>16384 || height>16384)return (struct desk_rect){0};
+    if(!pair)return (struct desk_rect){0,0,width,height};
+    int seam=(width+1)/2;
+    return anchor<seam?(struct desk_rect){0,0,seam,height}:
+                       (struct desk_rect){seam,0,width-seam,height};
+}
+
+int desktop_place_in(struct desk_rect viewport,struct desk_rect original,
+    unsigned placement,struct desk_rect *result) {
+    if(viewport.x<0 || viewport.y<0 || viewport.x>16384 || viewport.y>16384 ||
+       viewport.w>16384-viewport.x || viewport.h>16384-viewport.y ||
+       !desktop_window_placement(viewport.w,viewport.h,original,placement,result))return 0;
+    result->x+=viewport.x;result->y+=viewport.y;
+    return 1;
+}
+
 int desktop_window_placement(int screen_width,int screen_height,struct desk_rect original,
     unsigned placement,struct desk_rect *result) {
     if(!result || screen_width<1 || screen_height<1 || screen_width>16384 || screen_height>16384 ||

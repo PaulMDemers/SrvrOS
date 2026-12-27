@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Exercise the release editors from Home or Files on disposable guest disks."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+from PIL import Image
+
+from desktop_foundation_smoke import QMP
+from exfat_test_image import ExfatFixture
+from displayd_frame_smoke import choose_port, connect_serial, stop_process
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / 'build/review/desktop-toolkits'
+
+
+PROFILE = '/fat/home/associations'
+DOCUMENT = 'Notes sample.TXT'
+ORIGINAL = 'café\r\nsecond'.encode()
+
+
+def prepare_documents(disk):
+    image = ExfatFixture(disk.read_bytes())
+    image.add_directory_files('assoc', {
+        DOCUMENT: ORIGINAL,
+        'Other.bin': b'not an editor document',
+        'profile.id': b'srvros-profile-v1\n12345678-1234-4234-8234-123456789abc\n',
+        'prepare.sh': f"""export PATH=/fat/bin:/bin
+mkdir -p {PROFILE}/Documents {PROFILE}/.config/srvros {PROFILE}/.local/share {PROFILE}/.cache || exit 1
+cp /fat/assoc/profile.id {PROFILE}/profile.id || exit 1
+echo '{{}}' > {PROFILE}/.config/srvros/portable.json || exit 1
+""".encode(),
+    })
+    disk.write_bytes(image.data)
+
+
+def exercise_documents(qmp, wait, shortcut, shot, editor, live):
+    def type_text(value):
+        for ch in value:
+            qmp.key({' ': 'spc', '/': 'slash'}.get(ch, ch))
+
+    def choices(default):
+        shortcut('ctrl-shift-o')
+        if live:
+            wait(re.escape(f'open-with shown path=/fat/assoc/{DOCUMENT} candidates=2 default=2'.encode()))
+            shot('more-apps')
+            qmp.key('tab')
+            qmp.key('ret')
+        wait(re.escape(f'document-choices path=/fat/assoc/{DOCUMENT} candidates=3 default={default}'.encode()))
+
+    def append(name, key):
+        pid = editor(name)
+        shortcut('ctrl-end')
+        qmp.key(key)
+        shortcut('ctrl-s')
+        shot(f'{name}-document-{key}')
+        shortcut('meta_l-w')
+        wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
+
+    shortcut('meta_l-spc')
+    wait(b'launcher opened')
+    type_text('files new app')
+    qmp.key('ret')
+    wait(b'desktools: starting role=files')
+    wait(b'file-result role=files op=3 status=0')
+    shortcut('ctrl-l')
+    type_text('/fat/assoc')
+    qmp.key('ret')
+    wait(b'file-result role=files op=3 status=0')
+    type_text('other')
+    shortcut('ctrl-shift-o')
+    if live:
+        wait(rb'open-with shown path=/fat/assoc/Other\.bin candidates=1 default=2')
+    else:
+        wait(rb'document-choices path=/fat/assoc/Other\.bin candidates=1 default=srvros.text')
+    qmp.key('esc')
+    if live:
+        wait(b'open-with canceled path=')
+    else:
+        wait(b'launcher closed')
+    time.sleep(1)
+    type_text('notes')
+    choices('srvros.text')
+    shot('open-with-live' if live else 'open-with')
+    qmp.key('down')
+    qmp.key('ret')
+    append('GtkEditor', 'g')
+
+    if live:
+        choices('srvros.text')
+        qmp.key('end')
+        qmp.key('ret')
+        append('QtEditor', 'q')
+        return
+
+    # The one-time choice must leave Text selected. Set Qt and reopen
+    # using plain Enter, then switch to GTK and restore the system default.
+    choices('srvros.text')
+    qmp.key('end')
+    qmp.key('ret')
+    wait(b'document-default id=srvros.qteditor ')
+    append('QtEditor', 'q')
+    qmp.key('ret')
+    append('QtEditor', 'r')
+    choices('srvros.qteditor')
+    qmp.key('end')
+    qmp.key('up')
+    qmp.key('up')
+    qmp.key('ret')
+    wait(b'document-default id=srvros.gtkeditor ')
+    append('GtkEditor', 's')
+    choices('srvros.gtkeditor')
+    qmp.key('end')
+    qmp.key('ret')
+    wait(b'document-default id=system ')
+    # Timing traces can interrupt the compositor's route record. Verify
+    # the actual Text worker read after resetting the preference.
+    wait(f'file-result role=text op=1 status=0 bytes={len(ORIGINAL) + 4}\r?\n'.encode())
+
+
+def exercise(serial, qmp, output, mode):
+    consumed = 0
+
+    def wait(pattern, timeout=50):
+        nonlocal consumed
+        start = time.monotonic()
+        while True:
+            found = re.search(pattern, output[consumed:])
+            if found:
+                consumed += found.end()
+                return found
+            elapsed = time.monotonic() - start
+            if not consumed:
+                qmp.boot_if_menu_stalled(output, elapsed)
+            if elapsed > timeout:
+                raise RuntimeError(f'Missing {pattern!r}, see {OUT}')
+            try:
+                data = serial.recv(16384)
+            except socket.timeout:
+                continue
+            if not data:
+                raise RuntimeError('Guest disconnected')
+            output.extend(data)
+            (OUT / 'serial.log').write_bytes(output)
+            if any(msg in output for msg in (b'kernel panic', b'launch-failed', b'bridge failed', b'private runtime unavailable', b'CRITICAL')):
+                raise RuntimeError(f'Guest failure, see {OUT}')
+
+    def shortcut(keys):
+        qmp.call('human-monitor-command', {'command-line': f'sendkey {keys}'})
+        time.sleep(.3)
+
+    def shot(name):
+        time.sleep(.5)
+        frame = OUT / f'{name}.ppm'
+        qmp.call('screendump', {'filename': str(frame)})
+        with Image.open(frame) as image:
+            image.save(OUT / f'{name}.png')
+
+    wait({'diskless': b'storage: writable RAM system volume',
+          'attached': b'exfat: mounted /fat from ahci0 ',
+          'live-documents': b'exfat: mounted /fat from ahci0 ',
+          'documents': b'exfat: mounted /fat from ahci0 ',
+          'installed': b'installed-root: selected device=ahci0p2 format=ext4-v1 role=system'}[mode], 100)
+    wait(b'srv> ')
+    if mode == 'documents':
+        serial.sendall(b'run /fat/bin/sh /fat/assoc/prepare.sh\n')
+        wait(b'exited status=0')
+        wait(b'srv> ')
+        serial.sendall(f'run /fat/bin/deskd --profile={PROFILE} --apps-trace\n'.encode())
+    else:
+        serial.sendall(b'run /fat/bin/deskd --apps-trace\n')
+    wait(b'desktools: starting role=text')
+    wait(b'deskd: commit')
+
+    def editor(name):
+        wait(re.escape(f'desktop-bundle: launched id=srvros.{name.lower()} root=/fat/apps/{name}.app'.encode()))
+        pid = wait(rb'deskd: opened pid=(\d+) window=\d+ id=1 parent=0').group(1)
+        wait(rb'deskd: commit pid=' + pid + rb' generation=')
+        return pid
+
+    if mode in ('documents', 'live-documents'):
+        exercise_documents(qmp, wait, shortcut, shot, editor, mode == 'live-documents')
+    else:
+        for name in ('GtkEditor', 'QtEditor'):
+            shortcut('meta_l-spc')
+            wait(b'launcher opened')
+            for char in name.lower().replace('editor', ' editor'):
+                qmp.key('spc' if char == ' ' else char)
+            shot(f'{name}-launcher')
+            qmp.key('ret')
+            pid = editor(name)
+            shot(name)
+            shortcut('ctrl-f')
+            wait(rb'deskd: opened pid=' + pid + rb' window=\d+ id=\d+ parent=1')
+            wait(rb'deskd: commit pid=' + pid + rb' generation=')
+            shot(f'{name}-find')
+            qmp.key('esc')
+            wait(rb'deskd: retired pid=' + pid + rb'\r?\n')
+            shortcut('meta_l-w')
+            wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
+    shortcut('ctrl-alt-esc')
+    wait(b'deskd: exited')
+    wait(b'run: pid=[0-9]+ exited status=0')
+    if b'wayland-test:' in output or output.count(b'wayland: child reaped status=0') != (4 if mode == 'documents' else 2):
+        raise RuntimeError('Expected clean exits from all release bridges')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--attached', dest='mode', action='store_const', const='attached',
+                       help='attach a private copy of the standard AHCI disk')
+    modes.add_argument('--live-documents', dest='mode', action='store_const', const='live-documents',
+                       help='test one-time editor choices in a live session without a profile')
+    modes.add_argument('--documents', dest='mode', action='store_const', const='documents',
+                       help='check Files Open With and saved defaults on a disposable profile')
+    modes.add_argument('--installed', dest='mode', action='store_const', const='installed',
+                       help='prepare and boot a temporary ext4 installation with OVMF_CODE and OVMF_VARS')
+    parser.set_defaults(mode='diskless')
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    output = bytearray()
+    port = choose_port(30001, 38000)
+    with tempfile.TemporaryDirectory() as work, (OUT / 'qemu.log').open('wb') as log:
+        control = Path(work) / 'qmp'
+        cmd = ['qemu-system-x86_64', '-nic', 'none', '-serial',
+               f'tcp:127.0.0.1:{port},server=on,wait=off', '-qmp', f'unix:{control},server=on,wait=off',
+               '-display', 'none', '-monitor', 'none', '-no-reboot']
+        disk = None
+        if args.mode == 'installed':
+            import installation_image as install
+            stage = Path(work) / 'stage'
+            install.prepare(stage, ROOT / 'build/kernel/srvros.elf', ROOT / 'build/limine-binary/BOOTX64.EFI',
+                            ext4=ROOT / 'build/srvros.ext4', init=ROOT / 'build/userspace/init.elf')
+            install.apply(stage)
+            if install.inspect(stage)['state'] != 'ready':
+                raise RuntimeError('Failed to publish disposable installation')
+            disk = stage / 'image.img'
+            variables = Path(work) / 'vars.fd'
+            shutil.copyfile(os.environ['OVMF_VARS'], variables)
+            cmd.extend(['-M', 'q35,i8042=off', '-m', '1024M',
+                        '-drive', f'if=pflash,format=raw,readonly=on,file={os.environ["OVMF_CODE"]}',
+                        '-drive', f'if=pflash,format=raw,file={variables}',
+                        '-vga', 'none', '-device', 'VGA,vgamem_mb=64,xres=1280,yres=800',
+                        '-device', 'virtio-keyboard-pci,disable-legacy=on'])
+        else:
+            cmd.extend(['-M', 'q35', '-m', '512M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
+                        '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0'])
+            if args.mode in ('attached', 'documents', 'live-documents'):
+                disk = Path(work) / 'desktop.exfat'
+                shutil.copyfile(ROOT / 'build/srvros.exfat', disk)
+                if args.mode in ('documents', 'live-documents'):
+                    prepare_documents(disk)
+        if disk:
+            cmd.extend(['-drive', f'if=none,id=disk,file={disk},format=raw', '-device', 'ich9-ahci,id=ahci',
+                        '-device', 'ide-hd,drive=disk,bus=ahci.0'])
+        if os.access('/dev/kvm', os.W_OK):
+            cmd.extend(['-accel', 'kvm', '-cpu', 'host'])
+        process = subprocess.Popen(cmd, stdout=log, stderr=log)
+        try:
+            with connect_serial(port, 20) as serial:
+                serial.settimeout(.2)
+                qmp = QMP(control)
+                with qmp.sock, qmp.stream:
+                    try:
+                        exercise(serial, qmp, output, args.mode)
+                    except Exception:
+                        if process.poll() is None:
+                            qmp.call('screendump', {'filename': str(OUT / 'failure.ppm')})
+                        raise
+        finally:
+            (OUT / f'{args.mode}.log').write_bytes(output)
+            stop_process(process)
+        if args.mode in ('documents', 'live-documents'):
+            image = ExfatFixture(disk.read_bytes())
+            edits = b'gqrs' if args.mode == 'documents' else b'gq'
+            if image.read('assoc/' + DOCUMENT) != ORIGINAL + edits:
+                raise RuntimeError('Open With did not preserve and update the selected UTF-8 file')
+    print(f'Desktop GTK and Qt {args.mode} smoke passed. Evidence in {OUT}')
+
+
+if __name__ == '__main__':
+    main()

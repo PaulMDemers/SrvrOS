@@ -22,7 +22,7 @@ static struct process *current;
 static bool exec_commit_test;
 static jmp_buf exec_commit;
 /* Exec now allocates privately and performs its own batched initialization. */
-void *kmalloc(size_t size) {if(size==sizeof(struct process_mapping)*PROCESS_MAX_MAPPINGS)return malloc(size);assert(size==sizeof(clone));memset(&clone,0xa5,sizeof(clone));return &clone;}
+void *kmalloc(size_t size) {if(size==sizeof(struct process_mapping)*PROCESS_BASE_MAPPINGS)return malloc(size);assert(size==sizeof(clone));memset(&clone,0xa5,sizeof(clone));return &clone;}
 bool scheduler_io_active(void) {return false;}
 void *kcalloc(size_t count,size_t size) {assert(count==1 && size==sizeof(clone));memset(&clone,0,sizeof(clone));return &clone;}
 void kfree(void *p) {if(p!=&clone)free(p);}
@@ -69,7 +69,7 @@ uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t minimum,enum pmm_
     assert(count==1 && minimum==PROCESS_USER_PAGE_MIN_PHYSICAL && tag==PMM_FRAME_USER);
     if(interleave) {
         interleave=false;
-        assert(load_segment(&second,image,sizeof(image),&segment));
+        assert(load_segment(&second,image,sizeof(image),&segment,NULL));
         assert(map_user_stack(&second,0x1000000));
     }
     if(fail_after && allocated==fail_after) return 0;
@@ -78,9 +78,10 @@ uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t minimum,enum pmm_
 void *pmm_phys_to_virt(uint64_t physical) {
     assert(physical/4096<=allocated);return frames[physical/4096]+physical%4096;
 }
+static bool reject_map;
 bool vmm_map_page_in_space(uint64_t space,uint64_t virt,uint64_t physical,uint64_t flags) {
     assert(space==1 || space==2 || space==3);assert(virt%4096==0 && physical%4096==0);
-    assert(flags&VMM_PAGE_USER);return true;
+    assert(flags&VMM_PAGE_USER);assert(!(flags & (PROCESS_MAPPING_EXEC | PROCESS_MAPPING_SHARED)));return !reject_map;
 }
 bool vmm_virt_to_phys_in_space(uint64_t space,uint64_t virt,uint64_t *physical) {
     struct process *p=space==1?&first:space==2?&second:&clone;
@@ -178,20 +179,20 @@ static void test_elf_loading(void) {
     image[4096]=0xaa; image[8192]=0xbb;
     uint64_t entry;
     h->entry=0x1000000500000ull;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     h->entry=0x502000; /* Mapped data is not an executable entry. */
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     h->entry=0x500000;
     ph[1].vaddr=0x1000000502000ull;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     ph[1].vaddr=0xfffffffffffff000ull; ph[1].memsz=8192;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     ph[1].vaddr=0x502000; ph[1].memsz=4096; ph[1].align=3;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     ph[1].align=4096; ph[1].offset=8193;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     ph[1].offset=8192;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==0 && entry==0x500000);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==0 && entry==0x500000);
     uint64_t physical;
     assert(vmm_virt_to_phys_in_space(3,0x500000,&physical) && *(uint8_t *)pmm_phys_to_virt(physical)==0xaa);
     assert(vmm_virt_to_phys_in_space(3,0x502000,&physical) && *(uint8_t *)pmm_phys_to_virt(physical)==0xbb);
@@ -219,13 +220,82 @@ static void test_real_elf(const char *path) {
     long n=ftell(f); assert(n>0 && !fseek(f,0,SEEK_SET));
     uint8_t *data=malloc((size_t)n); assert(data && fread(data,1,(size_t)n,f)==(size_t)n); fclose(f);
     executable_data=data; executable_size=(uint64_t)n;
-    uint64_t entry; assert(load_elf_image_checked_impl(path,&clone,USER_STACK_TOP,&entry)==0);
+    uint64_t entry; assert(load_elf_image_checked_impl(path,&clone,USER_STACK_TOP,&entry,NULL)==0);
     cleanup_process_address_space(&clone); free(data);
     executable_data=image; executable_size=sizeof(image);
     memset(freed_frames,0,sizeof(freed_frames)); allocated=freed=0; destroyed_spaces=0;
 }
 
+static void test_shared_elf(void) {
+    static uint8_t file[1024*1024];
+    struct elf64_program_header ph={.type=PT_LOAD,.flags=PF_X,.vaddr=0x500000,
+                                    .filesz=8195,.memsz=16384};
+    memset(file,0x83,sizeof(file));
+    first.address_space=1;
+    second.address_space=2;
+    assert(load_segment(&first,file,sizeof(file),&ph,&executable));
+    assert(executable_frames==2 && executable_refs==2);
+    uint64_t shared=first.mappings[0].physical_address;
+    uint64_t changed=first.mappings[1].physical_address;
+
+    /* A failed second PTE installation must release its speculative pin. */
+    reject_map=true;
+    assert(!load_segment(&second,file,sizeof(file),&ph,&executable));
+    reject_map=false;
+    assert(executable_refs==2 && !second.mapping_count);
+    file[8191]++;
+    assert(load_segment(&second,file,sizeof(file),&ph,&executable));
+    assert(executable_refs==3 && executable_frames==2);
+    assert(second.mappings[0].physical_address==shared);
+    assert(second.mappings[1].physical_address!=changed);
+    assert(((uint8_t*)pmm_phys_to_virt(changed))[4095]==0x83);
+    for(unsigned i=2;i<4;i++) {
+        assert(first.mappings[i].physical_address!=second.mappings[i].physical_address);
+        assert(!((uint8_t*)pmm_phys_to_virt(second.mappings[i].physical_address))[3]);
+    }
+
+    assert(process_clone_address_space(&clone,&first));
+    assert(executable_refs==5 && clone.mappings[0].physical_address==shared);
+    cleanup_process_mappings(&first);
+    assert(!freed_frames[shared/4096] && !freed_frames[changed/4096]);
+    cleanup_process_address_space(&clone);
+    assert(!freed_frames[shared/4096] && freed_frames[changed/4096]);
+    cleanup_process_mappings(&second);
+    assert(!executable_frames && !executable_refs && freed_frames[shared/4096]);
+
+    ph.flags=PF_W;
+    assert(load_segment(&first,file,sizeof(file),&ph,&executable));
+    assert(load_segment(&second,file,sizeof(file),&ph,&executable));
+    assert(!executable_refs && first.mappings[0].physical_address!=second.mappings[0].physical_address);
+    cleanup_process_mappings(&first);
+    cleanup_process_mappings(&second);
+    assert(allocated==freed);
+    allocated=freed=destroyed_spaces=0;
+    memset(freed_frames,0,sizeof(freed_frames));
+    puts("process-loader: immutable reuse, replacement, rollback, fork and last release PASS");
+}
+
+static void interpreter_lines(void) {
+    struct interpreter_line line;
+    const uint8_t script[]="#!  /usr/bin/env\t-S node --trace  \r\nignored";
+    assert(parse_interpreter(&line,script,sizeof(script))==LOAD_INTERPRETER);
+    assert(!strcmp(line.path,"/usr/bin/env") && !strcmp(line.argument,"-S node --trace"));
+    assert(parse_interpreter(NULL,script,sizeof(script))==SRV_ERR_LOOP);
+    assert(parse_interpreter(&line,(const uint8_t *)"#!/bin/sh",9)==LOAD_INTERPRETER);
+    assert(!line.argument && !strcmp(line.path,"/bin/sh"));
+    assert(parse_interpreter(&line,(const uint8_t *)"#!  ",4)==SRV_ERR_NOEXEC);
+    assert(parse_interpreter(&line,(const uint8_t *)"#!sh",4)==SRV_ERR_NOEXEC);
+    assert(parse_interpreter(&line,(const uint8_t *)"#!/a\0b",6)==SRV_ERR_NOEXEC);
+    uint8_t long_line[SCRIPT_LINE+1];
+    memset(long_line,'a',sizeof(long_line));
+    memcpy(long_line,"#!/",3);
+    assert(parse_interpreter(&line,long_line,sizeof(long_line))==SRV_ERR_NOEXEC);
+    long_line[SCRIPT_LINE-1]='\n';
+    assert(parse_interpreter(&line,long_line,sizeof(long_line))==LOAD_INTERPRETER);
+}
 int main(int argc, char **argv) {
+    test_shared_elf();
+    interpreter_lines();
     test_elf_loading();
     test_scope_exec_hooks();
     for(int i=1;i<argc;i++) test_real_elf(argv[i]);
@@ -240,7 +310,7 @@ int main(int argc, char **argv) {
     first.address_space=1;second.address_space=2;
     for(unsigned i=0;i<sizeof(image);i++)image[i]=(uint8_t)(i*31+7);
     interleave=true;
-    assert(load_segment(&first,image,sizeof(image),&segment));
+    assert(load_segment(&first,image,sizeof(image),&segment,NULL));
     assert(map_user_stack(&first,0x1000000));
     assert(first.mapping_count==3+USER_STACK_PAGES && second.mapping_count==first.mapping_count);
     for(unsigned p=0;p<2;p++) for(unsigned i=0;i<sizeof(image);i++) {

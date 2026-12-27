@@ -4,6 +4,7 @@ Owner metadata comes from existing scheduler diagnostic edges. USB samples
 reuse already-timed callbacks. Software observation is not device arrival time.
 """
 import re
+from file_buffer import PROCESS_WRITE_BUFFER_MAX
 
 FIELDS = {
  'wait': 'enabled invalid active waits pid start_us end_us target base live request borrowed retry open_at_end calls overlap_us parent_pid parent_id identity slot size content_start content_end ok dirty_after overlap_start overlap_end owner_calls owned_us',
@@ -50,7 +51,7 @@ def commit_wait(blobs, writes, queued):
         q = [r for r in queued['workers'] if r['pid'] == w['pid']]
         if len(q) != 1 or not w['target'] or not 0 < w['start_us'] <= w['end_us'] <= at or w['end_us']-w['start_us'] != q[0]['max_us'] or q[0]['max_us'] != maximum:
             raise ValueError('Wait is not the exact aggregate maximum')
-        if not (0 <= w['base'] <= w['live'] <= 16*1024*1024 and 0 < w['request'] <= 65536 and w['live']+w['request'] <= 16*1024*1024 and w['live']+w['request']-w['base'] > 262144 and w['borrowed'] <= 1):
+        if not (0 <= w['base'] <= w['live'] <= PROCESS_WRITE_BUFFER_MAX and 0 < w['request'] <= 65536 and w['live']+w['request'] <= PROCESS_WRITE_BUFFER_MAX and w['live']+w['request']-w['base'] > 262144 and w['borrowed'] <= 1):
             raise ValueError('Target not in original bounded full-window state')
         if w['retry'] > 1 or w['open_at_end'] > 1 or max(w['overlap_us'], w['owned_us']) > maximum:
             raise ValueError('Invalid wait flags or coverage')
@@ -58,7 +59,7 @@ def commit_wait(blobs, writes, queued):
     if w['calls']:
         if not (w['parent_pid'] and w['identity'] and 0 < w['parent_id'] <= w['content_start'] < w['content_end'] <= w['end_us'] and w['overlap_start'] == max(w['start_us'], w['content_start']) and w['overlap_end'] == w['content_end'] and 0 < w['overlap_end']-w['overlap_start'] <= w['overlap_us'] <= w['calls']*(w['overlap_end']-w['overlap_start'])):
             raise ValueError('Invalid completed content intersection')
-        if w['ok'] != 1 or w['dirty_after'] > 1 or w['size'] > 16*1024*1024 or 'io' not in g:
+        if w['ok'] != 1 or w['dirty_after'] > 1 or w['size'] > PROCESS_WRITE_BUFFER_MAX or 'io' not in g:
             raise ValueError('Failed/missing completed content')
         io = g['io']; span = w['content_end']-w['content_start']
         if (io['valid'], io['failures'], io['usb_valid'], io['usb_invalid'], io['usb_active']) != (1, 0, 1, 0, 0):

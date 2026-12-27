@@ -177,6 +177,34 @@ long srv_unix_unlink(const char *path) {
     return srv_syscall1(SYS_UNIX_UNLINK, (long)path);
 }
 
+long srv_event_create(void) {
+    return srv_syscall0(SYS_EVENT_CREATE);
+}
+
+long srv_event_set(long queue, int fd, unsigned events, uint64_t token) {
+    return srv_syscall4(SYS_EVENT_SET, queue, fd, events, (long)token);
+}
+
+long srv_event_wait(long queue, struct srv_event *events, size_t capacity, int64_t timeout_ms) {
+    return srv_syscall4(SYS_EVENT_WAIT, queue, (long)events, (long)capacity, timeout_ms);
+}
+
+long srv_event_close(long queue) {
+    return srv_syscall1(SYS_EVENT_CLOSE, queue);
+}
+
+long srv_watch_add(long queue, const char *path, unsigned flags) {
+    return srv_syscall3(SYS_WATCH_ADD, queue, (long)path, flags);
+}
+
+long srv_watch_remove(long queue, long watch) {
+    return srv_syscall2(SYS_WATCH_REMOVE, queue, watch);
+}
+
+long srv_watch_next(long queue, struct srv_watch_event *out) {
+    return srv_syscall2(SYS_WATCH_NEXT, queue, (long)out);
+}
+
 long srv_poll(struct srv_pollfd *fds, size_t nfds, int64_t timeout_ms) {
     return srv_syscall3(SYS_POLL, (long)fds, (long)nfds, timeout_ms);
 }
@@ -249,6 +277,10 @@ long srv_mmap(void *address, size_t length, int protection, int flags, int fd, i
 
 long srv_munmap(void *address, size_t length) {
     return srv_syscall2(SYS_MUNMAP, (long)address, (long)length);
+}
+
+long srv_discard_pages(void *address, size_t length) {
+    return srv_syscall2(SYS_DISCARD_PAGES, (long)address, (long)length);
 }
 
 long srv_mprotect(void *address, size_t length, int protection) {

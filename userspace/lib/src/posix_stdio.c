@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <wchar.h>
 #include "stdio_float.h"
 
 struct FILE {
@@ -43,6 +44,7 @@ struct FILE {
     struct FILE *next;
     size_t references; /* Registry snapshot pins plus the live stream owner. */
     int closing;
+    int orientation;
 };
 
 enum {
@@ -455,6 +457,26 @@ static int format_to(struct out_stream *out, const char *format, va_list args) {
             break;
         }
         case 's': {
+            if (long_count == 1) {
+                const wchar_t *wide = va_arg(args, const wchar_t *);
+                if (!wide) {
+                    out_string_field(out, "(null)", width, precision, left_adjust);
+                    break;
+                }
+                int n = 0;
+                while ((precision < 0 || n < precision) && wide[n]) {
+                    if ((unsigned)wide[n] > 127 || n == INT_MAX) {
+                        errno = n == INT_MAX ? EOVERFLOW : EILSEQ;
+                        out->failed = 1;
+                        break;
+                    }
+                    n++;
+                }
+                if (!left_adjust && width > n) out_repeat(out, ' ', width - n);
+                for (int i = 0; i < n; ++i) out_char(out, (char)wide[i]);
+                if (left_adjust && width > n) out_repeat(out, ' ', width - n);
+                break;
+            }
             const char *text = va_arg(args, const char *);
             out_string_field(out, text, width, precision, left_adjust);
             break;
@@ -1013,8 +1035,12 @@ int vsscanf(const char *text, const char *format, va_list args) {
                 }
             }
             if (!suppress) {
-                char *out = va_arg(args, char *);
-                memcpy(out, text, (size_t)count);
+                if (long_count == 1) {
+                    wchar_t *out = va_arg(args, wchar_t *);
+                    for (int i = 0; i < count; i++) out[i] = (unsigned char)text[i];
+                } else {
+                    memcpy(va_arg(args, char *), text, (size_t)count);
+                }
                 assigned++;
             }
             text += count;
@@ -1036,8 +1062,13 @@ int vsscanf(const char *text, const char *format, va_list args) {
                 return scan_match_failure(text, assigned);
             }
             if (!suppress) {
-                char *out = va_arg(args, char *);
-                scan_copy_token(out, (size_t)length + 1, text, length);
+                if (long_count == 1) {
+                    wchar_t *out = va_arg(args, wchar_t *);
+                    for (int i = 0; i < length; i++) out[i] = (unsigned char)text[i];
+                    out[length] = 0;
+                } else {
+                    scan_copy_token(va_arg(args, char *), (size_t)length + 1, text, length);
+                }
                 assigned++;
             }
             text += length;
@@ -1055,8 +1086,13 @@ int vsscanf(const char *text, const char *format, va_list args) {
                 return scan_match_failure(text, assigned);
             }
             if (!suppress) {
-                char *out = va_arg(args, char *);
-                scan_copy_token(out, (size_t)length + 1, text, length);
+                if (long_count == 1) {
+                    wchar_t *out = va_arg(args, wchar_t *);
+                    for (int i = 0; i < length; i++) out[i] = (unsigned char)text[i];
+                    out[length] = 0;
+                } else {
+                    scan_copy_token(va_arg(args, char *), (size_t)length + 1, text, length);
+                }
                 assigned++;
             }
             text += length;
@@ -1223,17 +1259,12 @@ int putchar_unlocked(int c) {
     return fputc(c, stdout);
 }
 
-int getc(FILE *stream) {
+/* Caller holds the stream lock and has successfully called prepare_read. */
+static int read_char_locked(FILE *stream) {
     unsigned char c;
-    flockfile(stream);
-    if (prepare_read(stream) < 0) {
-        funlockfile(stream);
-        return EOF;
-    }
     if (stream->has_unget) {
         stream->has_unget = 0;
         advance_position(stream, 1);
-        funlockfile(stream);
         return stream->unget;
     }
 
@@ -1251,20 +1282,17 @@ int getc(FILE *stream) {
                 } else {
                     stream->error = 1;
                 }
-                funlockfile(stream);
                 return EOF;
             }
         }
         c = stream->buffer[stream->read_pos++];
         advance_position(stream, 1);
-        funlockfile(stream);
         return c;
     }
 
     ssize_t got = read(stream->fd, &c, 1);
     if (got == 1) {
         advance_position(stream, 1);
-        funlockfile(stream);
         return c;
     }
     if (got == 0) {
@@ -1272,8 +1300,14 @@ int getc(FILE *stream) {
     } else {
         stream->error = 1;
     }
-    funlockfile(stream);
     return EOF;
+}
+
+int getc(FILE *stream) {
+    flockfile(stream);
+    int result = prepare_read(stream) < 0 ? EOF : read_char_locked(stream);
+    funlockfile(stream);
+    return result;
 }
 
 int fgetc(FILE *stream) {
@@ -1447,12 +1481,24 @@ static int sync_underlying_after_read(FILE *stream) {
     return 0;
 }
 
+/* SrvrOS uses the single-byte C locale. The wide adapters set a positive
+ * orientation before delegating the byte transfer to the common buffer. */
+int fwide(FILE *stream, int mode) {
+    if (!stream) { errno = EBADF; return 0; }
+    flockfile(stream);
+    if (!stream->orientation) stream->orientation = (mode > 0) - (mode < 0);
+    int orientation = stream->orientation;
+    funlockfile(stream);
+    return orientation;
+}
+
 static int prepare_read(FILE *stream) {
     if (stream == 0 || !stream->readable) {
         errno = EBADF;
         if(stream) stream->error=1;
         return EOF;
     }
+    if (!stream->orientation) stream->orientation = -1;
     if (stream->last_op == FILE_OP_WRITE && flush_write_buffer(stream) < 0) {
         return EOF;
     }
@@ -1470,6 +1516,7 @@ static int prepare_write(FILE *stream) {
         if(stream) stream->error=1;
         return EOF;
     }
+    if (!stream->orientation) stream->orientation = -1;
     if (stream->last_op == FILE_OP_READ && sync_underlying_after_read(stream) < 0) {
         stream->error = 1;
         return EOF;
@@ -1595,6 +1642,7 @@ FILE *freopen(const char *path, const char *mode, FILE *stream) {
         close(fd);fd=target;
     }
     stream->fd=fd;stream->eof=stream->error=0;
+    stream->orientation=0;
     stream->append=info.append;
     stream->readable=(info.flags&O_ACCMODE)!=O_WRONLY;
     stream->writable=(info.flags&O_ACCMODE)!=O_RDONLY;
@@ -1862,14 +1910,29 @@ char *fgets(char *text, int size, FILE *stream) {
         return 0;
     }
     flockfile(stream);
-    int used = 0;
-    while (used + 1 < size) {
-        int c = getc(stream);
-        if (c == EOF) {
-            break;
+    if (size == 1 || prepare_read(stream) < 0) {
+        funlockfile(stream);
+        return 0;
+    }
+    size_t used = 0, capacity = (size_t)size - 1;
+    while (used < capacity) {
+        if (!stream->has_unget && stream->read_pos < stream->read_len) {
+            const unsigned char *start = stream->buffer + stream->read_pos;
+            size_t take = stream->read_len - stream->read_pos;
+            if (take > capacity - used) take = capacity - used;
+            const unsigned char *newline = memchr(start, '\n', take);
+            if (newline) take = (size_t)(newline - start) + 1;
+            memcpy(text + used, start, take);
+            stream->read_pos += take;
+            advance_position(stream, take);
+            used += take;
+        } else {
+            /* Pushback, refills and unbuffered reads follow getc exactly. */
+            int c = read_char_locked(stream);
+            if (c == EOF) break;
+            text[used++] = (char)c;
         }
-        text[used++] = (char)c;
-        if (c == '\n') {
+        if (text[used - 1] == '\n') {
             break;
         }
     }

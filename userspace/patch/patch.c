@@ -9,11 +9,15 @@
 #define PATCH_MAX_PATH 512
 
 struct text_line {
-    char *data;
+    const char *data;
     size_t length;
 };
 
+/* Input lines point into one owned, NUL-terminated buffer. Each line ends
+ * at a newline or the sentinel. Output spans borrow the original and patch
+ * buffers, both of which stay live through write_file_lines(). */
 struct line_vec {
+    char *storage;
     struct text_line *items;
     size_t count;
     size_t capacity;
@@ -37,9 +41,8 @@ static int write_all(int fd, const void *buffer, size_t length) {
 }
 
 static void free_lines(struct line_vec *lines) {
-    for (size_t i = 0; i < lines->count; i++) {
-        free(lines->items[i].data);
-    }
+    free(lines->storage);
+    lines->storage = 0;
     free(lines->items);
     lines->items = 0;
     lines->count = 0;
@@ -60,19 +63,11 @@ static int reserve_line(struct line_vec *lines) {
     return 1;
 }
 
-static int append_line_copy(struct line_vec *lines, const char *data, size_t length) {
+static int append_span(struct line_vec *lines, const char *data, size_t length) {
     if (!reserve_line(lines)) {
         return 0;
     }
-    char *copy = malloc(length + 1);
-    if (copy == 0) {
-        return 0;
-    }
-    if (length > 0) {
-        memcpy(copy, data, length);
-    }
-    copy[length] = '\0';
-    lines->items[lines->count].data = copy;
+    lines->items[lines->count].data = data;
     lines->items[lines->count].length = length;
     lines->count++;
     return 1;
@@ -115,14 +110,14 @@ static int split_lines(const char *data, size_t length, struct line_vec *lines) 
     size_t start = 0;
     for (size_t i = 0; i < length; i++) {
         if (data[i] == '\n') {
-            if (!append_line_copy(lines, data + start, i + 1 - start)) {
+            if (!append_span(lines, data + start, i + 1 - start)) {
                 return 0;
             }
             start = i + 1;
         }
     }
     if (start < length) {
-        return append_line_copy(lines, data + start, length - start);
+        return append_span(lines, data + start, length - start);
     }
     return 1;
 }
@@ -134,7 +129,7 @@ static int read_lines_from_fd(int fd, struct line_vec *lines) {
         return 0;
     }
     int ok = split_lines(data, length, lines);
-    free(data);
+    lines->storage = data;
     if (!ok) free_lines(lines);
     return ok;
 }
@@ -166,7 +161,12 @@ static int write_file_lines(const char *path, const struct line_vec *lines) {
         return 0;
     }
     for (size_t i = 0; i < lines->count; i++) {
-        if (!write_all(fd, lines->items[i].data, lines->items[i].length)) {
+        const char *start = lines->items[i].data;
+        size_t length = lines->items[i].length;
+        while (i + 1 < lines->count && start + length == lines->items[i + 1].data) {
+            length += lines->items[++i].length;
+        }
+        if (!write_all(fd, start, length)) {
             close(fd);
             cli_puts("patch: write failed: ");
             cli_puts(path);
@@ -224,8 +224,9 @@ static int parse_decimal_arg(const char *text, int *value) {
     return 1;
 }
 
-static int parse_hunk_header(const struct text_line *line, int *old_start) {
+static int parse_hunk_header(const struct text_line *line, size_t *hunk_index) {
     const char *cursor = line->data;
+    int old_start = 0;
     int old_count = 1;
     int new_start = 0;
     int new_count = 1;
@@ -233,7 +234,7 @@ static int parse_hunk_header(const struct text_line *line, int *old_start) {
         return 0;
     }
     cursor += 4;
-    if (!parse_uint(&cursor, old_start)) {
+    if (!parse_uint(&cursor, &old_start)) {
         return 0;
     }
     if (*cursor == ',') {
@@ -256,7 +257,9 @@ static int parse_hunk_header(const struct text_line *line, int *old_start) {
             return 0;
         }
     }
-    (void)old_count;
+    /* A zero-length range inserts after old_start lines. A nonempty
+     * range starts at the given one-based line number. */
+    *hunk_index = old_start > 0 && old_count ? (size_t)(old_start - 1) : (size_t)old_start;
     (void)new_start;
     (void)new_count;
     return 1;
@@ -297,7 +300,7 @@ static int extract_path(const struct text_line *line, int strip_components, char
 
 static int append_original_range(struct line_vec *out, const struct line_vec *original, size_t *index, size_t until) {
     while (*index < until && *index < original->count) {
-        if (!append_line_copy(out, original->items[*index].data, original->items[*index].length)) {
+        if (!append_span(out, original->items[*index].data, original->items[*index].length)) {
             return 0;
         }
         (*index)++;
@@ -324,15 +327,14 @@ static int apply_file_patch(const char *target, const struct line_vec *patch, si
             continue;
         }
 
-        int old_start = 0;
-        if (!parse_hunk_header(header, &old_start)) {
+        size_t hunk_index;
+        if (!parse_hunk_header(header, &hunk_index)) {
             cli_puts("patch: bad hunk header\n");
             free_lines(&original);
             free_lines(&output);
             return 0;
         }
         saw_hunk = 1;
-        size_t hunk_index = old_start > 0 ? (size_t)(old_start - 1) : 0;
         if (hunk_index < original_index || !append_original_range(&output, &original, &original_index, hunk_index)) {
             cli_puts("patch: hunk out of order\n");
             free_lines(&original);
@@ -363,7 +365,7 @@ static int apply_file_patch(const char *target, const struct line_vec *patch, si
                     return 0;
                 }
                 if (marker == ' ') {
-                    if (!append_line_copy(&output,
+                    if (!append_span(&output,
                                           original.items[original_index].data,
                                           original.items[original_index].length)) {
                         free_lines(&original);
@@ -373,7 +375,7 @@ static int apply_file_patch(const char *target, const struct line_vec *patch, si
                 }
                 original_index++;
             } else if (marker == '+') {
-                if (!append_line_copy(&output, content, content_length)) {
+                if (!append_span(&output, content, content_length)) {
                     free_lines(&original);
                     free_lines(&output);
                     return 0;

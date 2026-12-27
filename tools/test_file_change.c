@@ -25,7 +25,7 @@ const struct vfs_node *vfs_link_node(const char *path) { (void)path;return NULL;
 bool vfs_namespace_system_protects(const char *path) { (void)path;return false; }
 struct process_file *process_file_at(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return NULL; }
 uint64_t process_fd_generation(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return UINT64_MAX; }
-static struct vfs_node node={.used=true,.path="/fat/source/old",.type=VFS_NODE_FILE,.size=3,.metadata={.inode=71,.mtime=123}};
+static struct vfs_node node={.used=true,.path="/fat/source/old",.type=VFS_NODE_FILE,.size=3,.metadata={.inode=71,.mtime=123,.mode=VFS_MODE_IFREG|0600,.uid=42,.gid=43}};
 static int exists,busy,fail,calls,operation,reads,releases,read_fail,read_mismatch;static const void *invalid;
 static struct process_credentials credentials;
 static unsigned parent_checks;
@@ -53,12 +53,14 @@ int64_t vfs_check_access(const char *path,uint64_t uid,uint64_t gid,unsigned acc
     return source_parent_result;
 }
 uint64_t process_creation_mode(const char *path,uint64_t mode) {
-    assert(!strcmp(path,"/fat/target/new") && mode==0666);
-    return 0644;
+    assert(!strcmp(path,"/fat/target/new") && mode==(node.metadata.mode&0777));
+    return mode&~0027ull;
 }
 bool fs_write_file_owned(const char *path,const uint8_t *data,uint64_t length,
                            uint64_t mode,uint64_t uid,uint64_t gid) {
-    assert(parent_checks==2 && mode==0644 && uid==1001 && gid==1002);
+    assert(uid==credentials.uid && gid==credentials.gid);
+    assert(parent_checks==(uid?2:0));
+    assert(mode==(node.metadata.mode&0750));
     return fs_write_file(path,data,length);
 }
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) { (void)length;(void)writable;return address && (const void *)address!=invalid; }
@@ -91,6 +93,7 @@ void vfs_release_data(const struct vfs_node *n,const uint8_t *data) { assert(n==
 static void test_unprivileged_file_change(struct srv_file_change request) {
     credentials=(struct process_credentials){.uid=1001,.gid=1002};
     node.size=request.expected_size;
+    node.metadata.mode=VFS_MODE_IFREG|07777; /* executable, special bits and a different owner */
     int before_calls=calls, before_reads=reads;
 
     source_parent_result=SRV_ERR_ACCES;
@@ -165,14 +168,16 @@ int main(void) {
     read_fail=1;previous=calls;assert(syscall_file_change(&q)<0 && calls==previous && releases==1);read_fail=0;
     read_mismatch=1;assert(syscall_file_change(&q)<0 && calls==previous && releases==2);read_mismatch=0;
     fail=1;assert(syscall_file_change(&q)<0 && releases==3);fail=0;
+    node.metadata.mode=VFS_MODE_IFREG|04775;
     node.size=q.expected_size=2*1024*1024+17;assert(!syscall_file_change(&q) && releases==4);
     node.size=q.expected_size=SRV_FILE_DUPLICATE_MAX;assert(!syscall_file_change(&q) && releases==5);
     q.expected_size=SRV_FILE_DUPLICATE_MAX+1;previous=reads;assert(syscall_file_change(&q)==SRV_FILE_LIMIT && reads==previous);
+    node.metadata.mode=VFS_MODE_IFREG;
     node.size=q.expected_size=0;assert(!syscall_file_change(&q) && releases==6);
     q.expected_type=VFS_NODE_DIRECTORY;assert(syscall_file_change(&q)==SRV_FILE_LIMIT);
     assert(parent_checks==0);
     test_unprivileged_file_change(rename);
     puts("file-change: PASS copied ABI, stale identity/size/date/type, destination collision, "
          "open-file gate, cross-folder rename/delete/directory/copy, guarded max-size/empty snapshots, "
-         "cleanup and bounds, and non-root parent checks and operation refusals");
+         "caller ownership, masked source access, cleanup and bounds, and non-root parent checks and operation refusals");
 }

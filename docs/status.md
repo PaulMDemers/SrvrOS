@@ -1,6 +1,6 @@
 # Current status
 
-Updated 2026-11-30. Air7,2 results updated 2026-12-19. SrvrOS is an experimental x86_64 desktop OS with a shell and
+Updated 2026-11-30. Air7,2 storage results updated 2026-12-24. SrvrOS is an experimental x86_64 desktop OS with a shell and
 server capabilities. This page describes the current source baseline.
 Check the source commit of an image before assuming it contains a change;
 there is no supported stable binary release yet.
@@ -57,7 +57,7 @@ open and draft under its own acceptance ledger.
 ## Offline profile restoration
 
 [OS #502](https://github.com/PaulMDemers/SrvrOS/pull/502) adds streaming-v2
-bundle admission and restoration into a fresh offline installation. Two EFI
+bundle admission and restoration into a fresh offline exFAT installation. Two EFI
 boots verified the restored identity, local binding, preferences and exact bytes
 of all three selected documents, including a 16 MiB file. A separate v1 restore
 boot passed. The current-main refresh reproduced the proof inputs byte for byte.
@@ -251,8 +251,10 @@ lifetime and crash recovery remain under audit.
 
 | Area | Current boundary |
 | --- | --- |
+| [Installed system](disk-installation.md#fresh-ext4-installation) | Journaled ext4 by default. Legacy exFAT remains supported. [Air7,2](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb) verified two external EFI boots and file persistence. |
+| [Removable partitions](machines/macbookair7-2-current.md#december-24-physical-usb-regression-on-the-merged-installer-branch) | Air7,2 mounted FAT16, ext2, ext3 and ext4 together on one drive and verified writes after remount. |
 | exFAT / USB workspace | Repeated physical read/write/flush/remount and shell workflows passed; no journal or power-loss durability guarantee |
-| Internal storage | AHCI available in VM; laptop test profiles use a RAM boot image and USB workspace, not an internal-disk installation |
+| Internal storage | AHCI tested in QEMU. [Physical SSD access](device-compatibility.md#networking-and-storage) is limited to specific profiles. Internal installation remains unverified. |
 | Networking | e1000 and small IPv4 stack exercised in QEMU; CDC ECM USB driver has VM coverage, captured Pro adapter DHCP/DNS/HTTP and cable-status UI accepted; Air matched-adapter DHCP/DNS/HTTP and cable down/recovery accepted |
 | Air7,2 ordinary Home | [Accepted built-in profile](machines/macbookair7-2-current.md#unified-home-on-air72) with saved BCM4360 Wi-Fi, native display, screen and keyboard brightness, speaker playback, battery, CPU and fan readings. External accessories remain a separate check. |
 | Audio | HDA speaker volume/tone behavior confirmed on the Air; PCM file playback completed on hardware with zero reported underruns; prompted headphone/speaker controls reported successful in the v58 trial |

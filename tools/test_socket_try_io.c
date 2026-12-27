@@ -14,6 +14,8 @@ static uint64_t test_generation=1;
 static uint64_t revoke_at_transport;
 static bool replace_at_transport;
 static uint8_t *mutate_source;
+static uint8_t response[3 * 1024 * 1024];
+static bool large_send;
 struct process *process_current(void) { return (struct process *)1; }
 struct process_file *process_file_at(struct process *p,uint64_t fd) { assert(p==(struct process *)1);return fd==7?&file:NULL; }
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) {
@@ -60,6 +62,12 @@ int64_t net_respond_try_checked(uint64_t h,const char *b,uint64_t n,const struct
     (void)h;(void)b;(void)n;(void)t;assert(0);return -1;
 }
 int64_t net_respond_checked(uint64_t h,const char *b,uint64_t n,bool nonblock,const struct net_transfer *t) {
+    if (large_send) {
+        assert(h==42 && t->current(t->context) && nonblock);
+        assert(b!=(char *)response && n==SRV_SOCKET_TCP_TRY_COPY_MAX);
+        assert(!memcmp(b,response,n));
+        return 1400;
+    }
     assert(t->current(t->context) && b && n==3);
     if(mutate_source) { memset(mutate_source,'z',3);assert(!memcmp(b,"abc",3)); }
     return invoked(h,n,nonblock);
@@ -116,6 +124,10 @@ int main(void) {
     replace_at_transport=false;
     file.type=PROCESS_FILE_NET_CONNECTION;expected_writable=false;memcpy(buffer,"abc",3);mutate_source=buffer;
     assert(syscall_socket_try_io(7,SRV_SOCKET_SEND,buffer,3,NULL)==3 && !memcmp(buffer,"zzz",3));
+    large_send=true;
+    memset(response,'x',sizeof response);
+    assert(syscall_socket_try_io(7,SRV_SOCKET_SEND,response,sizeof response,NULL)==1400);
+    large_send=false;
     file.type=PROCESS_FILE_NET_UDP;peer=(struct srv_socket_peer){.ip=0x01020304,.port=53};memcpy(buffer,"abc",3);
     assert(syscall_socket_try_io(7,SRV_SOCKET_UDP_SEND,buffer,3,&peer)==3 && !memcmp(buffer,"zzz",3));
     puts("socket-try-io: PASS types, flags, nonblocking dispatch, mapping/peer/fd revalidation and send snapshots");

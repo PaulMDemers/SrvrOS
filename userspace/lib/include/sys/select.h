@@ -37,6 +37,10 @@ typedef struct fd_set {
 #define FD_ISSET(fd, set) \
     ((fd) >= 0 && (fd) < FD_SETSIZE && (((set)->bits[(fd) / 64] & (1ull << ((fd) % 64))) != 0))
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 int select(int nfds,
     fd_set *readfds,
     fd_set *writefds,
@@ -45,5 +49,9 @@ int select(int nfds,
 
 int pselect(int nfds,fd_set *readfds,fd_set *writefds,fd_set *exceptfds,
     const struct timespec *timeout,const sigset_t *mask);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

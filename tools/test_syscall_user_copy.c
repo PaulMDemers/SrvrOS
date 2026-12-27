@@ -17,6 +17,7 @@ static void syscall_copy_test_irq_restore(uint64_t flags) {
 #define SRVROS_SYSCALL_COPY_HOST_TEST
 #define SRVROS_SYSCALL_IO_HOST_TEST
 #include "../kernel/src/arch/x86_64/syscall.c"
+#include "test_resident_buffer.inc"
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool write) {
     (void)write;
     uintptr_t first=(uintptr_t)region, end=first+8192;

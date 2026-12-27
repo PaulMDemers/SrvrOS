@@ -38,6 +38,7 @@ bool process_should_exit_current(void){
  return false;
 }
 bool process_signal_pending_current(void){return false;}
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void){}
 uint64_t scheduler_current_thread_id(void){return 1;}
 void scheduler_yield(void){}

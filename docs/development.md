@@ -40,6 +40,11 @@ make smoke
 For an existing checkout, run `git submodule update --init --recursive` from
 the repository root before building.
 
+For [installed disk images](disk-installation.md#fresh-ext4-installation),
+also install `e2fsprogs` and `fakeroot`. Run `make -j2 install-image` to build
+`build/srvros.ext4` and its boot components. The installer assembles these
+into a GPT disk file. The live USB target remains separate.
+
 `-j2` is suitable for this dual-core MacBook Air. `make run` opens QEMU;
 `make run-ahci-net` attaches the generated exFAT disk and forwards host port
 8080 to guest port 80. Interactive disk changes persist in that image. Smoke
@@ -90,6 +95,10 @@ Windows archive and Limine's supplied `limine.exe`. Set `PYTHON=python` if the
 installation does not expose `python3`.
 
 ## Developing applications in SrvrOS
+
+With the native GTK 3 and Qt Widgets ports staged, the standard desktop
+includes both editors. See [desktop image selection](wayland.md#desktop-image)
+for build options and the diskless launcher test.
 
 Use the [native C developer disk](native-cc.md) to compile and link a desktop
 application, assemble its bundle and launch it from Terminal in QEMU.
@@ -161,6 +170,12 @@ full source build was not run during this setup pass. It requires extra developm
 venv support and iASL). Its hardware identity assumptions need correction;
 read the review below before using it as hardware evidence.
 
+## C++20 applications
+
+Run `make -j2 srvros-cxx-sdk` for threaded libc++, libc++abi and libunwind.
+See the [SDK guide](cxx-sdk.md) for C++20 flags, shared libraries, exception
+handling and QEMU checks.
+
 ## Node port recovery
 
 The incoming repository at `7d13270` recorded Node gitlink
@@ -175,11 +190,13 @@ patch passes `git apply --check` against that release, but it must not be
 assumed to contain every change in the missing local commits. The upstream
 checkout is left unpatched and clean.
 
-Recover the old Node repository or a Git bundle from the previous development
-machine before resuming the full Node runtime port. Preserve the missing
-commit's changes as tracked patches or publish them to an accessible fork.
-The default OS image and baseline tests do not build the full Node runtime;
-prior Node runtime milestones are not reproduced by this setup pass.
+The [Linux CLI bootstrap](node-port.md#linux-cli-bootstrap) starts from the
+public pin and needs no recovered sources. Run `make -j2 test-node-cli` for
+its QEMU checks. Follow the [V8 build instructions](node-port.md#linux-v8-cross-build-m2)
+for the LLVM prerequisites and `make test-node-v8`. Use `make -j2 test-node-runtime` for
+[Node with V8 and libuv](node-port.md#integrated-node-runtime-m4).
+Run `make -j2 test-node-apps` for the [filesystem and network applications](node-port.md#node-applications-m5).
+The default OS image ships only the separate compatibility probe.
 
 See [the October 2026 review](project-review-2026-10-16.md) for the physical
 hardware findings and validation results.

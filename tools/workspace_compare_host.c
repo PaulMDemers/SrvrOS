@@ -69,6 +69,15 @@ static void raw_contained(void) {
 }
 void console_write(const char *s){if(!strcmp(s,"workspace: ready at /work/srvros-work\n"))raw_contained();}
 void console_printf(const char *fmt,...) {
+    /* The shared ready message now takes the mountpoint as an argument.
+     * Keep the exact /work remount boundary for the raw extent audit. */
+    if(!strcmp(fmt,"workspace: ready at %s/srvros-work\n")) {
+        va_list args;va_start(args,fmt);
+        assert(!strcmp(va_arg(args,const char *),"/work"));
+        va_end(args);
+        raw_contained();
+        return;
+    }
     if(strncmp(fmt,"storage-only",12)&&strncmp(fmt,"Storage-only",12)&&strncmp(fmt,"exfat-sidecar",13))return;
     va_list args;va_start(args,fmt);
     if(logical_metadata_clock && !strncmp(fmt,"Storage-only comparison: sample",31)) {

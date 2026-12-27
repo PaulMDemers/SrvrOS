@@ -49,7 +49,14 @@ static int copy_file(const char *source, const char *dest) {
         cli_puts("\n");
         return 1;
     }
-    out_fd = (int)srv_open_mode(dest, SRV_OPEN_WRITE | SRV_OPEN_CREATE | SRV_OPEN_TRUNC);
+    struct srv_stat src;
+    if (srv_fstat(in_fd, &src) < 0) {
+        srv_close(in_fd);
+        cli_puts("mv: cannot inspect source\n");
+        return 1;
+    }
+    out_fd = (int)srv_open_mode(dest, SRV_OPEN_WRITE | SRV_OPEN_CREATE | SRV_OPEN_TRUNC |
+        SRV_OPEN_PERMISSIONS | ((src.mode & 0777) << SRV_OPEN_MODE_SHIFT));
     if (out_fd < 0) {
         srv_close(in_fd);
         cli_puts("mv: cannot open dest ");
@@ -159,11 +166,13 @@ int main(int argc, char **argv) {
             }
         }
 
-        if (srv_rename(source, dest) == 0) {
+        long result = srv_rename(source, dest);
+        if (result == 0) {
             continue;
         }
-        if (source_type == 1) {
-            cli_puts("mv: cannot move directory: ");
+        /* A refused rename must never turn into a copy and unlink. */
+        if (result != SRV_ERR_XDEV || source_type == 1) {
+            cli_puts("mv: cannot move ");
             cli_puts(argv[i]);
             cli_puts("\n");
             status = 1;

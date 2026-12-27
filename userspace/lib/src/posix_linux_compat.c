@@ -38,17 +38,17 @@ static uint64_t timespec_to_ticks_ceil(const struct timespec *ts) {
     return ticks == 0 ? 1 : ticks;
 }
 
-static uint64_t absolute_timespec_to_relative_ticks(const struct timespec *ts) {
+static uint64_t absolute_timespec_to_relative_ticks(int clock_id, const struct timespec *ts) {
     if (ts == 0) {
         return 0;
     }
     struct timespec now;
-    if (clock_gettime(CLOCK_REALTIME, &now) < 0) {
-        return 1;
+    if (clock_gettime(clock_id, &now) < 0) {
+        return 0;
     }
     if (ts->tv_sec < now.tv_sec ||
         (ts->tv_sec == now.tv_sec && ts->tv_nsec <= now.tv_nsec)) {
-        return 1;
+        return 0;
     }
     struct timespec delta = {
         .tv_sec = ts->tv_sec - now.tv_sec,
@@ -72,14 +72,18 @@ static long linux_futex(uint32_t *address, int operation, uint32_t expected, con
         return woke;
     }
     if (command == LINUX_FUTEX_WAIT || command == LINUX_FUTEX_WAIT_BITSET) {
-        uint64_t timeout_ticks = 0;
-        if (timeout != 0) {
-            timeout_ticks = ((operation & LINUX_FUTEX_CLOCK_REALTIME) != 0 ||
-                    command == LINUX_FUTEX_WAIT_BITSET)
-                ? absolute_timespec_to_relative_ticks(timeout)
-                : timespec_to_ticks_ceil(timeout);
+        int realtime = operation & LINUX_FUTEX_CLOCK_REALTIME;
+        int absolute = timeout && (realtime || command == LINUX_FUTEX_WAIT_BITSET);
+        int clock_id = realtime ? CLOCK_REALTIME : CLOCK_MONOTONIC;
+        uint64_t ticks = absolute ? absolute_timespec_to_relative_ticks(clock_id, timeout)
+                                  : timespec_to_ticks_ceil(timeout);
+        /* Zero means indefinite in the kernel. Even an expired deadline
+         * must first check the word for EAGAIN. A tick may expire early. */
+        long waited = srv_futex_wait(address, expected, timeout && !ticks ? 1 : ticks);
+        while (absolute && waited == -ETIMEDOUT &&
+               (ticks = absolute_timespec_to_relative_ticks(clock_id, timeout)) != 0) {
+            waited = srv_futex_wait(address, expected, ticks);
         }
-        long waited = srv_futex_wait(address, expected, timeout_ticks);
         if (waited < 0) {
             errno = (int)-waited;
             return -1;

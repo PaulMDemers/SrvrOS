@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <unistd.h>
 extern char **environ;
@@ -40,6 +42,25 @@ int posix_futex_exit_child(void) {
     return 99; /* Process cancellation must take over before syscall return. */
 }
 int posix_futex_test(void) {
+    /* FUTEX_WAIT_BITSET_PRIVATE, with and without FUTEX_CLOCK_REALTIME.
+     * The Rust standard library supplies an absolute monotonic deadline. */
+    for (int realtime = 0; realtime <= 1; ++realtime) {
+        int clock = realtime ? CLOCK_REALTIME : CLOCK_MONOTONIC;
+        struct timespec until, now;
+        CHECK(!clock_gettime(clock, &until));
+        until.tv_nsec += 100000000L;
+        if (until.tv_nsec >= 1000000000L) {
+            ++until.tv_sec;
+            until.tv_nsec -= 1000000000L;
+        }
+        word = 0;
+        CHECK(syscall(SYS_futex, &word, 9 | 128 | (realtime ? 256 : 0),
+                      0u, &until, NULL, UINT32_MAX) == -1 && errno == ETIMEDOUT);
+        CHECK(!clock_gettime(clock, &now));
+        CHECK(now.tv_sec > until.tv_sec ||
+              (now.tv_sec == until.tv_sec && now.tv_nsec >= until.tv_nsec));
+    }
+
     struct sigaction action={.sa_handler=handler,.sa_flags=SA_RESTART},old;
     sigset_t set,previous;sigemptyset(&set);sigaddset(&set,SIGUSR2);
     CHECK(sigaction(SIGUSR2,&action,&old)==0);

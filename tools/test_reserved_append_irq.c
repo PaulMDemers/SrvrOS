@@ -114,3 +114,5 @@ int main(void) {
     puts("reserved-append-irq: PASS generic IF1 borrow/release closure, refs1 through backend/free, queued exact-slot reuse only after reset, atomic shared-ref release, BUSY FD/dup preservation and original IF restoration");
     return 0;
 }
+
+#include "test_process_file_pages.inc"

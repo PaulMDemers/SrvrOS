@@ -292,12 +292,15 @@ static bool boot_system_init_mode(const char *cmdline, bool timer_running, bool 
     (void)cmdline;
 #endif
     bool init_ready = false;
+    /* A pending install may require archive verification and file restores
+     * before init can start services. Preserve the normal boot deadline. */
+    bool recovering = !network_probe && vfs_lookup("/fat/var/srvpkg/pending") != NULL;
     int64_t init_pid = process_spawn_background_elf_args_quiet("/init", network_probe ? "--network-probe" : "--system");
     if (init_pid >= 0) {
         (void)process_set_reaper((uint64_t)init_pid);
         console_printf("init: started pid=%u\n", (uint64_t)init_pid);
         uint64_t init_start = timer_monotonic_us();
-        bool ready = timer_running && process_wait_startup((uint64_t)init_pid, 300);
+        bool ready = timer_running && process_wait_startup((uint64_t)init_pid, recovering ? 12000 : 300);
         init_ready = ready;
         console_printf("init: readiness=%s elapsed_us=%u\n", ready ? "ready" : (timer_running ? "timeout-or-exit" : "clock-unavailable"),
             timer_monotonic_us() - init_start);

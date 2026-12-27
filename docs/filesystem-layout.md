@@ -1,6 +1,6 @@
 # Filesystem layout and root contract
 
-Updated November 30, 2026. Global activation follows the explicit namespace proof
+Updated December 24, 2026. Global activation follows the explicit namespace proof
 in [PR308](https://github.com/PaulMDemers/SrvrOS/pull/308).
 
 ## Current support and evidence
@@ -9,7 +9,10 @@ Main includes canonical path activation with `/fat` and `/work` compatibility.
 The generated system volume puts command-line tools and ports under `/fat/bin`,
 visible as `/bin` and `/usr/bin` through the system namespace. Rebuilt images
 omit the historical root-level `bin-*` copies. App bundles live under `/usr/apps`.
-The installed-root proof covers a disposable EFI/GPT boot. The offline workspace
+[Fresh installations](disk-installation.md#fresh-ext4-installation) use
+journaled ext4. The same paths work on legacy exFAT systems. Both formats
+have disposable EFI/GPT boot coverage. The [Air7,2 trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
+also verified persistence on an external ext4 system. The offline workspace
 inspector supports explicit partition-GUID selection on a validated GPT and
 refuses ambiguous automatic selection.
 [Canonical paths (PR313)](https://github.com/PaulMDemers/SrvrOS/pull/313) ·
@@ -1602,8 +1605,8 @@ ordinary disposable VM boot. Evidence and limitations are recorded below.
   A serial is not a security identity. The workspace must not silently become the
   OS root or replace another user's HOME.
 - VFS is a flat table of stable node addresses, with initramfs directories
-  synthesized at boot. It has 32,768 total slots. exFAT supports four mounts,
-  8,192 files and 2,048 directories per mount, and paths of at most 1023 bytes
+  synthesized at boot. It has 32,768 total slots shared by files and directories.
+  exFAT supports six mounts and paths of at most 1023 bytes
   including the mount prefix (1024-byte buffer; components are at most 255 bytes). Capacity includes internal
   metadata and temporary replacement files; free bytes alone do not admit a write.
 - exFAT imports a constrained ASCII entry subset, rejects unsupported layouts

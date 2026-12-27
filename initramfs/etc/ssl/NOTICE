@@ -1,0 +1,16 @@
+SrvrOS system trust anchors
+
+certs/ca-certificates.crt contains 112 public Mozilla CA certificates from
+Ubuntu ca-certificates 20261130ubuntu0.26.04.1. Copyright Mozilla Contributors.
+The Mozilla data is available under the Mozilla Public License 2.0.
+See MPL-2.0.txt and https://www.mozilla.org/MPL/2.0/.
+
+Source package
+https://launchpad.net/ubuntu/+source/ca-certificates/20261130ubuntu0.26.04.1
+
+Reproduce from this version by concatenating the package-owned files in
+/usr/share/ca-certificates/mozilla/*.crt in LC_ALL=C order. No administrator,
+local development or profile trust anchors are included.
+
+SHA-256
+b918b8b1a591680e401da3b0d4226d6fad4dada17e1e0186520da2b4b9e88355

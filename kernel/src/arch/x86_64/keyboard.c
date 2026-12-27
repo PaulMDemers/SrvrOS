@@ -50,7 +50,7 @@ static const char scancode_set1[128] = {
     0, 27, '1', '2', '3', '4', '5', '6',
     '7', '8', '9', '0', '-', '=', '\b', '\t',
     'q', 'w', 'e', 'r', 't', 'y', 'u', 'i',
-    'o', 'p', '[', ']', '\n', 0, 'a', 's',
+    'o', 'p', '[', ']', '\r', 0, 'a', 's',
     'd', 'f', 'g', 'h', 'j', 'k', 'l', ';',
     '\'', '`', 0, '\\', 'z', 'x', 'c', 'v',
     'b', 'n', 'm', ',', '.', '/', 0, '*',
@@ -61,7 +61,7 @@ static const char scancode_set1_shift[128] = {
     0, 27, '!', '@', '#', '$', '%', '^',
     '&', '*', '(', ')', '_', '+', '\b', '\t',
     'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I',
-    'O', 'P', '{', '}', '\n', 0, 'A', 'S',
+    'O', 'P', '{', '}', '\r', 0, 'A', 'S',
     'D', 'F', 'G', 'H', 'J', 'K', 'L', ':',
     '"', '~', 0, '|', 'Z', 'X', 'C', 'V',
     'B', 'N', 'M', '<', '>', '?', 0, '*',
@@ -78,7 +78,7 @@ static const char hid_usage[256] = {
     [0x1c] = 'y', [0x1d] = 'z',
     [0x1e] = '1', [0x1f] = '2', [0x20] = '3', [0x21] = '4',
     [0x22] = '5', [0x23] = '6', [0x24] = '7', [0x25] = '8',
-    [0x26] = '9', [0x27] = '0', [0x28] = '\n', [0x29] = 27,
+    [0x26] = '9', [0x27] = '0', [0x28] = '\r', [0x29] = 27,
     [0x2a] = '\b', [0x2b] = '\t', [0x2c] = ' ', [0x2d] = '-',
     [0x2e] = '=', [0x2f] = '[', [0x30] = ']', [0x31] = '\\',
     [0x33] = ';', [0x34] = '\'', [0x35] = '`', [0x36] = ',',
@@ -95,7 +95,7 @@ static const char hid_usage_shift[256] = {
     [0x1c] = 'Y', [0x1d] = 'Z',
     [0x1e] = '!', [0x1f] = '@', [0x20] = '#', [0x21] = '$',
     [0x22] = '%', [0x23] = '^', [0x24] = '&', [0x25] = '*',
-    [0x26] = '(', [0x27] = ')', [0x28] = '\n', [0x29] = 27,
+    [0x26] = '(', [0x27] = ')', [0x28] = '\r', [0x29] = 27,
     [0x2a] = '\b', [0x2b] = '\t', [0x2c] = ' ', [0x2d] = '_',
     [0x2e] = '+', [0x2f] = '{', [0x30] = '}', [0x31] = '|',
     [0x33] = ':', [0x34] = '"', [0x35] = '~', [0x36] = '<',
@@ -575,7 +575,7 @@ void keyboard_release_usage(struct keyboard_usage_state *state) {
     keyboard_irq_restore(flags);
 }
 
-bool keyboard_try_read_char(char *out) {
+static bool keyboard_take_raw(char *out) {
     if (read_index == write_index) {
         return false;
     }
@@ -586,8 +586,23 @@ bool keyboard_try_read_char(char *out) {
     return true;
 }
 
+/* Legacy kernel readers expect newline on Enter. The TTY commit path
+ * needs the original byte so it can apply the current input flags. */
+static bool keyboard_newline(bool consumed,char *out) {
+    if (consumed && *out=='\r') *out='\n';
+    return consumed;
+}
+
+bool keyboard_try_read_char(char *out) {
+    return keyboard_newline(keyboard_take_raw(out),out);
+}
+
+static bool keyboard_scan_raw(char *out) {
+    return keyboard_take_raw(out) || serial_try_read_char(out);
+}
+
 bool keyboard_scan_char(char *out) {
-    return keyboard_try_read_char(out) || serial_try_read_char(out);
+    return keyboard_newline(keyboard_scan_raw(out),out);
 }
 
 static bool keyboard_has_char(void *arg) {
@@ -601,7 +616,7 @@ static bool keyboard_has_char(void *arg) {
 char keyboard_read_char(void) {
     char c;
 
-    while (!keyboard_try_read_char(&c) && !serial_try_read_char(&c)) {
+    while (!keyboard_scan_char(&c)) {
         if (process_should_exit_current()) {
             return 0;
         }
@@ -625,7 +640,7 @@ int keyboard_read_char_commit(char *out,bool block,int (*eligible)(void *),void 
         uint64_t flags=keyboard_irq_save();
         int status=eligible(context);
         if(status){keyboard_irq_restore(flags);return status;}
-        bool consumed=keyboard_scan_char(out);
+        bool consumed=keyboard_scan_raw(out);
         if(consumed && commit)commit(context,*out);
         keyboard_irq_restore(flags);
         if(consumed)return 1;
@@ -634,7 +649,9 @@ int keyboard_read_char_commit(char *out,bool block,int (*eligible)(void *),void 
     }
 }
 int keyboard_read_char_checked(char *out,bool block,int (*eligible)(void *),void *context) {
-    return keyboard_read_char_commit(out,block,eligible,NULL,context);
+    int got=keyboard_read_char_commit(out,block,eligible,NULL,context);
+    keyboard_newline(got>0,out);
+    return got;
 }
 
 uint64_t keyboard_buffered_count(void) {

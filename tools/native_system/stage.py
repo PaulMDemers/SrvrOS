@@ -3,6 +3,14 @@ from pathlib import Path
 import argparse
 import json
 import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check_system_ca
+import system_pins
+from native_system.command_runtime import command_runtime
+from mk_exfat_image import ca_refresh_service, system_update_service
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--source-boot", action="store_true")
@@ -65,7 +73,7 @@ typedef char check_trace_tls[sizeof(struct trace_tls)+sizeof(struct boot_tls_blo
             text = text.replace("static _Thread_local struct tool_phase_trace surface_trace_phase;", "#define surface_trace_phase TRACE_TLS->surface_phase")
         if p.name in ("expr.c", "sh.c"):
             text = '#include "expr.h"\n' + text
-        if p == Path("userspace/srvpkg/review.c"):
+        if p in (Path("userspace/srvpkg/review.c"), Path("userspace/srvpkg/browser.c")):
             text = text.replace("#include <stdatomic.h>", """typedef volatile int atomic_int;
 #define atomic_store_explicit(p,x,o) __atomic_store_n(p,x,o)
 #define atomic_load_explicit(p,o) __atomic_load_n(p,o)""")
@@ -100,11 +108,38 @@ def groups(name, paths, flags=""):
     return parts
 
 
-# Keep command-line tools free of the full graphical widget/font payload.
-b = "../bootstrap/"
-commands.append("-I../bootstrap -r -o obj/base.o " +
-                " ".join(b+n for n in ["crt.o", *[f"libc{i}.o" for i in range(3, 9)],
-                                        "lib/mem.c","lib/sys.c","lib/signal_runtime.c"]))
+def package_tls():
+    # Use the same verified SrvrPorts profile and translation units as
+    # tools/srvpkg_tls.mk. Only the guest compiler produces the objects.
+    tls = out/"mbedtls"
+    subprocess.run([sys.executable, "ports/srvros/mbedtls/stage.py", tls], check=True)
+    units = [line.split()[-1] for line in (tls/"build.sh").read_text().splitlines()
+             if line.startswith("/devkit/sdk/bin/cc ")]
+    if "library/srvr_platform.c" not in units:
+        raise ValueError("missing Mbed TLS platform source")
+    for p in tls.rglob("*"):
+        if (p.is_file() and p.suffix != ".h" and p.name not in ("LICENSE", "build.sh")
+                and p.relative_to(tls).as_posix() not in units):
+            p.unlink()
+    return groups("tls", ["mbedtls/"+unit for unit in units], "-Imbedtls/include -Imbedtls/library")
+
+
+def system_trust():
+    trust = Path("initramfs/etc/ssl")
+    check_system_ca.check(trust)
+    system_pins.stage(trust.parent, out/trust.parent)
+    for rel in ("certs/ca-certificates.crt", "NOTICE", "MPL-2.0.txt"):
+        stage(trust/rel)
+    policy = trust/"ca-update.conf"
+    if policy.exists():
+        stage(policy)
+    (out/"ca-refresh.svc").write_bytes(ca_refresh_service(policy.exists()))
+    files.append(("ca-refresh.svc", "etc/services/ca-refresh.svc"))
+    (out/"system-update.svc").write_bytes(system_update_service())
+    files.append(("system-update.svc", "etc/services/system-update.svc"))
+
+
+commands.append(command_runtime(Path("build/ports/tinycc/sdk/bootstrap")))
 stage(Path("ports/upstream/stb/stb_image.h"))
 copy_headers("userspace/wifihttpprobe")
 copy_headers("ports/upstream/linenoise")
@@ -145,6 +180,19 @@ for name in ["init"] + base + gui:
                   "../kernel/kernel/src/sha256.c"]
         copy_headers("userspace/localauth/vendor")
         extra += zparts
+        if source_boot:
+            system_trust()
+            flags += " -DSRVPKG_TLS -Imbedtls/include"
+            # Share the repository verifier and TLS client. Keep the GUI
+            # and its entry point out of the background workers.
+            frontend = ["userspace/srvpkg/main.c", "userspace/srvpkg/review.c", "userspace/srvpkg/browser.c"]
+            extra += groups("repo", [p for p in paths if p not in frontend], flags)
+            extra += package_tls()
+            for program in ("ca-refresh", "system-update"):
+                worker = stage(Path("userspace")/program/"main.c")
+                commands.append(f"{flags} -o bin/{program} {worker} " + " ".join(extra))
+                files.append((f"bin/{program}", f"bin/{program}"))
+            paths = frontend
     if not paths:
         raise ValueError(name)
     if len(paths) > 1:

@@ -522,7 +522,32 @@ static void run_command(char *line) {
     }
 }
 
+/* Only the installer interprets the journal. Do not let the service tree
+ * start on a mixed selection, even if recovery itself was interrupted. */
+static long pending_system_change(void) {
+    long fd = syscall2(SYS_OPEN_MODE, (long)"/fat/var/srvpkg/pending", SRV_OPEN_READ | SRV_OPEN_NONBLOCK);
+    if (fd == SRV_ERR_NOENT) return 0;
+    if (fd < 0 || syscall1(SYS_CLOSE, fd) < 0) return -1;
+    return 1;
+}
+
+static int recover_system_packages(void) {
+    long pending = pending_system_change();
+    if (!pending) return 1;
+    if (pending < 0) return 0;
+    write_text("init: recovering interrupted system package change\n");
+    long pid = spawn_bg_args_fds("/usr/bin/srvpkg", "system recover", -1, -1);
+    uint64_t status = 1;
+    if (pid < 0 || wait_pid((uint64_t)pid, &status) <= 0 || status || pending_system_change()) return 0;
+    write_text("init: system package recovery complete\n");
+    return 1;
+}
+
 static int system_main(void) {
+    if (!recover_system_packages()) {
+        write_text("init: services stopped. Inspect the volume and run srvpkg system recover before reboot.\n");
+        return 1;
+    }
     int log_fd = open_init_log();
     uint64_t status = 0;
     long pid = -1;

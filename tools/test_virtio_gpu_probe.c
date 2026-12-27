@@ -7,6 +7,7 @@
 #define VGPU_PROBE_HOST_TEST
 #include "../kernel/src/drivers/virtio_gpu_probe.c"
 
+#define RESOURCES (2 * VGPU_SCANOUTS)
 #define FB 0xe0000000ull
 #define FRAME0 0x100000ull
 #define BACKING0 0x1000000ull
@@ -22,21 +23,26 @@ static bool timeout_mode, stuck_reset, selector_reject, collision;
 static bool fail_restore, fail_unmap, reference_clock;
 static uint64_t clock_us, clock_step;
 static unsigned bad_response;
-static bool presenting, frame_live[3], backing_live[2];
-static uint8_t *backing_memory[2];
-static uint64_t backing_sizes[2], last_fence;
+static bool presenting, frame_live[3], backing_live[RESOURCES];
+static uint8_t *backing_memory[RESOURCES];
+static uint64_t backing_sizes[RESOURCES], last_fence;
 static unsigned backing_allocated, backing_freed, fail_backing;
-static unsigned commands, command_types[128], fail_command, host_scanout;
-static bool created[2], attached[2];
+static unsigned commands, command_types[128], fail_command;
+static bool created[RESOURCES];
+static uint8_t *attached[RESOURCES];
+static struct display_mode primary_mode, secondary, third;
+static unsigned second_slot;
+static unsigned scanouts[VGPU_SCANOUTS];
+#define host_scanout scanouts[0]
 static unsigned checkpoint_count;
-static uint32_t *host_pixels[2], *host_front_snapshot;
+static uint32_t *host_pixels[RESOURCES], *host_front_snapshot;
 static const uint32_t *oracle_staging;
 static uint64_t oracle_pitch;
 static unsigned oracle_frames, transfers;
-static struct gpu_rect last_transfer;
+static struct gpu_rect last_transfer, views[VGPU_SCANOUTS];
 
 static void host_images_reset(void) {
-    for (unsigned i = 0; i < 2; ++i) { free(host_pixels[i]); host_pixels[i] = NULL; }
+    for (unsigned i = 0; i < RESOURCES; ++i) { free(host_pixels[i]); host_pixels[i] = NULL; }
     free(host_front_snapshot); host_front_snapshot = NULL;
 }
 
@@ -133,7 +139,7 @@ uint64_t pmm_alloc_frame_tagged(enum pmm_frame_tag tag) {
 uint64_t pmm_alloc_frames_tagged(uint64_t count, enum pmm_frame_tag tag) {
     assert(presenting && count && tag == PMM_FRAME_DMA);
     if (fail_backing && backing_allocated + 1 == fail_backing) return 0;
-    for (unsigned i = 0; i < 2; ++i) if (!backing_live[i]) {
+    for (unsigned i = 0; i < RESOURCES; ++i) if (!backing_live[i]) {
         backing_memory[i] = malloc(count * 4096);
         assert(backing_memory[i]);
         memset(backing_memory[i], 0xa5, count * 4096);
@@ -147,7 +153,7 @@ void *pmm_phys_to_virt(uint64_t physical) {
     if (physical >= BACKING0) {
         unsigned index = (unsigned)((physical - BACKING0) / VGPU_BACKING_LIMIT);
         unsigned offset = (unsigned)((physical - BACKING0) % VGPU_BACKING_LIMIT);
-        assert(index < 2 && backing_live[index] && offset < backing_sizes[index]);
+        assert(index < RESOURCES && backing_live[index] && offset < backing_sizes[index]);
         return backing_memory[index] + offset;
     }
     assert(physical >= FRAME0 && physical < FRAME0 + 3 * 4096);
@@ -166,8 +172,8 @@ void pmm_free_frame(uint64_t physical) {
 void pmm_free_frame_range(uint64_t physical, uint64_t count) {
     free_safe();
     unsigned i = (unsigned)((physical - BACKING0) / VGPU_BACKING_LIMIT);
-    assert(i < 2 && backing_live[i] && backing_sizes[i] == count * 4096);
-    assert(host_scanout == 0); /* Reset retired scanout before backing free. */
+    assert(i < RESOURCES && backing_live[i] && backing_sizes[i] == count * 4096);
+    for (unsigned slot = 0; slot < VGPU_SCANOUTS; ++slot) assert(!scanouts[slot]);
     free(backing_memory[i]); backing_memory[i] = NULL;
     backing_live[i] = false; ++backing_freed;
 }
@@ -187,12 +193,36 @@ uint32_t vgpu_test_mmio_read(uint64_t physical, unsigned width) {
     return get(mmio, offset, width);
 }
 static void resource_command(struct gpu_header *request) {
+    if (request->type == 0x103) {
+        struct scanout_command *off = (void *)request;
+        if (!off->resource) {
+            assert(off->scanout && off->scanout < VGPU_SCANOUTS);
+            assert(!off->rect.width && !off->rect.height);
+            scanouts[off->scanout] = 0;
+            return;
+        }
+    }
+    unsigned slot = 0;
+    if (request->type != 0x100) {
+        /* Resource ID follows the header on create and attach, and follows
+         * the geometry fields on transfer, scanout and flush. */
+        uint32_t id;
+        switch (request->type) {
+        case 0x105: id = ((struct transfer_command *)request)->resource; break;
+        case 0x103: id = ((struct scanout_command *)request)->resource; break;
+        case 0x104: id = ((struct flush_command *)request)->resource; break;
+        default: memcpy(&id, request + 1, sizeof(id)); break;
+        }
+        assert(id && id <= RESOURCES);
+        slot = (id - 1) / 2;
+    }
+    const struct scanout_state *output = &presentation.outputs[slot];
     switch (request->type) {
     case 0x100: break;
     case 0x101: {
         struct create_2d_command *r = (void *)request;
-        assert(r->resource >= 1 && r->resource <= 2 && !created[r->resource - 1]);
-        assert(r->format == 2 && r->width == presentation.width && r->height == presentation.height);
+        assert(r->resource >= 1 && r->resource <= RESOURCES && !created[r->resource - 1]);
+        assert(r->format == 2 && r->width == output->width && r->height == output->height);
         host_pixels[r->resource - 1] = malloc((size_t)r->width * r->height * 4);
         assert(host_pixels[r->resource - 1]);
         memset(host_pixels[r->resource - 1], 0xcd, (size_t)r->width * r->height * 4);
@@ -201,24 +231,27 @@ static void resource_command(struct gpu_header *request) {
     }
     case 0x106: {
         struct attach_command *r = (void *)request;
-        assert(r->resource >= 1 && r->resource <= 2 && created[r->resource - 1]);
-        assert(!attached[r->resource - 1] && r->entries == 1 && r->length == presentation.bytes);
-        assert(r->address == BACKING0 + (r->resource - 1) * VGPU_BACKING_LIMIT);
-        attached[r->resource - 1] = true;
+        assert(r->resource >= 1 && r->resource <= RESOURCES && created[r->resource - 1]);
+        assert(!attached[r->resource - 1] && r->entries == 1 && r->length == output->bytes);
+        if (!slot) assert(r->address == BACKING0 + (r->resource - 1) * VGPU_BACKING_LIMIT);
+        attached[r->resource - 1] = pmm_phys_to_virt(r->address);
+        for (unsigned i = 0; i < RESOURCES; ++i)
+            if (i != r->resource - 1) assert(attached[i] != attached[r->resource - 1]);
         break;
     }
     case 0x105: {
         struct transfer_command *r = (void *)request;
-        assert(r->resource >= 1 && r->resource <= 2 && attached[r->resource - 1]);
-        assert(r->resource != host_scanout && r->rect.width && r->rect.height);
-        assert(r->rect.x < presentation.width && r->rect.width <= presentation.width - r->rect.x);
-        assert(r->rect.y < presentation.height && r->rect.height <= presentation.height - r->rect.y);
-        assert(r->offset == ((uint64_t)r->rect.y * presentation.width + r->rect.x) * 4);
-        if (host_scanout && host_front_snapshot)
-            assert(!memcmp(backing_memory[host_scanout - 1], host_front_snapshot, presentation.bytes));
+        assert(r->resource >= 1 && r->resource <= RESOURCES && attached[r->resource - 1]);
+        assert(r->rect.width && r->rect.height);
+        for (unsigned i = 0; i < VGPU_SCANOUTS; ++i) assert(r->resource != scanouts[i]);
+        assert(r->rect.x < output->width && r->rect.width <= output->width - r->rect.x);
+        assert(r->rect.y < output->height && r->rect.height <= output->height - r->rect.y);
+        assert(r->offset == ((uint64_t)r->rect.y * output->width + r->rect.x) * 4);
+        if (!slot && scanouts[slot] && host_front_snapshot)
+            assert(!memcmp(attached[scanouts[slot] - 1], host_front_snapshot, output->bytes));
         for (unsigned y = 0; y < r->rect.height; ++y) {
-            uint64_t destination = (uint64_t)(r->rect.y + y) * presentation.width + r->rect.x;
-            const uint8_t *source = backing_memory[r->resource - 1] + r->offset + (uint64_t)y * presentation.width * 4;
+            uint64_t destination = (uint64_t)(r->rect.y + y) * output->width + r->rect.x;
+            const uint8_t *source = attached[r->resource - 1] + r->offset + (uint64_t)y * output->width * 4;
             memcpy(host_pixels[r->resource - 1] + destination, source, r->rect.width * 4);
         }
         last_transfer = r->rect;
@@ -227,25 +260,34 @@ static void resource_command(struct gpu_header *request) {
     }
     case 0x103: {
         struct scanout_command *r = (void *)request;
-        assert(r->resource >= 1 && r->resource <= 2 && attached[r->resource - 1]);
-        assert(r->resource != host_scanout && r->scanout == 0);
-        assert(!r->rect.x && !r->rect.y && r->rect.width == presentation.width && r->rect.height == presentation.height);
-        host_scanout = r->resource;
+        assert(r->resource >= 1 && r->resource <= RESOURCES && attached[r->resource - 1]);
+        if (presentation.layout == VGPU_EXTENDED) {
+            assert(!slot && r->scanout < VGPU_SCANOUTS && scanouts[r->scanout] != r->resource);
+            assert(r->rect.width && r->rect.x + r->rect.width <= output->width);
+            assert(r->rect.height && r->rect.y + r->rect.height <= output->height);
+            views[r->scanout] = r->rect;
+            scanouts[r->scanout] = r->resource;
+            break;
+        }
+        assert(r->resource != scanouts[slot] && r->scanout == slot);
+        assert(!r->rect.x && !r->rect.y && r->rect.width == output->width && r->rect.height == output->height);
+        scanouts[slot] = r->resource;
         break;
     }
     case 0x104: {
         struct flush_command *r = (void *)request;
-        assert(r->resource == host_scanout);
-        assert(!r->rect.x && !r->rect.y && r->rect.width == presentation.width && r->rect.height == presentation.height);
+        assert(r->resource == scanouts[slot]);
+        assert(!r->rect.x && !r->rect.y && r->rect.width == output->width && r->rect.height == output->height);
+        if (slot) break;
         if (oracle_staging) {
-            for (unsigned y = 0; y < presentation.height; ++y)
-                assert(!memcmp(host_pixels[host_scanout - 1] + (uint64_t)y * presentation.width,
-                    (const uint8_t *)oracle_staging + y * oracle_pitch, presentation.width * 4));
+            for (unsigned y = 0; y < output->height; ++y)
+                assert(!memcmp(host_pixels[scanouts[slot] - 1] + (uint64_t)y * output->width,
+                    (const uint8_t *)oracle_staging + y * oracle_pitch, output->width * 4));
             ++oracle_frames;
         }
-        if (!host_front_snapshot) host_front_snapshot = malloc(presentation.bytes);
+        if (!host_front_snapshot) host_front_snapshot = malloc(output->bytes);
         assert(host_front_snapshot);
-        memcpy(host_front_snapshot, backing_memory[host_scanout - 1], presentation.bytes);
+        memcpy(host_front_snapshot, attached[scanouts[slot] - 1], output->bytes);
         break;
     }
     default: assert(!"unexpected GPU command");
@@ -277,7 +319,9 @@ static void complete(void) {
     r->header.type = request->type == 0x100 ? 0x1101 : 0x1100;
     r->header.flags = 1; r->header.fence = request->fence;
     if (presenting) resource_command(request);
-    r->modes[0] = (struct display_mode){0, 0, 1280, 800, 1, 0};
+    r->modes[0] = primary_mode;
+    r->modes[5] = third;
+    r->modes[second_slot] = secondary;
     unsigned slot = q->used_index % VGPU_QUEUE_SIZE;
     q->used_ring[slot].id = 0;
     q->used_ring[slot].length = q->descriptors[1].length;
@@ -305,6 +349,11 @@ static void complete(void) {
 void vgpu_test_mmio_write(uint64_t physical, unsigned width, uint32_t value) {
     unsigned offset = mmio_offset(physical, width);
     unsigned common = get(config[1], 0x48, 4);
+    if (offset == 0x2004) {
+        assert(width == 4 && value == 1);
+        put(mmio, 0x2000, 4, get(mmio, 0x2000, 4) & ~value);
+        return;
+    }
     if (offset == common + VGPU_STATUS) {
         assert(width == 1);
         if (value == 0) {
@@ -314,7 +363,7 @@ void vgpu_test_mmio_write(uint64_t physical, unsigned width, uint32_t value) {
             put(mmio, common + 28, 2, 0);
             memset(created, 0, sizeof(created)); memset(attached, 0, sizeof(attached));
             host_images_reset();
-            host_scanout = 0; last_fence = 0;
+            memset(scanouts, 0, sizeof(scanouts)); last_fence = 0;
         }
         if (reject_features && value == 11) value = 3;
         if (reject_driver && value == 15) value = 11;
@@ -337,9 +386,13 @@ static void setup(void) {
     host_images_reset();
     oracle_staging = NULL; oracle_pitch = 0; oracle_frames = transfers = 0;
     last_transfer = (struct gpu_rect){0};
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < RESOURCES; ++i) {
         free(backing_memory[i]); backing_memory[i] = NULL;
     }
+    primary_mode = (struct display_mode){0, 0, 1280, 800, 1, 0};
+    third = secondary = (struct display_mode){0};
+    second_slot = 3;
+    memset(scanouts, 0, sizeof(scanouts));
     memset(&presentation, 0, sizeof(presentation));
     memset(frame_live, 0, sizeof(frame_live)); memset(backing_live, 0, sizeof(backing_live));
     memset(created, 0, sizeof(created)); memset(attached, 0, sizeof(attached));
@@ -384,6 +437,7 @@ static struct virtio_gpu_probe_result run(enum virtio_gpu_probe_status expected)
 }
 static void unchanged(void) { assert(!bar_writes && !command_writes && !allocated && !map_count); }
 static void presentation_tests(void);
+static void output_tests(void);
 static void damage_tests(void);
 int main(void) {
     setup(); struct virtio_gpu_probe_result out = run(VGPU_PROBE_OK);
@@ -455,6 +509,7 @@ int main(void) {
     puts("virtio-gpu probe: PCI ownership/capability/BAR, explicit kernel mappings, queue/fence, bounded timeout and reset-before-free tests passed");
     presentation_tests();
     damage_tests();
+    output_tests();
     return 0;
 }
 
@@ -485,7 +540,7 @@ static void service_checkpoint(void *arg) {
     assert(!virtio_gpu_present_begin());
     assert(!virtio_gpu_present_frame(NULL, 0));
     unsigned pixels = 0;
-    for (unsigned i = 0; i < 2; ++i) if (backing_live[i]) {
+    for (unsigned i = 0; i < RESOURCES; ++i) if (backing_live[i]) {
         uint32_t *p = (void *)backing_memory[i];
         for (uint64_t n = 0; n < backing_sizes[i] / 4; ++n) if (p[n] == 0x11223344u) ++pixels;
     }
@@ -533,7 +588,7 @@ static void presentation_tests(void) {
     assert(!virtio_gpu_present_configure(16384,16384));
     assert(virtio_gpu_present_configure(3,3));
     assert(virtio_gpu_present_begin() && virtio_gpu_present_frame(image,20));
-    assert(presentation.width==3 && presentation.height==3 && presentation.bytes==36);
+    assert(presentation.width==3 && presentation.height==3 && presentation.outputs[0].bytes==36);
     assert(virtio_gpu_present_end()); retired_cleanly();
 
     setup_primary(); assert(!virtio_gpu_present_prepare(FB + 4096, 4, 3)); unchanged();
@@ -701,7 +756,7 @@ static void damage_tests(void) {
         stats = statistics();
         fail_command = commands + failed_step;
         assert(!virtio_gpu_present_frame(small, oracle_pitch));
-        assert(presentation.pending[0].width && presentation.pending[1].width);
+        assert(presentation.outputs[0].pending[0].width && presentation.outputs[0].pending[1].width);
         assert(statistics().presented_frames == stats.presented_frames);
         assert(statistics().copied_bytes == stats.copied_bytes + 16);
         assert(statistics().transferred_bytes == stats.transferred_bytes + (failed_step == 1 ? 0 : 16));
@@ -715,4 +770,161 @@ static void damage_tests(void) {
     }
     setup();
     puts("virtio-gpu damage: full-staging host-image oracle passed alternating/disjoint/moved/edge/no-op updates, clipped overflow, failure/restart, and reduced copy/transfer bytes");
+}
+
+static void output_tests(void) {
+    uint32_t primary[12] = {0x112233, 0x445566};
+    uint32_t other[] = {1, 2, 99, 3, 4, 99};
+    struct virtio_gpu_connector c;
+    prepare_small();
+    secondary = (struct display_mode){1280, 16, 2, 2, 1, 0};
+    assert(!virtio_gpu_present_connector(0, &c));
+    assert(virtio_gpu_present_begin());
+    assert(virtio_gpu_present_connector(0, &c) && c.width == 1280 && c.height == 800);
+    assert(!virtio_gpu_present_connector(1, &c));
+    assert(virtio_gpu_present_connector(3, &c) && c.x == 1280 && c.y == 16 && c.width == 2 && c.height == 2);
+    assert(!virtio_gpu_present_connector(VGPU_SCANOUTS, &c) && !virtio_gpu_present_connector(3, NULL));
+    assert(backing_allocated == 2 && !virtio_gpu_present_output_frame(3, other, 12));
+    assert(virtio_gpu_present_end()); retired_cleanly();
+    assert(!virtio_gpu_present_connector(3, &c));
+
+    assert(virtio_gpu_present_begin_layout(VGPU_INDEPENDENT));
+    assert(!virtio_gpu_present_output_frame(1, other, 12));
+    assert(virtio_gpu_present_frame(primary, 16) && host_scanout == 1 && !scanouts[3]);
+    assert(virtio_gpu_present_output_frame(3, other, 12) && scanouts[3] == 7);
+    assert(!memcmp(host_pixels[6], (uint32_t[]){1,2,3,4}, 16));
+    for (unsigned n = 5; n <= 6; ++n) {
+        other[4] = n;
+        virtio_gpu_present_output_damage(3, 1, 1, UINT32_MAX, UINT32_MAX);
+        unsigned before = commands;
+        assert(virtio_gpu_present_frame(primary, 16) && commands == before);
+        assert(virtio_gpu_present_output_frame(3, other, 12));
+        assert(!memcmp(host_pixels[scanouts[3]-1], (uint32_t[]){1,2,3,n}, 16));
+        assert(!memcmp(host_pixels[0], primary, sizeof(primary)));
+    }
+    assert(last_transfer.x == 1 && last_transfer.y == 1 && last_transfer.width == 1 && last_transfer.height == 1);
+    assert(virtio_gpu_present_end()); retired_cleanly();
+
+    assert(virtio_gpu_present_begin_layout(VGPU_MIRROR));
+    assert(virtio_gpu_present_frame(primary, 16) && host_scanout == 1 && scanouts[3] == 7);
+    assert(!memcmp(host_pixels[0], host_pixels[6], sizeof(primary)));
+    primary[5] = 123;
+    virtio_gpu_present_damage(1, 1, 1, 1);
+    assert(virtio_gpu_present_frame(primary, 16) && host_scanout == 2 && scanouts[3] == 8);
+    assert(!memcmp(host_pixels[7], primary, sizeof(primary)));
+    assert(virtio_gpu_present_end()); retired_cleanly();
+
+    secondary.enabled = 0;
+    assert(virtio_gpu_present_begin_layout(VGPU_INDEPENDENT));
+    assert(!virtio_gpu_present_connector(3, &c) && !virtio_gpu_present_output_frame(3, other, 12));
+    assert(virtio_gpu_present_end()); retired_cleanly();
+    secondary = (struct display_mode){0, 0, 4096, 2048, 1, 0};
+    unsigned before = backing_allocated;
+    assert(!virtio_gpu_present_begin_layout(VGPU_INDEPENDENT) && backing_allocated == before);
+    retired_cleanly();
+
+    prepare_small();
+    secondary = (struct display_mode){4, 0, 2, 2, 1, 0};
+    fail_backing = 4;
+    assert(!virtio_gpu_present_begin_layout(VGPU_INDEPENDENT));
+    retired_cleanly();
+    fail_backing = 0;
+    assert(virtio_gpu_present_begin_layout(VGPU_INDEPENDENT));
+    assert(virtio_gpu_present_frame(primary, 16));
+    fail_command = commands + 2;
+    assert(!virtio_gpu_present_output_frame(3, other, 12));
+    retired_cleanly();
+    assert(virtio_gpu_present_begin_layout(VGPU_INDEPENDENT));
+    stuck_reset = true;
+    unsigned freed_before = backing_freed;
+    assert(!virtio_gpu_present_end() && virtio_gpu_present_result()->quarantined);
+    assert(backing_freed == freed_before && !virtio_gpu_present_available());
+    setup();
+    prepare_small();
+    assert(virtio_gpu_present_begin_layout(VGPU_MIRROR));
+    assert(virtio_gpu_present_frame(primary, 16) && !scanouts[3]);
+    secondary = (struct display_mode){4, 0, 4, 3, 1, 0};
+    put(mmio, 0x2000, 4, 3);
+    assert(virtio_gpu_present_frame(primary, 16) && scanouts[3] == 7);
+    assert(get(mmio, 0x2000, 4) == 2 && virtio_gpu_present_connector(3, &c));
+    assert(!memcmp(host_pixels[6], primary, sizeof(primary)));
+    secondary.enabled = 0;
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(primary, 16) && !scanouts[3]);
+    assert(!virtio_gpu_present_connector(3, &c) && !backing_freed);
+    primary[2] = 0xabcdef;
+    virtio_gpu_present_damage(2, 0, 1, 1);
+    assert(virtio_gpu_present_frame(primary, 16) && !scanouts[3]);
+    secondary.enabled = 1;
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(primary, 16) && scanouts[3] == 7 && backing_allocated == 4);
+    assert(!memcmp(host_pixels[6], primary, sizeof(primary)));
+    secondary.width = 0;
+    put(mmio, 0x2000, 4, 1);
+    assert(!virtio_gpu_present_frame(primary, 16));
+    retired_cleanly();
+
+    prepare_small();
+    assert(virtio_gpu_present_begin_layout(VGPU_EXTENDED));
+    uint32_t wide[15] = {1,2,3,4,99,5,6,7,8,99,9,10,11,12,99};
+    assert(virtio_gpu_present_frame(wide, 20));
+    assert(host_scanout == 1 && views[0].width == 4 && !scanouts[3]);
+    primary_mode = (struct display_mode){100, 20, 200, 300, 1, 0};
+    secondary = (struct display_mode){300, 20, 200, 300, 1, 0};
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20));
+    assert(host_scanout == 2 && scanouts[3] == 2);
+    assert(views[0].width == 2 && views[3].x == 2 && views[3].width == 2);
+    wide[1] = 23; wide[2] = 42;
+    virtio_gpu_present_damage(1, 0, 2, 1);
+    assert(virtio_gpu_present_frame(wide, 20) && host_scanout == 1 && scanouts[3] == 1);
+    assert(host_pixels[0][1] == 23 && host_pixels[0][views[3].x] == 42);
+    secondary.height = 100;
+    third = (struct display_mode){400, 120, 100, 200, 1, 0};
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20));
+    struct srv_display_layout layout = {0};
+    virtio_gpu_present_viewports(&layout);
+    assert(views[3].height == 1 && views[5].x == 3 && views[5].y == 1);
+    assert(layout.outputs[5].height == 2 && layout.outputs[5].width == 1);
+    assert(scanouts[5] == host_scanout && host_pixels[host_scanout - 1][4 * views[5].y + views[5].x] == 8);
+    secondary.enabled = third.enabled = 0;
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20) && !scanouts[3] && !scanouts[5]);
+    assert(views[0].width == 4 && views[0].height == 3);
+    secondary = (struct display_mode){100, 320, 200, 150, 1, 0};
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20) && views[0].height == 2 && views[3].y == 2);
+    secondary = primary_mode; /* Host with no distinct positions. */
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20) && views[0].width == 2 && views[3].x == 2);
+    assert(backing_allocated == 2);
+    before = commands;
+    assert(virtio_gpu_present_frame(wide, 20) && commands == before);
+    assert(virtio_gpu_present_end()); retired_cleanly();
+    setup();
+    setup_primary();
+    const char *invalid[] = {"", "1", "0,0,0,1", "0,0,1,1:", "0,-1,1,1", "0,0,1,1x",
+                             "99999999999999,0,1,1", "0,0,1,1:0,0,2,16385"};
+    for (unsigned i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
+        assert(!virtio_gpu_set_geometry(invalid[i], invalid[i] + strlen(invalid[i])));
+        assert(!presentation.geometry[0].width);
+    }
+    const char plan[] = "0,100,300,200:0,0,300,100";
+    assert(virtio_gpu_set_geometry(plan, plan + strlen(plan)));
+    assert(virtio_gpu_present_prepare(FB, 4, 3));
+    assert(!virtio_gpu_set_geometry(plan, plan + strlen(plan)));
+    second_slot = 1;
+    secondary = primary_mode;
+    assert(virtio_gpu_present_begin_layout(VGPU_EXTENDED));
+    assert(virtio_gpu_present_frame(wide, 20));
+    assert(views[0].y == 1 && views[0].height == 2 && views[1].height == 1);
+    assert(virtio_gpu_present_connector(1, &c) && c.width == 1280 && c.height == 800);
+    virtio_gpu_present_damage(1, 0, 1, 1);
+    fail_command = commands + 3; /* Failure after the first head has flipped. */
+    assert(!virtio_gpu_present_frame(wide, 20));
+    retired_cleanly();
+    setup();
+    puts("virtio-gpu live: idle, unplug, reconnect, malformed query and sparse 2D layout passed");
+    puts("virtio-gpu outputs: sparse discovery, isolated damage, mirror, budgets, reset and quarantine passed");
 }

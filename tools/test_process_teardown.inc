@@ -1,5 +1,14 @@
 /* Deterministic CPU0 schedule model around real process_exit and file cleanup.
  * The scheduler/device callbacks enforce the ordering, not timing or sleeps. */
+/* The fault dispatcher also links the demand-zero path. No teardown
+ * scenario may install a new private frame or issue a loader diagnostic. */
+uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t floor,enum pmm_frame_tag tag) {
+    (void)count;(void)floor;(void)tag;
+    abort();
+}
+void *pmm_phys_to_virt(uint64_t physical) { (void)physical;abort(); }
+void console_printf(const char *fmt,...) { (void)fmt;abort(); }
+
 static bool teardown_running, teardown_irq=true, teardown_safe, teardown_foreign;
 static bool teardown_workers_killed;
 static unsigned teardown_expected_clears;
@@ -59,10 +68,16 @@ void gui_process_cleanup(uint64_t pid) {
 void console_release_framebuffer_mute_owner(uint64_t pid) { assert(pid==teardown_target->pid); }
 void net_process_cleanup(struct process *p) { assert(p==teardown_target); }
 bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t page,uint64_t *physical) {
+    if(!root) {*physical=page;return true;}
     assert(teardown_running && teardown_target && root==teardown_target->address_space);
     int64_t i=process_mapping_index(teardown_target,page);
     if(i<0)return false;
     *physical=teardown_target->mappings[i].physical_address;return true;
+}
+bool vmm_unmap_file_page(uint64_t root,uint64_t page,uint64_t *physical) {
+    assert(root==1 || root==2);
+        struct model_alias *a=translation(root,page);assert(a);
+        *physical=a->frame;*a=(struct model_alias){0};return true;
 }
 bool vmm_unmap_page_in_space(uint64_t root,uint64_t page,uint64_t *physical) {
     assert(root==0x1000 && page==0x5000 && teardown_workers_killed);
@@ -85,7 +100,7 @@ void halt_forever(void) { assert(0 && "unexpected kernel halt");abort(); }
 static void teardown_case(bool survivor,unsigned failure,bool fatal) {
     setup(1);subject.pid=77;subject.active=subject.allocated=true;
     subject.address_space=0x1000;subject.mapping_count=1;subject.image_generation=19;
-    subject.mappings=calloc(PROCESS_MAX_MAPPINGS,sizeof(*subject.mappings));assert(subject.mappings);
+    subject.mappings=calloc(PROCESS_BASE_MAPPINGS,sizeof(*subject.mappings));assert(subject.mappings);
     subject.mappings[0]=(struct process_mapping){.virtual_address=0x5000,.physical_address=0x9000};
     subject.main_thread_exited=true;
     subject.user_threads[0]=(struct process_user_thread){.used=true,.active=true,.owner=&subject};

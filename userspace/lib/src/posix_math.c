@@ -316,6 +316,17 @@ float cosf(float value) {
     return (float)cos(value);
 }
 
+void sincosf(float value, float *sine, float *cosine) {
+    *sine = (float)sin(value);
+    *cosine = (float)cos(value);
+}
+
+float hypotf(float x, float y) {
+    if (isinf(x) || isinf(y)) return INFINITY;
+    /* Every finite float square fits within double's exponent range. */
+    return (float)sqrt((double)x * x + (double)y * y);
+}
+
 long double cosl(long double value) {
     return (long double)cos((double)value);
 }

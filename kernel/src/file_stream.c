@@ -37,7 +37,11 @@ int64_t file_stream_open(uint64_t owner,const char *path,bool create,uint64_t mo
     *free_slot=(struct file_stream_entry){.owner=owner,.token=token,.writing=create,.ops=ops};
     int64_t backend=create?ops->create(path,mode,uid,gid):ops->open_read(path);
     if(backend<=0) { *free_slot=(struct file_stream_entry){0};return backend<0?backend:SRV_ERR_IO; }
-    free_slot->backend=(uint64_t)backend;return (int64_t)token;
+    free_slot->backend=(uint64_t)backend;
+    /* Streams bypass fs_write_file_owned. Subsequent size changes reach
+     * the observer through the driver's VFS metadata update. */
+    if(create) process_watch_publish(path,SRV_WATCH_CREATE,NULL);
+    return (int64_t)token;
 }
 int64_t file_stream_pread(uint64_t owner,uint64_t token,void *buffer,uint64_t length,uint64_t offset) {
     struct file_stream_entry *entry=stream_find(owner,token);

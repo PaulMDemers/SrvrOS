@@ -218,6 +218,29 @@ uint64_t timer_monotonic_us(void) {
             return now;
         }
 #endif
+        if (behavior>=110 && behavior<=113) {
+            uint8_t *fis=table.cfis;
+            unsigned lba=fis[4] | (fis[5]<<8) | (fis[6]<<16);
+            unsigned bytes=fis[12]*512;
+            if (fis[2]==ATA_CMD_FLUSH_CACHE_EXT) {
+                assert(!lba && !bytes && commands_issued==2);
+                if (behavior==112) model.is=HBA_PORT_IS_TFES;
+            } else {
+                assert(lba==AIR72_ROOT+800 && bytes==4096);
+                if (fis[2]==ATA_CMD_WRITE_DMA_EXT) {
+                    assert(commands_issued==1);
+                    memcpy(scratch_medium,buffer,bytes);
+                    if (behavior==111) bytes--;
+                } else {
+                    assert(fis[2]==ATA_CMD_READ_DMA_EXT && commands_issued==3);
+                    memcpy(buffer,scratch_medium,bytes);
+                    if (behavior==113) buffer[4095]^=1;
+                }
+            }
+            header.prdbc=bytes;
+            model.ci=0;
+            return now;
+        }
         if (behavior>=101 && behavior<=105) {
             assert(table.cfis[2]==ATA_CMD_SMART && table.cfis[5]==0x4f && table.cfis[6]==0xc2);
             assert(!(header.flags & (1u<<6)) && !table.cfis[4] && !table.cfis[7]);
@@ -1385,6 +1408,135 @@ static void verified_write_contract(void) {
 }
 #endif
 
+/* The host controller suite never admits an actual filesystem. */
+bool ext4_mount_large(const char *path,struct block_device *d) {
+    (void)d;(void)path;
+    return false;
+}
+
+static void air72_commit_contract(void) {
+    uint8_t data[4096]={17};
+    for (unsigned mode=110;mode<=113;mode++) {
+        struct ahci_disk *d=&disks[0];
+        *d=setup(mode);
+        model.sig=SATA_SIG_ATA;
+        struct block_device root={.used=true,.block_count=AIR72_ROOT_SECTORS/8,.block_size=4096};
+        memset(&air72_data,0,sizeof(air72_data));
+        struct block_device *v=&air72_data.view;
+        *v=(struct block_device){.used=true,.block_size=4096,.block_count=AIR72_DATA_PAGES,.backing=&root};
+        air72_data.lease=block_claim_raw(&root,v);
+        assert(air72_data.lease && !block_claim_mount(&root));
+        root.sync_view=v;
+        d->block=&root;
+        d->air72=AIR72_ROOT_READ;
+        d->air62_live=d->air62_read_only=d->probe_partition=true;
+        d->window=(struct ahci_read_window){AIR72_ROOT,AIR72_ROOT_SECTORS,8};
+        assert(!air72_data_write(v,0,data,4096));
+        d->air72_writable=true;
+        assert(!air72_data_write(v,1,data,4096));
+        assert(!air72_data_write(v,AIR72_DATA_PAGES*4096ull,data,4096));
+        assert(!air72_data_write(&root,0,data,4096));
+        assert(!commands_issued);
+        assert(air72_data_write(v,100*4096,data,4096)==(mode==110));
+        assert(!d->busy && !d->air72_page && d->air72==AIR72_ROOT_READ);
+        if (mode==110) assert(air72_data.verified==1 && !d->failed && block_device_online(v));
+        else {
+            assert(!air72_data.verified && d->failed && v->offline && root.offline);
+            assert(!air72_data_write(v,0,data,4096) && !air72_data_flush(v));
+            assert(commands_issued==mode-110);
+        }
+        assert(block_claim_release(air72_data.lease));
+        *d=(struct ahci_disk){0};
+    }
+    memset(&air72_data,0,sizeof(air72_data));
+    puts("air72-ssd: PASS page readback, short DMA, flush failure and mismatch quarantine");
+}
+
+static void air72_contract(void) {
+    struct pci_device p = {.class_code=1, .subclass=6, .prog_if=1, .bus=4,
+                           .revision=1, .vendor_id=0x144d, .device_id=0xa801};
+    assert(air72_controller(&p));
+    p.bus++;
+    assert(!air72_controller(&p));
+    p.bus--;
+    p.device_id++;
+    assert(!air72_controller(&p));
+    uint8_t id[512]={0};
+    make_air61_identify(id);
+    assert(!air72_identify(id));
+    const char name[]="APPLE SSD SM0256G";
+    for (unsigned i=0; i<sizeof(name)-1; i++) id[54+(i^1)]=name[i];
+    for (unsigned i=0; i<8; i++) id[200+i]=AIR72_SECTORS>>(8*i);
+    id[212]=3;
+    id[213]=0x60;
+    assert(air72_identify(id) && !air61_identify(id));
+    id[212]++;
+    assert(!air72_identify(id));
+    id[212]--;
+    id[200]++;
+    assert(!air72_identify(id));
+
+    struct ahci_disk d={.air72=AIR72_IDENTIFY, .air62_read_only=true, .probe_partition=true,
+                        .air62_view=AIR62_EXT4_LAZY, .window={AIR72_ROOT,AIR72_ROOT_SECTORS,8}};
+    assert(air72_allowed(&d,ATA_CMD_IDENTIFY,0,0,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,0,1,false));
+    d.air72=AIR72_GPT;
+    assert(air72_allowed(&d,ATA_CMD_READ_DMA_EXT,33,1,false));
+    assert(air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_SECTORS-33,1,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,34,1,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_SECTORS,1,false));
+    assert(!smart_allowed(&d,0,1,false));
+    d.health.pending=SMART_READ_DATA;
+    assert(!smart_allowed(&d,0,1,false));
+    d.air72=AIR72_SMART;
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,0,1,false));
+    assert(smart_allowed(&d,0,1,false) && !smart_allowed(&d,0,1,true));
+    d.air72=AIR72_ROOT_READ;
+    assert(!smart_allowed(&d,0,1,false));
+    assert(air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT,8,false));
+    uint64_t end=AIR72_ROOT+AIR72_ROOT_SECTORS;
+    assert(air72_allowed(&d,ATA_CMD_READ_DMA_EXT,end-8,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,end,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,end-1,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT-8,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT,1,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT,8,true));
+    for (d.air72=AIR72_IDENTIFY; d.air72<=AIR72_CLOSED; d.air72++) {
+        assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,AIR72_ROOT,8,true));
+        assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,AIR72_ROOT,8,false));
+        assert(!air72_allowed(&d,ATA_CMD_FLUSH_CACHE_EXT,0,0,false));
+        assert(!air72_allowed(&d,ATA_CMD_FLUSH_CACHE,0,0,false));
+    }
+    d.air72_writable=true;
+    d.air72=AIR72_WRITE;
+    d.air72_page=100;
+    d.air62_live=d.busy=true;
+    d.flush_command=ATA_CMD_FLUSH_CACHE_EXT;
+    uint64_t target=AIR72_ROOT+800;
+    assert(air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,target,8,true));
+    assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,target+8,8,true));
+    assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,target,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,target,1,true));
+    assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,AIR72_ROOT+1600,8,true));
+    d.air72_page=0;
+    assert(air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,AIR72_ROOT,8,true));
+    assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,AIR72_ROOT-8,8,true));
+    d.air72_page=AIR72_DATA_PAGES;
+    assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,end,8,true));
+    d.air72_page=100;
+    d.air72=AIR72_VERIFY;
+    assert(air72_allowed(&d,ATA_CMD_READ_DMA_EXT,target,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,target,8,true));
+    d.air72=AIR72_FLUSH;
+    assert(air72_allowed(&d,ATA_CMD_FLUSH_CACHE_EXT,0,0,false));
+    assert(!air72_allowed(&d,ATA_CMD_FLUSH_CACHE,0,0,false));
+    d.busy=false;
+    assert(!air72_allowed(&d,ATA_CMD_FLUSH_CACHE_EXT,0,0,false));
+    d.air72=AIR72_CLOSED;
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT,8,false));
+    puts("air72-ssd: PASS Samsung ID, geometry, GPT and partition bounds, SMART, write and flush refusal");
+}
+
 int main(void) {
 #ifdef SRVROS_AHCI_QEMU_VERIFY
     verified_write_contract();
@@ -1395,6 +1547,8 @@ int main(void) {
     air61_partition_contract();
     air61_scratch_contract();
     air61_work_contract();
+    air72_contract();
+    air72_commit_contract();
     air62_raw_contract();
     air62_stop_contract();
     air62_shutdown_timing();

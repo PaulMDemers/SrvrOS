@@ -17,7 +17,7 @@ EXISTING = {"gcc", "byacc", "awk", "lua", "sqlite", "jq"}
 TOOLS = {
     "git": ("git", ["/fat/bin/sh smoke.sh"]),
     "nano": ("nano", ["./nano --version", GUEST+"/bin/cc -o ptycheck ptycheck.c", "./ptycheck"]),
-    "python3": ("python3", ["./python3 -B -S smoke.py"]),
+    "python3": ("python3", ["./python3 -B -S smoke.py", "./python3 -B -S sqlite_smoke.py write smoke.db"]),
     "dash": ("dash", ["./dash smoke.sh"]),
     "m4": ("m4", ["./m4 --gnu smoke.m4"]),
     "flex": ("flex", ["export M4=" + GUEST + "/m4/m4", "./flex -o smoke.c smoke.l",
@@ -42,10 +42,20 @@ TOOLS = {
     "uclibcxx": ("", ["/fat/bin/sh smoke.sh"]),
     "ninja": ("ninja", ["/fat/bin/sh smoke.sh"]),
     "cmake": ("cmake", ["/fat/bin/sh smoke.sh"]),
+    "mpfr": ("", ["/fat/bin/sh smoke.sh"]),
+    "mpc": ("", ["/fat/bin/sh smoke.sh"]),
+    "gmp": ("", ["/fat/bin/sh smoke.sh"]),
+    "bsdtar": ("bsdtar", ["/fat/bin/sh smoke.sh"]),
+    "bash": ("bash", ["./bash smoke.sh"]),
+    "binutils": ("gas gld addr2line c++filt", ["/fat/bin/sh smoke.sh"]),
 }
+# "all" remains reproducible offline with only the checked-in sources.
+OPTIONAL = {"bsdtar", "bash", "binutils", "gmp", "mpfr", "mpc"}
+BUNDLED = [name for name in TOOLS if name not in OPTIONAL]
 # Keep the small profile available for incremental port work.
-DEFAULT = [name for name in TOOLS if name not in {"gcc", "uclibcxx", "ninja", "cmake", "gdb"}]
+DEFAULT = [name for name in BUNDLED if name not in {"gcc", "uclibcxx", "ninja", "cmake", "gdb"}]
 REQUIRES = {
+    "mpfr": ["gmp"], "mpc": ["mpfr"],
     "awk": ["byacc"], "flex": ["m4"], "bison": ["m4"], "perl": ["dash"],
     "autoconf": ["m4", "perl", "sed"], "automake": ["autoconf", "awk"],
     "meson": ["python3", "samurai"], "uclibcxx": ["gcc"], "ninja": ["uclibcxx"],
@@ -68,8 +78,12 @@ def ordered(names):
         for prerequisite in REQUIRES.get(name, []):
             add(prerequisite)
         plan.append(name)
-    for name in TOOLS if "all" in names else names:
-        add(name)
+    for name in names:
+        if name == "all":
+            for bundled in BUNDLED:
+                add(bundled)
+        else:
+            add(name)
     return plan
 
 
@@ -104,7 +118,7 @@ def stage(dest, tools):
     dest.mkdir(parents=True)
     compiler(dest)
     shutil.copyfile(HERE/"reopen.sh", dest/"reopen.sh")
-    if set(tools) == set(TOOLS):
+    if set(BUNDLED).issubset(tools):
         shutil.copyfile(HERE/"env.sh", dest/"env.sh")
     lines = ["set -e", "/fat/bin/sh " + GUEST + "/compiler.sh"]
     for name in tools:
@@ -117,7 +131,16 @@ def stage(dest, tools):
                 text = path.read_text().replace("/build/sdk/bootstrap/workcc", GUEST+"/bin/cc")
                 path.write_text(text.replace("/build/sdk/ar/ar", "/fat/bin/ar"))
         executable, checks = TOOLS[name]
+        if name == "gcc" and "binutils" in tools:
+            (directory/"check-gnu.sh").write_text("set -e\ncd /devkit/sdk/gcc\n/fat/bin/sh gnu.sh\n")
+        if name == "binutils":
+            for fixture in ("test_dlfcn_module.s", "test_dlfcn_guest.c"):
+                shutil.copyfile(ROOT/"tools"/fixture, directory/fixture)
+            shutil.copyfile(HERE/"modules.sh", directory/"modules.sh")
+            checks = [*checks, "/fat/bin/sh modules.sh"]
         commands = ["set -e", f"cd {GUEST}/{name}", "/fat/bin/sh build.sh"]
+        if name in {"gmp", "mpfr", "mpc"}:
+            commands.append("/fat/bin/sh install.sh")
         for binary in executable.split():
             commands += [f"cp {binary} ../bin/{binary}", f"chmod 755 ../bin/{binary}"]
         (directory/"devkit-install.sh").write_text("\n".join(commands)+"\n")
@@ -132,7 +155,7 @@ def stage(dest, tools):
             raise ValueError(f"unexpected product {p}")
 
 
-def initialize_metadata(image):
+def initialize_metadata(image, mount="/devkit"):
     """Assign the new workspace stable IDs apart from volatile boot mounts."""
     # A live image allocates low inode numbers during startup, including
     # for transient log updates. Their count can differ between boots.
@@ -162,7 +185,7 @@ def initialize_metadata(image):
                     child = disk.chain(first, size, bool(entry[33] & 2))
                 visit(path + "/" + name, child)
 
-        visit("/devkit", disk.chain(disk.root))
+        visit(mount, disk.chain(disk.root))
         disk.add_directory_files(".srvros", {"meta": "".join(records).encode("ascii")})
 
 

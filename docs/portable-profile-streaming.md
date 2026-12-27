@@ -5,15 +5,19 @@ with independently native-qualified core trees from `9f5816a5`. The
 [evidence manifest](assets/screenshots/profile-stream-manifest.json) records exact
 pins, hashes, separate memory measures and acceptance limits.
 
-**Runtime prerequisite discovered before VM qualification:** the existing guest
-ordinary descriptor path snapshots complete files in the kernel and refuses
-writes above 16 MiB. A real `process.c` host reproduction reaches 16 MiB in
-64 KiB writes, then returns `SRV_ERR_FBIG` on the next byte. Legacy native append
-also reads and joins the complete file. The implementation now uses a separate
-opt-in bounded range-I/O path, described below. Native backend, manager, syscall
-and consumer checks pass; source-matched guest transfer/recovery qualification
-also passes. Native allocation and guest mapped-memory evidence remain distinct. Raising the
-ordinary cap or relying only on userspace high-water evidence is insufficient.
+At qualification time, the ordinary descriptor path accepted 16 MiB in
+64 KiB writes and returned `SRV_ERR_FBIG` on the next byte. The current
+[descriptor implementation](posix-supported-profile.md#shared-regular-file-mappings)
+can grow beyond that size and caches eligible large exFAT files in
+bounded memory. Legacy
+native append also reads and joins the complete file. Profile transfers
+use a separate opt-in path with bounded range I/O. The streaming and
+format limits below still apply.
+
+Native backend, manager, syscall and consumer checks passed, along with
+source-matched guest transfer and recovery tests. Native allocation and
+guest mapped-memory measurements cover different costs. Userspace
+high-water measurements alone cannot establish a bound on total memory.
 Authentication and permission enforcement remain separate.
 
 Wire: 16 magic bytes `SRVROS-PROFILE2\n` (ASCII), uint32 little-endian manifest
@@ -102,7 +106,7 @@ copyout. The existing scheduler excludes same-process siblings during that
 window; do not add a new mapping/preemption bypass.
 
 Use process-local opaque stream handles, not ordinary file descriptors. This
-avoids changing general fd read/write/pread/fstat/dup semantics or their 16 MiB
+avoids changing general fd read/write/pread/fstat/dup semantics or their original 16 MiB
 buffer cap. A handle cannot be inherited by fork or passed to another process;
 successful exec and all process retirement paths close it, while failed exec
 retains it. Tokens never repeat during a boot; exhaustion refuses rather than

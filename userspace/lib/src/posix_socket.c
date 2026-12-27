@@ -7,11 +7,13 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/ip.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -850,10 +852,7 @@ int listen(int fd, int backlog) {
         socket->listening = 1;
         return 0;
     }
-    if (socket->port == 0) {
-        errno = EINVAL;
-        return -1;
-    }
+    /* A zero port delegates allocation to the kernel at listen time. */
     if (socket->listener_fd >= 0 && !socket->listening) {
         errno = EISCONN;
         return -1;
@@ -1789,6 +1788,16 @@ ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
     return total;
 }
 
+/* IPv4 emits best-effort traffic with TOS zero. Allow clients to query
+ * and explicitly select that default. Do not claim to set DSCP or ECN. */
+static int ipv4_tos_default(int fd, struct posix_socket *socket) {
+    if (socket ? socket->domain != AF_INET : !real_net_fd(fd)) {
+        errno = socket ? ENOPROTOOPT : EBADF;
+        return -1;
+    }
+    return 0;
+}
+
 int setsockopt(int fd, int level, int option_name, const void *option_value, socklen_t option_len) {
     struct posix_socket *socket = socket_at(fd);
     if (level == SOL_SOCKET && option_name == SO_BROADCAST) {
@@ -1796,6 +1805,14 @@ int setsockopt(int fd, int level, int option_name, const void *option_value, soc
         int value;
         memcpy(&value, option_value, sizeof(value));
         return udp_broadcast_option(fd, socket, 1, &value);
+    }
+    if (level == IPPROTO_IP && option_name == IP_TOS) {
+        if (!option_value || option_len < sizeof(int)) { errno = EINVAL; return -1; }
+        if (ipv4_tos_default(fd, socket) < 0) return -1;
+        int value;
+        memcpy(&value, option_value, sizeof(value));
+        if (value != 0) { errno = ENOPROTOOPT; return -1; }
+        return 0;
     }
     if (level == IPPROTO_IP && option_name == IP_TTL) {
         if (!option_value || option_len < sizeof(int)) { errno = EINVAL; return -1; }
@@ -1902,6 +1919,14 @@ int getsockopt(int fd, int level, int option_name, void *option_value, socklen_t
         if (!option_value || !option_len || *option_len < sizeof(int)) { errno = EINVAL; return -1; }
         int value;
         if (udp_broadcast_option(fd, socket, 0, &value) < 0) return -1;
+        memcpy(option_value, &value, sizeof(value));
+        *option_len = sizeof(value);
+        return 0;
+    }
+    if (level == IPPROTO_IP && option_name == IP_TOS) {
+        if (!option_value || !option_len || *option_len < sizeof(int)) { errno = EINVAL; return -1; }
+        if (ipv4_tos_default(fd, socket) < 0) return -1;
+        int value = 0;
         memcpy(option_value, &value, sizeof(value));
         *option_len = sizeof(value);
         return 0;
@@ -2634,6 +2659,12 @@ int srv_getaddrinfo_trace(const char *node,
     }
     if (node == 0 || (!numeric_only && node[0] == '\0')) {
         address.s_addr = 0;
+    } else if (!numeric_only && (!strcasecmp(node, "localhost") ||
+                                 !strcasecmp(node, "localhost."))) {
+        /* Never send the local host name to a network resolver. */
+        if (hints && hints->ai_family != AF_UNSPEC && hints->ai_family != AF_INET)
+            return EAI_FAMILY;
+        address.s_addr = htonl(INADDR_LOOPBACK);
     } else if (inet_pton(AF_INET, node, &address) != 1) {
         if (numeric_only) return EAI_NONAME;
         uint32_t resolved = 0;

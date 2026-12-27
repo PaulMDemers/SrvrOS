@@ -2,8 +2,10 @@
 #include <srvros/path_limits.h>
 #include <srvros/exec_limits.h>
 #include <srvros/io_limits.h>
+#include <srvros/thread_limits.h>
 #define SRVROS_POSIX_LIMITS_H
 
+#define PTHREAD_THREADS_MAX SRV_PROCESS_THREADS_MAX
 #define CHAR_BIT 8
 #define SCHAR_MIN (-128)
 #define SCHAR_MAX 127

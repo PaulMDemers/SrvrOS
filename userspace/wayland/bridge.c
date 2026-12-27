@@ -1,0 +1,965 @@
+/* Experimental single-client Wayland host. Only this process talks to deskd. */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <srvros/app_bundle.h>
+#include <srvros/desk_connection.h>
+#include <srvros/desk_log.h>
+#include "outputs.h"
+#include "runtime.h"
+#include <wayland-server.h>
+#include "xdg-server.h"
+#include "cursor-server.h"
+#include "keyboard.h"
+#include "clipboard.h"
+#include "buffer.h"
+#include "input_region.h"
+
+typedef struct wl_resource Resource;
+typedef struct wl_client Client;
+struct view {
+    struct input_shape input, next_input;
+    int input_changed;
+    Resource *surface, *xdg, *top, *popup, *attachment, *frame, *submitted;
+    struct wl_listener destroyed;
+    struct desk_app app;
+    struct desk_output_view output;
+    struct view *parent, *child, *root;
+    int opened, queued, configured, reconfigure, unmap, dismissed, grab;
+    int x, y, alpha;
+    int64_t close_requested;
+    uint32_t serial, width, height;
+    uint32_t *image;
+    uint32_t raw_width, raw_height;
+    struct buffer_state current, pending;
+    char title[sizeof(((struct desk_packet *)0)->text)];
+};
+
+static struct {
+    struct desk_connection connection;
+    struct wl_display *display;
+    struct outputs outputs;
+    struct runtime runtime;
+    struct view views[MAX_SURFACES], *focus, *hover;
+    Resource *pointer, *keyboard;
+    struct keyboard_state keys;
+    struct wl_listener disconnected;
+    pid_t child;
+    int private_fd, done, pressed, swallow;
+    uint32_t frames, scale;
+} host = {.private_fd = -1};
+
+#define FOR_VIEWS(v) for (struct view *v = host.views; v < host.views + MAX_SURFACES; v++)
+
+static struct view *lookup(Resource *r) {
+    if (r) FOR_VIEWS(v)
+        if (r == v->surface || r == v->xdg || r == v->top || r == v->popup) return v;
+    return NULL;
+}
+
+static uint32_t now(void) { return (uint32_t)(srv_monotonic_us() / 1000); }
+
+/* This SDK has no peer credentials. Accept exactly the endpoint paired with
+ * the descriptor passed to our child. Neither identity nor fd is reusable. */
+int srvros_private_peer(int fd, uid_t *uid, gid_t *gid, pid_t *pid) {
+    if (fd < 0 || fd != host.private_fd || host.child <= 0) {
+        errno = EPERM;
+        return -1;
+    }
+    host.private_fd = -1;
+    *uid = getuid();
+    *gid = getgid();
+    *pid = host.child;
+    return 0;
+}
+
+static void keyboard_focus(struct view *v);
+static void pointer_leave(void);
+
+static void disconnect_client(struct wl_listener *listener, void *data) {
+    host.done = 1;
+}
+
+static void clear_resource(Resource *r) {
+    Resource **ref = wl_resource_get_user_data(r);
+    if (ref) *ref = NULL;
+}
+
+static Resource *create_version(Client *c, uint32_t id, int version, const struct wl_interface *type,
+                                const void *impl, Resource **ref) {
+    if (ref && *ref) {
+        wl_client_post_implementation_error(c, "only one %s supported", type->name);
+        return NULL;
+    }
+    Resource *r = wl_resource_create(c, type, version, id);
+    if (!r) {
+        wl_client_post_no_memory(c);
+        return NULL;
+    }
+    if (ref) *ref = r;
+    wl_resource_set_implementation(r, impl, ref, clear_resource);
+    return r;
+}
+
+static Resource *create(Client *c, uint32_t id, const struct wl_interface *type,
+                        const void *impl, Resource **ref) {
+    return create_version(c, id, 1, type, impl, ref);
+}
+
+static void detach(struct wl_listener *listener, void *data) {
+    struct view *v = wl_container_of(listener, v, destroyed);
+    wl_list_remove(&listener->link);
+    v->attachment = NULL;
+}
+
+static void dismiss(struct view *v) {
+    if (v->child) dismiss(v->child);
+    if (v->popup && !v->dismissed) {
+        v->dismissed = 1;
+        xdg_popup_send_popup_done(v->popup);
+        v->root->app.dirty = 1;
+        if (host.hover == v) pointer_leave();
+        outputs_map(&host.outputs, v - host.views, NULL, NULL);
+    }
+}
+
+static void unmap(struct view *v) {
+    if (v->child) {
+        dismiss(v->child);
+        v->child->parent = NULL;
+        v->child = NULL;
+    }
+    if (v->parent && v->parent->child == v) v->parent->child = NULL;
+    FOR_VIEWS(w) if (w->parent == v) w->parent = NULL;
+    if (host.focus == v) keyboard_focus(NULL);
+    if (host.hover == v) pointer_leave();
+    if (!v->dismissed) v->root->app.dirty = 1;
+    outputs_map(&host.outputs, v - host.views, NULL, NULL);
+    if (v->attachment) detach(&v->destroyed, NULL);
+    if (v->submitted) wl_resource_destroy(v->submitted);
+    if (v->frame) wl_resource_destroy(v->frame);
+    free(v->image);
+    v->image = NULL;
+    v->queued = v->configured = v->unmap = 0;
+    v->close_requested = 0;
+    v->serial = 0;
+    if (v->opened) desk_window_close(&v->app);
+}
+
+static void destroy(Client *c, Resource *r) {
+    struct view *v = lookup(r);
+    if (v && (r == v->top || r == v->popup || r == v->surface)) unmap(v);
+    if (r == host.keyboard) keyboard_focus(NULL);
+    if (r == host.pointer) pointer_leave();
+    wl_resource_destroy(r);
+}
+
+#include "positioner.h"
+
+static void attach(Client *c, Resource *r, Resource *buffer, int32_t x, int32_t y) {
+    struct view *v = lookup(r);
+    if (x || y || (buffer && !wl_shm_buffer_get(buffer))) {
+        wl_client_post_implementation_error(c, "expected an unshifted shm buffer");
+        return;
+    }
+    if (v->attachment) detach(&v->destroyed, NULL);
+    v->unmap = !buffer;
+    if (!buffer) return;
+    v->attachment = buffer;
+    v->destroyed.notify = detach;
+    wl_resource_add_destroy_listener(buffer, &v->destroyed);
+}
+
+static void damage(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
+    /* Always copy the entire committed buffer. */
+}
+
+static void frame(Client *c, Resource *r, uint32_t id) {
+    create(c, id, &wl_callback_interface, NULL, &lookup(r)->frame);
+}
+
+static void configure(struct view *v) {
+    if (!v->top || !v->xdg || !v->app.width || v->serial) return;
+    uint32_t active = XDG_TOPLEVEL_STATE_ACTIVATED;
+    struct wl_array states = {0};
+    if (v->app.focused) {
+        states.data = &active;
+        states.size = sizeof(active);
+    }
+    v->serial = wl_display_next_serial(host.display);
+    xdg_toplevel_send_configure(v->top, v->app.width, v->app.height, &states);
+    xdg_surface_send_configure(v->xdg, v->serial);
+    v->reconfigure = 0;
+}
+
+static void ack(Client *c, Resource *r, uint32_t serial) {
+    struct view *v = lookup(r);
+    if (!v->serial || v->serial != serial) {
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SERIAL, "unknown configure");
+        return;
+    }
+    v->configured = 1;
+    v->serial = 0;
+    if (v->reconfigure) configure(v);
+}
+
+static void buffer_scale(Client *c, Resource *r, int32_t scale) {
+    if (scale <= 0) {
+        wl_resource_post_error(r, WL_SURFACE_ERROR_INVALID_SCALE, "nonpositive buffer scale");
+        return;
+    }
+    lookup(r)->pending.scale = scale;
+}
+
+static void buffer_transform(Client *c, Resource *r, int32_t transform) {
+    if (transform < 0 || transform > WL_OUTPUT_TRANSFORM_FLIPPED_270) {
+        wl_resource_post_error(r, WL_SURFACE_ERROR_INVALID_TRANSFORM, "invalid buffer transform");
+        return;
+    }
+    lookup(r)->pending.transform = transform;
+}
+
+/* Keep the original snapshot, since scale or transform may change on a
+ * later commit without another buffer attachment. */
+static int apply_mapping(struct view *v, uint32_t w, uint32_t h) {
+    if (buffer_size(v->pending, w, h, &v->width, &v->height)) {
+        wl_resource_post_error(v->surface, WL_SURFACE_ERROR_INVALID_SIZE,
+                               "buffer dimensions must be multiples of scale");
+        return -1;
+    }
+    v->current = v->pending;
+    v->raw_width = w;
+    v->raw_height = h;
+    v->root->app.dirty = 1;
+    return 0;
+}
+
+static void commit(Client *c, Resource *r) {
+    struct view *v = lookup(r);
+    if (v->input_changed) {
+        v->input = v->next_input;
+        v->input_changed = 0;
+    }
+    if (v->unmap) { unmap(v); return; }
+    if (v->dismissed) return;
+    if (!v->xdg || (!v->top && !v->popup) || (!v->configured && v->attachment)) {
+        wl_client_post_implementation_error(c, "expected configured xdg surface");
+        return;
+    }
+    if (v->top && (!v->opened || v->app.closing)) v->queued = 1;
+    if (v->popup && !v->configured && !v->serial) {
+        v->serial = wl_display_next_serial(host.display);
+        xdg_popup_send_configure(v->popup, v->x - v->parent->x, v->y - v->parent->y,
+                                 v->width, v->height);
+        xdg_surface_send_configure(v->xdg, v->serial);
+    }
+    if (v->attachment) {
+        struct wl_shm_buffer *b = wl_shm_buffer_get(v->attachment);
+        uint32_t w = wl_shm_buffer_get_width(b), h = wl_shm_buffer_get_height(b);
+        int stride = wl_shm_buffer_get_stride(b);
+        if (!w || !h || w > DESK_MAX_WIDTH || h > DESK_MAX_HEIGHT || stride < (int)w * 4) {
+            wl_client_post_implementation_error(c, "invalid buffer geometry");
+            return;
+        }
+        if (apply_mapping(v, w, h)) return;
+        /* Keep a private snapshot across native surface release and resize.
+         * The client may overwrite every byte immediately after release. */
+        uint32_t *pixels = realloc(v->image, w * h * 4);
+        if (!pixels) {
+            wl_client_post_no_memory(c);
+            return;
+        }
+        v->image = pixels;
+        v->alpha = wl_shm_buffer_get_format(b) == WL_SHM_FORMAT_ARGB8888;
+        wl_shm_buffer_begin_access(b);
+        const uint8_t *data = wl_shm_buffer_get_data(b);
+        for (uint32_t y = 0; y < h; y++)
+            memcpy(pixels + y * w, data + y * stride, w * 4);
+        wl_shm_buffer_end_access(b);
+#ifdef SRVROS_WAYLAND_TEST_TITLES
+        if (v->popup) desk_log("wayland-test: popup mapped\n");
+#endif
+        outputs_map(&host.outputs, v - host.views, v->surface, &v->root->output);
+        wl_buffer_send_release(v->attachment);
+        detach(&v->destroyed, NULL);
+        if (v->top && v->app.focused) keyboard_focus(v);
+    } else if (v->image && (v->current.scale != v->pending.scale ||
+                            v->current.transform != v->pending.transform)) {
+        if (apply_mapping(v, v->raw_width, v->raw_height)) return;
+    }
+    if (v->frame) {
+        if (v->submitted) {
+            wl_client_post_implementation_error(c, "frame still pending");
+            return;
+        }
+        v->submitted = v->frame;
+        v->frame = NULL;
+        wl_resource_set_user_data(v->submitted, &v->submitted);
+        v->root->app.dirty = 1;
+    }
+}
+
+/* Opaque regions are an optimization. We always copy the whole surface. */
+static void opaque(Client *c, Resource *r, Resource *region) {}
+
+static void region_add(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
+    shape_update(wl_resource_get_user_data(r), x, y, w, h, 1);
+}
+
+static void region_subtract(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
+    shape_update(wl_resource_get_user_data(r), x, y, w, h, 0);
+}
+
+static void input_region(Client *c, Resource *r, Resource *region) {
+    struct view *v = lookup(r);
+    if (region) {
+        struct input_shape *shape = wl_resource_get_user_data(region);
+        if (shape->count > MAX_REGION_RECTS) {
+            wl_client_post_implementation_error(c, "input region too complex");
+            return;
+        }
+        v->next_input = *shape;
+    } else v->next_input = (struct input_shape){.full = 1};
+    v->input_changed = 1;
+}
+
+static void free_region(Resource *r) { free(wl_resource_get_user_data(r)); }
+
+static void region(Client *c, Resource *r, uint32_t id) {
+    static const struct wl_region_interface impl = {
+        .destroy = destroy, .add = region_add, .subtract = region_subtract
+    };
+    struct input_shape *shape = calloc(1, sizeof(*shape));
+    if (!shape) { wl_client_post_no_memory(c); return; }
+    Resource *res = wl_resource_create(c, &wl_region_interface, 1, id);
+    if (!res) { free(shape); wl_client_post_no_memory(c); return; }
+    wl_resource_set_implementation(res, &impl, shape, free_region);
+}
+
+static const struct wl_surface_interface surface_impl = {
+    .set_buffer_scale = buffer_scale, .set_buffer_transform = buffer_transform,
+    .set_opaque_region = opaque, .set_input_region = input_region,
+    .destroy = destroy, .attach = attach, .commit = commit, .damage = damage, .frame = frame
+};
+
+static void surface(Client *c, Resource *r, uint32_t id) {
+    FOR_VIEWS(v) {
+        if (v->surface || v->xdg || v->top || v->popup || v->opened) continue;
+        *v = (struct view){.root = v, .pending.scale = 1, .input.full = 1};
+        create_version(c, id, wl_resource_get_version(r), &wl_surface_interface, &surface_impl, &v->surface);
+        return;
+    }
+    wl_client_post_implementation_error(c, "surface limit reached");
+}
+
+static void title(Client *c, Resource *r, const char *value) {
+    struct view *v = lookup(r);
+    snprintf(v->title, sizeof(v->title), "%s", value);
+    if (v->opened && v->app.server) desk_app_title(&v->app, v->title);
+#ifdef SRVROS_WAYLAND_TEST_TITLES
+    desk_log("wayland-test: title=[%s]\n", v->title);
+#endif
+}
+
+static void app_id(Client *c, Resource *r, const char *value) {
+    /* Desktop identity comes from the native bundle. */
+}
+
+/* The native window manager owns sizing. Qt sends advisory bounds even
+ * for a resizable window with no maximum. */
+static void size_hint(Client *c, Resource *r, int32_t width, int32_t height) {
+    if (width < 0 || height < 0)
+        wl_resource_post_error(r, XDG_TOPLEVEL_ERROR_INVALID_SIZE, "negative size hint");
+}
+
+static void set_parent(Client *c, Resource *r, Resource *parent) {
+    struct view *v = lookup(r), *owner = lookup(parent);
+    if (owner == v || (owner && owner->parent)) {
+        wl_client_post_implementation_error(c, "invalid transient parent");
+        return;
+    }
+    if (!v->opened) v->parent = owner;
+}
+
+static const struct xdg_toplevel_interface top_impl = {
+    .set_min_size = size_hint, .set_max_size = size_hint, .set_parent = set_parent,
+    .destroy = destroy, .set_title = title, .set_app_id = app_id
+};
+
+static void toplevel(Client *c, Resource *r, uint32_t id) {
+    struct view *v = lookup(r);
+    if (v->popup || !v->surface) {
+        wl_client_post_implementation_error(c, "invalid toplevel role");
+        return;
+    }
+    create(c, id, &xdg_toplevel_interface, &top_impl, &v->top);
+}
+
+static void grab(Client *c, Resource *r, Resource *seat, uint32_t serial) {
+    struct view *v = lookup(r);
+    if (v->image || v->grab) {
+        wl_resource_post_error(r, XDG_POPUP_ERROR_INVALID_GRAB, "late or repeated grab");
+        return;
+    }
+    if (host.focus != v->root || !clipboard_recent_input(serial)) dismiss(v);
+    else v->grab = 1;
+}
+
+static void popup(Client *c, Resource *r, uint32_t id, Resource *parent, Resource *position) {
+    static const struct xdg_popup_interface impl = {.destroy = destroy, .grab = grab};
+    struct view *v = lookup(r), *owner = lookup(parent);
+    const struct positioner *p = wl_resource_get_user_data(position);
+    if (!owner || !owner->image || owner->dismissed || owner->child || !v->surface ||
+        v->top || v->popup || v == owner || !p->width || !p->w) {
+        wl_client_post_implementation_error(c, "invalid popup parent or positioner");
+        return;
+    }
+    if (!create(c, id, &xdg_popup_interface, &impl, &v->popup)) return;
+    v->parent = owner;
+    owner->child = v;
+    v->root = owner->root;
+    v->x = place_axis(p, 0, owner->x, v->root->app.width);
+    v->y = place_axis(p, 1, owner->y, v->root->app.height);
+    v->width = p->w;
+    v->height = p->h;
+}
+
+static void geometry(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (w <= 0 || h <= 0)
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SIZE, "invalid window geometry");
+    else if (x || y)
+        wl_client_post_implementation_error(c, "window margins unsupported");
+}
+
+static const struct xdg_surface_interface xdg_impl = {
+    .set_window_geometry = geometry,
+    .destroy = destroy, .get_toplevel = toplevel, .get_popup = popup, .ack_configure = ack
+};
+
+static void role(Client *c, Resource *r, uint32_t id, Resource *s) {
+    struct view *v = lookup(s);
+    if (!v || v->surface != s) {
+        wl_client_post_implementation_error(c, "unknown surface");
+        return;
+    }
+    create(c, id, &xdg_surface_interface, &xdg_impl, &v->xdg);
+}
+
+static void cursor(Client *c, Resource *r, uint32_t serial, Resource *s, int32_t x, int32_t y) {
+    /* Native cursor stays in control. */
+}
+
+static void pointer(Client *c, Resource *r, uint32_t id) {
+    static const struct wl_pointer_interface impl = {.set_cursor = cursor, .release = destroy};
+    create_version(c, id, wl_resource_get_version(r), &wl_pointer_interface, &impl, &host.pointer);
+}
+
+static void modifiers(void) {
+    wl_keyboard_send_modifiers(host.keyboard, wl_display_next_serial(host.display),
+                               host.keys.depressed, 0, host.keys.locked, 0);
+}
+
+static uint32_t input_serial(void) {
+    uint32_t serial = wl_display_next_serial(host.display);
+    clipboard_input(serial);
+    return serial;
+}
+
+static void keyboard_focus(struct view *v) {
+    if (v && (!v->surface || !v->top || !v->image)) return;
+    if (v != host.focus) {
+        if (host.focus && host.focus->child) dismiss(host.focus->child);
+        if (host.keyboard && host.keys.focused)
+            wl_keyboard_send_leave(host.keyboard, wl_display_next_serial(host.display), host.focus->surface);
+        keyboard_reset(&host.keys);
+        host.swallow = 0;
+        host.focus = v;
+        clipboard_focus(v ? &v->app : NULL);
+    }
+    if (v && host.keyboard && !host.keys.focused) {
+        struct wl_array empty = {0};
+        wl_keyboard_send_enter(host.keyboard, input_serial(), v->surface, &empty);
+        host.keys.focused = 1;
+        modifiers();
+    }
+}
+
+static void keyboard(Client *c, Resource *r, uint32_t id) {
+    static const struct wl_keyboard_interface impl = {.release = destroy};
+    Resource *device = create_version(c, id, wl_resource_get_version(r), &wl_keyboard_interface, &impl, &host.keyboard);
+    if (!device) return;
+    /* Each client gets a private, immediately unlinked file. libwayland
+     * duplicates the descriptor while queuing the NUL-terminated map. */
+    char name[256];
+    int length = snprintf(name, sizeof(name), "%s/keymap-XXXXXX", host.runtime.path);
+    if (length < 0 || (size_t)length >= sizeof(name)) {
+        wl_client_post_implementation_error(c, "keymap path too long");
+        return;
+    }
+    int fd = mkostemp(name, O_CLOEXEC);
+    if (fd < 0 || unlink(name)) goto failed;
+    for (size_t offset = 0; offset < sizeof(us_keymap); ) {
+        ssize_t n = write(fd, us_keymap + offset, sizeof(us_keymap) - offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) goto failed;
+        offset += n;
+    }
+    if (lseek(fd, 0, SEEK_SET) != 0) goto failed;
+    wl_keyboard_send_keymap(device, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, sizeof(us_keymap));
+    close(fd);
+    keyboard_focus(host.focus);
+    return;
+failed:
+    if (fd >= 0) close(fd);
+    wl_client_post_implementation_error(c, "cannot publish keyboard map");
+}
+
+static void keyboard_input(const struct desk_packet *packet) {
+    struct srv_key_event key;
+    memcpy(&key, packet->text, sizeof(key));
+    if (!host.keys.focused || key.abi_version != SRV_KEY_EVENT_VERSION ||
+        key.struct_size != sizeof(key)) return;
+    if (key.flags & SRV_KEY_CANCEL) {
+        /* Reset held keys and client-side composition after an input gap. */
+        struct view *focus = host.focus;
+        keyboard_focus(NULL);
+        keyboard_focus(focus);
+        return;
+    }
+
+    unsigned code = keyboard_transition(&host.keys, &key);
+    uint32_t depressed = xkb_depressed(key.modifiers);
+    uint32_t locked = (key.modifiers & SRV_KEY_CAPS) ? 2u : 0;
+    int changed = depressed != host.keys.depressed || locked != host.keys.locked;
+    int modifier = key.usage == 0x39 || (key.usage >= 0xe0 && key.usage <= 0xe7);
+    host.keys.depressed = depressed;
+    host.keys.locked = locked;
+    /* A modifier transition is followed by its mask. For ordinary keys,
+     * resync first if the modifier changed while another app had focus. */
+    if (changed && !modifier) modifiers();
+    if (code) {
+        wl_keyboard_send_key(host.keyboard, input_serial(),
+                             (uint32_t)(key.time_us / 1000), code,
+                             key.flags & SRV_KEY_DOWN_EVENT ? WL_KEYBOARD_KEY_STATE_PRESSED
+                                                           : WL_KEYBOARD_KEY_STATE_RELEASED);
+    }
+    if (changed && modifier) modifiers();
+}
+
+/* Keep the desktop pointer. A shape request needs no cursor buffer or
+ * additional surface. All valid v1 shapes resolve to the native arrow. */
+static void set_shape(Client *c, Resource *r, uint32_t serial, uint32_t shape) {
+    if (shape < WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT ||
+        shape > WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_OUT)
+        wl_resource_post_error(r, WP_CURSOR_SHAPE_DEVICE_V1_ERROR_INVALID_SHAPE, "invalid cursor shape");
+}
+
+static void shape_pointer(Client *c, Resource *r, uint32_t id, Resource *device) {
+    static const struct wp_cursor_shape_device_v1_interface impl = {
+        .destroy = destroy, .set_shape = set_shape
+    };
+    if (!device || device != host.pointer) {
+        wl_client_post_implementation_error(c, "unknown pointer");
+        return;
+    }
+    create(c, id, &wp_cursor_shape_device_v1_interface, &impl, NULL);
+}
+
+static void bind_global(Client *c, void *data, uint32_t version, uint32_t id) {
+    static const struct wl_compositor_interface compositor = {.create_surface = surface, .create_region = region};
+    static const struct xdg_wm_base_interface wm = {
+        .destroy = destroy, .get_xdg_surface = role, .create_positioner = positioner
+    };
+    static const struct wl_seat_interface seat = {.get_pointer = pointer, .get_keyboard = keyboard};
+    static const struct wp_cursor_shape_manager_v1_interface shapes = {
+        .destroy = destroy, .get_pointer = shape_pointer
+    };
+    if (data == &wp_cursor_shape_manager_v1_interface)
+        create(c, id, data, &shapes, NULL);
+    else if (data == &wl_compositor_interface)
+        create_version(c, id, version, data, &compositor, NULL);
+    else if (data == &xdg_wm_base_interface)
+        create(c, id, data, &wm, NULL);
+    else {
+        Resource *r = create_version(c, id, version, data, &seat, NULL);
+        if (!r) return;
+        if (version >= WL_SEAT_NAME_SINCE_VERSION) wl_seat_send_name(r, "seat0");
+        wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+    }
+}
+
+static void button(uint32_t code, int down) {
+    wl_pointer_send_button(host.pointer, input_serial(), now(), code,
+        down ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+}
+
+static void pointer_leave(void) {
+    if (!host.hover) return;
+    if (host.pressed) button(0x110, 0);
+    host.pressed = 0;
+    wl_pointer_send_leave(host.pointer, wl_display_next_serial(host.display), host.hover->surface);
+    host.hover = NULL;
+}
+
+static int contains(struct view *v, int x, int y) {
+    int64_t sx = (int64_t)x - v->x, sy = (int64_t)y - v->y;
+    if (sx < 0 || sy < 0 || sx >= v->width || sy >= v->height) return 0;
+    return shape_contains(&v->input, sx, sy);
+}
+
+static void input(struct view *v, const struct desk_packet *p) {
+    if (p->type == DESK_CONTEXT && p->value) {
+        if (host.keyboard && host.focus == v) {
+            wl_keyboard_send_key(host.keyboard, input_serial(), now(), 127, WL_KEYBOARD_KEY_STATE_PRESSED);
+            wl_keyboard_send_key(host.keyboard, input_serial(), now(), 127, WL_KEYBOARD_KEY_STATE_RELEASED);
+        }
+        return;
+    }
+    if (!host.pointer || !v->image) return;
+    if (p->type == DESK_POINTER && (p->value & DESK_POINTER_CANCEL)) {
+        host.swallow = 0;
+        if (host.hover && host.hover->root == v) pointer_leave();
+        return;
+    }
+    int scroll = p->type == DESK_SCROLL;
+    if (scroll && (p->generation != v->app.generation ||
+                   p->generation != v->app.configure.generation)) return;
+    int x = scroll ? (int)p->width : p->x, y = scroll ? (int)p->height : p->y;
+    int down = p->type == DESK_POINTER && (p->value & DESK_POINTER_LEFT);
+    if (host.swallow && p->type == DESK_POINTER) {
+        host.swallow = down;
+        return;
+    }
+    struct view *target = v;
+    if (host.pressed) target = host.hover;
+    else {
+        for (struct view *w = v->child; w && !w->dismissed; w = w->child)
+            if (w->image && contains(w, x, y)) target = w;
+        if ((down || p->type == DESK_CONTEXT) && target->child &&
+            target->child->grab && !target->child->dismissed) {
+            host.swallow = down;
+            dismiss(target->child);
+            return;
+        }
+    }
+    if (!host.pressed && !contains(target, x, y)) {
+        pointer_leave();
+        return;
+    }
+    wl_fixed_t sx = wl_fixed_from_int(x - target->x), sy = wl_fixed_from_int(y - target->y);
+    if (host.hover != target) {
+        pointer_leave();
+        wl_pointer_send_enter(host.pointer, input_serial(), target->surface, sx, sy);
+        host.hover = target;
+    }
+    wl_pointer_send_motion(host.pointer, now(), sx, sy);
+    if (scroll) {
+        if (p->y) wl_pointer_send_axis(host.pointer, now(), WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                       wl_fixed_from_int(p->y));
+        if (p->x) wl_pointer_send_axis(host.pointer, now(), WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+                                       wl_fixed_from_int(p->x));
+    } else if (p->type == DESK_CONTEXT) {
+        button(0x111, 1);
+        button(0x111, 0);
+    } else if (host.pressed != down) {
+        button(0x110, down);
+        host.pressed = down;
+    }
+}
+
+/* ARGB8888 uses premultiplied channels. Every pixel in a scaled
+ * logical cell has the same background after the previous layer. */
+static uint32_t over(uint32_t src, uint32_t background) {
+    uint32_t inverse = 255 - (src >> 24);
+    uint32_t color = 0;
+    for (unsigned shift = 0; shift < 24; shift += 8) {
+        unsigned channel = ((src >> shift) & 255) +
+            (((background >> shift) & 255) * inverse + 127) / 255;
+        color |= (channel > 255 ? 255 : channel) << shift;
+    }
+    return color;
+}
+
+static int present(struct view *v) {
+    if (!v->image || v->app.closing || v->app.closed) return 0;
+    struct desk_canvas canvas;
+    int ready = desk_app_canvas(&v->app, &canvas);
+    if (ready <= 0) return ready;
+    unsigned scale = desk_canvas_scale(&canvas);
+    for (struct view *layer = v; layer && !layer->dismissed; layer = layer->child) {
+        if (!layer->image) continue;
+        int right = canvas.width, bottom = canvas.height;
+        if (layer != v) {
+            if (right > layer->x + (int)layer->width) right = layer->x + layer->width;
+            if (bottom > layer->y + (int)layer->height) bottom = layer->y + layer->height;
+        }
+        for (int y = layer->y; y < bottom; y++) {
+            for (int x = layer->x; x < right; x++) {
+                unsigned u = x - layer->x, t = y - layer->y;
+                uint32_t pixel = (u < layer->width && t < layer->height)
+                    ? layer->image[buffer_offset(layer->current, layer->raw_width,
+                                                 layer->raw_height, u, t)] : 0;
+                uint32_t *cell = canvas.pixels + y * scale * canvas.stride + x * scale;
+                uint32_t rgb = (layer != v && layer->alpha && (pixel >> 24) != 255)
+                    ? over(pixel, *cell) : pixel & 0xffffff;
+                for (unsigned n = 0; n < scale; n++)
+                    for (unsigned m = 0; m < scale; m++) cell[n * canvas.stride + m] = rgb;
+            }
+        }
+    }
+    int result = desk_app_present(&v->app);
+    if (result > 0) {
+        for (struct view *layer = v; layer; layer = layer->child) {
+            if (!layer->submitted) continue;
+            if (++host.frames == 8) desk_log("wayland: eight frames submitted\n");
+            wl_callback_send_done(layer->submitted, now());
+            wl_resource_destroy(layer->submitted);
+        }
+    }
+    return result;
+}
+
+/* deskd admits one new window at a time. Keep processing other windows
+ * while a parent opens or an older dialog waits for its close ACK. */
+static int open_next(void) {
+    if (host.connection.opening) return 0;
+    FOR_VIEWS(v) {
+        if (!v->queued || v->opened) continue;
+        const char *name = *v->title ? v->title : "Wayland";
+        if (v->parent) {
+            struct desk_app *parent = &v->parent->app;
+            if (!v->parent->opened || parent->opening) continue;
+            int busy = 0;
+            FOR_VIEWS(w) if (w->opened && w->app.parent_window == parent->window) busy = 1;
+            if (busy) continue;
+            if (desk_window_open_dialog(&host.connection, &v->app, parent, name, 420, 240)) return -1;
+        } else if (desk_window_open(&host.connection, &v->app, name, 480, 320)) return -1;
+        v->app.open_request.value |= DESK_OPEN_OUTPUT_VIEW;
+        v->opened = 1;
+        v->queued = 0;
+        break;
+    }
+    return 0;
+}
+
+static int dispose_closed(void) {
+    for (int child = 1; child >= 0; child--) {
+        FOR_VIEWS(v) {
+            if (!v->opened || !v->app.closed || !!v->app.parent_window != child) continue;
+            if (desk_window_dispose(&v->app)) return -1;
+            v->opened = 0;
+        }
+    }
+    return 0;
+}
+
+static int desktop(void) {
+    if (open_next()) return -1;
+    for (int i = 0; i < 32 && host.connection.windows; i++) {
+        struct desk_packet p;
+        struct desk_app *window;
+        int event = desk_connection_poll(&host.connection, &window, &p);
+        if (event < 0) return -1;
+        if (!event) break;
+        if (event != 1) continue;
+        if (!window) return -1;
+        struct view *v = wl_container_of(window, v, app);
+        if (p.type == DESK_WINDOW_FAILED || (p.type == DESK_OPEN_REPLY && p.value != DESK_OPEN_OK)) {
+            /* A refused dialog must not take its parent document down. */
+            if (!v->app.parent_window) return -1;
+            v->dismissed = 1;
+            if (v->top) xdg_toplevel_send_close(v->top);
+            continue;
+        }
+        if (p.type == DESK_OUTPUT_VIEW || p.type == DESK_CONFIGURE) {
+            if (p.type == DESK_OUTPUT_VIEW) {
+                memcpy(&v->output, p.text, sizeof(v->output));
+                host.outputs.view = v->output;
+            }
+            host.scale = window->scale;
+            if (outputs_refresh(&host.outputs, host.display, host.scale, 1)) return -1;
+            if (p.type == DESK_CONFIGURE) {
+                v->reconfigure = 1;
+                configure(v);
+            }
+        } else if (p.type == DESK_POINTER || p.type == DESK_SCROLL || p.type == DESK_CONTEXT) {
+            input(v, &p);
+        } else if (p.type == DESK_FOCUS) {
+            if (v->configured || v->serial) {
+                v->reconfigure = 1;
+                configure(v);
+            }
+            if (window->focused) keyboard_focus(v);
+            else if (host.focus == v) keyboard_focus(NULL);
+        } else if (p.type == DESK_KEY && host.focus == v) keyboard_input(&p);
+        else if (p.type == DESK_CLOSE_REQUEST && v->top) {
+            v->close_requested = srv_monotonic_us() + 2000000;
+            xdg_toplevel_send_close(v->top);
+        } else if (p.type == DESK_CLOSE_ACK && v->top && !v->dismissed && !v->queued) {
+            xdg_toplevel_send_close(v->top);
+        } else clipboard_packet(&p);
+    }
+    clipboard_pump();
+    if (dispose_closed()) return -1;
+    FOR_VIEWS(v) {
+        if (!v->opened) continue;
+        /* xdg-shell has no cancel reply. If the window remains mapped
+         * (for example a save prompt), let deskd offer close again. */
+        if (v->close_requested && srv_monotonic_us() >= v->close_requested &&
+            !v->app.closing && !desk_app_cancel_close(&v->app)) v->close_requested = 0;
+        if (present(v) < 0) return -1;
+    }
+    return 0;
+}
+
+static int start_client(const char *path, char *document) {
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
+    char socket_env[40];
+    snprintf(socket_env, sizeof(socket_env), "WAYLAND_SOCKET=%d", pair[1]);
+    const char *root = getenv(SRV_BUNDLE_ROOT_ENV);
+    char bundle[sizeof(SRV_BUNDLE_ROOT_ENV) + SRV_BUNDLE_PATH];
+    if (root) snprintf(bundle, sizeof(bundle), SRV_BUNDLE_ROOT_ENV "=%s", root);
+    char tmp[sizeof("TMPDIR=") + sizeof(host.runtime.path)];
+    char runtime[sizeof("XDG_RUNTIME_DIR=") + sizeof(host.runtime.path)];
+    snprintf(tmp, sizeof(tmp), "TMPDIR=%s", host.runtime.path);
+    snprintf(runtime, sizeof(runtime), "XDG_RUNTIME_DIR=%s", host.runtime.path);
+    char *env[] = {socket_env, tmp, runtime, root ? bundle : NULL, NULL};
+    char *argv[] = {(char *)path, document, NULL};
+    posix_spawn_file_actions_t actions;
+    int err = posix_spawn_file_actions_init(&actions);
+    if (!err) {
+        err = posix_spawn_file_actions_addclose(&actions, pair[0]);
+        if (!err) err = posix_spawn(&host.child, path, &actions, NULL, argv, env);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(pair[1]);
+    if (err) {
+        close(pair[0]);
+        errno = err;
+        return -1;
+    }
+    if (runtime_record(&host.runtime, host.child)) {
+        close(pair[0]);
+        return -1;
+    }
+    host.private_fd = pair[0];
+    Client *client = wl_client_create(host.display, pair[0]);
+    if (!client) {
+        close(pair[0]);
+        return -1;
+    }
+    host.disconnected.notify = disconnect_client;
+    wl_client_add_destroy_listener(client, &host.disconnected);
+    return 0;
+}
+
+static int run(const char *path, char *document) {
+    wl_list_init(&host.outputs.monitors);
+    if (outputs_refresh(&host.outputs, host.display, host.scale, 1)) return -1;
+    const struct wl_interface *globals[] = {
+        &wl_compositor_interface, &xdg_wm_base_interface, &wl_seat_interface, &wp_cursor_shape_manager_v1_interface
+    };
+    for (unsigned i = 0; i < sizeof(globals)/sizeof(*globals); i++) {
+        int version = globals[i] == &wl_compositor_interface ? 3 :
+                      globals[i] == &wl_seat_interface ? 2 : 1;
+        if (!wl_global_create(host.display, globals[i], version, (void *)globals[i], bind_global)) return -1;
+    }
+    if (!wl_global_create(host.display, &wl_data_device_manager_interface, 1, NULL, clipboard_bind)) return -1;
+    if (wl_display_init_shm(host.display) || start_client(path, document)) return -1;
+    signal(SIGPIPE, SIG_IGN);
+    struct wl_event_loop *loop = wl_display_get_event_loop(host.display);
+    while (!host.done) {
+        if (desktop() < 0) return -1;
+        if (outputs_refresh(&host.outputs, host.display, host.scale, 0)) return -1;
+        wl_display_flush_clients(host.display);
+        /* The native GUI wait set does not accept sockets. Bound input lag. */
+        if (!host.done && wl_event_loop_dispatch(loop, 10) < 0 && errno != EINTR) return -1;
+    }
+    return 0;
+}
+
+/* Keep the owning process alive until deskd has finished copying any sealed
+ * surface. The connection runtime bounds missing releases and close replies. */
+static int retire(void) {
+    FOR_VIEWS(v) if (v->opened) desk_window_close(&v->app);
+    while (host.connection.windows) {
+        if (dispose_closed()) return -1;
+        if (!host.connection.windows) break;
+        struct desk_packet event;
+        struct desk_app *window;
+        int result = desk_connection_poll(&host.connection, &window, &event);
+        if (result < 0) return -1;
+        if (!result) srv_sleep_ticks(1);
+    }
+    return 0;
+}
+
+static int reap_child(void) {
+    if (host.child > 0) {
+        int status = 0;
+        for (int i = 0; i < 100; i++) {
+            pid_t pid = waitpid(host.child, &status, WNOHANG);
+            if (pid == host.child) {
+                desk_log("wayland: child reaped status=%d\n", status);
+                return status != 0;
+            }
+            if (pid < 0 && errno != EINTR) return 1;
+            srv_sleep_ticks(1);
+        }
+        kill(host.child, SIGKILL);
+        waitpid(host.child, NULL, 0);
+    }
+    return 1;
+}
+
+int main(int argc, char **argv) {
+    char path[SRV_BUNDLE_PATH];
+    const char *root = getenv(SRV_BUNDLE_ROOT_ENV);
+    const char *client = NULL;
+    char *document = NULL;
+    if (root) {
+        /* A bundle owns its executable. Only the optional absolute document
+         * path comes from the caller, as a single unmodified argument. */
+        if (argc > 2 || (argc == 2 && argv[1][0] != '/')) return 1;
+        if (argc == 2) document = argv[1];
+        int n = snprintf(path, sizeof(path), "%s/Contents/bin/client", root);
+        if (n <= 0 || (size_t)n >= sizeof(path)) return 1;
+        client = path;
+    } else if (argc == 2 && argv[1][0] == '/') {
+        client = argv[1];
+    } else {
+        return 1;
+    }
+    if (runtime_create(&host.runtime)) {
+        desk_log("wayland: private runtime unavailable\n");
+        return 1;
+    }
+    desk_connection_init(&host.connection);
+    host.display = wl_display_create();
+    int result = host.display ? run(client, document) : -1;
+    if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
+    if (host.display) {
+        wl_display_destroy_clients(host.display);
+        outputs_finish(&host.outputs);
+        wl_display_destroy(host.display);
+    }
+    if (retire()) {
+        desk_log("wayland: retirement failed\n");
+        result = -1;
+    }
+    FOR_VIEWS(v) free(v->image);
+    if (reap_child()) result = -1;
+    if (runtime_remove(&host.runtime)) {
+        desk_log("wayland: private runtime cleanup failed\n");
+        result = -1;
+    }
+    return result != 0;
+}

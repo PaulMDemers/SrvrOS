@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from devkit.stage import DEFAULT, TOOLS, initialize_metadata, ordered, volume_option
+from devkit.stage import BUNDLED, DEFAULT, OPTIONAL, TOOLS, initialize_metadata, ordered, volume_option
 from exfat_test_image import ExfatFixture
 
 
@@ -44,7 +44,11 @@ def check(path):
 
 def check_profiles():
     plan = ordered(["all"])
-    assert len(plan) == len(TOOLS) and set(plan) == set(TOOLS)
+    assert len(plan) == len(BUNDLED) and set(plan) == set(BUNDLED) and not OPTIONAL.intersection(plan)
+    extended = ordered(["all", *sorted(OPTIONAL), "all"])
+    assert len(extended) == len(TOOLS) and set(extended) == set(TOOLS)
+    assert volume_option(extended) == "--work-disk-1g"
+    assert ordered(["mpc", "gmp"]) == ["gmp", "mpfr", "mpc"]
     assert plan.index("gcc") < plan.index("uclibcxx") < plan.index("cmake")
     assert plan.index("python3") < plan.index("meson")
     for small in (DEFAULT, ["gdb"], ordered(["ninja", "cmake"])):
@@ -53,24 +57,24 @@ def check_profiles():
         assert volume_option(mixed) == "--work-disk-1g"
 
 
-def check_full(path):
+def check_full(path, option, size, mount):
     subprocess.run([sys.executable, Path(__file__).with_name("mk_exfat_image.py"),
-                    path, volume_option(ordered(["all"]))], check=True)
-    initialize_metadata(path)
+                    path, option], check=True)
+    initialize_metadata(path, mount=mount)
     with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
         disk = ExfatFixture(data[:512])
         disk.data = data
-        assert len(data) == 1 << 30 and disk.cluster == 16384
-        assert disk.count > 64000
+        assert len(data) == size and disk.cluster == 16384
+        assert disk.count > size // disk.cluster - 100
         assert disk.fat + (disk.count + 2) * 4 <= disk.heap
         assert disk.offset(disk.count + 1) + disk.cluster <= len(data)
         assert disk.count <= disk.cluster * 8
-        assert disk.read(".srvros/meta").startswith(b"SRVROSMETA1\n/devkit\t")
+        assert disk.read(".srvros/meta").startswith(f"SRVROSMETA1\n{mount}\t".encode())
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--full", action="store_true", help="also create a temporary 1 GiB disk")
+    parser.add_argument("--full", action="store_true", help="check 1 and 1.5 GiB temporary volumes")
     args = parser.parse_args()
     check_profiles()
     assert ordered(["cmake", "ninja"]) == ["gcc", "uclibcxx", "cmake", "ninja"]
@@ -78,5 +82,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as name:
         check(Path(name) / "kit.exfat")
         if args.full:
-            check_full(Path(name) / "full.exfat")
+            check_full(Path(name) / "full.exfat", volume_option(ordered(["all"])), 1 << 30, "/devkit")
+            check_full(Path(name) / "full.exfat", "--work-disk-1536m", 1536 << 20, "/out")
     print("DEVKIT_METADATA_OK")

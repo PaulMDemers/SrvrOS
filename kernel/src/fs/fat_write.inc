@@ -1,4 +1,4 @@
-/* Explicit whole-file writes. Allocate a new chain, persist its payload
+/* Whole-file writes. Allocate a new chain, persist its payload
  * and links, switch the short entry, then retire the old chain. Never
  * reuse the live chain for space. A failed barrier quarantines this mount. */
 static void put16(uint8_t *p,uint32_t x) { p[0]=x;p[1]=x>>8; }
@@ -42,8 +42,11 @@ static bool admit_writes(struct volume *v,uint8_t *scratch) {
     /* Lost chains or bad/reserved markers need offline inspection. */
     for(unsigned i=0;i<g->clusters;i++)
         if(link_at(v,i+2) && !(v->seen[i/8]&(1u<<(i%8)))) return false;
-    if(!block_read(v->device,0,scratch,g->sector) || scratch[16]!=g->copies ||
-       (le16(scratch+19) && le32(scratch+32))) return false;
+    if(!block_read(v->device,0,scratch,g->sector) || scratch[16]!=g->copies) return false;
+    /* Some FAT12 superfloppies repeat the small BPB sector count in
+     * TotSec32. Both fields must agree, regardless of device capacity. */
+    unsigned small=le16(scratch+19),large=le32(scratch+32);
+    if(small && large && (v->bits!=12 || small!=large)) return false;
     if(v->bits==32) {
         /* Only the standard paired boot/FSInfo layout is writable. Never
          * use a media-provided FSInfo pointer as a write destination. */

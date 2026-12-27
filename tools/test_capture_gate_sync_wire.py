@@ -1,5 +1,6 @@
 """Actual live C observer -> production workspace formatter -> strict parser."""
 import argparse
+from file_buffer import PROCESS_WRITE_BUFFER_MAX
 from pathlib import Path
 import subprocess
 import re
@@ -46,7 +47,7 @@ def main():
         (b'phase=0 slot=2',b'phase=1 slot=2'),
         (b'identity=444',b'identity=0'),
         (b'content_start_us=110',b'content_start_us=121'),
-        (b'size=65536 content_start',b'size=16777217 content_start'),
+        (b'size=65536 content_start',f'size={PROCESS_WRITE_BUFFER_MAX+1} content_start'.encode()),
         (b'write_us=12',b'write_us=51'),
         (b'writes=1 write_bytes=1024',b'writes=0 write_bytes=1024'),
         (b'failures=0 final=1',b'failures=1 final=1'),

@@ -11,16 +11,17 @@ from devkit.git_fixture import fixture, PATH
 from devkit.https import sources
 from devkit_smoke import check_run
 from exfat_test_image import check_clean_image
-from selfhost_smoke import command, run_guest, ovmf_args, UEFI_LOADER
+from selfhost_smoke import command, run_guest, ovmf_args, rng_devices, UEFI_LOADER
 
 
 def devices(disk, kvm):
-    return [*(["-accel", "kvm"] if kvm else []), *ovmf_args(),
-            "-drive", f"if=none,id=kit,file={disk},format=raw",
-            "-device", "virtio-blk-pci,drive=kit,disable-legacy=on",
+    flags = [*(["-accel", "kvm"] if kvm else []), *ovmf_args()]
+    if disk is not None:
+        flags.extend(["-drive", f"if=none,id=kit,file={disk},format=raw",
+                      "-device", "virtio-blk-pci,drive=kit,disable-legacy=on"])
+    return [*flags,
             "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
-            "-object", "rng-random,id=rng0,filename=/dev/urandom",
-            "-device", "virtio-rng-pci,rng=rng0,disable-legacy=on"]
+            *rng_devices()]
 
 
 def shell(wait, serial, output):
@@ -28,10 +29,10 @@ def shell(wait, serial, output):
     wait(b"srvsh ready", 30)
     wait(b" $ ", 30)
 
-    def run(line, expected=None, status=0):
+    def run(line, expected=None, status=0, timeout=240):
         start = len(output)
         serial.sendall((line + "; echo HTTPS_STATUS=$?\n").encode())
-        wait(b"\nHTTPS_STATUS=", 240)
+        wait(b"\nHTTPS_STATUS=", timeout)
         wait(b" $ ", 30)
         report = bytes(output[start:]).replace(b"\r", b"").splitlines()
         if (f"HTTPS_STATUS={status}".encode() not in report or

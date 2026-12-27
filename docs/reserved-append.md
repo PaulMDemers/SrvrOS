@@ -4,11 +4,13 @@ Screenshot saving can repeatedly wait for another process's global sync to
 commit its growing temporary file. `SRV_F_RESERVE_APPEND_RAM` is an optional,
 capacity-only `fcntl` hint for a newly created empty write-only exclusive file.
 The userspace wrapper is `srv_file_reserve_append_ram(fd, capacity)`. Old kernels
-and refused reservations retain ordinary writes. Reservation changes neither
-visible length, cursor, dirty state nor media; the existing16MiB buffer bound
-still applies.
+and refused reservations retain ordinary writes. Reservation leaves the
+visible length, cursor, dirty state and media unchanged. The kernel must
+have enough memory to back the full reservation. The [regular file
+limits](posix-supported-profile.md#shared-regular-file-mappings) apply to
+subsequent writes.
 
-The raw write entry may admit a copy of at most64KiB into already owned capacity
+The raw write entry may admit a copy of at most 64 KiB into already owned capacity
 only when the process/image, nonexhausted FD generation, write description,
 content, buffer, capacity and flags still match the lease. Both reference layers
 must be private. The scheduler independently proves sole-main process/CR3 and
@@ -17,7 +19,7 @@ mutation proof after classification, with interrupts excluded throughout each
 copy. Only the separately audited metadata prelude may park and retry.
 Generic filesystem writes and typed signal backends receive no new admission.
 
-Only exact EOF append qualifies. A conservative256KiB suffix window relative to
+Only exact EOF append qualifies. A conservative 256 KiB suffix window relative to
 the active captured prefix, or last committed prefix, bounds the optimization.
 A whole request that misses this window may park its metadata-only prelude
 behind a foreign owner. Captured-prefix publication and retirement notify the

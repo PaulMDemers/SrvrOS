@@ -87,18 +87,55 @@ def validate_exfat(path, size):
         raise ValueError('invalid exFAT boot checksum or backup')
 
 
-def layout(exfat_size):
-    if exfat_size <= 0 or exfat_size % 512:
-        raise ValueError('invalid exFAT size')
+def ext4_checksum(data):
+    # ext4 stores the uncomplemented CRC32C of the first 1020 superblock bytes.
+    value = 0xffffffff
+    for byte in data:
+        value ^= byte
+        for _ in range(8):
+            value = (value >> 1) ^ (0x82f63b78 if value & 1 else 0)
+    return value
+
+
+def validate_volume(fs, record):
+    path, size = record['path'], record['size']
+    if fs == 'exfat':
+        return validate_exfat(path, size)
+    with open(path, 'rb') as stream:
+        stream.seek(1024)
+        sb = stream.read(1024)
+    if len(sb) != 1024 or sb[56:60] != b'\x53\xef\x01\x00':
+        raise ValueError('expected a clean ext4 superblock')
+    compat, incompat, ro = struct.unpack_from('<III', sb, 92)
+    if ro & 0x400 and (sb[373] != 1 or ext4_checksum(sb[:1020]) != struct.unpack_from('<I', sb, 1020)[0]):
+        raise ValueError('invalid ext4 superblock checksum')
+    # Match ext4_geometry in the kernel, excluding recovery and pending orphans.
+    blocks = struct.unpack_from('<I', sb, 4)[0]
+    shift = struct.unpack_from('<I', sb, 24)[0]
+    if (shift > 2 or blocks * (1024 << shift) != size or any(sb[336:348]) or
+            not compat & 4 or incompat & 0x42 != 0x42 or incompat & ~0x22c2 or
+            compat & ~0x143c or not ro & 1 or ro & ~0x46b or any(sb[232:236]) or
+            struct.unpack_from('<I', sb, 224)[0] != 8):
+        raise ValueError('expected supported journaled ext4 with no pending recovery')
+
+
+def system_fs(plan):
+    # v1 and v2 retain their original exFAT wire format.
+    return 'ext4' if plan.get('version') == 3 else 'exfat'
+
+
+def layout(volume_size, fs='exfat'):
+    if volume_size <= 0 or volume_size % 512:
+        raise ValueError('invalid system volume size')
     esp_first, esp_sectors = 2048, ESP_MIB * 1024 * 1024 // 512
     data_first = usb.align_up(esp_first + esp_sectors, 2048)
-    data_sectors = exfat_size // 512
+    data_sectors = volume_size // 512
     backup = usb.align_up(data_first + data_sectors - 1 + 2048, 2048) - 1
     if backup > 0xffffffff or data_first + data_sectors - 1 > backup - 33:
         raise ValueError('partition outside supported disk bounds')
     return {'size_bytes': (backup + 1) * 512,
             'esp': {'offset_bytes': esp_first * 512, 'size_bytes': esp_sectors * 512},
-            'exfat': {'offset_bytes': data_first * 512, 'size_bytes': exfat_size}}
+            fs: {'offset_bytes': data_first * 512, 'size_bytes': volume_size}}
 
 
 def write_json(path, obj):
@@ -129,13 +166,15 @@ def validate_identity_uuid(partition_guid):
         raise ValueError('partition GUID must be a canonical nonzero UUID')
 
 
-def identity_config(partition_guid, *, auth=None):
+def identity_config(partition_guid, *, auth=None, fs='exfat'):
+    if fs not in ('ext4', 'exfat'):
+        raise ValueError('invalid system format')
     validate_identity_uuid(partition_guid)
     if auth not in (None, 'local', 'desktop', 'recovery'):
         raise ValueError('invalid local authentication mode')
     auth_arg = '' if auth is None else f' srvros.auth={auth}'
     return CONFIG.replace(b"    cmdline: srvros.virtio=on\n",
-        f"    cmdline: srvros.virtio=on srvros.root={partition_guid} srvros.root-format=exfat-v1 srvros.root-role=system{auth_arg}\n".encode('ascii'))
+        f"    cmdline: srvros.virtio=on srvros.root={partition_guid} srvros.root-format={fs}-v1 srvros.root-role=system{auth_arg}\n".encode('ascii'))
 
 
 def validate_identity_plan(plan):
@@ -146,23 +185,26 @@ def validate_identity_plan(plan):
         raise ValueError('invalid desktop authentication flag')
     if 'console_auth' in plan and 'desktop_auth' in plan:
         raise ValueError('conflicting authentication flags')
+    fs = system_fs(plan)
     selection = plan.get('selection')
     if selection is None:
+        if fs == 'ext4':
+            raise ValueError('ext4 requires identity-bound boot')
         if any(k in plan for k in ('gpt', 'config', 'console_auth', 'desktop_auth')):
             raise ValueError('unexpected root selection fields')
         return None
-    if selection != {'mode': 'identity-bound', 'format': 'exfat-v1', 'role': 'system'}:
+    if selection != {'mode': 'identity-bound', 'format': fs + '-v1', 'role': 'system'}:
         raise ValueError('invalid root selection')
     gpt = plan['gpt']
-    if type(gpt) is not dict or set(gpt) != {'disk_guid', 'esp_partition_guid', 'exfat_partition_guid', 'exfat_partition_name'}:
+    if type(gpt) is not dict or set(gpt) != {'disk_guid', 'esp_partition_guid', fs + '_partition_guid', fs + '_partition_name'}:
         raise ValueError('invalid GPT plan')
-    identifiers = [gpt[k] for k in ('disk_guid', 'esp_partition_guid', 'exfat_partition_guid')]
+    identifiers = [gpt[k] for k in ('disk_guid', 'esp_partition_guid', fs + '_partition_guid')]
     for value in identifiers:
         validate_identity_uuid(value)
-    if len(set(identifiers)) != 3 or gpt['exfat_partition_name'] != 'srvros-system-v1':
+    if len(set(identifiers)) != 3 or gpt[fs + '_partition_name'] != 'srvros-system-v1':
         raise ValueError('invalid identity-bound plan')
     auth = 'desktop' if plan.get('desktop_auth') else 'local' if plan.get('console_auth') else None
-    config = identity_config(identifiers[2], auth=auth)
+    config = identity_config(identifiers[2], auth=auth, fs=fs)
     if plan['config'] != config.decode('ascii'):
         raise ValueError('invalid identity-bound plan')
     return selection
@@ -187,10 +229,21 @@ def load_profile(record, home, alias, uid, gid):
         return bundle.metadata, profile_metadata(bundle, home, alias, uid, gid)
 
 
-def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False, console_auth=False, desktop_auth=False,
+def prepare(staging_dir, kernel, bootx64, exfat=None, init=None, *, ext4=None, identity_bound=False, console_auth=False, desktop_auth=False,
             profile_bundle=None, profile_home=None, profile_alias=None, profile_uid=None,
             profile_gid=None, profile_driver=None, profile_expected_id=None):
     target = checked_path(staging_dir)
+    if exfat is not None and ext4 is not None:
+        raise ValueError('choose one system volume')
+    fs = 'exfat' if exfat is not None else 'ext4'
+    if fs == 'ext4':
+        identity_bound = True
+        if profile_bundle is not None:
+            raise ValueError('offline profile provisioning requires explicit --exfat')
+        if ext4 is None:
+            ext4 = Path('build/srvros.ext4')
+    if init is None:
+        raise ValueError('missing init')
     if type(console_auth) is not bool or type(desktop_auth) is not bool or (console_auth and desktop_auth):
         raise ValueError('choose a single local authentication mode')
     if (console_auth or desktop_auth) and not identity_bound:
@@ -207,7 +260,7 @@ def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False, 
         if Path(checked_path(exfat)).stat().st_nlink != 1:
             raise ValueError('profile source exFAT must have a single link')
     sources = {name: source(value) for name, value in
-               [('kernel', kernel), ('bootx64', bootx64), ('exfat', exfat), ('init', init)]}
+               [('kernel', kernel), ('bootx64', bootx64), (fs, ext4 if fs == 'ext4' else exfat), ('init', init)]}
     if profile_bundle is not None:
         with profile_stream.open_bundle(profile_bundle) as bundle:
             sources['profile_bundle'] = profile_source(bundle)
@@ -217,7 +270,7 @@ def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False, 
             raise ValueError('profile driver is not executable')
         if profile_expected_id is not None and profile['profile_id'] != profile_expected_id:
             raise ValueError('bundle profile identity differs from expected profile identity')
-    validate_exfat(sources['exfat']['path'], sources['exfat']['size'])
+    validate_volume(fs, sources[fs])
     for name in ('kernel', 'init'):
         with open(sources[name]['path'], 'rb') as f:
             if f.read(4) != b'\x7fELF':
@@ -225,25 +278,26 @@ def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False, 
     with open(sources['bootx64']['path'], 'rb') as f:
         if f.read(2) != b'MZ':
             raise ValueError('bootx64 is not a PE executable')
-    spec = layout(sources['exfat']['size'])
+    spec = layout(sources[fs]['size'], fs)
     os.mkdir(target, 0o700)  # exclusive: existing files, directories and devices are refused
     st = target.stat()
-    plan = {'version': 2 if profile is not None else 1, 'target_uuid': str(uuid.uuid4()), 'target_directory': str(target),
+    version = 3 if fs == 'ext4' else 2 if profile is not None else 1
+    plan = {'version': version, 'target_uuid': str(uuid.uuid4()), 'target_directory': str(target),
             'target_device': st.st_dev, 'target_inode': st.st_ino,
             'sources': sources, 'layout': spec}
     if profile is not None:
         plan['profile'] = profile
     if identity_bound:
         gpt = {'disk_guid': str(uuid.uuid4()), 'esp_partition_guid': str(uuid.uuid4()),
-               'exfat_partition_guid': str(uuid.uuid4()), 'exfat_partition_name': 'srvros-system-v1'}
-        plan['selection'] = {'mode': 'identity-bound', 'format': 'exfat-v1', 'role': 'system'}
+               fs + '_partition_guid': str(uuid.uuid4()), fs + '_partition_name': 'srvros-system-v1'}
+        plan['selection'] = {'mode': 'identity-bound', 'format': fs + '-v1', 'role': 'system'}
         plan['gpt'] = gpt
         if console_auth:
             plan['console_auth'] = True
         if desktop_auth:
             plan['desktop_auth'] = True
         auth = 'desktop' if desktop_auth else 'local' if console_auth else None
-        plan['config'] = identity_config(gpt['exfat_partition_guid'], auth=auth).decode('ascii')
+        plan['config'] = identity_config(gpt[fs + '_partition_guid'], auth=auth, fs=fs).decode('ascii')
     write_json(target / 'plan.json', plan)
     with open(target / 'plan.sha256', 'x') as f:
         f.write(digest(target / 'plan.json') + '\n')
@@ -258,6 +312,8 @@ def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False, 
 def verify_image(path, plan, bootstrap):
     """Read back both GPT copies and every boot payload from the finished disk."""
     spec = plan['layout']
+    fs = system_fs(plan)
+    data_type = usb.LINUX_FS_TYPE if fs == 'ext4' else usb.BASIC_DATA_TYPE
     if path.stat().st_size != spec['size_bytes']:
         raise ValueError('built image size mismatch')
     total = spec['size_bytes'] // 512
@@ -286,7 +342,7 @@ def verify_image(path, plan, bootstrap):
             raise ValueError('GPT copies differ')
         expected_gpt = plan.get('gpt')
         guids = []
-        for index, (kind, key) in enumerate(((usb.ESP_TYPE, 'esp'), (usb.BASIC_DATA_TYPE, 'exfat'))):
+        for index, (kind, key) in enumerate(((usb.ESP_TYPE, 'esp'), (data_type, fs))):
             entry = entries[index * 128:(index + 1) * 128]
             part_type, part_id, first, last = struct.unpack_from('<16s16sQQ', entry)
             expected_first = spec[key]['offset_bytes'] // 512
@@ -295,7 +351,7 @@ def verify_image(path, plan, bootstrap):
                 raise ValueError('GPT partition does not match plan')
             guid = str(uuid.UUID(bytes_le=part_id))
             name = entry[56:128].decode('utf-16le').rstrip('\x00')
-            expected_name = 'srvros-esp' if key == 'esp' else (expected_gpt['exfat_partition_name'] if expected_gpt else 'srvros-fat')
+            expected_name = 'srvros-esp' if key == 'esp' else (expected_gpt[fs + '_partition_name'] if expected_gpt else 'srvros-fat')
             if name != expected_name or (expected_gpt and guid != expected_gpt[key + '_partition_guid']):
                 raise ValueError('GPT partition identity does not match plan')
             guids.append(guid)
@@ -333,7 +389,7 @@ def verify_image(path, plan, bootstrap):
             if hashlib.sha256(data).hexdigest() != expected:
                 raise ValueError(f'ESP payload mismatch: {filename}')
     return {'disk_guid': str(uuid.UUID(bytes_le=disk_guid)),
-            'esp_partition_guid': guids[0], 'exfat_partition_guid': guids[1]}
+            'esp_partition_guid': guids[0], fs + '_partition_guid': guids[1]}
 
 
 @contextmanager
@@ -368,9 +424,11 @@ def validate_plan(target):
         raise ValueError('plan changed since prepare')
     with open(plan_path) as f:
         plan = json.load(f)
-    if (type(plan['version']) is not int or plan['version'] not in (1, 2) or plan['target_directory'] != str(target) or
+    fs = system_fs(plan)
+    if (type(plan['version']) is not int or plan['version'] not in (1, 2, 3) or
+        ({'ext4', 'exfat'} & plan['sources'].keys()) != {fs} or plan['target_directory'] != str(target) or
         (st.st_dev, st.st_ino) != (plan['target_device'], plan['target_inode']) or
-        plan['layout'] != layout(plan['sources']['exfat']['size'])):
+        plan['layout'] != layout(plan['sources'][fs]['size'], fs)):
         raise ValueError('target or plan identity mismatch')
     uuid.UUID(plan['target_uuid'])
     selection = validate_identity_plan(plan)
@@ -390,7 +448,7 @@ def validate_plan(target):
             raise ValueError('profile plan or driver changed')
     elif 'profile_bundle' in plan['sources'] or 'profile_driver' in plan['sources']:
         raise ValueError('unexpected profile sources')
-    validate_exfat(plan['sources']['exfat']['path'], plan['sources']['exfat']['size'])
+    validate_volume(fs, plan['sources'][fs])
     return plan, selection, profile, bundle
 
 
@@ -412,16 +470,18 @@ def ready_record(target, plan, gpt, image_hash, data_hash):
         ready['profile'] = dict(profile, launch_command='run /fat/bin/deskd --profile=' + profile['home'])
         ready['profile_exfat_sha256'] = data_hash
     if selection:
-        ready['selection'] = dict(selection, partition_guid=plan['gpt']['exfat_partition_guid'],
-                                  partition_name=plan['gpt']['exfat_partition_name'])
+        fs = system_fs(plan)
+        ready['selection'] = dict(selection, partition_guid=plan['gpt'][fs + '_partition_guid'],
+                                  partition_name=plan['gpt'][fs + '_partition_name'])
     return ready
 
 
 def data_digest(path, spec):
+    fs = 'ext4' if 'ext4' in spec else 'exfat'
     h = hashlib.sha256()
     with open(path, 'rb') as f:
-        f.seek(spec['exfat']['offset_bytes'])
-        remaining = spec['exfat']['size_bytes']
+        f.seek(spec[fs]['offset_bytes'])
+        remaining = spec[fs]['size_bytes']
         while remaining:
             chunk = f.read(min(1024 * 1024, remaining))
             if not chunk:
@@ -459,7 +519,8 @@ def _apply(target, checkpoint):
         stream.flush()
         os.fsync(stream.fileno())
     sync_dir(target)
-    exfat_path = plan['sources']['exfat']['path']
+    fs = system_fs(plan)
+    volume_path = plan['sources'][fs]['path']
     checkpoint('provisioning-started')
     if profile is not None:
         provisioned = target / 'profile.exfat'
@@ -469,7 +530,7 @@ def _apply(target, checkpoint):
         with profile_stream.open_bundle(record['path']) as opened:
             if profile_source(opened) != record:
                 raise ValueError('profile bundle changed before provisioning')
-            result = profile_image.provision(exfat_path, provisioned, opened, *binding, driver, fresh=True)
+            result = profile_image.provision(volume_path, provisioned, opened, *binding, driver, fresh=True)
         if (result['profile_id'] != profile['profile_id'] or result['home'] != profile['home'] or
             any(result[key] != profile[key] for key in ('alias', 'uid', 'gid'))):
             raise ValueError('profile provision result mismatch')
@@ -478,18 +539,19 @@ def _apply(target, checkpoint):
         validate_exfat(provisioned, plan['sources']['exfat']['size'])
         with open(provisioned, 'rb') as stream:
             os.fsync(stream.fileno())
-        exfat_path = str(provisioned)
+        volume_path = str(provisioned)
     checkpoint('provisioned')
-    exfat_hash = digest(exfat_path) if profile is not None else plan['sources']['exfat']['sha256']
+    volume_hash = digest(volume_path) if profile is not None else plan['sources'][fs]['sha256']
     temp = target / 'image.partial'
-    usb.build_image(SimpleNamespace(esp_size_mib=ESP_MIB, exfat=exfat_path,
+    usb.build_image(SimpleNamespace(esp_size_mib=ESP_MIB, exfat=volume_path if fs == 'exfat' else None,
+        ext4=volume_path if fs == 'ext4' else None,
         bootx64=plan['sources']['bootx64']['path'], bootia32=None,
         kernel=plan['sources']['kernel']['path'], initramfs=str(target / 'bootstrap.tar'),
         config=str(target / 'limine.conf'), output=str(temp),
         disk_guid=plan['gpt']['disk_guid'] if selection else None,
         esp_guid=plan['gpt']['esp_partition_guid'] if selection else None,
-        data_guid=plan['gpt']['exfat_partition_guid'] if selection else None,
-        data_name=plan['gpt']['exfat_partition_name'] if selection else None))
+        data_guid=plan['gpt'][fs + '_partition_guid'] if selection else None,
+        data_name=plan['gpt'][fs + '_partition_name'] if selection else None))
     with open(temp, 'rb') as f:
         os.fsync(f.fileno())
     sync_dir(target)
@@ -503,17 +565,17 @@ def _apply(target, checkpoint):
             actual = source(item['path'])
         if actual != item:
             raise ValueError('source changed during build')
-    if data_digest(temp, plan['layout']) != exfat_hash or digest(exfat_path) != exfat_hash:
-        raise ValueError('image exFAT verification failed')
+    if data_digest(temp, plan['layout']) != volume_hash or digest(volume_path) != volume_hash:
+        raise ValueError('image system volume verification failed')
     image_hash = digest(temp)
-    ready = ready_record(target, plan, gpt, image_hash, exfat_hash)
+    ready = ready_record(target, plan, gpt, image_hash, volume_hash)
     candidate = temp.stat()
     journal = {'version': 1, 'target_uuid': plan['target_uuid'],
                'target_device': plan['target_device'], 'target_inode': plan['target_inode'],
                'plan_sha256': digest(target / 'plan.json'), 'sources': plan['sources'],
                'candidate': {'device': candidate.st_dev, 'inode': candidate.st_ino,
                              'size': candidate.st_size, 'sha256': image_hash},
-               'data_sha256': exfat_hash, 'ready': ready}
+               'data_sha256': volume_hash, 'ready': ready}
     write_json(target / 'publication.json', journal)
     sync_dir(target)
     checkpoint('verified')
@@ -607,7 +669,7 @@ def _inspect(target):
         if data_path.stat().st_size != plan['sources']['exfat']['size']:
             raise ValueError('profile image size changed')
     else:
-        data_path = Path(plan['sources']['exfat']['path'])
+        data_path = Path(plan['sources'][system_fs(plan)]['path'])
     if digest(data_path) != journal['data_sha256'] or data_digest(image, plan['layout']) != journal['data_sha256']:
         raise ValueError('partition content changed')
     gpt = verify_image(image, plan, expected_bootstrap)
@@ -698,13 +760,18 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     prep = sub.add_parser('prepare')
     prep.add_argument('staging_dir')
-    for name in ('kernel', 'bootx64', 'exfat', 'init'):
+    for name in ('kernel', 'bootx64', 'init'):
         prep.add_argument('--' + name, required=True)
+    volume = prep.add_mutually_exclusive_group()
+    volume.add_argument('--ext4', help='system image (default build/srvros.ext4, identity-bound)')
+    volume.add_argument('--exfat', help='use a legacy exFAT system image')
     prep.add_argument('--identity-bound', action='store_true')
     auth = prep.add_mutually_exclusive_group()
     auth.add_argument('--console-auth', action='store_true')
     auth.add_argument('--desktop-auth', action='store_true')
-    sub.add_parser('console-recovery-config').add_argument('root_guid')
+    recovery = sub.add_parser('console-recovery-config')
+    recovery.add_argument('root_guid')
+    recovery.add_argument('--filesystem', choices=('ext4', 'exfat'), default='ext4')
     for name in ('bundle', 'home', 'alias', 'driver', 'expected-id'):
         prep.add_argument('--profile-' + name)
     for name in ('uid', 'gid'):
@@ -741,11 +808,11 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == 'console-recovery-config':
-            sys.stdout.buffer.write(identity_config(args.root_guid, auth='recovery'))
+            sys.stdout.buffer.write(identity_config(args.root_guid, auth='recovery', fs=args.filesystem))
             return
         if args.action == 'prepare':
             result = prepare(args.staging_dir, args.kernel, args.bootx64, args.exfat, args.init,
-                identity_bound=args.identity_bound, console_auth=args.console_auth, desktop_auth=args.desktop_auth,
+                ext4=args.ext4, identity_bound=args.identity_bound, console_auth=args.console_auth, desktop_auth=args.desktop_auth,
                 profile_bundle=args.profile_bundle,
                 profile_home=args.profile_home, profile_alias=args.profile_alias, profile_uid=args.profile_uid,
                 profile_gid=args.profile_gid, profile_driver=args.profile_driver,

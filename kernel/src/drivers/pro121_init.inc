@@ -40,6 +40,7 @@ static bool p121_ring_backing(const uint64_t *pt,unsigned entries,uint64_t base,
     return true;
 }
 
+#ifndef SRVROS_PRO121_HOME_SCAN
 enum p121_entry { P121_BLOCKED, P121_DISABLED, P121_FIRMWARE };
 static enum p121_entry p121_ring_state(const uint32_t *v) {
     if(v[0] || v[1] || v[4]!=1 || v[5])return P121_BLOCKED;
@@ -74,3 +75,4 @@ static enum p121_entry p121_initialize(const struct p121_wake *w) {
     }
     return state;
 }
+#endif

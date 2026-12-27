@@ -1,6 +1,6 @@
 # Architecture
 
-Current overview, 2026-10-25. SrvrOS is a freestanding C/x86_64 kernel with
+SrvrOS is a freestanding C/x86_64 kernel with
 assembly entry points and ring-3 applications. It uses Limine for boot and
 selected upstream libraries for ports, decoding, fonts and ACPI. The system is
 still small, with explicit resource ceilings and incomplete isolation.
@@ -10,13 +10,17 @@ still small, with explicit resource ceilings and incomplete isolation.
 1. Limine loads the higher-half kernel and USTAR initramfs.
 2. The kernel establishes memory management, descriptor tables, interrupts,
    scheduler, clock, framebuffer console and enabled device paths.
-3. VFS exposes the initramfs and mounts the generated exFAT image at `/fat`,
-   from an attached supported disk or the RAM-backed image in initramfs.
-4. System init runs startup scripts/services; the monitor can launch programs
+3. Live boot mounts the generated exFAT volume at `/fat` from an attached
+   disk or the RAM-backed image. An [identity-bound installation](disk-installation.md#fresh-ext4-installation)
+   uses an init-only bootstrap and selects a unique GPT system partition
+   by GUID, role and format. New installations default to journaled ext4.
+   Existing exFAT systems retain their own driver. A failed selection or
+   mount stops before init without falling back to another volume.
+4. System init runs startup scripts and services. The monitor can launch programs
    such as `/fat/bin/sh` or `/fat/bin/deskd`.
 
 The regular ISO and staged physical profiles have different command lines.
-Physical laptop trials use the [hardware workflow](ubuntu-device-agent-setup.md),
+Ordinary Home trials use the [hardware workflow](ubuntu-device-agent-setup.md),
 with a RAM boot image, a separately identified exFAT USB workspace and a retained
 Ubuntu recovery path. They do not install SrvrOS over the laptop's internal disk.
 Boot diagnostics remain available through serial, `dmesg` and persisted logs;
@@ -44,7 +48,9 @@ See [executable format](executable-format.md) and [porting](ports.md).
 ## Filesystem and I/O ownership
 
 The VFS and block registry sit above memory-backed images, AHCI and USB mass
-storage. exFAT implements file/directory traversal and mutation, allocation,
+storage. The [ext4 driver](filesystem-drivers.md#installed-ext4-system)
+uses native ownership and permissions on the installed system and journals
+updates. exFAT implements file/directory traversal and mutation, allocation,
 flush, mount/unmount and consistency checks. It is not journaled and does not
 provide crash-atomic transactions.
 
@@ -62,7 +68,7 @@ release and Disable Slot must finish before the worker can recycle a disk
 record or its DMA pages. Dedicated network and camera owners retain their
 own teardown paths. A new insertion receives a fresh generation even when
 the controller reuses a slot. Files uses that generation for paths and eject.
-See [removable media](usb-storage-2026-10-17.md#runtime-insertion-on-xhci).
+See [removable media](usb-storage-2026-10-17.md#startup-and-runtime-insertion-on-xhci).
 
 Desktop applications delegate blocking file/image work to separate workers.
 They report completion back to their event loops instead of waiting synchronously
@@ -169,7 +175,7 @@ See the [uACPI port](../ports/srvros/uacpi/PORT.md) and
 | `kernel/src/memory/` | Frames, heap and virtual memory |
 | `kernel/src/process.c`, `kernel/src/scheduler.c` | Process lifetime, scheduling and waits |
 | `kernel/src/drivers/` | USB, storage, input and laptop providers |
-| `kernel/src/fs/exfat.c`, `kernel/src/vfs.c`, `kernel/src/block.c` | Filesystem and block paths |
+| `kernel/src/installed_root.c`, `kernel/src/fs/`, `kernel/src/vfs.c`, `kernel/src/block.c` | Installed root selection, filesystem drivers and block paths |
 | `kernel/src/gui.c`, `userspace/deskd/`, `userspace/widgets/` | Desktop transport, compositor and toolkit |
 | `userspace/lib/`, `ports/srvros/` | Userspace support and upstream adapters |
 | `tools/` | Host tests, QEMU harnesses and hardware evidence collection |

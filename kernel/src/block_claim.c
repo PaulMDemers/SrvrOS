@@ -66,13 +66,20 @@ static bool describe(struct block_device *d,struct block_claim *c) {
     return block_raw_range(d,0,c->length,&c->root,&c->offset);
 }
 /* A whole-transport handoff must not revoke another partition's callbacks. */
-bool block_claim_available(struct block_device *device,struct block_device *except_mount) {
+bool block_claim_group_available(struct block_device *device,struct block_device *const *mounts,unsigned count) {
+    if(count>BLOCK_MAX_DEVICES || (count && !mounts))return false;
     uint64_t flags=claim_lock();struct block_claim candidate={0};
     bool ok=describe(device,&candidate);
-    for(unsigned i=0;ok && i<BLOCK_MAX_CLAIMS;i++)
-        if(claims[i].token && overlaps(&candidate,&claims[i]) &&
-           (claims[i].raw || claims[i].device!=except_mount))ok=false;
+    for(unsigned i=0;ok && i<BLOCK_MAX_CLAIMS;i++) {
+        if(!claims[i].token || !overlaps(&candidate,&claims[i]))continue;
+        ok=false;
+        if(!claims[i].raw)for(unsigned j=0;j<count;j++)
+            if(claims[i].device==mounts[j]) {ok=true;break;}
+    }
     claim_unlock(flags);return ok;
+}
+bool block_claim_available(struct block_device *device,struct block_device *except_mount) {
+    return block_claim_group_available(device,&except_mount,except_mount?1:0);
 }
 static uint64_t acquire(struct block_device *d,bool raw,struct block_device *allowed) {
     uint64_t flags=claim_lock(),token=0;struct block_claim c={0};

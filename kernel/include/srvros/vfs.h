@@ -4,10 +4,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Shared across mounts, including the boot and workspace filesystems. */
+#define VFS_MAX_NODES 32768
+
 enum vfs_node_type {
     VFS_NODE_FILE,
     VFS_NODE_DIRECTORY,
     VFS_NODE_SYMLINK,
+    VFS_NODE_NULL,
 };
 
 #define VFS_MODE_IFMT 0170000u
@@ -44,6 +48,7 @@ struct vfs_node {
     vfs_read_all_fn read_all;
     vfs_release_data_fn release_data;
     bool immutable; /* Refuse writable descriptors before buffered I/O. */
+    struct vfs_node *alias_next; /* Circular for shared files, NULL for a single name. */
 };
 
 /* One consumer; invoked before any matching live node is retired. The callback
@@ -59,9 +64,12 @@ void vfs_view_write_end(uint64_t flags);
 void vfs_reindex_borrowed_paths(void);
 bool vfs_view_snapshot_ready(void);
 void vfs_init(void);
+bool vfs_register_null_device(void);
 bool vfs_register_file(const char *path, uint64_t size, const void *private_data, vfs_read_all_fn read_all);
 bool vfs_register_directory(const char *path);
 /* Generate a boot-local identity for data coming from an immutable image. */
+/* Join entries already verified by the same mounted driver. */
+bool vfs_bind_file_alias(const char *path,const char *existing,uint64_t links);
 bool vfs_register_readonly_file(const char *path,uint64_t size,const void *private_data,
     vfs_read_all_fn read_all,vfs_release_data_fn release_data);
 /* Borrowed names and targets live until the owning mount is retired.
@@ -95,8 +103,14 @@ uint64_t vfs_count(void);
 /* Budget headroom; allocation may still fail. Reserve under filesystem exclusion
  * before publishing nodes or mutating disk. Existing node addresses never move. */
 uint64_t vfs_free_nodes(void);
+/* Compare registered names only, ignoring the exact old spelling during rename. */
+bool vfs_ascii_name_conflicts(const char *path, const char *ignore);
 bool vfs_reserve_nodes(uint64_t additional);
 const struct vfs_node *vfs_node_at(uint64_t index);
+#define VFS_MAX_NODES 32768
+/* Resume at a stable slot, independent of the dense vfs_node_at index.
+ * The caller starts at zero and reserves VFS_MAX_NODES for projections. */
+const struct vfs_node *vfs_next_node(uint64_t *slot);
 /* Exact paths have priority. A resolver may return a borrowed stored spelling
  * for an existing name inside its own mounts. No I/O or recursion. */
 void vfs_set_spelling_resolver(const char *(*resolve)(const char *));

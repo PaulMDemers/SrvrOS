@@ -54,6 +54,7 @@ typedef struct {
 #define PT_NOTE 4
 #define PT_PHDR 6
 #define PT_TLS 7
+#define PT_GNU_EH_FRAME 0x6474e550
 
 #define ElfW(type) Elf64_##type
 

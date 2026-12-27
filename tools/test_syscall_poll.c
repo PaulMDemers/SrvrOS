@@ -6,6 +6,7 @@
 static struct syscall_pollfd user[2];
 static uint64_t now,buffered,phase_us;
 static unsigned gates,polls,waits,pipe_polls,wait_calls;
+static bool allow_handoff;
 static bool safe=true,io_busy=true,serial_ready,arrive,mutate,signal_pending,exiting;
 static bool redirected,redirect_on_wait,arrive_before_enrollment;
 static struct process_file files[PROCESS_MAX_OPEN_FILES];
@@ -51,7 +52,7 @@ uint16_t process_file_poll(struct process *p,int64_t fd,uint16_t events) {
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) {
     (void)writable;return address==(uint64_t)user && length<=sizeof(user);
 }
-void scheduler_io_set_user_safe(bool value) { assert(!value);safe=value; }
+void scheduler_io_set_user_safe(bool value) { assert(!value || allow_handoff);safe=value; }
 bool scheduler_io_busy(void) { return io_busy; }
 void scheduler_io_wait(void) { assert(!safe);gates++;io_busy=false; }
 void scheduler_yield(void) { assert(0); }

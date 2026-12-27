@@ -70,14 +70,16 @@ def main():
     assert image.read_bytes()[bitmap+needed:bitmap+fixture.cluster]==padding
 
     data=empty_image(4*1024*1024,cluster_shift=0).data
-    run('multi-cluster-bitmap-readonly',data,'readonly')
-    run('multi-cluster-bitmap-check-refused',data,'allocation-check',1)
+    run('multi-cluster-bitmap-check',data,'allocation-check')
+    run('multi-cluster-bitmap-writable',data,'writable-check')
+    run('multi-cluster-bitmap-remount',data,'creation-mode')
     sector=512;heap=struct.unpack_from('<I',data,88)[0]*sector
     count=struct.unpack_from('<I',data,92)[0]
     used=2+((count+7)//8+sector-1)//sector
     data[heap+sector+5000//8]|=1<<(5000%8)
     text=run('multi-cluster-bitmap-statfs',data,'bitmap-stats')
     assert f'bitmap-used={used+1}\n' in text,text
+    run('multi-cluster-bitmap-leak',data,'writable-check',1)
     # Move the second bitmap cluster away from its physical successor.
     data[heap+6*sector:heap+7*sector]=data[heap+2*sector:heap+3*sector]
     data[heap+sector]&=~4;data[heap+sector]|=64
@@ -85,6 +87,12 @@ def main():
     struct.pack_into('<I',data,24*sector+8*4,0xffffffff)
     text=run('fragmented-bitmap-statfs',data,'bitmap-stats')
     assert f'bitmap-used={used+1}\n' in text,text
+    run('fragmented-bitmap-leak',data,'writable-check',1)
+    data[heap+6*sector+(5000//8)%sector]&=~(1<<(5000%8))
+    run('fragmented-bitmap-writable',data,'writable-check')
+    run('fragmented-bitmap-remount',data,'creation-mode')
+    struct.pack_into('<I',data,24*sector+3*4,0xffffffff)
+    run('truncated-bitmap-chain',data,'writable-check',2)
 
 
 if __name__=='__main__':main()

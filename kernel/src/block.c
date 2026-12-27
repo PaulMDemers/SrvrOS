@@ -837,7 +837,20 @@ bool block_flush_all(void) {
     bool success = true;
     for (uint64_t i = 0; i < BLOCK_MAX_DEVICES; i++) {
         struct block_device *device = &devices[i];
-        if (!device->used || device->write == NULL || device->read == partition_read) continue;
+        if (!device->used || device->read == partition_read) continue;
+        if (device->sync_view) {
+            /* Hold the owner across the complete multi-read checkpoint.
+             * Eject can release a private view between individual reads. */
+            uint64_t flags = irq_save();
+            bool services = scheduler_io_begin();
+            struct block_device *view = device->sync_view;
+            if ((!services && scheduler_io_active()) || !block_device_online(view) ||
+                !view->flush || !view->flush(view)) success = false;
+            if (services) scheduler_io_end();
+            irq_restore(flags);
+            continue;
+        }
+        if (!device->write) continue;
         if (!block_device_online(device) || device->flush == NULL || !device->flush(device)) success = false;
     }
     return success;

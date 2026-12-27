@@ -60,10 +60,11 @@ measurements do not count as a lid suspend and wake cycle.
 | USB Wi-Fi | — | — | — | Yes | — | Yes | — |
 | Wired Ethernet | — | — | — | USB ECM | BCM57765 | USB ECM | — |
 | Persistent USB workspace | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Internal SSD file access | Probe | Read-only | — | — | — | — | — |
+| External ext4 system boot | — | — | — | Limited | — | — | — |
+| Internal SSD file access | Probe | Read-only | — | Read-only | — | — | — |
 | SDXC in Files | — | — | — | — | Read-only | — | — |
 
-The native desktop runs from RAM with a separate USB workspace. Keep the host OS
+The usual Home desktop runs from RAM with a separate USB workspace. Keep the host OS
 and recovery image available. No reviewed unit has an accepted native path for
 general internal-disk writes, Bluetooth, microphone recording, camera capture
 or HDMI audio playback. An enumerated device, Linux driver or VM test alone
@@ -95,6 +96,28 @@ does not qualify a physical device.
 
 ### MacBookAir7,2
 
+- [Read-only internal SSD access](disk-installation.md#macbookair72-read-only-ubuntu-volume)
+  passed on the Samsung SM0256G. The [unattended hardware check](machines/macbookair7-2-current.md#december-24-read-only-internal-ssd)
+  verified two files, SMART and port shutdown. A second physical test
+  verified automatic mounting in Home, directory paging in Files and
+  opening a linked document in Text. [QEMU](testing.md#air72-home-browsing)
+  also verified Home startup with a mismatched drive.
+- The experimental [Ubuntu write mode](disk-installation.md#macbookair72-ubuntu-write-access)
+  passed a [physical create and replace test](machines/macbookair7-2-current.md#december-25-physical-ssd-write-test)
+  on this Air’s existing ext4 partition. In a separate
+  [Files trial](machines/macbookair7-2-current.md#december-26-files-write-trial),
+  Files duplicated and renamed a document and opened it in Text. Ubuntu
+  verified both files after reboot. The merged build also completed the
+  Wi-Fi connection and DHCP checks. A later [permission trial](machines/macbookair7-2-current.md#december-26-physical-permission-trial)
+  verified root-owned private copies, masked permissions, `cp -p` and
+  overwrite. Wi-Fi scanning was incomplete on that run. The subsequent
+  [Text trial](machines/macbookair7-2-current.md#december-26-physical-text-saves)
+  verified two saves across a close and reopen, preserved file ownership
+  and permissions, and completed Wi-Fi and DHCP. Ordinary Home still
+  mounts the SSD read-only.
+- The [December 24 external ext4 trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
+  verified two EFI boots and console file persistence on one 29.3 GiB USB drive
+  with AHCI disabled. A 480 MiB stick stopped in recovery before init.
 - [Unified Home](machines/macbookair7-2-current.md#unified-home-on-air72) is the reference for saved BCM4360 Wi-Fi, panel and keyboard lighting, speaker controls, battery and sensors together. Connected Home requires the private package. An offline build is available.
 - [Direct Edimax USB Wi-Fi](machines/macbookair7-2-current.md#edimax-usb-wi-fi-on-air-home), [removable media](machines/macbookair7-2-current.md#usb-hot-plug-and-removable-media), headphones and [USB Ethernet](machines/macbookair7-2.md) have separate evidence. The matched Ethernet adapter uses CDC ECM.
 
@@ -110,6 +133,7 @@ does not qualify a physical device.
 
 ### MacBookPro12,1
 
+- [Offline Unified Home](machines/macbookpro12-1.md#offline-home-on-the-integrated-desktop) runs on USB with 2× scaling and seven hotkeys. The tested scanline scheduler provided smooth dragging with occasional visible tearing. Hardware page flips remain blocked.
 - [Native desktop and services](machines/macbookpro12-1.md) include 2× framebuffer output, physical clicks, scrolling, speakers, visible keyboard lighting and ambient-light updates. Light taps and the full keyboard brightness range remain unverified. Charger transitions were logged without visual confirmation.
 - [Display ownership work](machines/macbookpro12-1.md#ownership-for-a-single-reversible-flip--2026-12-18) and [VT-d checks](machines/macbookpro12-1-vtd.md) do not qualify panel flips. The [BCM43602](machines/macbookpro12-1.md#internal-wi-fi--bcm43602-inventory) remains fenced.
 

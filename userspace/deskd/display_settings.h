@@ -44,8 +44,17 @@ static struct desk_rect display_fit(struct desk_rect r,int width,int height) {
     r.x=clamp(r.x,8,width-8-r.w);r.y=clamp(r.y,52,height-80-r.h);
     return r;
 }
+static struct desk_rect fit_view(struct desk_rect r,struct desk_rect old,struct desk_rect view) {
+    /* Keep client minimums on very small screens and the title bar in reach. */
+    r.x-=old.x;r.y-=old.y;
+    r=display_fit(r,view.w<298?298:view.w,view.h<417?417:view.h);
+    r.x+=view.x;r.y+=view.y;
+    return r;
+}
 static void display_layout(struct session *s,unsigned old_scale,int old_width,int old_height,int restore) {
     struct display_runtime *d=&s->display;struct desk_canvas *canvas=d->canvas;
+    struct desktop_layout before=s->layout;
+    desktop_project(&s->layout,&d->info->layout,d->info->width,d->info->height,canvas->width,canvas->height);
     /* Close through the normal paths so focus and held-key switcher state are
      * restored even when a trial expires while an overlay is open. */
     if(s->scene.launcher_open)launcher_close(s);
@@ -57,13 +66,24 @@ static void display_layout(struct session *s,unsigned old_scale,int old_width,in
     clock_update(s,1);
     for(int i=0;i<session_capacity(s);i++) {
         struct client *c=session_client(s,i);struct desktop_window *w=desktop_window_at(&s->scene,i);if(!c->pid)continue;
-        struct desk_rect previous=w->frame,target=display_fit(w->frame,canvas->width,canvas->height);
+        struct desk_rect previous=w->frame;
+        int cx=previous.x+previous.w/2,cy=previous.y+previous.h/2;
+        unsigned slot=desktop_nearest(&before,cx,cy);
+        struct desk_rect old=before.views[slot];
+        if(!old.w)old=desktop_viewport(old_width,old_height,s->side_by_side,cx);
+        struct desk_rect view=s->layout.views[slot];
+        if(!view.w)view=s->layout.views[desktop_nearest(&s->layout,cx,cy)];
+        if(!view.w)view=desktop_viewport(canvas->width,canvas->height,s->side_by_side,
+                                        old.x?canvas->width-1:0);
+        struct desk_rect target=fit_view(previous,old,view);
         if(restore && i<d->window_count && d->windows[i].identity==c->identity) {
             target=d->windows[i].frame;w->restore=d->windows[i].restore;w->maximized=d->windows[i].maximized;
         } else if(w->maximized) {
             unsigned mode=DESKTOP_MAXIMIZE_PLACEMENT;struct desk_rect placed;
-            for(unsigned side=DESKTOP_TILE_LEFT;side<=DESKTOP_TILE_RIGHT;side++)if(desktop_window_placement(old_width,old_height,w->restore,side,&placed) && !memcmp(&placed,&previous,sizeof(placed)))mode=side;
-            (void)desktop_window_placement(canvas->width,canvas->height,w->restore,mode,&target);
+            if(before.views[slot].w)w->restore=fit_view(w->restore,old,view);
+            for(unsigned side=DESKTOP_TILE_LEFT;side<=DESKTOP_TILE_RIGHT;side++)
+                if(desktop_place_in(old,w->restore,side,&placed) && !memcmp(&placed,&previous,sizeof(placed)))mode=side;
+            (void)desktop_place_in(view,w->restore,mode,&target);
         }
         w->frame=target;
         if(old_scale!=session_scale(s) || previous.w!=target.w || previous.h!=target.h || c->awaiting) {
@@ -72,8 +92,23 @@ static void display_layout(struct session *s,unsigned old_scale,int old_width,in
         }
     }
     s->scene.cursor_x=clamp(s->scene.cursor_x,0,canvas->width-1);s->scene.cursor_y=clamp(s->scene.cursor_y,0,canvas->height-1);
+    desktop_project_point(&s->layout,&s->scene.cursor_x,&s->scene.cursor_y);
+    s->gap_x=s->gap_y=0;
     desktop_notice_view_configure(&s->scene.notifications,canvas->width,canvas->height);
     global_menu_rebuild(s);desk_damage_add(&s->damage,(struct desk_rect){0,0,canvas->width,canvas->height});d->changed=1;
+}
+static int display_refresh(struct session *s) {
+    struct gfx_info actual={0},*info=s->display.info;
+    if(gfx_info(&actual) || actual.width!=info->width || actual.height!=info->height)return 0;
+    if(!memcmp(&actual.layout,&info->layout,sizeof(actual.layout)))return 1;
+    *info=actual;
+    display_layout(s,session_scale(s),s->damage.width,s->damage.height,0);
+    if(s->trace) {
+        unsigned count=0;
+        for(unsigned i=0;i<SRV_DISPLAY_SLOTS;i++)if(s->layout.views[i].w)count++;
+        desk_log("deskd: display outputs=%u\n",count);
+    }
+    return 1;
 }
 static void display_cleanup(struct session *s) {
     struct display_runtime *d=&s->display;

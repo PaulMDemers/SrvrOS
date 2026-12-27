@@ -45,6 +45,30 @@ static void assert_exhausted(struct process *p,bool private_route,uint64_t count
         spawn_calls==published && begins==services && checkpoints==callbacks);
 }
 
+static void verify_capacity(void) {
+    struct process *p=new_subject();
+    /* The scheduler fixture records publication but never runs the entry. */
+    for (unsigned i=0;i<SRV_WORKER_THREADS_MAX;i++) {
+        int64_t tid=create_worker(false);
+        struct process_user_thread *t=&p->user_threads[i];
+        assert(tid==2+i && process_find_user_thread(p,tid)==t && t->active);
+        uint64_t physical=0;
+        assert(vmm_virt_to_phys_in_space(p->address_space,t->tls_base,&physical));
+        assert(!memcmp(backing+physical,"TLS!",4));
+        backing[physical]='X';
+    }
+    assert_exhausted(p,false,p->next_thread_id);
+    struct process_user_thread *last=&p->user_threads[SRV_WORKER_THREADS_MAX-1];
+    uint64_t old_tid=last->tid,base=last->tls_base,physical=0;
+    process_release_thread_tls(last);
+    *last=(struct process_user_thread){0};
+    assert(create_worker(false)==(int64_t)(old_tid+1));
+    assert(last->tls_base==base && !process_find_user_thread(p,old_tid));
+    assert(vmm_virt_to_phys_in_space(p->address_space,base,&physical));
+    assert(!memcmp(backing+physical,"TLS!",4));
+    cleanup_process_address_space(p);free(p);current=observed=NULL;
+}
+
 static void verify_route(bool private_route) {
     static const uint64_t invalid[]={0,1,(uint64_t)INT64_MAX+1,UINT64_MAX};
     for (unsigned i=0;i<sizeof(invalid)/sizeof(invalid[0]);i++) {
@@ -83,7 +107,7 @@ int main(int argc,char **argv) {
     }
     for(unsigned enabled=0;enabled<2;enabled++) {
         test_irq_flags=enabled?0x202:2;
-        verify_route(false);verify_route(true);
+        verify_route(false);verify_route(true);verify_capacity();
         assert(!irq_depth && test_irq_flags==(enabled?0x202u:2u));
     }
     puts("process-thread-ids: bounded IDs, no wrap or negative publication");

@@ -78,6 +78,14 @@ static void test_path_index(void) {
     assert(vfs_count() == 7 && !vfs_lookup("/scale/5999"));
     check_path_index();
 
+    assert(vfs_ascii_name_conflicts("/ETC/MotD", NULL));
+    assert(!vfs_lookup("/ETC/MotD"));
+    assert(!vfs_ascii_name_conflicts("/etc/MOTD", "/etc/motd"));
+    assert(vfs_register_directory("/ETC/MOTD"));
+    assert(vfs_ascii_name_conflicts("/etc/motd", "/etc/motd"));
+    assert(vfs_unregister_path("/ETC/MOTD"));
+    assert(!vfs_ascii_name_conflicts("/etc/motd", "/etc/motd"));
+
     /* Build a genuine collision chain. Remove its middle, reuse the slot,
      * then replace its head with another element of the same chain. */
     char names[3][32] = {{"/collision/0"}};
@@ -136,7 +144,30 @@ static void test_path_index(void) {
     check_path_index();
 }
 
+static void test_null_device(void) {
+    vfs_init();
+    uint64_t before=vfs_count(), type, size;
+    struct vfs_metadata metadata;
+    assert(vfs_register_null_device() && vfs_count()==before+2);
+    assert(!vfs_register_null_device() && vfs_count()==before+2);
+    assert(vfs_stat("/dev/null",&metadata,&size,&type));
+    assert(!size && type==VFS_NODE_NULL && metadata.mode==(VFS_MODE_IFCHR|0666));
+    assert(metadata.inode && metadata.nlink==1 && metadata.inode!=vfs_lookup("/dev")->metadata.inode);
+    assert(!vfs_check_access("/dev/null",100,100,6));
+    assert(vfs_check_access("/dev/null",100,100,1)==SRV_ERR_ACCES);
+    assert(vfs_check_access("/dev/null/child",100,100,0)==SRV_ERR_NOTDIR);
+    assert(!vfs_register_file("/dev/null",3,NULL,read_test));
+    assert(!vfs_chmod("/dev/null",0700) && !vfs_update_file_size("/dev/null",1));
+    assert(vfs_lookup("/dev/null")->metadata.mode==metadata.mode);
+    check_path_index();
+    vfs_init();
+    assert(vfs_register_boot_directory("/dev") && vfs_register_file("/dev/null",3,NULL,read_test));
+    assert(!vfs_register_null_device() && vfs_lookup("/dev/null")->type==VFS_NODE_FILE);
+    puts("vfs-null: PASS device identity, permissions, immutable metadata and collision refusal");
+}
+
 int main(void) {
+    test_null_device();
     assert(vfs_view_snapshot_ready());
     uint64_t outer=vfs_view_write_begin(),inner=vfs_view_write_begin();
     assert(!vfs_view_snapshot_ready());vfs_view_write_end(inner);
@@ -228,7 +259,18 @@ int main(void) {
     check_path_index();
     for(uint64_t i=0;i<vfs_count();i++) assert(vfs_node_at(i) && vfs_node_at(i)->used);
     assert(!vfs_node_at(vfs_count()));
+    /* A reader paused after entry 1 must still reach every later odd
+     * entry when another thread removes earlier and intervening slots. */
+    uint64_t cookie=0;
+    const struct vfs_node *item;
+    do { item=vfs_next_node(&cookie);assert(item); } while(strcmp(item->path,names[1]));
     for(unsigned i=0;i<6000;i+=2) assert(vfs_unregister_path(names[i]));
+    for(unsigned i=3;i<6000;i+=2) {
+        item=vfs_next_node(&cookie);
+        assert(item && !strcmp(item->path,names[i]));
+    }
+    cookie=VFS_MAX_NODES;
+    assert(!vfs_next_node(&cookie));
     check_path_index();
     for(unsigned i=0;i<6000;i+=2) assert(vfs_register_file(names[i],3,NULL,read_test));
     assert(vfs_lookup("/test")==retained);

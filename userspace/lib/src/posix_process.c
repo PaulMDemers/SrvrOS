@@ -1,4 +1,5 @@
 #include <srvros/exec_limits.h>
+#include <srvros/spawn_actions.h>
 #include <srvros/path_limits.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -15,6 +16,7 @@
 #define SPAWN_ACTION_DUP2 0
 #define SPAWN_ACTION_CLOSE 1
 #define SPAWN_ACTION_OPEN 2
+#define SPAWN_ACTION_CHDIR 3
 
 int __posix_translate_open_flags(int,uint64_t *);
 int __posix_make_path(const char *path, char *out, size_t capacity);
@@ -117,6 +119,10 @@ static int spawn_path(pid_t *pid,
             else if(action->type==SPAWN_ACTION_DUP2) {
                 if (!__posix_event_export_allowed(action->fd)) return EOPNOTSUPP;
                 next.type=SRV_SPAWN_FILE_ACTION_DUP2;
+            }
+            else if(action->type==SPAWN_ACTION_CHDIR) {
+                next.type=SRV_SPAWN_FILE_ACTION_CHDIR;
+                next.path=action->path;
             }
             else if(action->type==SPAWN_ACTION_OPEN) {
                 next.type=SRV_SPAWN_FILE_ACTION_OPEN;next.path=action->path;
@@ -311,7 +317,7 @@ int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *file_actions,
     return spawn_file_actions_append(file_actions, &action);
 }
 
-static int spawn_action_store_open(char *destination,
+static int spawn_action_store_path(char *destination,
     size_t capacity,
     const char *path) {
     if (path == 0 || path[0] == '\0') {
@@ -325,6 +331,15 @@ static int spawn_action_store_open(char *destination,
     return 0;
 }
 
+int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t *file_actions,
+    const char *path) {
+    if (!file_actions) return EINVAL;
+    posix_spawn_file_action_t action = { .type = SPAWN_ACTION_CHDIR };
+    int error = spawn_action_store_path(action.path, sizeof(action.path), path);
+    if (error) return error;
+    return spawn_file_actions_append(file_actions, &action);
+}
+
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *file_actions,
     int fd,
     const char *path,
@@ -333,7 +348,7 @@ int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *file_actions,
     if(!file_actions) return EINVAL;
     if(fd<0 || fd>=SRV_OPEN_MAX) return EBADF;
     posix_spawn_file_action_t action = {0};
-    int error = spawn_action_store_open(action.path, sizeof(action.path), path);
+    int error = spawn_action_store_path(action.path, sizeof(action.path), path);
     if (error != 0) {
         return error;
     }

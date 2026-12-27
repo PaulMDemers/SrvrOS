@@ -53,7 +53,10 @@ static void setup(bool reverse) {
 static const char *options="srvros.root=00000001-0000-0000-0000-000000000000 srvros.root-format=exfat-v1 srvros.root-role=system";
 static void expect(const char *opts,enum installed_root_result result,const char *why) {
     struct block_device *out=(void *)1;const char *reason=(void *)1;
-    assert(installed_root_select(opts,&out,&reason)==result);
+    const char *driver=NULL;
+    assert(installed_root_select(opts,&out,&driver,&reason)==result);
+    if (result==INSTALLED_ROOT_SELECTED) assert(!strcmp(driver,strstr(opts,"ext4-v1")?"ext4":"exfat"));
+    else assert(!driver);
     if (result==INSTALLED_ROOT_SELECTED) assert(out && out->backing->private_data==media[0]);
     else assert(!out);
     if (why) assert(reason && !strcmp(reason,why)); else assert(!reason);
@@ -74,5 +77,16 @@ int main(void) {
     fixture(0,1);fixture(1,2);media[0][1024]=0;checksum(media[0]);setup(false);expect(options,INSTALLED_ROOT_INVALID,"role");
     fixture(0,1);media[0][1024+56]='X';checksum(media[0]);setup(false);expect(options,INSTALLED_ROOT_INVALID,"role");
     fixture(0,1);media[0][40*512+3]='X';setup(false);expect(options,INSTALLED_ROOT_INVALID,"format");
+    const char *ext="srvros.root=00000001-0000-0000-0000-000000000000 srvros.root-format=ext4-v1 srvros.root-role=system";
+    fixture(0,1);setup(true);expect(ext,INSTALLED_ROOT_INVALID,"role");
+    const uint8_t linux_fs[]={0xaf,0x3d,0xc6,0x0f,0x83,0x84,0x72,0x47,0x8e,0x79,0x3d,0x69,0xd8,0x47,0x7d,0xe4};
+    memcpy(media[0]+1024,linux_fs,16);checksum(media[0]);setup(false);
+    expect(ext,INSTALLED_ROOT_INVALID,"format");
+    uint8_t *sb=media[0]+40*512+1024;
+    sb[56]=0x53;sb[57]=0xef;sb[96]=0x42;
+    expect(ext,INSTALLED_ROOT_INVALID,"format");
+    sb[92]=4;expect(ext,INSTALLED_ROOT_SELECTED,NULL);
+    setup(true);expect(ext,INSTALLED_ROOT_SELECTED,NULL);
+    expect(options,INSTALLED_ROOT_INVALID,"role");
     puts("installed-root: PASS");return 0;
 }
