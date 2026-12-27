@@ -1596,3 +1596,71 @@ after successful EFI exit and before the loader's first remapping
 operation. First establish in a VM whether a read-only sample can
 distinguish firmware and loader changes without altering loader policy.
 Do not infer which firmware callback ran from timing alone.
+
+### Q35 observation at successful EFI return (2026-12-26)
+
+**Only the middle sample distinguishes the three persistent changes.**
+In the first three cases below, EFI and kernel agree across cases,
+even the two command values and their order agree. At the middle
+sample the first case still has both features enabled, the second
+has neither, and the third has interrupt remapping alone.
+
+| Disposable VM history | Before Limine | Successful EFI return | Kernel |
+| --- | --- | --- | --- |
+| Default loader alone | `c3000000` | `c3000000` | `41000000` |
+| Both disabled during simulated firmware exit | `c3000000` | `41000000` | `41000000` |
+| Firmware disables translation, loader disables interrupt remapping | `c3000000` | `43000000` | `41000000` |
+| Rejected key, retry, default loader | `c3000000` | `c3000000` | `41000000` |
+| Both disabled then restored during exit | `c3000000` | `c3000000` | `41000000` |
+| Initially disabled | `41000000` | `41000000` | `41000000` |
+| Keep IOMMU control | `c3000000` | `c3000000` | `c3000000` |
+
+The [Q35 preloader](../../tools/pro121_early/same_boot/exit.zig)
+registers a marker that only increments a counter in reserved guest
+memory. The [VM debugger](../../tools/pro121_early/same_boot/exit_guest.py)
+checks the loaded image's exit call against OVMF's function pointer
+and verifies the instructions for both return paths. Virtual CPU
+breakpoints stop at the call, the notification and the shared
+success path at RVA `0xecf8` in the hash-pinned v11.4.1 image. The
+retry control changes the first map key argument in a virtual CPU
+register. It requires `EFI_INVALID_PARAMETER` and another call through
+the same service. No sample is taken on the rejected attempt.
+
+QTest models the specified firmware changes on the emulated unit
+while the virtual CPU is paused at the notification. The separate
+[observer](../../tools/pro121_early/same_boot/exit_probe.py) samples
+after the success branch with RAX zero and exactly one notification,
+before the first instruction at the merge point. It issues two
+matching passes of 15 fixed 32-bit reads while the CPU is stopped.
+It checks status, version, capabilities, root and interrupt pointers
+against the same boot and never follows the pointers. The existing
+fixture checks synthetic tables and DMA behavior separately at the
+endpoints. The [replay](../../tools/pro121_early/same_boot/exit_replay.py)
+checks the complete emulated VT-d access order, including the position
+of both passes relative to every command. The transient case reproduces
+all three default snapshots while the trace records a disable and
+restore. Equal snapshots cannot prove continuous protection.
+
+Run sequentially with QEMU TCG, OVMF, Python-enabled GDB and a fresh
+output directory. The debugger connects only to a per-guest Unix
+socket. No changes to the pinned loader, kernel or physical firmware
+are required.
+
+~~~sh
+sb=tools/pro121_early/same_boot
+make -f Makefile -f "$sb/fixture.mk" pro121-exit
+python3 -IB "$sb/exit_probe.py" build/pro121-exit-results
+python3 -IB "$sb/test_exit.py" build/pro121-exit-results
+~~~
+
+**Native limit.** The existing EFI notification runs inside the
+service. The kernel arrives after Limine's remapping policy. The
+VM debugger supplies the intervening stop, and QTest reads emulated
+registers without exercising a native CPU mapping. Neither facility
+exists on the Pro. A physical comparison needs a separately reviewed
+loader observation point, a verified read-only register mapping at
+that point, a reserved same-boot record and a failure path that leaves
+the original loader policy intact. The current unmodified hardware
+trial cannot supply this measurement. A successful observation would
+bound when a persistent change occurred, without identifying an
+individual firmware callback or proving completion of SSD DMA.

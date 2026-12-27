@@ -70,7 +70,7 @@ def boot(folder, active, keep, loader, probe):
                      lambda q, root, proc, debug: exercise(q, root, active, keep, proc, debug, probe))
 
 
-def run_guest(folder, binaries, keep, loader, probe, expected, run, *, trace_writes=False):
+def run_guest(folder, binaries, keep, loader, probe, expected, run, *, trace_writes=False, exit_probe=False):
     disk = vm.fixture_disk(folder, binaries, loader,
                            Path("build/intel-air-peer-preflight/AIRPEER.EFI"),
                            "keep" if keep else "default")
@@ -87,6 +87,10 @@ def run_guest(folder, binaries, keep, loader, probe, expected, run, *, trace_wri
                "-drive", f"format=raw,file={disk}", "-debugcon", f"file:{debug}",
                "-qtest", f"unix:{channel},server=on,wait=off", "-qtest-log", "/dev/null",
                "-trace", f"events={events},file={trace}"]
+        if exit_probe:
+            # Private, per-guest socket. Never listen on a network interface.
+            cmd += ["-chardev", f"socket,path={temp}/gdb,id=probe,server=on,wait=off",
+                    "-gdb", "chardev:probe"]
         with (folder / "qemu.log").open("w") as out, subprocess.Popen(cmd, stdout=out, stderr=out) as proc:
             try:
                 pattern = r"^srvr-iommu-efi root=([0-9a-f]+)\n"
@@ -100,7 +104,8 @@ def run_guest(folder, binaries, keep, loader, probe, expected, run, *, trace_wri
                 vm.wait_for(lambda: vm.connect(sock, channel), "QTest unavailable")
                 sock.settimeout(5)
                 with sock.makefile("rwb", buffering=0) as stream:
-                    result = run(vm.Qtest(stream), root, proc, debug)
+                    args = (vm.Qtest(stream), root, proc, debug)
+                    result = run(*args, Path(temp)) if exit_probe else run(*args)
             finally:
                 if proc.poll() is None:
                     proc.terminate()

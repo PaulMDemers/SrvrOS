@@ -108,6 +108,13 @@ fn chainload() !efi.Status {
     prepared.recordLifetime(lifetime);
     prepared.recordClone(try peer.sealClone(receipt_arena, 1, lifetime.audit_digest));
     debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi clone={x} pages={d}\n", .{ clone_base, used }));
+    // Optional Pro Q35 fixture only. Keep this event alive through StartImage.
+    const fixture = @import("root");
+    const event: ?efi.Event = if (@hasDecl(fixture, "markExit"))
+        try fixture.markExit(bs, child, original)
+    else
+        null;
+    defer if (event) |e| bs.closeEvent(e) catch @panic("Q35 event still registered");
     debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi root={x}\n", .{@intFromPtr(prepared.pages.ptr)}));
     const gate: *const volatile u8 = &prepared.pages[peer.arena_pages][peer.scratch_offset + 8];
     while (gate.* == 0) asm volatile ("pause");

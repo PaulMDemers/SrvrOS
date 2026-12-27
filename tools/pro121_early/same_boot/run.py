@@ -38,7 +38,7 @@ def endpoint(q, root, status):
     return identity, tables
 
 
-def exercise(q, root, proc, debug, mode, initial, keep, boot):
+def exercise(q, root, proc, debug, mode, initial, keep, boot, *, boundary=None):
     edu = q.edu(vm.EDU_SLOT)
     page = root + vm.ARENA_PAGES * vm.PAGE
     data = page + vm.SCRATCH_OFFSET
@@ -58,7 +58,10 @@ def exercise(q, root, proc, debug, mode, initial, keep, boot):
     q.command("writeq", page + 144, boot)
     if not fault:
         q.command("writeb", page + 152, 1)
-    q.command("writeb", data + 8, 1)
+    if boundary is None:
+        q.command("writeb", data + 8, 1)
+    else:
+        boundary(q, root, boot, identity, data + 8)
     ready = f"pro121-kernel ready boot={boot:016x}\n"
     stop = "pro121-kernel stopped\n"
     text = vm.wait_for_output(debug, lambda s: ready in s or stop in s, proc, 60)

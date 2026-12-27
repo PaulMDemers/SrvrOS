@@ -21,3 +21,12 @@ $(SB_OUT)/test: $(SB)/test.c $(SB)/compare.h kernel/diagnostics/pro121_vtd_sampl
 .PHONY: test-pro121-same-boot
 test-pro121-same-boot: pro121-same-boot $(SB_OUT)/test
 	$(SB_OUT)/test
+
+# Same kernel, additional notification marker for external VM observation.
+EXIT_OUT := build/tests/pro121-exit
+$(EXIT_OUT)/preloader.efi: $(SB)/exit.zig $(SB_OUT)/preloader.efi $(SB)/fixture.mk
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $(AIR_EFI_PEER_TABLES) --dep loader --dep reader --dep peer_root -Mroot=$< --dep peer_root -Mloader=tools/fixtures/air-efi/iommu_loader.zig -Mreader=boot/pro121-handoff/prelimine.zig -I kernel/include -Mpeer_root=boot/air-handoff/peer_root.zig -femit-bin=$@
+.PHONY: pro121-exit
+pro121-exit: pro121-same-boot $(EXIT_OUT)/preloader.efi
+	cp $(SB_OUT)/default.elf $(SB_OUT)/keep.elf $(EXIT_OUT)/
