@@ -15,6 +15,29 @@ void live112_checkpoint(void (*fn)(void *),void *arg) {
     live112.service=fn;
     live112.arg=fn ? arg : NULL;
 }
+#ifdef SRVROS_PRO112_INTERACTIVE
+/* Freeze only the gap between two completed submissions. Preserve the
+ * preceding frame's age and all latch/retirement deadlines. No synthetic
+ * frame or checkpoint is counted for a wake. */
+static uint64_t parked112_at;
+bool live112_sleep_begin(void) {
+    if (parked112_at || !live112_pending() || !live112_pinned() || live112.service ||
+        live112.returned || !live112.submitted || !live112.r->verified_frame ||
+        !fp112_state(live112.r,live112.io,live112.submitted)) return false;
+    parked112_at=live112.io->now();
+    return parked112_at!=0;
+}
+bool live112_sleep_end(void) {
+    uint64_t start=parked112_at;
+    parked112_at=0;
+    if (!start || !live112_pending() || !live112_pinned() || live112.service ||
+        live112.returned || live112.r->verified_frame>start) return false;
+    uint64_t now=live112.io->now();
+    if (now<start) return false;
+    live112.r->verified_frame+=now-start;
+    return fp112_state(live112.r,live112.io,live112.submitted);
+}
+#endif
 static bool live112_boundary(unsigned n) {
     if (!live112_pending() || !live112_pinned() || !live112.service ||
         fp112.arms!=n || fp112.latches!=n || live112.returned) return false;

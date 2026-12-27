@@ -67,7 +67,21 @@ bool live112_client(void) {
     uint32_t data=0;
     live112_checkpoint(test_service,&data);
     unsigned n=0;
-    while (n<(fail==CLIENT_EXIT ? 90u : PRO112_CLIENT_LIMIT) && live112_frame(n,&data,&data)) n++;
+    while (n<(fail==CLIENT_EXIT ? 90u : PRO112_CLIENT_LIMIT) && live112_frame(n,&data,&data)) {
+        n++;
+#ifdef SRVROS_PRO112_INTERACTIVE
+        if (fail==RH_OK && (n==5 || n==10)) {
+            assert(!live112_sleep_begin()); /* Inside a presentation service window. */
+            live112_checkpoint(NULL,NULL);
+            uint64_t prior=live112.r->verified_frame;
+            assert(live112_sleep_begin() && !live112_sleep_begin());
+            clock_us+=90000000;
+            assert(live112_sleep_end() && !live112_sleep_end());
+            assert(live112.r->verified_frame-prior>=90000000 && live112.submitted==n);
+            live112_checkpoint(test_service,&data);
+        }
+#endif
+    }
     live112_checkpoint(NULL,NULL);
     bool clean=live112_end(&data,n,n!=PRO112_CLIENT_LIMIT);
     test_users=false;

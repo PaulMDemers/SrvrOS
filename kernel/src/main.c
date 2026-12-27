@@ -2421,7 +2421,23 @@ static int desktop_lid_transition(bool regular, bool *did_wake) {
     return desktop_lid.resumed ? 1 : -1;
 }
 
+#ifdef SRVROS_PRO112_INTERACTIVE
+static void sleep112_halt(void) {
+    __asm__ volatile ("sti; hlt; cli" ::: "memory");
+}
+#include "../diagnostics/pro112_sleep.inc"
+#endif
+
 int s3_desktop_lid_poll(void) {
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (unified112) {
+        uint64_t saved;
+        __asm__ volatile ("pushfq; popq %0; cli" : "=r"(saved) : : "memory");
+        int result=sleep112_poll();
+        if (saved & (1ull<<9)) __asm__ volatile ("sti" ::: "memory");
+        return result;
+    }
+#endif
     bool regular = desktop_lid.regular;
     if (!desktop_lid.enabled || (!regular && desktop_lid.attempted)) return -1;
     uint64_t flags;
@@ -4813,6 +4829,7 @@ void kmain(void) {
             live112_run();
             bool quiet112=true;
             if (unified112) {
+                sleep112_report();
                 struct gui_light_stats keys=gui_light_stop();
                 bool muted=audio_home_finish();
                 bool stopped=smc_quiesce();

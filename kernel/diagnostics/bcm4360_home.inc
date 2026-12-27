@@ -189,11 +189,50 @@ static bool personal_take(void) {
     return true;
 }
 
+#ifdef SRVROS_PRO112_WIFI
+/* Only the controller touches the provider. Publish a safe sleep point
+ * inside its existing bus-master-off command wait. A quick reopen can
+ * cancel at any stage, even during asynchronous disconnect. */
+static bool lid_closed112,radio_wait112;
+static struct srv_wifi_select resume112;
+bool pro112_wifi_waiting(bool closed) {
+    __atomic_store_n(&lid_closed112,closed,__ATOMIC_RELEASE);
+    return __atomic_load_n(&radio_wait112,__ATOMIC_ACQUIRE);
+}
+static bool lid_requested112(void) {
+    return __atomic_load_n(&lid_closed112,__ATOMIC_ACQUIRE);
+}
+static bool wait_lid112(void) {
+    while (lid_requested112()) {
+        __atomic_store_n(&radio_wait112,true,__ATOMIC_RELEASE);
+        bool running=air_bcm4360_home_turn();
+        __atomic_store_n(&radio_wait112,false,__ATOMIC_RELEASE);
+        if (!running) return false;
+    }
+    if (resume112.owner) {
+        /* Only the saved selection from our own disconnect is eligible.
+         * The service checks both provider and new generation. */
+        int result=wifi_service_request(SRV_WIFI_CONNECT,&resume112);
+        resume112=(struct srv_wifi_select){0};
+        if (result==SRV_WIFI_OK) {
+            profiles.automatic=true;
+            profiles.autojoin++;
+            profiles.paused=false;
+        }
+        console_printf("pro112-s2idle-wifi: reconnect=%u\n",(uint64_t)(result==SRV_WIFI_OK));
+    }
+    return true;
+}
+#endif
+
 static bool profile_rescan(uint64_t serial);
 static bool home_wait_connect(uint64_t serial) {
     uint64_t deadline=timer_monotonic_us()+180000000;
     while((air_bcm4360_interactive() || timer_monotonic_us()<deadline) &&
           pci_read_config16(card,4)==(MEM|INTX_OFF)) {
+#ifdef SRVROS_PRO112_WIFI
+        if (!wait_lid112()) { rejoin.ended=rejoin.first;break; }
+#endif
         if(personal.enabled && !personal.automatic?personal_take():
            wifi_service_take(home.owner,&home,&home.command)) {
             if(home.command.operation!=SRV_WIFI_CONNECT || home.command.serial!=serial)return false;

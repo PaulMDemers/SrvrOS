@@ -9,7 +9,8 @@ static uint32_t period;
 static bool cpu_pwm,pro112,pro121,air62_pwm;
 static bool (*session_owns_pwm)(void);
 static struct backlight_trial trial;
-static bool sample(uint32_t *raw) {
+static uint32_t pro112_saved;
+static bool sample_pwm(uint32_t *raw,bool allow_dark) {
     if(!available) return false;
     uint32_t cpu=device.read(device.context,0),control=device.read(device.context,1);
     uint32_t pch=device.read(device.context,2);
@@ -18,11 +19,12 @@ static bool sample(uint32_t *raw) {
     if((cpu_pwm && (cpu!=0x80000000u || control!=0x80000000u || (pch&65535) || (*raw>>16))) ||
        (pro121 && device.read(device.context,3)!=0) ||
        (!cpu_pwm && (cpu || control!=0xc0000000u)) || (pch>>16)!=period ||
-       !(*raw&65535) || (*raw&65535)>period) {
+       (!allow_dark && !(*raw&65535)) || (*raw&65535)>period) {
         available=false;return false;
     }
     return true;
 }
+static bool sample(uint32_t *raw) { return sample_pwm(raw,false); }
 static bool write_verified(uint32_t value) {
     device.write_duty(device.context,value);
     uint32_t readback;
@@ -32,6 +34,7 @@ static bool write_verified(uint32_t value) {
 }
 static bool backlight_bind_profile_inner(struct backlight_io io,enum backlight_profile profile) {
     pro112=profile==BACKLIGHT_PRO11_2;
+    pro112_saved=0;
     available=false;air62_pwm=cpu_pwm=false;
     air61=profile==BACKLIGHT_AIR6_1;
     air61_owner=(struct display_access_token){0};
@@ -108,8 +111,26 @@ int backlight_air62_percent(const struct display_access_token *owner,unsigned va
     return backlight_percent_inner(value);
 }
 int backlight_pro112_percent(const struct display_access_token *owner,unsigned value) {
-    if(!pro112 || !owner || owner->owner!=0x112 || !display_access_pinned(owner)) return -1;
+    if(!pro112 || pro112_saved || !owner || owner->owner!=0x112 || !display_access_pinned(owner)) return -1;
     return backlight_percent_inner(value);
+}
+/* Zero duty belongs only to the sleep interval. Verify the same route,
+ * frequency and exact dark value before restoring the original duty. */
+bool backlight_pro112_sleep(const struct display_access_token *owner,bool dark) {
+    if (!pro112 || !owner || owner->owner!=0x112 || !display_access_pinned(owner) ||
+        dark==(pro112_saved!=0)) return false;
+    uint32_t raw,off=period<<16;
+    if (dark) {
+        if (!sample(&raw)) return false;
+        uint32_t saved=raw;
+        device.write_duty(device.context,off);
+        if (!sample_pwm(&raw,true) || raw!=off) return false;
+        pro112_saved=saved;
+        return true;
+    }
+    if (!sample_pwm(&raw,true) || raw!=off || !write_verified(pro112_saved)) return false;
+    pro112_saved=0;
+    return true;
 }
 int backlight_pro121_percent(const struct display_access_token *owner,unsigned value) {
     if(!pro121 || !owner || owner->owner!=0x121 || !display_access_pinned(owner)) return -1;

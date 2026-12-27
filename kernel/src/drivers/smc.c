@@ -538,6 +538,49 @@ static bool trial_write(const char key[4],const uint8_t bytes[2]) {
     return trial_wait(false);
 }
 
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+/* IRQ exclusion serializes a short read with the existing IO worker.
+ * During suspend the scheduler remains parked even on timer interrupts.
+ * Keep these synchronous probes separate from worker transaction counts. */
+static bool lid112_checked, lid112_failed;
+int smc_pro112_lid(void) {
+    if (!pro112_keys || !working || stopping || lid112_failed) return -1;
+    if (servicing || !transaction_boundary() || stage!=4 || battery_key!=AC_BEGIN ||
+        light_busy || light_pending || light_closing || probe.state==SMC_PROBE_PENDING ||
+        snapshot.state!=SRV_SMC_ACTIVE) return -2;
+    bool info=!lid112_checked;
+    if (!lid_transaction(info)) {
+        lid112_failed=true;
+        fault(transport.error ? transport.error : 0x108);
+        return -1;
+    }
+    if (info) {
+        lid112_checked=metadata(transport.result,1,"ui8 ");
+        lid112_failed=!lid112_checked;
+        return lid112_checked ? -2 : -1;
+    }
+    if (transport.result[0]>1) { lid112_failed=true;return -1; }
+    return transport.result[0];
+}
+
+bool smc_pro112_keyboard_sleep(bool dark) {
+    if (!pro112_keys || !working || !lid112_checked || servicing || !transaction_boundary() ||
+        stage!=4 || light_busy || light_pending || light_closing) return false;
+    /* LKSB is write-only. Never guess an inherited brightness. Preserve
+     * the user's last confirmed target and all key/slider counters. */
+    unsigned level=power_trace.light_level;
+    if (!level) return true;
+    if (!light_ready() || level>255) return false;
+    if (trial_write("LKSB",(const uint8_t[2]){dark?0:(uint8_t)level,0})) return true;
+    power_trace.light_errors++;
+    fault(0x107);
+    return false;
+}
+#else
+int smc_pro112_lid(void) { return -1; }
+bool smc_pro112_keyboard_sleep(bool dark) { (void)dark;return false; }
+#endif
+
 /* The worker consumes only the latest requested target. A new key
  * builds on pending input even while the preceding write is in flight. */
 static int request_light(int absolute,bool raise) {

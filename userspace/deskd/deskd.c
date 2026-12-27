@@ -4247,6 +4247,7 @@ int main(int argc,char **argv) {
     bool pro_audio=pro121_audio_keys(pro_home_keys,s.scene.sound_visible,
         bar_audio.codec_vendor,bar_audio.codec_subsystem);
     bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
+    if(pro112_keys)ordinary_lid_poll=true;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
     s.air71_range=light_mode==SRV_LIGHT_AIR71_RANGE;
     bool air71_keylight=s.air71_range || light_mode==SRV_LIGHT_AIR71_KEYLIGHT;
@@ -4338,6 +4339,8 @@ int main(int argc,char **argv) {
         }
         if(home_checklist)spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/home62.txt");
     }
+    else if(pro112_keys && !access("/Home-check.txt",R_OK))
+        spawn_app(&s,DESK_APP_TEXT,"/Home-check.txt");
     else if(wifi_radio_failed)
         strcpy(s.scene.notice,"Offline. Edimax startup failed. Shut down and disconnect the adapter for 10 seconds.");
     else if(wifi_discovery_failed)
@@ -6075,6 +6078,10 @@ int main(int argc,char **argv) {
             long result = srv_syscall0(SYS_PRO81_LID_TRIAL);
             if (result < 0) {
                 if(ehci_lid_trial) {failed=1;quit=1;}
+                if(pro112_keys) {
+                    strcpy(s.scene.notice,"Lid sleep unavailable. Return to console to save the logs.");
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                }
                 ordinary_lid_poll=false;
             } else if (result == 2) {
                 strcpy(s.scene.notice,wifi_lid_trial && !wifi_lid_link_ready?
@@ -6085,6 +6092,17 @@ int main(int argc,char **argv) {
             } else if (result == 1) {
                 lid_cycles++;
                 if(ordinary_lid_poll) {
+                    if(pro112_keys) {
+                        last_activity=heartbeat=(uint64_t)srv_monotonic_us();
+                        ehci_lid_next=heartbeat+250000;
+                        if(!s.gateway_pid) {
+                            s.gateway_started=s.gateway_passed=false;
+                            s.gateway_notice_until=0;
+                        }
+                        snprintf(s.scene.notice,sizeof(s.scene.notice),"Awake after lid sleep %u",lid_cycles);
+                        desk_log("pro112-awake: cycle=%u pid=%ld frames=%llu\n",lid_cycles,(long)getpid(),
+                            (unsigned long long)frames);
+                    }
                     desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
                     continue;
                 }

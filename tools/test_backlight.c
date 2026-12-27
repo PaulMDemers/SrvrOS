@@ -193,6 +193,13 @@ int main(void) {
     assert(display_access_pin(&token112));
     assert(backlight_percent(50)==-1 && backlight_pro112_percent(&token112,4)==-1);
     assert(backlight_pro112_percent(&token112,55)==55);
+    uint32_t selected112=regs[2];
+    for(unsigned n=0;n<2;n++) {
+        assert(!backlight_pro112_sleep(NULL,true) && !backlight_pro112_sleep(&token112,false));
+        assert(backlight_pro112_sleep(&token112,true) && regs[2]==(1953u<<16));
+        assert(!backlight_pro112_sleep(&token112,true) && backlight_pro112_percent(&token112,60)==-1);
+        assert(backlight_pro112_sleep(&token112,false) && regs[2]==selected112);
+    }
     assert(!backlight_pro112_finish().restored);
     assert(display_access_unpin(&token112) && display_access_release(&token112,true));
     assert(backlight_pro112_percent(&token112,50)==-1);
