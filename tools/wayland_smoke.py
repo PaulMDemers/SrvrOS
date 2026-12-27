@@ -451,6 +451,14 @@ def main():
                     for code in ('n', 'o', 't', 'e', 'ret'):
                         key(code)
                     wait(b'wayland-test: title=[note ', 8)
+                    # Reopening GtkFileChooserNative should select the basename.
+                    # Cancel after editing it, then save to the original path.
+                    key('ctrl-shift-s')
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
+                    key('ctrl-c')
+                    key('z')
+                    key('esc')
+                    wait(b'wayland-test: clipboard read 4 bytes')
                     key('x')
                     wait(b'wayland-test: title=[*note ')
                     key('ctrl-z')
@@ -502,7 +510,7 @@ def main():
                     records = output[start:]
                     exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', records)
                     retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
-                    if len(exits) != 1 or retired != exits * 6 or b'CRITICAL' in records:
+                    if len(exits) != 1 or retired != exits * 7 or b'CRITICAL' in records:
                         raise RuntimeError('GTK editor retirement or toolkit failure')
                     for name in ('editor', 'find', 'paste', 'menu', 'save', 'open', 'reopened', 'unsaved'):
                         with Image.open(OUT / f'gtk-{name}.ppm') as frame:

@@ -3,6 +3,18 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Toolkit file choosers
+
+2026-12-27. OS base `7b5eb295d`, ports base `95b16b6`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. Both port patch sets applied without fuzz. Enabled
+QFileDialog, rebuilt the affected native Qt Widgets and GTK units and
+relinked the static clients. Linux GTK and Qt bridge tests passed.
+The focused 512 MiB Q35 run with both editors passed Open, Save As,
+basename selection, clipboard transfer, cancellation, persisted byte
+checks and window retirement. A separate GtkFileChooserDialog trial
+passed with a missing hicolor icon warning. GtkFileChooserNative avoids
+constructing that fallback widget for simple requests. No physical staging.
+
 ## Shared document dialogs
 
 2026-12-27. OS base `4e1651f5b`, ports `95b16b6`, Apps `3077f72a7`, UI

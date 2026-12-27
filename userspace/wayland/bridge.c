@@ -15,6 +15,7 @@
 #include <srvros/desktop_pointer.h>
 #include <srvros/desk_application.h>
 #include "document_drop.h"
+#include <srvros/profile_session.h>
 #ifdef __SRVROS__
 #include "dialog_service.h"
 #else
@@ -1137,6 +1138,12 @@ static int desktop(void) {
 }
 
 static int start_client(const char *path, char *document) {
+#ifdef __SRVROS__
+    struct srv_profile_session session;
+    struct srv_profile_environment profile;
+    if (!srv_profile_session_from_env(&session) ||
+        !srv_profile_environment_init(&profile, &session, "/fat/bin:/bin")) return -1;
+#endif
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
     char socket_env[40];
@@ -1159,11 +1166,15 @@ static int start_client(const char *path, char *document) {
         }
         snprintf(drop_env, sizeof(drop_env), EDITOR_DROP_ENV "=%d", drop[0]);
     }
-    char *env[7] = {socket_env, tmp, runtime};
+    /* Six bridge entries, the validated desktop profile and a terminator.
+     * Keep the bundle's private TMPDIR even in a local account session. */
+    char *env[7 + SRV_PROFILE_ENV_CAPACITY] = {socket_env, tmp, runtime};
     int count = 3;
     if (root) env[count++] = bundle;
     if (drop[0] >= 0) env[count++] = drop_env;
 #ifdef __SRVROS__
+    for (unsigned i = 0; i < profile.count; ++i)
+        if (strncmp(profile.envp[i], "TMPDIR=", 7)) env[count++] = profile.envp[i];
     int dialog_fd = -1;
     char dialog_env[48];
     if (!dialog_channel(&dialog_fd)) {

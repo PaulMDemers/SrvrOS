@@ -16,13 +16,20 @@ GtkDialog *editor_dialog(GtkWindow *parent, const char *title, const char *actio
 }
 
 #ifdef __SRVROS__
-#include <srvros/document_dialog.h>
-
 char *choose_document(GtkWindow *parent, const char *current, gboolean save) {
-    (void)parent;
-    char path[SRV_DOCUMENT_PATH];
-    int selected = srv_document_dialog(save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN, current, path);
-    return selected == 1 ? g_strdup(path) : NULL;
+    GtkFileChooserNative *dialog = gtk_file_chooser_native_new(save ? "Save As" : "Open", parent,
+        save ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN, NULL, NULL);
+    GtkFileChooser *chooser = GTK_FILE_CHOOSER(dialog);
+    g_autofree char *folder = current ? g_path_get_dirname(current) : g_strdup("/fat/tmp");
+    gtk_file_chooser_set_current_folder(chooser, folder);
+    if (save && current) {
+        g_autofree char *name = g_path_get_basename(current);
+        gtk_file_chooser_set_current_name(chooser, name);
+    }
+    int response = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog));
+    char *path = response == GTK_RESPONSE_ACCEPT ? gtk_file_chooser_get_filename(chooser) : NULL;
+    g_object_unref(dialog);
+    return path;
 }
 #else
 #include "../wayland/document_picker.h"

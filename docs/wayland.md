@@ -686,9 +686,10 @@ char selected[SRV_DOCUMENT_PATH];
 int result = srv_document_dialog(SRV_DOCUMENT_OPEN, current_path, selected);
 ```
 
-Pass `NULL` for an untitled document or use `SRV_DOCUMENT_SAVE_AS` to
-choose a destination. A return value of 1 supplies a path, 0 means the
-user canceled and -1 indicates failure. Only a successful selection
+Pass `NULL` for an untitled document or a directory ending in a slash
+to choose the starting folder. Use `SRV_DOCUMENT_SAVE_AS` for a destination.
+A return value of 1 supplies a path, 0 means the user canceled and -1
+indicates failure. Only a successful selection
 changes the output buffer. The caller handles unsaved edits, overwrite
 confirmation, file contents and atomic replacement.
 
@@ -702,9 +703,32 @@ Name field to 95 bytes. It hides dot entries and reports partial listings
 when the worker reaches its limits. The volume restriction is a browsing
 policy. Normal filesystem permissions still apply.
 
-This API is opt-in. Unmodified calls to GtkFileChooser and QFileDialog
-do not automatically enter it. The Linux fixtures retain toolkit-local
-dialogs on Linux.
+### Standard toolkit entry points
+
+Rebuild the [GTK 3](../ports/srvros/gtk3/PORT.md) and
+[Qt Widgets](../ports/srvros/qtbase/PORT.md) ports with the matched SDK
+and relink static clients. The editors now use toolkit calls. Applications
+do not need to read the descriptor or call the SDK directly.
+
+* GTK 3 routes single local Open and Save requests from
+  `GtkFileChooserNative` and unshown `GtkFileChooserDialog` instances
+  passed to `gtk_dialog_run()`. Retrieve the result with
+  `gtk_file_chooser_get_filename()` after an affirmative response.
+* Qt uses a `QPlatformFileDialogHelper` for `QFileDialog`, including
+  `getOpenFileName()` and `getSaveFileName()`. The editor passes
+  `DontConfirmOverwrite` because it confirms replacement itself.
+
+The shared picker supports one document at a time. Requests for folders,
+multiple files, specialized filters or toolkit-specific controls may use
+the toolkit's own UI. Those fallback paths are outside the guest checks.
+The bridge passes the validated desktop home and XDG profile paths to
+the child and retains its private temporary directory. Linux host tests
+continue to exercise their toolkit-local dialogs.
+
+Run `tools/host-env.sh python3 tools/wayland_smoke.py --windows --gtk-editor --editor --kernel build/kernel/srvros.elf`
+with both native editors staged. The test reopens Save As, copies the
+selected basename, edits it and cancels. Subsequent saves and reads check
+that cancellation preserved the editor's original path.
 
 ## Qt Widgets bring-up
 
