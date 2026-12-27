@@ -23,6 +23,15 @@ write-only descriptor. Keep both fans, battery sampling, screen brightness
 and saved Wi-Fi working. Stop on a transport fault and switch the light
 off on normal exit. Confirm visible changes on the physical keyboard.
 
+Candidate `edbb637b3`, release `8dba542880f65b1b`, passed the SMC,
+desktop, GUI, saved Wi-Fi and profile key tests. Ordinary Home staging
+matched both exact-stage Retina VM checks. Ubuntu reported a temporary
+brightness change from 0 to 32 and back to 0. The guest uses the full
+0–255 range in Settings → Devices. F6 starts at 16 on the first press.
+The light stays untouched until an explicit command. The exit log records
+`pro112-keys` and `pro112-keylight` for comparison with visible behavior.
+Physical SrvrOS keyboard illumination remains to be confirmed.
+
 The baseline `d43e2c59673ce497` from main `1069b2d19` passed two native
 boots with the built-in BCM4360. The first saved a network, the second
 autojoined. Both completed WPA2 and DHCP and received 3/3 gateway replies.
