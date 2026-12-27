@@ -30,7 +30,7 @@ MacBookPro. Match the full model identifier, including the digit after the comma
 | Trackpad pointer and clicks | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Two-finger scrolling | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Panel brightness | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Keyboard illumination | Yes | Limited | Yes | Yes | — | — | Limited |
+| Keyboard illumination | Yes | Limited | Yes | Yes | — | Yes | Limited |
 
 Page flips describe presentation of a completed frame. They establish no
 general GPU rendering or 3D acceleration. Screen dimensions are panel pixels.
@@ -128,6 +128,7 @@ does not qualify a physical device.
 
 ### MacBookPro11,2
 
+- [Keyboard brightness](machines/macbookpro11-2.md#keyboard-backlight-in-unified-home--27-december-2026) worked on the internal keyboard with F5 and F6. The operator also confirmed the slider in Settings → Devices.
 - [Standard Unified Home](machines/macbookpro11-2.md#current-handoff) uses 2× presentation and USB Home. On this Mac the private build saved a WPA2 network and reconnected automatically on the next boot using the built-in BCM4360. Both boots passed DHCP and three gateway pings. [Headphone playback](machines/macbookpro11-2.md#headphone-isolation-preflight) was separately confirmed. [Battery monitoring](machines/macbookpro11-2.md#automatic-battery-monitoring) tracked AC removal and reconnection while both fans continued reporting.
 - [Individual USB Wi-Fi tests](machines/macbookpro11-2.md#usb-wi-fi-release-check) passed with Edimax MT7610U at 5 GHz and Realtek RTL8188CU and Netgear RTL8822BU at 2.4 GHz through the tested hub. Switching adapters within one boot remains unverified.
 

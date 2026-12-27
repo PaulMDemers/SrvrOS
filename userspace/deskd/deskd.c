@@ -4272,7 +4272,7 @@ int main(int argc,char **argv) {
         }
         s.usb_home=true;
     }
-    s.keyboard_range=air61_keys || s.air71_range || s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.keyboard_range=pro112_keys || air61_keys || s.air71_range || s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
     s.keyboard_light_trial=s.range_trial || (ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL);
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
@@ -5212,7 +5212,7 @@ int main(int argc,char **argv) {
                         const char *key_name=down?"F5":"F6";
                         if(s.air71_range && (key.flags&SRV_KEY_REPEAT))
                             desk_log("air71-repeat: %s result=%d\n",key_name,level);
-                        else desk_log("%s: received %s result=%d\n",air71_keylight?"air71-keylight-input":air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
+                        else desk_log("%s: received %s result=%d\n",air71_keylight?"air71-keylight-input":air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":pro112_keys?"pro112-keys":"air62-keys",key_name,level);
                         if((pro121_keys || s.keyboard_range) && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
                         else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),

@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-27. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-27. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
@@ -11,6 +11,37 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Keyboard backlight in Unified Home · 27 December 2026
+
+**Verified on this Mac.** Installed release `8dba542880f65b1b` from
+`edbb637b3` matched the VM-qualified image. The operator confirmed visible
+changes with F5, F6 and the Settings slider. Session
+`session-000663a230c113a7-00` recorded 24 increases and 19 decreases,
+reached 255 and returned to zero on exit with no light errors.
+The slider confirmation comes from the operator. This session's
+`slider=0` counter recorded no separate slider command.
+
+Built-in BCM4360 Wi-Fi reconnected automatically, completed WPA2 and DHCP
+and received three of three gateway replies. The SMC completed 28 fan
+pairs and 20 battery samples without failures or rejected samples. All
+four logs verified on replay. All 573 prior workspace files were unchanged.
+Ubuntu returned with no pending one-shot boot. Installed recovery
+`b9104e58fb899f42` matched its private archive.
+
+Base `90b3ae707`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`.
+Ubuntu exposed `smc::kbd_backlight` and reported 0 → 32 → 0. Both inventory
+passes found a two-byte `LKSB` of type `{lkb`. Unified Home verified the
+write-only descriptor with flags `0x50` after reading both fans. The
+worker leaves brightness untouched until the first explicit command.
+F6 raises the level, F5 lowers it and Settings → Devices offers the full
+0–255 range. Ordinary desktop staging matched both Retina VM checks.
+SMC, desktop, GUI, Wi-Fi and profile key tests passed.
+
+The baseline `d43e2c59673ce497` from main `1069b2d19` passed two native
+boots with the built-in BCM4360. The first saved a network, the second
+autojoined. Both completed WPA2 and DHCP and received 3/3 gateway replies.
+Keep that private archive and pinned recovery `b9104e58fb899f42`.
 
 ### Standard Home update on main · 27 December 2026
 
