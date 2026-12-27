@@ -9423,3 +9423,12 @@ observer inside diagnostic Limine in a VM with device access still
 blocked. No physical or remapper access was enabled. The installed
 loader and GRUB configuration were unchanged, the one-shot was
 clear and the Mac stayed in Ubuntu.
+
+### Paired paths inside diagnostic Limine · VM scope · 2026-12-27
+
+From `3a5a3a7a4` on the same Pro branch, extend the VM test to
+Limine v11.4.1's actual EFI return site. Use a private loader build,
+the same guest-only pair fixture, a disposable virtual disk and
+the existing log validator. Terminate in the guest before loader
+remapping policy or kernel entry. No hardware or installed boot
+changes. Limit edits to Pro test tooling and notes.
