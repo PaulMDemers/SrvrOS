@@ -20,6 +20,7 @@ GTK = ROOT / 'build/gtk3/prefix'
 QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
 QT_CALCULATOR = QT_CLIENT.with_name('srvros_calculator.elf')
 QT_CLIPBOARD = QT_CLIENT.with_name('srvros_clipboard.elf')
+QT_VIEWER = QT_CLIENT.with_name('srvros_viewer.elf')
 QT_EDITOR = QT_CLIENT.with_name('srvros_editor.elf')
 EDITOR_DOCUMENTS = ['txt', 'md', 'log', 'csv', 'json', 'ini', 'conf', 'xml']
 
@@ -70,18 +71,19 @@ def compile_bridge(tmp, output, trace=()):
                     '-o', output / 'bridge'], check=True)
 
 
-def bundle(tmp, name, program, graphics=None, binaries=BUILD):
+def bundle(tmp, name, program, graphics=None, binaries=BUILD, *, shared_fonts=False):
     app = tmp / f'{name}.app'
     binary = app / 'Contents/bin/bridge'
     binary.parent.mkdir(parents=True)
     binary.write_bytes(runtime_elf((binaries / 'bridge').read_bytes()))
     binary.with_name('client').write_bytes(runtime_elf((binaries / program).read_bytes()))
-    qt = program in (QT_CLIENT, QT_EDITOR, QT_CALCULATOR, QT_CLIPBOARD)
+    qt = program in (QT_CLIENT, QT_EDITOR, QT_CALCULATOR, QT_CLIPBOARD, QT_VIEWER)
     if qt or program in ('demo', 'gtk', 'gtk-editor', 'gtk-clipboard'):
         resources = app / 'Contents/resources'
         resources.mkdir()
-        for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
-            shutil.copyfile(ROOT / 'userspace/lib/assets/fonts' / font, resources / font)
+        if not shared_fonts:
+            for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
+                shutil.copyfile(ROOT / 'userspace/lib/assets/fonts' / font, resources / font)
         (resources / 'NOTICE.txt').write_text(
             'This software is based in part on the work of the FreeType Team.\n')
         if graphics not in (PANGO, GTK_DEPS, GTK):
@@ -102,11 +104,13 @@ def bundle(tmp, name, program, graphics=None, binaries=BUILD):
                 (resources / 'licenses/calculator.txt').write_text(notice)
         for notice in (BUILD / 'lib').glob('LICENSE-*'):
             shutil.copyfile(notice, resources / notice.name)
-    title = {'GtkEditor': 'GTK Editor', 'QtEditor': 'Qt Editor', 'QtCalculator': 'Qt Calculator'}.get(name, name)
+    title = {'GtkEditor': 'GTK Editor', 'QtEditor': 'Qt Editor', 'QtCalculator': 'Qt Calculator',
+             'ImageViewer': 'Image Viewer'}.get(name, name)
     (app / 'Contents/manifest.json').write_text(json.dumps({
         'format': 1, 'id': f'srvros.{name.lower()}', 'name': title, 'version': '1.0.0',
         'entry': 'bin/bridge', 'platform': 'x86_64-srvros', 'sdk': 1,
-        'documents': EDITOR_DOCUMENTS if program in ('gtk-editor', QT_EDITOR, 'gtk-clipboard', QT_CLIPBOARD) else []
+        'documents': (EDITOR_DOCUMENTS if program in ('gtk-editor', QT_EDITOR, 'gtk-clipboard', QT_CLIPBOARD)
+                      else ['png'] if program == QT_VIEWER else [])
     }))
     return f'--bundle={app}'
 
@@ -114,6 +118,7 @@ def bundle(tmp, name, program, graphics=None, binaries=BUILD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
+    parser.add_argument('--shared-fonts', action='store_true', help='use an image built with --toolkit-fonts')
     parser.add_argument('--inspector', type=Path, required=True)
     args = parser.parse_args()
     args.destination.mkdir(parents=True, exist_ok=True)
@@ -121,8 +126,8 @@ def main():
         tmp = Path(work).resolve()
         compile_bridge(tmp, tmp)
         compile_gtk(tmp, editor=True, output=tmp)
-        bundle(tmp, 'GtkEditor', 'gtk-editor', GTK, binaries=tmp)
-        bundle(tmp, 'QtEditor', QT_EDITOR, binaries=tmp)
+        bundle(tmp, 'GtkEditor', 'gtk-editor', GTK, binaries=tmp, shared_fonts=args.shared_fonts)
+        bundle(tmp, 'QtEditor', QT_EDITOR, binaries=tmp, shared_fonts=args.shared_fonts)
         apps = [tmp / 'GtkEditor.app', tmp / 'QtEditor.app']
         for app in apps:
             subprocess.run([args.inspector, 'inspect', app], check=True)

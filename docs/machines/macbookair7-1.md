@@ -3,6 +3,30 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native Qt media and desktop integration
+
+2026-12-27. OS `57e76524a` and ports `20313d4` include the merged
+toolkit interoperability work. The clean Qt 6.10.2 media build linked
+all five executables with PNG, list, tree and table support enabled.
+The follow-up branches are `device/macbookair7-1/qt-media` and
+`codex/qt-media`. The OS pins ports `20aa037`, matching tested tree
+`93427f1`, Apps `3077f72a7` and UI `7ddcbd3e6`. They add the static Compose plugin and a sixth
+executable, the optional Image Viewer.
+
+The 512 MiB Q35 guest passed `--clipboard --viewer`. Qt decoded GTK's
+PNG and GTK checked a changed pixel in the new Qt encoding. The viewer
+opened the sample through the native picker and rendered 2048, 512 and
+2048 sample pixels at full size, after zooming out and after paste.
+The separate `--viewer --calculator` and QtCore checks passed.
+
+Both editors saved `é©` in the `--compose` guest. Use right Alt with
+backslash on keyboards without Menu. The `--settings` image had only
+shared fonts. A ten-character selection at 16, 20 and 16 pixels measured
+101, 121 and 101 pixels in GTK and 97, 121 and 97 in Qt. Both desktop
+bundles passed host inspection. The combined `--qt --editor --gtk-editor
+--windows --gtk-deps` regression also passed. Physical acceptance remains
+open.
+
 ## Toolkit interoperability
 
 2026-12-27. OS base `e535e6341`, ports base `da2ed04`, Apps `3077f72a7`,
@@ -19,8 +43,7 @@ GIF decoding, two PNG exports, both editor workflows and the Qt Base
 Calculator example, including 9 + 7. Rebuilt the desktop worker, SDK and
 bridge, linked the new Qt clients against the staged Widgets archives
 and compiled the expanded Qt PNG, list, tree and table units separately.
-Full media-profile linking, a live 16-to-20 text-size switch in Settings
-and physical acceptance are still open.
+The next checkpoint above covers full linking and live Settings changes.
 
 ## Content-based MIME detection
 

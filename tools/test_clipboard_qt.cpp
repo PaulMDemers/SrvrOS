@@ -28,15 +28,17 @@ int main(int argc, char **argv) {
             data->setText("café");
             data->setHtml("<b>café</b>");
             data->setUrls({QUrl("file:///fat/a%20b")});
-#ifdef __SRVROS__
+#if defined(__SRVROS__) && defined(QT_NO_IMAGEFORMAT_PNG)
             // The base native profile has no PNG decoder. Return GTK's exact bytes.
             data->setData("image/png", received);
 #else
             QImage image(2, 2, QImage::Format_RGB32);
             image.fill(0xff233445);
+            image.setPixel(1, 1, 0xffabcdef);
             QBuffer png;
             if (!png.open(QIODevice::WriteOnly) || !image.save(&png, "PNG")) qFatal("PNG encode failed");
             data->setData("image/png", png.data());
+            fprintf(stderr, "Qt encoded PNG\n");
 #endif
             board->setMimeData(data);
         } else {

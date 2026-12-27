@@ -1,4 +1,4 @@
-/* Single-threaded, bundle-local TrueType rendering for the Wayland client. */
+/* Single-threaded, TrueType rendering for the Wayland client. */
 #include "text.h"
 #ifdef SRVROS_WAYLAND_CAIRO
 #include "cairo_scene.h"
@@ -8,7 +8,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <harfbuzz/hb-ot.h>
-#include <srvros/app_bundle.h>
+#include "toolkit_fonts.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -93,7 +93,7 @@ static int match(FcConfig *config, const char *family, struct font *font) {
 
 static int add_font(FcConfig *config, const char *resource) {
     char path[SRV_BUNDLE_PATH];
-    return srv_bundle_resource_path(path, sizeof(path), resource) &&
+    return toolkit_font_path(path, sizeof(path), resource) &&
            FcConfigAppFontAddFile(config, (const FcChar8 *)path);
 }
 
@@ -123,7 +123,7 @@ int text_init(void) {
     FcConfigDestroy(config);
     FcFini();
     if (!ok) {
-        fprintf(stderr, "wldemo: cannot match and open bundled DejaVu fonts\n");
+        fprintf(stderr, "wldemo: cannot match and open DejaVu fonts\n");
         goto fail;
     }
 

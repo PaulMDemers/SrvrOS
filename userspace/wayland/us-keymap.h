@@ -39,6 +39,7 @@ static const char us_keymap[] =
     EXT(AB03, "ALTGR_ALPHA", "c, C, ccedilla, Ccedilla")
     EXT(AC02, "ALTGR_ALPHA", "s, S, ssharp, U1E9E")
     EXT(AE05, "ALTGR", "5, percent, EuroSign, sterling")
+    EXT(BKSL, "ALTGR", "backslash, bar, Multi_key, Multi_key")
     EXT(AC11, "ALTGR", "apostrophe, quotedbl, dead_acute, dead_diaeresis")
     EXT(TLDE, "ALTGR", "grave, asciitilde, dead_grave, dead_tilde")
 #undef EXT
