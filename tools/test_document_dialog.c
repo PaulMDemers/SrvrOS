@@ -14,6 +14,56 @@ static int exchange(int pair[2], struct srv_document_request *request,
     return count;
 }
 
+static void rules(void) {
+    struct srv_document_request r = {.version = 2, .mode = SRV_DOCUMENT_OPEN, .filters = 1};
+    struct srv_document_filter *group = &r.filter[0];
+    strcpy(group->label, "Photos and notes");
+    assert(!srv_document_mime(group, "Image/JPEG"));
+    assert(!strcmp(group->patterns[0], "image/jpeg"));
+    assert(!srv_document_pattern(group, "note-[a-c][0-9].md"));
+    assert(srv_document_request_valid(&r));
+    assert(document_visible(&r, "photo.JpEg", 0));
+    assert(!document_visible(&r, "photo.jpg.exe", 0));
+    assert(!document_visible(&r, ".hidden.jpg", 0));
+    assert(document_visible(&r, "note-b4.md", 0));
+    assert(!document_visible(&r, "note-x4.md", 0));
+    assert(document_visible(&r, "unrelated", 1));
+    assert(!srv_document_mime(group, "text/*"));
+    assert(document_visible(&r, "Log.TXT", 0));
+    assert(!document_visible(&r, "chart.png", 0));
+    assert(!srv_document_mime(group, "image/*"));
+    assert(document_visible(&r, "chart.png", 0));
+    assert(!document_visible(&r, "unknown", 0));
+    assert(srv_document_mime(group, "image/unknown"));
+    assert(srv_document_mime(group, "text/plain; charset=UTF-8"));
+    assert(srv_document_pattern(group, "image/png"));
+    assert(group->count == 4);
+    assert(!srv_document_mime(group, "application/octet-stream"));
+    assert(document_visible(&r, "unknown", 0));
+    assert(!srv_document_mime(group, "*/*"));
+    assert(srv_document_mime(group, "image/gif"));
+    strcpy(group->patterns[0], "unknown/type");
+    assert(!srv_document_request_valid(&r));
+    strcpy(group->patterns[0], "[z-a]");
+    assert(!srv_document_request_valid(&r));
+
+    assert(document_match("*[!0-9].txt", "réel.txt"));
+    assert(!document_match("*[!0-9].txt", "réel3.txt"));
+    assert(document_match("[^xy]?", "é😀"));
+    assert(document_match("[α-ω][一二三]", "π二"));
+    assert(document_match("[a-cx-z]*[0-9]", "zé9"));
+    assert(document_match("[]-]", "]"));
+    assert(document_match("[]-]", "-"));
+    assert(document_match("a\\*b\\?\\[", "a*b?["));
+    assert(document_match("[a\\-z]", "-"));
+    assert(!document_match("[a\\-z]", "b"));
+    assert(!document_match("file?.[ch]", "file.cpp"));
+    const char *bad[] = {"[", "[]", "[!]", "[a-", "[z-a]", "[[:digit:]]",
+                         "x\\", "a/b", "x\n", "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe1\x80"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+        assert(!srv_document_glob_valid(bad[i]));
+}
+
 static void advanced(int pair[2]) {
     struct srv_document_request request = {.version = 2, .mode = SRV_DOCUMENT_OPEN_MANY,
                                            .filters = 2, .path = "/fat/tmp/"};
@@ -25,7 +75,7 @@ static void advanced(int pair[2]) {
     strcpy(all->label, "All files");
     assert(!srv_document_pattern(text, "*.txt"));
     assert(!srv_document_pattern(text, "?.md"));
-    assert(srv_document_pattern(text, "[abc]"));
+    assert(!srv_document_pattern(text, "[abc]"));
     assert(srv_document_pattern(text, "folder/*"));
     assert(!srv_document_pattern(all, "*"));
     assert(document_visible(&request, "a.txt", 0));
@@ -100,8 +150,9 @@ int main(void) {
     assert(srv_document_dialog(SRV_DOCUMENT_OPEN, NULL, path) == -1);
     assert(!strcmp(path, "/fat/tmp/new"));
     assert(read(pair[1], &request, sizeof(request)) == sizeof(request));
+    rules();
     advanced(pair);
     close(pair[0]);
     close(pair[1]);
-    puts("document dialog: filters, multiple paths, folders, cancellation and invalid replies passed");
+    puts("document dialog: MIME and glob filters, multiple paths, folders, cancellation and invalid replies passed");
 }

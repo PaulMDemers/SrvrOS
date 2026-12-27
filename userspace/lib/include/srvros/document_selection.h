@@ -1,6 +1,7 @@
 #ifndef SRVROS_DOCUMENT_SELECTION_H
 #define SRVROS_DOCUMENT_SELECTION_H
 #include <srvros/document_dialog.h>
+#include <srvros/document_rules.h>
 
 /* Version 2 keeps one request and one reply per modal, each within a
  * single SrvrOS sequenced packet. The original v1 API remains available. */
@@ -25,11 +26,22 @@ struct srv_document_result {
 };
 
 static inline int srv_document_pattern(struct srv_document_filter *group, const char *pattern) {
-    if (!pattern || !*pattern || group->count >= SRV_DOCUMENT_PATTERNS ||
-        strlen(pattern) >= sizeof(group->patterns[0])) return -1;
-    for (const unsigned char *s = (const unsigned char *)pattern; *s; ++s)
-        if (*s < 32 || *s == 127 || *s == '/' || *s == '[' || *s == ']' || *s == '\\') return -1;
+    if (!group || group->count >= SRV_DOCUMENT_PATTERNS || !pattern ||
+        strlen(pattern) >= sizeof(group->patterns[0]) || !srv_document_glob_valid(pattern)) return -1;
     strcpy(group->patterns[group->count++], pattern);
+    return 0;
+}
+
+/* MIME and glob rules in one group are alternatives. */
+static inline int srv_document_mime(struct srv_document_filter *group, const char *type) {
+    if (!group || group->count >= SRV_DOCUMENT_PATTERNS || !type ||
+        strlen(type) >= sizeof(group->patterns[0])) return -1;
+    char canonical[sizeof(group->patterns[0])];
+    size_t length = strlen(type);
+    for (size_t i = 0; i < length; ++i) canonical[i] = (char)srv_document_lower(type[i]);
+    canonical[length] = 0;
+    if (!srv_document_mime_match(canonical, NULL)) return -1;
+    strcpy(group->patterns[group->count++], canonical);
     return 0;
 }
 
@@ -43,7 +55,8 @@ static inline int srv_document_request_valid(const struct srv_document_request *
             f->label[sizeof(f->label)-1]) return 0;
         for (unsigned j = 0; j < f->count; ++j) {
             const char *p = f->patterns[j];
-            if (!*p || p[sizeof(f->patterns[j])-1]) return 0;
+            if (p[sizeof(f->patterns[j])-1]) return 0;
+            if (strchr(p, '/') ? !srv_document_mime_match(p, NULL) : !srv_document_glob_valid(p)) return 0;
         }
     }
     return 1;

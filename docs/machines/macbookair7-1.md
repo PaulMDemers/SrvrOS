@@ -3,6 +3,20 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## MIME and filename filters
+
+2026-12-27. OS base `2fab7d4be`, ports `18b18e9`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. Both patch stacks applied without fuzz to verified sources.
+Rebuilt the SDK, affected native libraries, static clients and editor
+bundles. Temporary probes in a disposable Q35 guest returned `b.md` and
+`c.TXT` from a folder also containing `a.png` and `d.bin`. GTK combined
+`[a-c].md` with `text/plain`. The combined run was interrupted during Qt.
+The standalone Qt retry passed `text/*`, then switched the same dialog
+to `[a-c].md [!z].TXT` and verified that the MIME selection cleared.
+Socket and matcher checks passed with address and undefined behavior
+sanitizers. Both Linux bridge tests and the focused Q35 editor regressions
+passed. No physical staging.
+
 ## Advanced file selection
 
 2026-12-27. OS base `b73879500`, ports `f396cdf`, Apps `3077f72a7`, UI
