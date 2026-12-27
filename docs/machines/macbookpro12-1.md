@@ -9349,3 +9349,32 @@ checkpoint in `efi-alias-5e1628f1a`. No install or reboot performed.
   results against the photo with the local decoder. The VM address
   is synthetic. No native alternate address is known yet. No VT-d
   access, device changes or post-exit authority.
+
+### Native CPU alias return · 2026-12-27
+
+Release `661700fe5f1b3bae` from `b04e03a3d` returned after the
+attended GRUB stop. The complete physical ALIAS report matched
+CRC32 `ddfe1e54`. Verified the fresh Ubuntu boot, cleared one-shot,
+Ubuntu loaders, installed release, both standard and recovery
+payloads and all 594 workspace files including metadata. The local
+`efi-alias-5e1628f1a` directory holds the photo, decoded report,
+receipt and host replay.
+
+Two matching pre-Limine CPU walks each visited 132 tables and found
+two mappings of physical page `0xfed91000`. The identity address
+`0x00000000fed91000` and alternate `0xffff8000fed91000` use 2 MiB
+leaves. Both have WUX 101 (writable, supervisor-only, executable),
+PAT index 0 and MTRR/PAT/effective types 0/6/0. Both are effectively
+UC. CR0.WP was set and the UC selector mask was `0x08`.
+
+The paging indices were (0, 3, 502) and (256, 3, 502), each with
+offset `0x191000` in the leaf. A RAM replay reproduced the same
+report with either shared or separate lower paging structures.
+This evidence establishes the CPU permissions and cache selections
+at those samples only. No VT-d registers or tables were read.
+Limine never started. No hardware permissions were granted.
+
+Next test fresh validation of both paths at successful EFI return
+in a VM, including loss of either path, altered permissions, changed
+cache selection and extra aliases. Keep physical post-exit register
+access blocked pending that qualification and live mapping evidence.
