@@ -480,7 +480,10 @@ page tables to test all 16 combinations of bits 31 and 30 in the ring
 and packet addresses. The hosted receive device must read the ring
 through the predicted address and write each sample through its
 descriptor with the required permissions. Raw tagged addresses cannot
-alias a lower VT-d leaf. These checks supply no live DMA observation.
+alias a lower VT-d leaf. The same case alternates two descriptor
+permutations and checks every byte of the packet backing after
+revocation. The sibling slot on each selected page must stay untouched.
+These checks supply no live DMA observation.
 
 Each private invocation starts 349 fresh processes. For each of two modeled D11
 clock responses, check a held request, withheld idle evidence, a duplicate
@@ -545,6 +548,33 @@ build/tests/pro112-rx live-watch-sta-down-tx
 build/tests/pro112-rx live-watch-sta-down-order
 build/tests/pro112-rx live-watch-sta-down-packet
 ```
+
+### Pro requester observations
+
+Run the host checks and disposable Q35 tests serially. No PCI device
+is passed through. The read and write cases each compare the guest
+primary fault record with QEMU's independent fault events and reject
+ten altered observations. The PCI cutoff case exercises the fallback.
+
+```sh
+make test-pro112-pcie-observe build/vtd-q35/srvros.elf build/limine-binary/BOOTX64.EFI
+python3 -B tools/test_vtd_kernel_q35.py qemu-system-x86_64 build/vtd-q35/srvros.elf cutoff-read cutoff-vtd cutoff-pci
+```
+
+On the Pro, use the following read-only checks with the [archived
+sessions](machines/macbookpro11-2-bcm4360-reset-trial.md#laptop-only-observation-of-pcie-dma).
+Pass one or more distinct `session-*` directories with their original
+boot, exit, window and ECAM logs. Keep the results outside the checkout.
+
+```sh
+python3 -B tools/pro112_pcie_observe.py ubuntu
+python3 -B tools/pro112_pcie_observe.py archives "$aer_session" "$efi_header_session"
+```
+
+Check the number of matching kernel boots and review any unparsed
+candidates separately. Missing reports say nothing about successful
+DMA. Headers retained in error registers have no proven timestamp.
+Neither command grants device access or authorizes a trial.
 
 ## Console and kernel regression checks
 

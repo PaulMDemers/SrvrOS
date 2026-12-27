@@ -10,6 +10,42 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Independent PCIe observation · 26 December 2026
+
+Start at `16a3edbe0` on #681 with main `45b12d762` reviewed. Matched
+branch UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can we
+observe requests from 02:00.0 independently of the programmed D11
+addresses? Check existing Ubuntu and archived hardware observations
+and the limits of the Intel remapper. Keep passive evidence separate
+from model predictions. No new DMA grants, fault injection or reboot.
+
+**Result.** No independent BCM4360 request address yet. The
+[passive audit and VM checks](macbookpro11-2-bcm4360-reset-trial.md#laptop-only-observation-of-pcie-dma)
+at `26edef97e` and `46602985a` use the laptop alone. All 141 retained
+Ubuntu boots matched. No DMA fault or TLP candidate appeared. Ten
+paired checkpoints from six SrvrOS sessions showed the same host
+write to the card. Ubuntu's D11 child had no bound driver.
+
+The Pro advertises one primary VT-d fault record at +0x200. In Q35,
+the guest correctly identified the page, source and direction of
+denied reads and writes. Each record covered two QEMU trace events
+at different byte offsets. The hosted Pro test distinguishes the
+two 2 KiB slots on a page by checking the full backing after access
+is revoked across 32 simulated placements. Successful DMA still
+requires separate evidence.
+
+Five Q35 kernel cases and all 22 watch cases passed. Both fault
+cases rejected ten trace changes each. The 148 public Pro RX cases,
+362 Pro Python checks and EFI header suite passed. The placement
+and primary fault cases passed ASan and UBSan.
+
+**Next question.** Can the supervised STA batch account for every
+changed buffer after its final stop, including writes after the
+last progress sample? Preserve the independent guard checks and
+avoid assuming a packet's contents. Keep firmware release,
+remapper and peer ownership, recovery and native DMA gates closed.
+No external recorder is available.
+
 ### D11 to PCIe DMA address evidence · 26 December 2026
 
 Start at `e1a5d9465` on #681 with main `7bc67a9c2` reviewed. Matched

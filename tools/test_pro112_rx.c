@@ -187,6 +187,52 @@ static void check_address_model(void) {
     assert(!device_range(DATA,SIZE,1) && !device_range(rx.base,4096,2));
     assert(!device_range(DATA+SIZE+1,SIZE,2));
 }
+/* The CPU checks backing memory after revocation, without consulting
+ * the simulated requester, its address decoder or its translation walk.
+ * Synthetic DMA changes a short, distinct prefix per completed slot.
+ * The two placements exchange halves of the same four physical pages. */
+static bool rx_footprint(const uint8_t *bytes,unsigned half,unsigned completed) {
+    if (completed!=4) return false;
+    for (unsigned slot=0;slot<256;slot++) {
+        unsigned i=slot/64;
+        bool selected=(slot%64)==half;
+        for (unsigned j=0;j<SIZE;j++) {
+            unsigned expected=selected && j<32+i ? 0x10+i : 0xa5;
+            if (bytes[slot*SIZE+j]!=expected) return false;
+        }
+    }
+    return true;
+}
+static void placement_pair(uint32_t *ring,uint8_t *data,uint32_t packets) {
+    for (unsigned half=0;half<2;half++) {
+        /* Permute all slots bijectively so descriptor 0..3 selects
+         * slots 0,64,128,192 or their adjacent partners. */
+        for (unsigned i=0;i<256;i++) {
+            unsigned slot=((i%4)*64+i/4)^half;
+            ring[4*i+2]=packets+SIZE*slot;
+        }
+        uint32_t saved[1024];
+        memcpy(saved,ring,sizeof saved);
+        memset(data,0xa5,256*SIZE);
+        assert(vtd_legacy_build(&layout));
+        const uint32_t *descriptors=device_ring();
+        assert(descriptors);
+        for (unsigned i=0;i<4;i++) {
+            uint8_t *slot=device_slot(descriptors+4*i);
+            assert(slot);
+            memset(slot,0x10+i,32+i);
+        }
+        assert(vtd_legacy_revoked(&layout,0x200) && !device_ring() && !device_slot(ring));
+        assert(!memcmp(saved,ring,sizeof saved));
+        assert(rx_footprint(data,half,4) && !rx_footprint(data,half^1,4) && !rx_footprint(data,half,3));
+        unsigned changes[]={half*SIZE,half*SIZE+32,(half^1)*SIZE,256*SIZE-1};
+        for (unsigned i=0;i<sizeof changes/sizeof *changes;i++) {
+            data[changes[i]]^=1;
+            assert(!rx_footprint(data,half,4));
+            data[changes[i]]^=1;
+        }
+    }
+}
 /* Vary bits 31:30 independently for ring reads and packet writes.
  * Build unpublished images only. None of the alternative low-word
  * interpretations may alias a mapped page for the same transaction. */
@@ -219,6 +265,7 @@ static void address_matrix(void) {
         }
         assert(vtd_legacy_revoked(&layout,0x200));
         assert(!device_ring() && !device_slot(ring));
+        placement_pair(ring,data,packets);
     }
 }
 static bool start(void *ctx) {

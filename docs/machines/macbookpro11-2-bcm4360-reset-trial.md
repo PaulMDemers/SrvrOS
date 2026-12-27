@@ -3983,6 +3983,88 @@ and distinguish the IOVAs from their physical backing. A logged DMA
 allocation, table construction, or completion counter alone cannot
 supply that evidence. No Pro firmware, DMA or boot gate changes here.
 
+### Laptop-only observation of PCIe DMA
+
+26 December 2026. The [passive audit](../../tools/pro112_pcie_observe.py)
+found **no outbound BCM4360 request address**. The Mac has no external
+bus recorder. Neither source below can exclude traffic outside the
+recorded observations.
+
+* The 141 retained Ubuntu kernel boots each identified this model,
+  board, RP03, WLAN endpoint, group 12 and dmar1. No candidate TLP
+  or DMA fault lines were returned. At both current checks 02:00.0
+  was alone in a DMA-FQ group with the BCMA bridge bound and no D11
+  driver. The script reads sysfs attributes and the local kernel
+  journal. It neither samples live fault registers nor changes drivers.
+* Six earlier SrvrOS sessions retained stable endpoint AER headers.
+  Fenced pairs in all six and pre-Limine pairs in four gave the same
+  decode. The ten checkpoints may all refer to one old error.
+  `40000001 00000003 a060043c 00000000` describes a memory write from
+  00:00.0 to the first two bytes at BAR0+0x43c. A requester of
+  02:00.0 is required for the WLAN observation.
+
+| Release | Rechecked session suffixes | Paired checkpoints |
+| --- | --- | --- |
+| d4820ad610024399 | 0006632af25a487c-00, 0006632bb040e970-00 | 2 |
+| 53e79b39ab4daa8f | 0006632bd811dcda-00, 0006632bfba76d62-00 | 4 |
+| 6e16d02b5a964d92 | 0006632cf2c665c7-00, 0006632cd70f03a5-00 | 4 |
+
+**What the remapper can observe.** The Pro's dmar1 at 0xfed91000
+reports CAP 0x00d2008020660462. Its [register count and offset](https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/intel/iommu.h#L161-L169)
+give one 16-byte primary fault record at +0x200. Linux decodes
+[requester, direction, reason and page](https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/intel/iommu.h#L323-L331)
+and [rate limits reports](https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/intel/dmar.c#L1826-L1886).
+The address lacks the low 12 bits. There is no positive receipt for
+a successful transfer in this record. For instance, slots 254 and
+255 both land on page 0x0407f000.
+
+The [read-only sampler](../../kernel/diagnostics/vtd_fault_page.h)
+runs in host tests and the disposable Q35 diagnostic only. It checks
+CAP before selecting the offset, brackets two record copies with
+fault status and preserves all 52 page bits. A clean baseline requires
+no pending status or valid record. It accepts only ordinary non-PASID
+records for missing context or direction-consistent permission denial.
+It never clears a fault. A foreign source, changed high address,
+overflow, lost observation or stale valid record cannot confirm a
+predicted request. A clean interval needs separate ownership of the
+unit and the fault consumer.
+
+In two independent Q35 boots the supervisor invalidated a previously
+working requester while its next transfer was pending. The [host
+trace](../../tools/vtd_q35_trace.py) verified distinct physical backing
+for two devices using identical IOVAs, the invalidation sequence, both
+blocked accesses and continued service of the peer. The guest observed
+one record per boot. Q35 uses requester 00:06.0 and offset +0x220.
+
+| EDU operation | QEMU fault events | Guest page | Reason |
+| --- | --- | --- | --- |
+| Read | 0xc1019008, 0xc101900c | 0xc1019000 | 2 |
+| Write | 0x00401008, 0x0040100c | 0x00401000 | 2 |
+
+**Distinguishing the two halves.** The [host placement test](../../tools/test_pro112_rx.c)
+uses the same read-only descriptor page and write-only packet pages
+in two separate runs. A permutation of all 256 descriptor targets moves
+the first four writes from slots 0, 64, 128 and 192 to slots 1, 65,
+129 and 193. This changes only the half of each page used for the
+four writes. After revocation the CPU checks the original descriptor
+image and every byte in the 512 KiB backing, independently of the
+simulated device's address calculation. It rejects a mismatched count,
+swapped halves, changed prefix, overrun, sibling write or distant change.
+All 16 input address combinations ran both placements. The payloads
+and completion counts here are synthetic.
+
+**Next laptop experiment.** Carry the placement check into the
+supervised host batch. Correlate final queue progress with actual
+memory changes after stopping and synchronizing, before scrubbing.
+Distinguish a late write after a progress sample from a completed
+packet. Only the simulation can predict every payload byte.
+A page fault is a stop condition.
+Keep the record, pins and quarantine. Never use a fault to grant another
+page or retry. Successful, placement-dependent writes could distinguish
+the effective destination and support a descriptor-fetch inference.
+They still cannot reconstruct exact TLPs. Firmware release, remapper
+and peer ownership and recovery remain prerequisites for native DMA.
+
 ### Independent DMA containment
 
 25 December 2026. The [Pro RX adapter](../../kernel/diagnostics/pro112_rx.c)
