@@ -100,6 +100,11 @@ def main():
                 run(1, fault, expected=UP, placement=layout)
         for fault in range(48, 53):
             run(1, fault, expected=UP, placement="ring-"+placement)
+    for fault, shutdown in zip((22, 34, 35, 36), (BATCH, *LATE), strict=True):
+        run(1, fault, expected=UP, shutdown=shutdown, placement="beacon-")
+    for cut in (1, 109, 151):
+        run(1, 22, cut, expected=UP, placement="beacon-")
+    print("PASS passive beacon lists, late exclusion and three interrupted shutdowns")
     print("PASS relocated descriptor page, 20 unchanged shutdowns, 16 refused misdirected writes "
           "and 20 refused stale reads")
     print("PASS original descriptor page, 20 unchanged shutdowns and 16 refused misdirected writes")

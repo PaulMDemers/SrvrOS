@@ -89,6 +89,10 @@ static void write_packet(unsigned index) {
         slot=device_range(iova^(STAGE("rx-wrong-half")?SIZE:4096),SIZE,2);
     }
     assert(slot && !slot[0] && !slot[1]);
+    if (beacon_batch) {
+        write_beacon(slot,index);
+        return;
+    }
     slot[0]=8;
     if (index==7 && STAGE("rx-header-only")) return;
     /* All-zero payloads still change the seeded backing. */
@@ -118,7 +122,8 @@ static void check_changes(void) {
     assert(rx.retired && rx.changes.verified && rx.changes.sampled==sampled);
     if (relocated) assert(fetches==sampled+late && !stale_fetches);
     if (placed) assert(observed && matched && samples_checked);
-    assert(rx.changes.late==late && rx.changes.changed_bytes==(placed?differences:9*(sampled+late)));
+    unsigned changed=beacon_batch?beacon_changes:placed?differences:9*(sampled+late);
+    assert(rx.changes.late==late && rx.changes.changed_bytes==changed);
     assert(result.completed==sampled && result.checked_frames==sampled && result.received==!!sampled);
 }
 static void check_rejection(void) {
@@ -218,6 +223,7 @@ static void release_session(void) {
     assert(result.ring_count==result.ring_frees && pci_claim_state(&claim)==PCI_CLAIMED);
     lines[0x34]|=REMOTE_IRR;
     assert(!pro112_rx_release_input(&rx) && !pci_claim_release(&claim));
+    assert(!pro112_rx_publish(&rx,&test_wifi));
     deliver_peer();
     assert(pro112_rx_release_input(&rx) && !pro112_rx_release_input(&rx));
     assert(pci_claim_release(&claim));
@@ -285,7 +291,7 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
 #else
     bool ok=sta_prepare(ops,&result);
     assert(!sta_prepare(ops,&result) && rx.admitted && rx.session);
-    assert(ok==(STAGE("ok") || STAGE("default") || STAGE("rx-late") || STAGE("rx-full")));
+    assert(ok==(STAGE("ok") || STAGE("default") || STAGE("default24") || STAGE("rx-late") || STAGE("rx-full")));
     assert(read_card(4)==0x08100402 && !pci_claim_release(&claim));
     unsigned failed=fixture_trace_end(regs,&result);
     if (failed) {
@@ -366,7 +372,8 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     assert(!result.tx_maps && !result.refilled && !irq_handler_remove(peer_token));
     if (ok) {
         assert(result.init_returned && result.up_returned && result.down_returned && rx.startup==PRO112_RECEIVE);
-        assert(rx.channel==(STAGE("default")?36u:161u) && result.requested_channel==(STAGE("default")?0u:161u));
+        unsigned channel=STAGE("default24")?6:STAGE("default")?36:161;
+        assert(rx.channel==channel && result.requested_channel==(channel==161?161u:0u));
         assert(result.received && result.checked_frames==8 && result.completed==8 && result.filter_restored);
         assert(result.ring_count==5 && result.rx_maps==256 && result.unmaps==256 && waits==1);
     }

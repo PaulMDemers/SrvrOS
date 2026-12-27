@@ -8391,7 +8391,10 @@ PRO112_RX_PLACEMENT_CASES := ok empty rx-late rx-late-only rx-full rx-wrong-half
 PRO112_RX_RING_CASES := $(PRO112_RX_PLACEMENT_CASES) rx-stale-first rx-stale-mixed rx-stale-late rx-stale-full rx-stale-same
 PRO112_RX_CASES += $(foreach placement,$(PRO112_RX_PLACEMENTS),$(addprefix $(placement)-live-watch-sta-,$(PRO112_RX_PLACEMENT_CASES)))
 PRO112_RX_CASES += $(foreach placement,$(PRO112_RX_PLACEMENTS),$(addprefix ring-$(placement)-live-watch-sta-,$(PRO112_RX_RING_CASES)))
-PRO112_RX_SRC := tools/test_pro112_rx.c tools/test_pro112_rx_sta.c kernel/src/irq_handlers.c kernel/src/device_watch.c kernel/diagnostics/pro112_rx.c kernel/src/dma.c $(VTD_LEGACY)
+PRO112_RX_CASES += $(addprefix beacon-live-watch-sta-,ok default default24 rx-late rx-late-only rx-full rx-sync down-pending detach-pending late-drift)
+PRO112_RX_SRC := tools/test_pro112_rx.c tools/test_pro112_rx_sta.c kernel/src/irq_handlers.c kernel/src/device_watch.c kernel/diagnostics/pro112_rx.c kernel/src/dma.c $(VTD_LEGACY) \
+                 kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c
+build/tests/pro112-rx$(HOST_EXE): tools/test_pro112_beacons.inc kernel/include/srvros/mt76_rx.h kernel/include/srvros/wifi_service.h shared/include/srvros/wifi_abi.h
 build/pro112-rx/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_RX -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@

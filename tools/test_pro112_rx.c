@@ -126,6 +126,7 @@ static bool guard(void *ctx,uint16_t id) {
     if (rx.master && !rx.posted && CASE("live-watch-sta-publish-clock")) regs[0x1e0/4]=0;
     return ctx==&layout && id==0x200;
 }
+#include "test_pro112_beacons.inc"
 #include "test_pro112_placement.inc"
 static bool map(void *ctx,const struct dma_mapping *m) {
     assert(ctx==&layout && mapped<2 && !starts);
@@ -443,6 +444,11 @@ static void config(void) {
 int main(int argc,char **argv) {
     assert(argc==2);
     test=argv[1];
+    if (!strncmp(test,"beacon-",7)) {
+        beacon_batch=true;
+        test+=7;
+        assert(!strncmp(test,"live-watch-sta-",15));
+    }
     select_placement();
     if (CASE("d11-address")) { address_matrix();return 0; }
     config();
@@ -451,7 +457,11 @@ int main(int argc,char **argv) {
     struct sta_revision captured={.vendor=0x14e4,.device=0x43a0,.board=0x134,.board_vendor=0x106b,
         .boardrev=0x2420,.chip=0x4360,.chiprev=3,.core=42,.phy=11,.phyrev=1,.radio=0x42069000,.bus=1};
     assert(pro112_rx_revision(&captured));
-    if (fixture_stage) { run_session(&ops,captured); return 0; }
+    if (fixture_stage) {
+        run_session(&ops,captured);
+        check_networks();
+        return 0;
+    }
     result.rev=captured;
     if (CASE("wrong-revision")) result.rev.boardrev=0x2205;
     ops.single_batch=false;

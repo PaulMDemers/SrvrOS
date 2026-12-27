@@ -1,6 +1,7 @@
 #pragma once
 #include <srvros/vtd_queue.h>
 #include <srvros/device_watch.h>
+#include <srvros/wifi_service.h>
 #include "bcm4360_sta.h"
 #include "../src/arch/x86_64/ioapic.h"
 
@@ -53,9 +54,15 @@ struct pro112_rx_changes {
     unsigned sampled,late,changed_bytes;
     bool verified;
 };
+/* Copied advertisements only. No AP addresses or references to STA storage. */
+struct pro112_networks {
+    struct wifi_observation rows[8];
+    unsigned count;
+};
 struct pro112_rx {
     struct sta_batch batch;
     struct pro112_rx_changes changes;
+    struct pro112_networks networks;
 #ifdef SRVROS_DMA_HOST_TEST
     /* Private packet order only. STA keeps its original descriptor order. */
     enum { RX_LINEAR, RX_LOWER_FIRST, RX_UPPER_FIRST } placement;
@@ -79,7 +86,7 @@ struct pro112_rx {
     uint32_t base,tx_base[4],mac,channel;
     enum pro112_startup_point startup;
     bool admitted,attempted,master,switching,posted,retired;
-    bool session,detached;
+    bool session,detached,input_released;
 };
 /* Supervisor CPU only, after the platform publishes the mappings. */
 bool pro112_watch_start(struct pro112_supervisor *,struct watch_target,uint64_t now,
@@ -101,3 +108,7 @@ bool pro112_rx_bind(struct pro112_rx *,struct pci_claim *,const struct pci_devic
 /* If the other owner has a pending interrupt, keep our hold and let
  * that owner finish delivery. Never mask, reroute or acknowledge it. */
 bool pro112_rx_release_input(struct pro112_rx *);
+/* Serialized owner, after successful sta_prepare and input release.
+ * Consumes the list even if the service is full. Pass NULL to discard.
+ * The caller owns provider lifetime and wifi_service_remove. */
+uint64_t pro112_rx_publish(struct pro112_rx *,const struct wifi_service_provider *);

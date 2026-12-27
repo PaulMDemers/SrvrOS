@@ -1507,6 +1507,44 @@ static bool valid_fcs(const uint8_t *frame,unsigned n) {
     return crc==0xdebb20e3u;
 }
 
+#ifdef SRVROS_PRO112_RX
+/* The one synchronous STA owner groups the stopped batch privately.
+ * Never call out to a service or hand out frame pointers during teardown. */
+static struct {
+    uint8_t bssid[SAMPLE_LIMIT][6];
+    struct pro112_networks networks;
+} survey;
+_Static_assert(sizeof survey.networks.rows/sizeof survey.networks.rows[0]==SAMPLE_LIMIT,"survey capacity");
+
+static void observe_pro_beacon(const uint8_t *frame,unsigned size) {
+    struct mt76_rx_beacon b;
+    if(!rx_session->retired || !result->filter_restored || !pro112_rx_radio_valid(rx_session) ||
+       wifi_rx_beacon_frame(frame,size,rx_session->channel,&b)!=MT76_RX_OK)return;
+    for(unsigned j=0;j<6;j++)if(b.transmitter[j]!=b.bssid[j])return;
+    unsigned i=0;
+    for(;i<survey.networks.count;i++) {
+        unsigned j=0;
+        while(j<6 && survey.bssid[i][j]==b.bssid[j])j++;
+        if(j==6)break;
+    }
+    if(i==SAMPLE_LIMIT)return;
+    struct wifi_observation *row=&survey.networks.rows[i];
+    unsigned n=b.hidden?0:b.ssid_size;
+    if(i==survey.networks.count) {
+        survey.networks.count++;
+        for(unsigned j=0;j<6;j++)survey.bssid[i][j]=b.bssid[j];
+        *row=(struct wifi_observation){.size=n,.hidden=b.hidden,.channel=b.channel,
+            .privacy=b.privacy,.rsn=b.rsn_present,.wpa=b.wpa_present};
+        for(unsigned j=0;j<n;j++)row->ssid[j]=b.ssid[j];
+    } else {
+        if(row->size!=n || row->channel!=b.channel || row->privacy!=b.privacy ||
+           row->rsn!=b.rsn_present || row->wpa!=b.wpa_present)row->conflict=true;
+        for(unsigned j=0;j<n;j++)if(row->ssid[j]!=b.ssid[j])row->conflict=true;
+    }
+    row->observations++;
+}
+#endif
+
 /* Match a broadcast infrastructure beacon with a complete set of bounded
  * information elements. Check the trailing FCS independently. Never log
  * addresses, names or any part of a frame. */
@@ -1521,7 +1559,11 @@ static void check_beacon(const uint8_t *frame,unsigned n) {
     result->beacons++;
     if(valid_fcs(frame,n)) {
         result->beacon_fcs++;
+#ifdef SRVROS_PRO112_RX
+        observe_pro_beacon(frame,n-4);
+#else
         if(bus->beacon)bus->beacon(frame,n-4,result->channel);
+#endif
     }
 }
 
@@ -2261,5 +2303,19 @@ bool sta_attach(const struct sta_bus *ops,struct sta_result *out) {
 #endif
 }
 #ifndef SRVROS_PRO112_OWNER
-bool sta_prepare(const struct sta_bus *ops,struct sta_result *out) { return session(ops,out,true); }
+bool sta_prepare(const struct sta_bus *ops,struct sta_result *out) {
+#ifdef SRVROS_PRO112_RX
+    if(bus)return false;
+    bool ok=session(ops,out,true);
+    if(ok) {
+        struct pro112_rx *p=ops->batch->ctx;
+        if(pro112_rx_radio_valid(p))p->networks=survey.networks;
+    }
+    volatile uint8_t *bytes=(volatile uint8_t *)&survey;
+    for(unsigned i=0;i<sizeof survey;i++)bytes[i]=0;
+    return ok;
+#else
+    return session(ops,out,true);
+#endif
+}
 #endif

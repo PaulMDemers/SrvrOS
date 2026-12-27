@@ -10,6 +10,42 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Passive network list from supervised receive · 26 December 2026
+
+Start at `06abcbc4f` on #681 with main `936265a67` reviewed. Matched
+UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the Pro STA
+adapter turn verified beacons in the first receive batch into a
+read-only Wi-Fi service snapshot after clean shutdown? Exercise the
+shared decoder and service in host memory. Withhold the list on lost
+ownership or failed teardown. Preserve the native gate, USB connection
+and Ubuntu recovery.
+
+The [receive adapter](../../kernel/diagnostics/bcm4360_sta.c) now groups
+the sampled, FCS-verified beacons by access point. It clears its private
+addresses on return. Only a successful session can leave copied names,
+channels and advertisement flags with the owner. After the shared input
+and DMA pin are released, [the owner](../../kernel/diagnostics/pro112_rx.c)
+can publish one read-only snapshot. The service offers no join action.
+
+The [host tests](../testing.md#pro-sta-startup-through-the-first-receive-producer)
+exercised synthetic beacon batches on channels 6 and 161. Five valid
+observations produced three rows. Channel 36 is outside the current
+decoder profile. Late arrivals, failed synchronization, lost interrupt
+ownership and interrupted teardown produced no additional rows.
+
+All 267 public cases and 458 private cases per archived input passed.
+ASan and UBSan covered the host harness on both inputs. The pinned
+vendor object was unchanged. The freestanding link, Wi-Fi service,
+MT76 receive, Pro isolation, Air ring and discovery tests and 362
+Pro Python checks passed.
+
+**Native blocker.** The Mac still has no verified way to retire firmware
+work on the internal card and recover from a stalled register access.
+The [handoff evidence](macbookpro11-2-bcm4360-reset-trial.md#what-this-changes-for-the-pro)
+and [admission checklist](macbookpro11-2-bcm4360-reset-trial.md#admission-checklist)
+still apply. This work enables no physical DMA, scan, association or
+boot entry. Keep the accepted USB adapters available.
+
 ### Descriptor relocation through shutdown · 26 December 2026
 
 Start at `00c3a83a5` on #681 with main `11206fad6` reviewed. Matched

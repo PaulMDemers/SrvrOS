@@ -485,7 +485,7 @@ permutations and checks every byte of the packet backing after
 revocation. The sibling slot on each selected page must stay untouched.
 These checks supply no live DMA observation.
 
-Each private invocation starts 451 fresh processes. For each of two modeled D11
+Each private invocation starts 458 fresh processes. For each of two modeled D11
 clock responses, check a held request, withheld idle evidence, a duplicate
 mapping in the last descriptor and a lost interrupt route. Interrupt
 each of 33 PCI and 47 queue operations separately. Every process must
@@ -571,9 +571,8 @@ original shutdown digest for its completion count.
 
 Prefix any of the four layouts with `ring-` to move the descriptor
 page from simulated physical address `0x100000` to `0x201000`. Keep
-the ring IOVA, packet IOVAs and packet backing fixed. The 56 relocated
-cases bring the public suite to 257 cases. Each private replay runs
-the same 56 cases as part of its 451 processes.
+the ring IOVA, packet IOVAs and packet backing fixed. The public suite
+and both private replays share the same 56 relocation cases.
 
 * Repeat the five clean shutdown profiles and four write faults on
   each layout. All descriptor reads must use the new page. The exchange
@@ -596,6 +595,36 @@ build/tests/pro112-rx ring-moved-lower-live-watch-sta-rx-wrong-late
 build/tests/pro112-rx ring-moved-upper-live-watch-sta-rx-exchange
 build/tests/pro112-rx ring-lower-live-watch-sta-rx-stale-same
 ```
+
+The 267 public cases include ten [passive beacon tests](../tools/test_pro112_beacons.inc).
+Each private replay includes seven. To check the received network list,
+run the following cases after `make test-pro112-rx`.
+
+```sh
+build/tests/pro112-rx beacon-live-watch-sta-ok
+build/tests/pro112-rx beacon-live-watch-sta-default24
+build/tests/pro112-rx beacon-live-watch-sta-default
+build/tests/pro112-rx beacon-live-watch-sta-rx-full
+build/tests/pro112-rx beacon-live-watch-sta-rx-late-only
+build/tests/pro112-rx beacon-live-watch-sta-detach-pending
+```
+
+The fixture writes synthetic frames with six- and eight-byte prefixes.
+On channels 161 and 6, expect eight sampled beacons, seven valid frame
+checksums and five accepted observations grouped into three read-only
+rows. Check the escaped binary name, hidden name and conflicting names.
+Reject a mismatched advertised channel and a different transmitter.
+The shared decoder supports channels 1–11 and 161. With the channel 36
+fallback, expect no list. Never count late arrivals, including the last
+248 packets of a full ring.
+
+The Pro owner may publish once through `pro112_rx_publish` after
+`sta_prepare` succeeds and `pro112_rx_release_input` releases the shared
+interrupt hold and DMA pin. The service copies the rows. Check that
+selection is unavailable, removal invalidates the snapshot and failed
+shutdowns leave no list. The private replay interrupts shutdown at
+requests 1, 109 and 151. These cases exercise the service in host memory
+without enabling the internal adapter on a Mac.
 
 The portable suite also supplies failed, incomplete and inconsistent
 query replies. The default-channel case omits 161 from the list and

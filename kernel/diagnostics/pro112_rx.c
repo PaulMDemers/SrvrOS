@@ -515,7 +515,21 @@ bool pro112_rx_release_input(struct pro112_rx *p) {
     if (!p || !(p->session ? p->detached : p->retired) || !p->input.generation ||
         p->claim->generation!=p->claim_epoch || pci_claim_state(p->claim)!=PCI_CLAIMED ||
         !ioapic_hold_leave(&p->input,p->owner)) return false;
-    return pci_claim_unpin_domain(p->claim,&p->domain) || retain(p);
+    if (!pci_claim_unpin_domain(p->claim,&p->domain)) return retain(p);
+    p->input_released=true;
+    return true;
+}
+
+uint64_t pro112_rx_publish(struct pro112_rx *p,const struct wifi_service_provider *provider) {
+    if (!p || p->batch.ctx!=p || !p->detached || !p->input_released || !p->networks.count) return 0;
+    unsigned count=p->networks.count;
+    p->networks.count=0;
+    uint64_t id=0;
+    if (provider && count<=8 && p->retired && p->changes.verified && count<=p->changes.sampled)
+        id=wifi_service_publish_observations(provider,p->networks.rows,count);
+    volatile uint8_t *bytes=(volatile uint8_t *)&p->networks;
+    for (unsigned i=0;i<sizeof p->networks;i++) bytes[i]=0;
+    return id;
 }
 
 bool pro112_rx_bind(struct pro112_rx *p,struct pci_claim *claim,const struct pci_device *card,
