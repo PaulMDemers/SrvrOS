@@ -1874,3 +1874,35 @@ entry. The endpoint samples still agree. They cannot demonstrate
 uninterrupted coverage, TLB contents or DMA safety. This fixture
 runs without Limine. It does not identify the Pro's physical exit
 behavior or authorize a post-exit device read.
+
+### Paired mappings inside Limine · guest only · 2026-12-27
+
+The [private builder](../../tools/pro121_early/exit_loader/pair.py)
+verifies the upstream v11.4.1 release digest. It compiles the same
+paired observer directly into a disposable Limine image. It takes
+a guest kernel ELF as a load target, with no handoff to kernel code.
+The [guest hook](../../tools/pro121_early/exit_loader/pair_vm.h)
+allocates the six private guest pages before the final memory map.
+The two pre-exit walks now use that final map. The success branch
+executes CLI and calls the observer before memory reclamation or
+remapping policy. An EFI rejection ends the test without retrying
+or reporting a successful observation. The guest restores CR3 and
+terminates through the QEMU test port.
+
+Use GCC 15, NASM, mtools, OVMF and single-vCPU Q35/KVM with an
+existing `build/kernel/srvros.elf`. Run from the repository root
+using a fresh output directory. Do not install this guest loader.
+
+~~~sh
+p=tools/pro121_early/exit_loader/pair.py
+python3 -IB "$p" build/pair-limine --archive build/limine-11.4.1.tar.xz
+python3 -IB "$p" build/pair-limine --replay
+~~~
+
+The replay compares the virtual disk's three files against the
+build outputs and checks the exit call, service table, arguments,
+branches and hook against the linked symbols. It exercises 65
+single-byte instruction changes in host RAM. The same record
+checks apply to both guest suites. Neither VM profile reads a
+remapper register. The private table installation, event injection
+and QEMU exit port have no place in a physical observer.
