@@ -149,11 +149,24 @@ int desk_app_canvas(struct desk_app *a,struct desk_canvas *canvas) {
     return desk_canvas_init_scaled(canvas,a->pixels,a->width,a->height,a->width*app_scale(a),app_scale(a))?-1:1;
 }
 int desk_app_present(struct desk_app *a) {
+    return desk_app_present_rect(a,(struct desk_rect){0});
+}
+int desk_app_present_rect(struct desk_app *a,struct desk_rect damage) {
     if(a->failed || a->closed || a->closing || a->opening || a->pending || !a->surface) return -1;
     struct desk_packet p=desk_packet_new(DESK_COMMIT);p.window=a->window;
     p.surface=a->surface;p.serial=a->serial+1;p.generation=a->generation;
     p.width=a->width;p.height=a->height;p.value=app_scale(a);p.input_serial=a->input_serial;
-    if(gui_surface_blit(a->surface,0,0,a->width*app_scale(a),a->height*app_scale(a),a->pixels,a->width*app_scale(a))) { a->failed=1;return -1; }
+    unsigned scale=app_scale(a),stride=a->width*scale;
+    unsigned x=0,y=0,width=stride,height=a->height*scale;
+    if(a->serial && a->pending_generation==a->generation && !a->retry_after &&
+       damage.x>=0 && damage.y>=0 && damage.w>0 && damage.h>0 &&
+       (uint64_t)damage.x+damage.w<=a->width && (uint64_t)damage.y+damage.h<=a->height &&
+       ((unsigned)damage.w<a->width || (unsigned)damage.h<a->height)) {
+        struct desk_commit_rect rect={DESK_COMMIT_RECT_V1,damage.x,damage.y,damage.w,damage.h};
+        memcpy(p.text,&rect,sizeof(rect));
+        x=rect.x*scale;y=rect.y*scale;width=rect.width*scale;height=rect.height*scale;
+    }
+    if(gui_surface_blit(a->surface,x,y,width,height,a->pixels+y*stride+x,stride)) { a->failed=1;return -1; }
     if(desk_send(a->server,&p)) {
         if(!a->send_since) a->send_since=srv_ticks();
         if((uint64_t)srv_ticks()-a->send_since>500) { a->failed=1;return -1; }

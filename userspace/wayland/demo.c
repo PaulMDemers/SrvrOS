@@ -25,6 +25,8 @@ static struct xdg_toplevel *top;
 static struct wl_pointer *pointer;
 static struct wl_seat *input_seat;
 static int resize_next, maximized, fullscreen;
+static int marker;
+enum { MARKER_ONLY = 2 };
 static uint32_t enter_serial;
 static struct wp_cursor_shape_manager_v1 *cursor_manager;
 static struct wp_cursor_shape_device_v1 *cursor_device;
@@ -159,7 +161,14 @@ static void draw(void) {
     static const struct wl_callback_listener frame = {.done = presented};
     wl_buffer_add_listener(buffer, &release, NULL);
     wl_surface_attach(surface, buffer, 0, 0);
-    wl_surface_damage(surface, 0, 0, width, height);
+    if (marker && width >= 92 && height >= 68) {
+        for (int y = 60; y < 68; y++) {
+            uint32_t *row = (uint32_t *)(mapping + 64 + y * stride);
+            for (int x = 80; x < 92; x++) row[x] = 0xef2db4;
+        }
+    }
+    if (dirty == MARKER_ONLY) wl_surface_damage(surface, 80, 60, 12, 8);
+    else wl_surface_damage(surface, 0, 0, width, height);
     wl_callback_add_listener(wl_surface_frame(surface), &frame, NULL);
     wl_surface_commit(surface);
     busy = waiting = 1;
@@ -314,6 +323,11 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     }
 #endif
     if (active(XKB_MOD_NAME_CTRL) || active(XKB_MOD_NAME_ALT) || active(XKB_MOD_NAME_LOGO)) return;
+    if (sym == XKB_KEY_p && width >= 92 && height >= 68) {
+        marker = !marker;
+        if (!dirty) dirty = MARKER_ONLY;
+        return;
+    }
     if (sym == XKB_KEY_s) { sample_layer(); return; }
     if (sym == XKB_KEY_t && enter_serial) {
         wp_cursor_shape_device_v1_set_shape(cursor_device, enter_serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT);

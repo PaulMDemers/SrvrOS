@@ -2763,8 +2763,23 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         p->height!=(uint32_t)(w->frame.h-45) || (p->value?p->value:1)!=session_scale(s) || c->closing) {
         desk_log("deskd: stale commit released pid=%llu\n",(unsigned long long)pid); return;
     }
-    /* Keep displaying the front until a complete copy succeeds. */
-    uint32_t *next=cache_prepare(s,i,p->width,p->height);
+    /* A damage hint never authorizes a larger read. Ignore it when the
+     * current front cannot supply the rest of this generation's pixels. */
+    unsigned scale=session_scale(s);
+    struct desk_commit_rect rect;
+    memcpy(&rect,p->text,sizeof(rect));
+    uint32_t *front=NULL;
+    if(rect.tag==DESK_COMMIT_RECT_V1 && !c->awaiting && w->pixels &&
+       w->width==(int)p->width && w->height==(int)p->height && w->scale==scale &&
+       rect.width && rect.height && rect.x<p->width && rect.y<p->height &&
+       rect.width<=p->width-rect.x && rect.height<=p->height-rect.y) {
+        for(int j=0;j<2;j++)
+            if(session_cache(s,i)[j].pixels==w->pixels)front=session_cache(s,i)[j].pixels;
+    }
+    if(!front)rect=(struct desk_commit_rect){0,0,0,p->width,p->height};
+    /* Stage even a small rectangle in the spare. The kernel can fail
+     * halfway through a copy, in which case the front must stay intact. */
+    uint32_t *next=cache_prepare(s,i,rect.width,rect.height);
     if (!next) {
         c->release.value=DESK_RELEASE_RETRY;
         if(!s->cache_pending) {memory_notice(s);
@@ -2772,15 +2787,25 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         return;
     }
     if (p->width>DESK_MAX_WIDTH || p->height>DESK_MAX_HEIGHT ||
-        gui_surface_copy(p->surface,0,0,p->width*session_scale(s),p->height*session_scale(s),next,p->width*session_scale(s))!=0) {
+        gui_surface_copy(p->surface,rect.x*scale,rect.y*scale,rect.width*scale,rect.height*scale,next,rect.width*scale)!=0) {
         desk_log("deskd: closing pid=%llu reason=surface-copy\n",(unsigned long long)pid);
         close_client(s,i); return;
     }
     c->present_input=p->input_serial;
     int first_frame=w->pixels==NULL || c->awaiting;
-    w->pixels=next; w->width=p->width; w->height=p->height;w->scale=session_scale(s);
-    c->awaiting=0;cache_trim(s,i,(uint64_t)p->width*p->height*4*session_scale(s)*session_scale(s));
-    damage_window(s,i);
+    if(front) {
+        unsigned stride=p->width*scale,span=rect.width*scale;
+        front+=rect.y*scale*stride+rect.x*scale;
+        for(unsigned row=0;row<rect.height*scale;row++)
+            memcpy(front+row*stride,next+row*span,span*sizeof(*front));
+        struct desk_rect body=desktop_body(w->frame);
+        desk_damage_add(&s->damage,(struct desk_rect){body.x+(int)rect.x,body.y+(int)rect.y,
+                                                   (int)rect.width,(int)rect.height});
+    } else {
+        w->pixels=next;w->width=p->width;w->height=p->height;w->scale=scale;
+        c->awaiting=0;cache_trim(s,i,(uint64_t)p->width*p->height*4*scale*scale);
+        damage_window(s,i);
+    }
     if (s->trace && (!s->scene.apps || first_frame)) desk_log("deskd: commit pid=%llu generation=%llu size=%ux%u\n",
         (unsigned long long)pid,(unsigned long long)p->generation,p->width,p->height);
 }

@@ -327,6 +327,11 @@ int desk_app_present(struct desk_app *window) {
     return 1;
 }
 
+int desk_app_present_rect(struct desk_app *window, struct desk_rect damage) {
+    (void)damage;
+    return desk_app_present(window);
+}
+
 void desk_window_close(struct desk_app *window) { window->closed = window->closing = 1; }
 
 int desk_window_dispose(struct desk_app *window) {

@@ -20,7 +20,7 @@ static void sub_detach(struct view *v) {
     if (parent) {
         stack_remove(parent->stack, &parent->count, v);
         stack_remove(parent->pending_stack, &parent->pending_count, v);
-        parent->app.dirty = 1;
+        repaint_all(parent);
         v->sub_parent = NULL;
     }
     if (host.hover == v) pointer_leave();
@@ -62,7 +62,7 @@ static void sub_apply(struct view *v) {
         v->cached_frame = NULL;
         wl_resource_set_user_data(v->submitted, &v->submitted);
     }
-    v->root->app.dirty = 1;
+    repaint_all(v);
 }
 
 static void sub_commit(Client *c, struct view *v) {

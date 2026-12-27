@@ -54,7 +54,7 @@ struct view {
     uint32_t *image;
     uint32_t raw_width, raw_height;
     struct buffer_state current, pending;
-    struct buffer_damage damage;
+    struct buffer_damage damage, repaint;
     char title[sizeof(((struct desk_packet *)0)->text)];
 };
 
@@ -138,6 +138,13 @@ static void detach(struct wl_listener *listener, void *data) {
     v->attachment = NULL;
 }
 
+/* A structural change can expose pixels outside the attached buffer.
+ * Accumulate until publication succeeds, including across sealed frames. */
+static void repaint_all(struct view *v) {
+    v->root->repaint = (struct buffer_damage){0, 0, DESK_MAX_WIDTH, DESK_MAX_HEIGHT};
+    v->root->app.dirty = 1;
+}
+
 #include "subsurface.h"
 
 static void dismiss(struct view *v) {
@@ -145,7 +152,7 @@ static void dismiss(struct view *v) {
     if (v->popup && !v->dismissed) {
         v->dismissed = 1;
         xdg_popup_send_popup_done(v->popup);
-        v->root->app.dirty = 1;
+        repaint_all(v);
         if (host.hover == v) pointer_leave();
         outputs_map(&host.outputs, v - host.views, NULL, NULL);
     }
@@ -165,7 +172,7 @@ static void unmap(struct view *v) {
     FOR_VIEWS(w) if (w->parent == v) w->parent = NULL;
     if (host.focus == v) keyboard_focus(NULL);
     if (host.hover == v) pointer_leave();
-    if (!v->dismissed) v->root->app.dirty = 1;
+    if (!v->dismissed) repaint_all(v);
     outputs_map(&host.outputs, v - host.views, NULL, NULL);
     if (v->attachment) detach(&v->destroyed, NULL);
     if (v->submitted) wl_resource_destroy(v->submitted);
@@ -226,6 +233,7 @@ static void configure(struct view *v) {
 #ifdef SRVROS_WAYLAND_TEST_TITLES
     desk_log("wayland-test: configured %ux%u fullscreen=%u\n", v->app.width, v->app.height,
              (unsigned)!!(v->state & DESK_WINDOW_FULLSCREEN));
+    if (v->state & DESK_WINDOW_FULLSCREEN) desk_log("wayland-test: resize start ms=%u\n", now());
 #endif
     xdg_toplevel_send_configure(v->top, v->app.width, v->app.height, &states);
     xdg_surface_send_configure(v->xdg, v->serial);
@@ -322,11 +330,17 @@ static void commit(Client *c, Resource *r) {
         int alpha = wl_shm_buffer_get_format(b) == WL_SHM_FORMAT_ARGB8888;
         if (!v->image || w != v->raw_width || h != v->raw_height || alpha != v->alpha ||
             v->current.scale != 1 || v->pending.scale != 1 || v->current.transform ||
-            v->pending.transform || !area.right || area.left >= w || area.top >= h)
+            v->pending.transform || !area.right || area.left >= w || area.top >= h) {
             area = (struct buffer_damage){0, 0, w, h};
+            repaint_all(v);
+        }
         if (area.right > w) area.right = w;
         if (area.bottom > h) area.bottom = h;
         if (apply_mapping(v, w, h)) return;
+        if (v->top)
+            buffer_damage_add(&v->repaint, area.left, area.top,
+                              area.right - area.left, area.bottom - area.top);
+        else repaint_all(v);
         /* Keep a private snapshot across native surface release and resize.
          * The client may overwrite every byte immediately after release. */
         uint32_t *pixels = realloc(v->image, w * h * 4);
@@ -345,7 +359,7 @@ static void commit(Client *c, Resource *r) {
 #ifdef SRVROS_WAYLAND_TEST_TITLES
         if (v->popup) desk_log("wayland-test: popup mapped\n");
         if (v->top && (v->state & DESK_WINDOW_FULLSCREEN))
-            desk_log("wayland-test: fullscreen buffer %ux%u\n", w, h);
+            desk_log("wayland-test: fullscreen buffer %ux%u ms=%u\n", w, h, now());
 #endif
         outputs_map(&host.outputs, v - host.views, v->surface, &v->root->output);
         wl_buffer_send_release(v->attachment);
@@ -354,6 +368,7 @@ static void commit(Client *c, Resource *r) {
     } else if (v->image && (v->current.scale != v->pending.scale ||
                             v->current.transform != v->pending.transform)) {
         if (apply_mapping(v, v->raw_width, v->raw_height)) return;
+        repaint_all(v);
     }
     if (v->frame) {
         if (v->submitted) {
@@ -909,18 +924,26 @@ static int present(struct view *v) {
         for (int i = 0; i < v->count; i++) layers[count++] = v->stack[i];
     } else layers[count++] = v;
     for (struct view *w = v->child; w && !w->dismissed; w = w->child) layers[count++] = w;
+    struct buffer_damage clip = {0, 0, canvas.width, canvas.height};
+    if (count == 1 && v->app.serial && v->app.pending_generation == v->app.generation &&
+        !v->app.retry_after && v->repaint.right && v->repaint.right <= (unsigned)canvas.width &&
+        v->repaint.bottom <= (unsigned)canvas.height && v->width == (unsigned)canvas.width && v->height == (unsigned)canvas.height)
+        clip = v->repaint;
     if (layers[0] != v)
         memset(canvas.pixels, 0, (size_t)canvas.stride * canvas.height * scale * 4);
     for (int i = 0; i < count; i++) {
         struct view *layer = layers[i];
         if (!layer->image) continue;
-        int right = canvas.width, bottom = canvas.height;
+        int right = clip.right, bottom = clip.bottom;
+        int left = clip.left, top = clip.top;
         if (layer != v) {
             if (right > layer->x + (int)layer->width) right = layer->x + layer->width;
             if (bottom > layer->y + (int)layer->height) bottom = layer->y + layer->height;
         }
-        for (int y = layer->y < 0 ? 0 : layer->y; y < bottom; y++) {
-            for (int x = layer->x < 0 ? 0 : layer->x; x < right; x++) {
+        if (left < layer->x) left = layer->x;
+        if (top < layer->y) top = layer->y;
+        for (int y = top; y < bottom; y++) {
+            for (int x = left; x < right; x++) {
                 unsigned u = x - layer->x, t = y - layer->y;
                 uint32_t pixel = (u < layer->width && t < layer->height)
                     ? layer->image[buffer_offset(layer->current, layer->raw_width,
@@ -933,8 +956,16 @@ static int present(struct view *v) {
             }
         }
     }
-    int result = desk_app_present(&v->app);
+    struct desk_rect rect = {clip.left, clip.top, clip.right - clip.left, clip.bottom - clip.top};
+    int result = desk_app_present_rect(&v->app, rect);
     if (result > 0) {
+        v->repaint = (struct buffer_damage){0};
+#ifdef SRVROS_WAYLAND_TEST_TITLES
+        if (rect.w < canvas.width || rect.h < canvas.height)
+            desk_log("wayland-test: damage %d,%d %dx%d\n", rect.x, rect.y, rect.w, rect.h);
+        if (v->state & DESK_WINDOW_FULLSCREEN)
+            desk_log("wayland-test: published %ux%u ms=%u\n", v->width, v->height, now());
+#endif
         for (int i = 0; i < count; i++) {
             struct view *layer = layers[i];
             if (!layer->submitted) continue;
