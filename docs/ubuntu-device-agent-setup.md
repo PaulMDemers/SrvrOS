@@ -456,6 +456,16 @@ internal display active and the USB workspace attached. Home retains
 read-only battery, CPU and dual-fan monitoring. Allow about 15 seconds
 for the first percentage in the menu bar and System → Sensors.
 
+On battery, the menu bar shows power draw while it gathers readings
+for a remaining-time estimate. After one minute idle, Home dims the
+screen. Input or AC restores the selected brightness. To repeat the
+[Pro11,2 power comparison](machines/macbookpro11-2.md#battery-runtime-and-idle-dimming--27-december-2026),
+start on AC, wait for Ping OK, set brightness near 60% and unplug power.
+Leave the Mac idle until 45 seconds after dimming. Move the pointer,
+reconnect power and wait for AC. Use Return to console and collect the
+session. Run `python3 tools/pro112_battery.py SESSION/exit.log` to compare
+battery and CPU package power across the two idle windows.
+
 [Pro11,2 lid sleep](machines/macbookpro11-2.md#lid-suspend-to-idle-in-unified-home--27-december-2026)
 uses suspend-to-idle. Keep the USB drive connected. For a repeat check,
 wait for Ping OK, close the lid, reopen and check the same desktop and

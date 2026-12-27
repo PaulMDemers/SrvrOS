@@ -16,19 +16,29 @@ Dated sections retain the bring-up history.
 
 ### Battery runtime and idle dimming · 27 December 2026
 
-**Native verification pending.** Base `601458c29`, Apps `3077f72a7`,
-UI `7ddcbd3e6`, Ports `da2ed04f3`. Compare discharge at the selected
-brightness and after one minute idle on battery. Use the existing
-desktop runtime estimator, pinned Pro11,2 panel and read-only power
-sampler. Measure battery watts separately from package energy. Leave
-CPU policy, fan control and firmware sleep unchanged.
+**Verified on this Mac.** Release `2e58a75da16bc99b` from `554bda67d`
+passed both Retina VM boots and matched the installed image. The operator
+confirmed the battery display, idle dim and brightness restoration.
+Session `session-000663a5ab81b760-00` recorded AC → battery → AC,
+one dim after 60.01 seconds idle and one input restore. The estimate
+cleared on AC. All 210 battery samples passed.
 
-Boot on AC with USB attached. After Wi-Fi settles, unplug power,
-leave the desktop idle through dimming and wait another 45 seconds.
-Move the pointer to restore the selected brightness, reconnect AC
-and return to console. Check the estimated time, source changes,
-panel readback and clean handback. Retain the verified lid release
-`a523fd40bb1a3003` and recovery `b9104e58fb899f42`.
+| Idle on battery | Sample span | Battery power | CPU package power |
+| --- | ---: | ---: | ---: |
+| Selected brightness | 26.21 s | 24.68 W | 10.72 W |
+| Dimmed | 28.94 s | 22.62 W | 10.71 W |
+
+With USB attached and built-in Wi-Fi connected, the observed reduction
+was 2.06 W (8.3%). This short comparison establishes neither full-charge
+runtime nor estimate accuracy. CPU policy, fan control and firmware sleep
+were unchanged. Investigate idle CPU package power separately.
+
+The panel retired cleanly and Home synced and released the USB mount.
+All four snapshots matched on replay, all 581 prior files were unchanged
+and recovery `b9104e58fb899f42` verified. Retain lid release
+`a523fd40bb1a3003` as well.
+
+Base `601458c29`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `da2ed04f3`.
 
 ### Lid suspend-to-idle in Unified Home · 27 December 2026
 
