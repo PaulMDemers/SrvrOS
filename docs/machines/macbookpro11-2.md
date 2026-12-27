@@ -14,6 +14,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Battery runtime and idle dimming · 27 December 2026
+
+**Native verification pending.** Base `601458c29`, Apps `3077f72a7`,
+UI `7ddcbd3e6`, Ports `da2ed04f3`. Compare discharge at the selected
+brightness and after one minute idle on battery. Use the existing
+desktop runtime estimator, pinned Pro11,2 panel and read-only power
+sampler. Measure battery watts separately from package energy. Leave
+CPU policy, fan control and firmware sleep unchanged.
+
+Boot on AC with USB attached. After Wi-Fi settles, unplug power,
+leave the desktop idle through dimming and wait another 45 seconds.
+Move the pointer to restore the selected brightness, reconnect AC
+and return to console. Check the estimated time, source changes,
+panel readback and clean handback. Retain the verified lid release
+`a523fd40bb1a3003` and recovery `b9104e58fb899f42`.
+
 ### Lid suspend-to-idle in Unified Home · 27 December 2026
 
 **Verified twice on this Mac.** Release `a523fd40bb1a3003` from
