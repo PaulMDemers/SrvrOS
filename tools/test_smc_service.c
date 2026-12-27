@@ -13,7 +13,8 @@ static struct acpi_table_info table={.signature="DSDT",.physical_address=0x1000,
 uint64_t timer_ticks(void) { return clock_us/10000; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 bool timer_reference_ready(void) { return true; }
-static bool air_board,reference_board;
+static bool air_board,reference_board,pro112_board;
+bool display_profile_is_pro112_board(void) { return pro112_board; }
 static uint32_t subsystem=0x011b106b;
 bool display_profile_is_air72_board(void) { return reference_board; }
 bool display_profile_is_air62_board(void) { return air_board; }
@@ -225,6 +226,67 @@ int main(void) {
             assert(stage==4 && snapshot.samples==8 && snapshot.transactions==27 && !snapshot.failures);
         }
     }
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+    assert(!pro112_keys && smc_air62_slider(10)==-1); /* Different board. */
+    pro112_board=true;
+    for(unsigned pass=0;pass<4;pass++) {
+        info_index=info_matches=0;
+        power_trace=(struct smc_power_trace){0};
+        probe=(struct smc_probe_result){0};
+        init();
+        assert(pro112_keys && smc_air62_light_key(true)==-1);
+        reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan_info,6);
+        reply(fan,2);reply(fan,2);
+        assert(probe.state==SMC_PROBE_PENDING && !light_commands && smc_air62_slider(64)==-1);
+        uint8_t desc[]={2,'{','l','k','b',0x50};
+        if(pass<3)desc[pass==0?0:pass==1?4:5]=0;
+        reply(desc,6);
+        assert(m.command==0x13 && !memcmp(m.key,"LKSB",4) && !light_commands);
+        assert(power_trace.keyboard_checked && stage==PRO112_KEY_INFO);
+        if(pass<3) {
+            assert(!light_ready() && smc_air62_slider(255)==-1 && smc_quiesce());
+            continue;
+        }
+        assert(smc_air62_slider(-1)==-2 && smc_air62_light_key(true)==16);
+        for(unsigned i=0;i<7;i++) {
+            uint8_t meta[6]={i<2?1:2,0,0,0,0,i==CURRENT?0x81:0x80};
+            memcpy(meta+1,types[i],4);
+            reply(meta,6);
+            assert(m.command==0x13 && !memcmp(m.key,names[i],4));
+            if(!i) {
+                light_index=7;
+                transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+                check_light(16);
+                assert(due==fan_deadline && !ready(NULL));
+                assert(smc_air62_light_key(true)==32 && smc_air62_light_key(true)==48);
+                check_light(48);
+                assert(smc_air62_light_key(false)==32);
+                check_light(32);
+                assert(smc_air62_slider(256)==-1 && smc_air62_slider(255)==255);
+                check_light(255);
+                assert(smc_air62_slider(-1)==255 && smc_air62_light_key(true)==-4);
+            }
+            clock_us+=1000000;
+            reply(fan,2);
+            if(i==6)assert(smc_air62_slider(85)==85);
+            reply(fan,2);
+        }
+        /* A queued slider move waits for fan 1 and the entire battery sample. */
+        assert(stage==PRO112_VALUES && light_commands==4 && light_pending);
+        uint16_t words[]={1,1,0,12634,6298,6483,75,1};
+        battery_sample(words);
+        assert(light_pending && trial_power.value.sample.relative_soc==75 && snapshot.samples==8);
+        transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+        check_light(85);
+        assert(power_trace.light_peak==255 && power_trace.light_slider==2);
+        assert(smc_quiesce() && light_commands==6 && power_trace.light_auto_off==1 && !light_wire[5]);
+        assert(smc_air62_slider(32)==-1 && !power_trace.light_errors);
+    }
+    pro112_board=pro112_keys=light_enabled=full_range=false;
+    light_commands=light_index=info_matches=battery_generation=0;
+    power_trace=(struct smc_power_trace){0};probe=(struct smc_probe_result){0};
+    puts("PASS Pro11,2 keyboard metadata, F5/F6, slider, fan and battery sequencing, exit off");
+#endif
     info_index=AC_END; /* Continue with the ordinary post-inspection fan tests. */
 #endif
     init();count[0]=2;reply(count_info,6);reply(count,1);reply(fan_info,6);

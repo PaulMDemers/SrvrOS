@@ -60,13 +60,13 @@ static struct smc_power_trace power_trace;
 enum air_sensor_phase { AIR_BATTERY, AIR_COUNT_INFO, AIR_COUNT, AIR_FAN_INFO, AIR_FAN, AIR_LIGHT_INFO };
 static enum air_sensor_phase sensor_phase;
 static bool air_sensors,fan_ready;
-static bool light_enabled,light_pending,light_busy;
+static bool light_enabled,light_pending,light_busy,pro112_keys;
 static unsigned light_target;
 static bool full_range,require_off;
 static bool light_ready(void) {
     return light_enabled && working && !stopping && power_trace.keyboard_match &&
         power_trace.keyboard_attributes==0x50 && snapshot.state==SRV_SMC_ACTIVE &&
-        snapshot.fan_count==1 && !power_trace.light_errors;
+        snapshot.fan_count==(pro112_keys?2u:1u) && !power_trace.light_errors;
 }
 static const char *sensor_key(void) {
     if(sensor_phase==AIR_LIGHT_INFO) return "LKSB";
@@ -300,6 +300,19 @@ static void fault(unsigned error) {
     snapshot.phase=transport.failed_phase;snapshot.last_status=transport.status;working=false;unlock(f);
     smc_print_status();
 }
+#ifdef SRVROS_PRO112_BATTERY_INFO
+/* Keep the next pair on schedule even when keys repeat during a sample. */
+static void pro112_schedule_pair(void) {
+    uint64_t f=lock();
+    stage=4;
+    due=timer_ticks()+100;
+    if(pro112_keys) {
+        fan_deadline=due;
+        if(light_pending)due=timer_ticks()+1;
+    }
+    unlock(f);
+}
+#endif
 static void battery_reply(void) {
     if(battery_metadata) {
         if(!metadata(transport.result,battery_keys[battery_key].size,battery_keys[battery_key].type)) {
@@ -350,8 +363,7 @@ static void battery_reply(void) {
             (int64_t)(int16_t)words[CURRENT],(uint64_t)words[VOLTAGE],(uint64_t)words[REMAINING],
             (uint64_t)words[FULL],(uint64_t)words[SOC],(uint64_t)words[AC_END],
             now-battery_began,(uint64_t)ok,(uint64_t)trial_power.value.error);
-        stage=4;
-        due=timer_ticks()+100;
+        pro112_schedule_pair();
         return;
     }
 #endif
@@ -605,7 +617,7 @@ static void air_light_step(void) {
         if(recovered) power_trace.light_level=0;
     }
     due=timer_ticks()+1;
-    if(combined && !restore && !light_pending && fan_deadline>due) due=fan_deadline;
+    if((combined || pro112_keys) && !restore && !light_pending && fan_deadline>due) due=fan_deadline;
     unlock(f);
     if(!ok) fault(0x107);
 }
@@ -758,7 +770,10 @@ static void stop_at_boundary(void) {
 static void service_transaction(void) {
     if(light_enabled && transaction_boundary()) {
         if(stopping && power_trace.light_level) { air_light_step();return; }
+        /* Pro writes use the idle gap after telemetry, never the gap
+         * between F0Ac and F1Ac or within an AC-bracketed sample. */
         if(!stopping && light_pending && !sensor_phase && battery_key==AC_BEGIN &&
+           (!pro112_keys || (stage==4 && timer_ticks()<fan_deadline)) &&
            (!combined || (!battery_mode && probe.state!=SMC_PROBE_PENDING && timer_ticks()<fan_deadline))) {
             air_light_step();return;
         }
@@ -779,12 +794,12 @@ static void service_transaction(void) {
         probe_step();
         if(probe.state!=SMC_PROBE_PENDING) {
             probe_inflight=false;
-            if(fan_keys() && light_enabled && probe.kind==SMC_PROBE_KEYBOARD) {
+            if((fan_keys() || pro112_keys) && light_enabled && probe.kind==SMC_PROBE_KEYBOARD) {
                 uint64_t f=lock();
                 power_trace.keyboard_checked=1;
                 power_trace.keyboard_attributes=probe.metadata[5];
                 power_trace.keyboard_match=probe.state==SMC_PROBE_DONE && probe.metadata[5]==0x50;
-                due=timer_ticks()+100;
+                due=timer_ticks()+(pro112_keys?1:100);
                 unlock(f);
             } else if(illumination) {
                 const uint8_t *m=probe.metadata;
@@ -878,8 +893,7 @@ static void service_transaction(void) {
         uint32_t type=((uint32_t)p[1]<<24)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<8)|p[4];
         console_printf("pro112-smc-info: key=%s size=%u type=%x flags=%x match=%u fans=%u\n",
             battery_keys[i].name,(uint64_t)p[0],(uint64_t)type,(uint64_t)p[5],(uint64_t)match,snapshot.samples);
-        stage=4;
-        due=timer_ticks()+100;
+        pro112_schedule_pair();
         return;
     }
 #endif
@@ -903,7 +917,11 @@ static void service_transaction(void) {
         stage=4;
 #ifdef SRVROS_PRO112_BATTERY_INFO
         if(info_target && expected_fans==2 && !combined && !desktop_shared && !stopping) {
-            if(info_index<AC_END) { stage=PRO112_KEY_INFO;return; }
+            if(info_index<AC_END) {
+                stage=PRO112_KEY_INFO;
+                if(pro112_keys && snapshot.samples==1)smc_probe_request(SMC_PROBE_KEYBOARD,0);
+                return;
+            }
 #ifdef SRVROS_PRO112_BATTERY_VALUES
             if(info_matches==(1u<<AC_END)-1 && sample_due112()) {
 #ifndef SRVROS_PRO112_BATTERY_DESKTOP
@@ -913,6 +931,8 @@ static void service_transaction(void) {
                 return;
             }
 #endif
+            pro112_schedule_pair();
+            return;
         }
 #endif
         /* One metadata-only request after the first valid fan transaction.
@@ -1017,7 +1037,13 @@ static void smc_start(bool read_battery,bool with_power) {
         full_range=air61_keys && air61_target;
     }
 #ifdef SRVROS_PRO112_BATTERY_DESKTOP
-    if(monitor112())battery_cache_begin(&trial_power,1);
+    if(monitor112()) {
+        battery_cache_begin(&trial_power,1);
+        /* No light writes on startup. The first explicit key or slider
+         * command selects an absolute level, starting at dark for F6. */
+        if(!battery_mode && !combined && display_profile_is_pro112_board())
+            pro112_keys=light_enabled=full_range=true;
+    }
 #endif
     smc_transport_init(&transport,io);
     working=true;due=timer_ticks();
@@ -1174,6 +1200,13 @@ void smc_print_status(void) {
     struct srv_smc_status s;smc_status(&s);
 #ifdef SRVROS_PRO112_BATTERY_INFO
 #ifdef SRVROS_PRO112_BATTERY_DESKTOP
+    if(pro112_keys && stopping && !working)
+        console_printf("pro112-keylight: checked=%u match=%u flags=%x first=%u up=%u down=%u slider=%u peak=%u level=%u auto_off=%u errors=%u\n",
+            (uint64_t)power_trace.keyboard_checked,(uint64_t)power_trace.keyboard_match,
+            (uint64_t)power_trace.keyboard_attributes,(uint64_t)power_trace.light_baseline,
+            (uint64_t)power_trace.light_up,(uint64_t)power_trace.light_down,(uint64_t)power_trace.light_slider,
+            (uint64_t)power_trace.light_peak,(uint64_t)power_trace.light_level,
+            (uint64_t)power_trace.light_auto_off,(uint64_t)power_trace.light_errors);
     if(monitor112() && stopping && !working)
         console_printf("pro112-power-end: phase=%u samples=%u rejected=%u reads=%u ac=%u dc=%u partial=%u fan_half=%u state=%u\n",
             (uint64_t)source_phase,trial_power.value.attempts,trial_power.value.rejected,fresh_reads,

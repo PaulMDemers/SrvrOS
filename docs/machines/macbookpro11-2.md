@@ -12,6 +12,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Keyboard backlight in Unified Home · 27 December 2026
+
+Base `90b3ae707`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`.
+Test F6 to brighten, F5 to dim and the slider in Settings → Devices.
+Ubuntu exposes `smc::kbd_backlight` at 0 of 255. Both inventory passes
+found a two-byte `LKSB` of type `{lkb`. Use the existing SMC worker
+on this board after a complete pair of fan readings and a matching
+write-only descriptor. Keep both fans, battery sampling, screen brightness
+and saved Wi-Fi working. Stop on a transport fault and switch the light
+off on normal exit. Confirm visible changes on the physical keyboard.
+
+The baseline `d43e2c59673ce497` from main `1069b2d19` passed two native
+boots with the built-in BCM4360. The first saved a network, the second
+autojoined. Both completed WPA2 and DHCP and received 3/3 gateway replies.
+Keep that private archive and pinned recovery `b9104e58fb899f42`.
+
 ### Standard Home update on main · 27 December 2026
 
 [PR #783](https://github.com/PaulMDemers/SrvrOS/pull/783) brings the
