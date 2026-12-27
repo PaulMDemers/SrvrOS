@@ -12387,13 +12387,24 @@ vm-pro121-home-scan: build/pro121-home-vm/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 
 # Offline Home uses the ordinary console, apps and scheduler. The Pro
 # observer has no forcewake or GPU submission adapter.
+build/tests/pro121-flip$(HOST_EXE): tools/test_pro121_flip.c kernel/src/drivers/pro121_flip.inc kernel/src/drivers/pro121_tile.h kernel/include/srvros/intel_bdw_surface.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+.PHONY: test-pro121-flip
+build/tests/pro121-flip-session$(HOST_EXE): tools/test_pro121_flip_session.c kernel/src/display_present.c kernel/src/drivers/pro121_flip_native.inc kernel/src/drivers/pro121_flip.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/display_access.c kernel/src/scanout_space.c kernel/src/intel_boot_claim.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/src/display_present.c,$(filter %.c,$^)) -o $@
+test-pro121-flip: build/tests/pro121-flip$(HOST_EXE) build/tests/pro121-flip-session$(HOST_EXE)
+	$<
+	build/tests/pro121-flip-session$(HOST_EXE)
+
 P121_HOME := build/pro121-home
 $(P121_HOME)/main.o: kernel/src/main.c
 $(P121_HOME)/syscall.o: kernel/src/arch/x86_64/syscall.c
 $(P121_HOME)/probe.o: kernel/src/drivers/intel_display_probe.c
 $(P121_HOME)/capture.o: kernel/src/drivers/intel_display_capture.c
 $(P121_HOME)/capture.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_AUTO
-$(P121_HOME)/probe.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_TIMELINE -DSRVROS_PRO121_UPLOAD
+$(P121_HOME)/probe.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_TIMELINE -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_FLIP
 $(P121_HOME)/main.o $(P121_HOME)/probe.o $(P121_HOME)/syscall.o $(P121_HOME)/capture.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO121_HOME_SCAN $(P121_HOME_FLAGS) -c $(filter %.c,$^) -o $@
@@ -12413,7 +12424,7 @@ $(P121_HOME)/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix bu
 pro121-home: $(P121_HOME)/srvros.elf $(P121_HOME)/initramfs.tar build/tests/exfat-driver$(HOST_EXE) $(LIMINE_DIR)/BOOTX64.EFI
 
 .PHONY: test-pro121-events
-test-core: test-pro121-events test-pro121-home-scan
+test-core: test-pro121-events test-pro121-home-scan test-pro121-flip
 test-pro121-events: build/tests/pro121-events$(HOST_EXE) test-syscall-sleep test-gui-wait build/tests/gui-host$(HOST_EXE)
 	$<
 	build/tests/gui-host$(HOST_EXE)

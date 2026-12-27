@@ -111,6 +111,10 @@ int backlight_pro112_percent(const struct display_access_token *owner,unsigned v
     if(!pro112 || !owner || owner->owner!=0x112 || !display_access_pinned(owner)) return -1;
     return backlight_percent_inner(value);
 }
+int backlight_pro121_percent(const struct display_access_token *owner,unsigned value) {
+    if(!pro121 || !owner || owner->owner!=0x121 || !display_access_pinned(owner)) return -1;
+    return backlight_percent_inner(value);
+}
 
 struct backlight_trial backlight_pro112_finish(void) {
     if(!pro112 || !display_access_enter()) return (struct backlight_trial){0};

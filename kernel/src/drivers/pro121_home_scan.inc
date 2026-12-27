@@ -11,6 +11,9 @@ static struct {
     bool copying,disabled;
     uint64_t updates,admitted,delays,limits,sizes,overruns,tall,peak;
 } home_scan;
+#ifdef SRVROS_PRO121_FLIP
+#include "pro121_flip_native.inc"
+#endif
 
 bool pro121_home_hints(void) {
     return upload.active && !upload.failed && !home_scan.disabled;
@@ -18,6 +21,18 @@ bool pro121_home_hints(void) {
 
 bool pro121_home_open(void) {
     if(bcm43602_exit_fenced() && pro121_home_clock())pro121_upload_open();
+#ifdef SRVROS_PRO121_FLIP
+    if(upload.active) {
+        if(flip_open()) {
+            home_scan.disabled=true;
+            console_write("pro121-flip: ready, two 2560x1600 surfaces\n");
+            return true;
+        }
+        console_printf("pro121-flip: admission refused step=%u retained=%u\n",
+            (uint64_t)flip.step,(uint64_t)flip.fault);
+        if(flip.fault)return false;
+    }
+#endif
     console_printf("pro121-home-scan: v2 active=%u rows=1120 pixels=1850000 shared_us=10000\n",
                    (uint64_t)pro121_home_hints());
     /* Unavailable observation is an ordinary inherited desktop. */
@@ -25,6 +40,11 @@ bool pro121_home_open(void) {
 }
 
 bool pro121_home_close(void) {
+#ifdef SRVROS_PRO121_FLIP
+    if(flip.registered) {
+        if(!flip_close())return false;
+    } else console_printf("pro121-flip: fallback step=%u\n",(uint64_t)flip.step);
+#endif
     bool complete=!home_scan.left && !home_scan.copying && !home_scan.retries;
     bool clean=pro121_upload_close();
     console_printf("pro121-home-scan: updates=%u admitted=%u waits=%u limit=%u size=%u tall=%u peak_us=%u overrun=%u disabled=%u complete=%u clean=%u\n",

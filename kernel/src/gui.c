@@ -249,6 +249,7 @@ void gui_light_air61(void) {
 }
 void gui_light_pro121(void) {
     light_stats=(struct gui_light_stats){0};
+    broker_light=false;
     light_active=SRV_LIGHT_PRO121_KEYS;
 }
 void gui_light_start(void) {
@@ -287,7 +288,9 @@ struct gui_light_stats gui_light_stop(void) {
     return light_stats;
 }
 static int gui_panel_percent(unsigned percent) {
-    return broker_light?display_present_brightness(server_pid,percent):backlight_percent(percent);
+    /* Pro Home chooses the presenter after initializing the hotkeys. */
+    bool pro121_present=light_active==SRV_LIGHT_PRO121_KEYS && display_present_active();
+    return (broker_light || pro121_present)?display_present_brightness(server_pid,percent):backlight_percent(percent);
 }
 int64_t gui_brightness(uint64_t percent) {
     struct process *p=process_current();uint64_t flags=irq_save();int64_t result=-1;

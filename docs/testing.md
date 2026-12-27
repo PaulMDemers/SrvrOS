@@ -300,6 +300,15 @@ Run `make test-air-http` for the simulated lease and gateway cases.
 
 ## Current native desktop
 
+[MacBookPro12,1 Home](machines/macbookpro12-1.md#2026-12-27--double-buffered-home)
+uses the existing `make -j2 pro121-home` and `--pro121-home` stage option.
+Run `make test-pro121-flip test-pro121-home-scan` for live image write
+protection, damage tracking, flip retirement, ownership, console handback
+and the fallback. Q35 must refuse the hardware presenter and complete
+the monitor Home save and unmount. On the laptop, compare the desktop
+frame count with `pro121-flip: frames=` in the exit log. Check window
+movement for visible tearing separately.
+
 `make test-desktop` now covers the shared widget models/controllers, client
 transport and worker protocols as well as the original renderer/compositor.
 Use [the native desktop guide](native-desktop.md) for current functionality and

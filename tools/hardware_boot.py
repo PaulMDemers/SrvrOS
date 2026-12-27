@@ -2494,14 +2494,16 @@ def verify(directory, expected_release=None):
 
 
 def check_pro121_home_pair(kernel, image):
-    # Maintain verification of archived non-scanline releases while requiring
-    # the new capability pair for freshly staged Home sessions.
+    # Require both page flips and the scanline fallback on fresh stages.
+    # Archived releases remain verifiable under their original profile.
     required = (b"pro121-home: refused", b"pro121-home-scan: v2 active=",
                 b"pro121-home-scan: updates=", b"pro121-cache: result=",
-                b"wake=0 writes=0 grants=0", b"pro121-scan-check: active=")
+                b"wake=0 writes=0 grants=0", b"pro121-scan-check: active=",
+                b"pro121-flip: ready, two 2560x1600 surfaces", b"pro121-flip: frames=")
     incompatible = (b"pro121-wake:", b"pro121-gt:", b"pro121-retire:", b"pro121-cycle:",
                     b"pro121-pass:", b"pro121-publish:", b"pro121-shapes:")
     if (not all(tag in kernel for tag in required) or any(tag in kernel for tag in incompatible)
+            or b"deskd: gfx-present begin" not in image
             or b"deskd: Pro Home scanline hints v2, shared wait 10000 us" not in image):
         raise ValueError("Build the matched offline Pro Home image with make pro121-home")
 
@@ -3615,7 +3617,6 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     if pro121_home:
         sources["srvros.elf"] = ROOT / "build/pro121-home/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/pro121-home/initramfs.tar"
-        check_pro121_home_pair(sources["srvros.elf"].read_bytes(), sources["initramfs.tar"].read_bytes())
         if digest(sources["loader/BOOTX64.EFI"]) != PRO121_WAKE_LOADER:
             raise ValueError("Unexpected Pro EFI loader")
     if ehci_display_mode == "regular":
@@ -3800,10 +3801,12 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if pro121_wifi_start or pro121_wifi_copy or pro121_wifi_rings or pro121_wifi_control:
             (target / "initramfs.tar").chmod(0o600)
             add_bcm43602(target / "initramfs.tar")
-        if home or air72_ssd_probe_volume or air62_ssd_probe_volume or air61_ssd_port_state or air61_work_proof is not None:
+        if pro121_home or home or air72_ssd_probe_volume or air62_ssd_probe_volume or air61_ssd_port_state or air61_work_proof is not None:
             # Keep the unstripped build locally. Strip only the EFI copy
             # before hashing it, retaining symbols for exact-stage VM checks.
             subprocess.run(["objcopy", "--strip-debug", str(target / "srvros.elf")], check=True)
+        if pro121_home:
+            check_pro121_home_pair((target / "srvros.elf").read_bytes(), (target / "initramfs.tar").read_bytes())
         from wifi_wpa5_credentials import verify_initramfs as verify_private_pmk
         if wifi_wpa5 or wifi_stream5 or air_edimax_package:verify_private_pmk(target / "initramfs.tar",False)
         if wifi_firmware_package or air_edimax_package:
@@ -4327,7 +4330,7 @@ def main():
     parser.add_argument("--capture-write-timing",action="store_true",help="separate versioned write-timing profile for automatic audio/disk stress")
     parser.add_argument("--desktop-audio-io-test",action="store_true",help="automatic 30-minute Air PCM and verified USB stress; listening only")
     parser.add_argument("--desktop-reopen-test",action="store_true",help="automated two-session Air startup diagnostic; fatal mounted faults halt")
-    parser.add_argument("--pro121-home", action="store_true", help="MacBookPro12,1 offline Unified Home on the qualified USB workspace")
+    parser.add_argument("--pro121-home", action="store_true", help="MacBookPro12,1 double-buffered offline Home on the qualified USB workspace")
     parser.add_argument("--pro121-events",action="store_true",help="Pro12,1 desktop event wait trial with F5/F6 enabled and Wi-Fi fenced")
     parser.add_argument("--pro121-keys",action="store_true",help="Pro12,1 attended keyboard brightness keys and sensor trial")
     parser.add_argument("--pro121-illumination",action="store_true",help="Pro12,1 read-only keyboard illumination and ambient light trial")
