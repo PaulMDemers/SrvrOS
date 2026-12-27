@@ -14,12 +14,13 @@ void tool_files_info_finish(struct tool *t,int result) { (void)t;(void)result;as
 void tool_files_copy_path(struct tool *t) { (void)t;assert(0); }
 static struct tool t;
 static unsigned started,launched,clipboard_id,cancels;
-static unsigned bundle_launches;
+static unsigned bundle_launches,document_requests;
 int desk_app_launch_bundle(struct desk_app *app,const char *path) {
     assert(app==&t.window && !strcmp(path,"/fat/Sketch.app"));bundle_launches++;return 0;
 }
 int desk_app_open_document(struct desk_app *app,const char *path,int choose_handler) {
-    (void)app;(void)path;(void)choose_handler;assert(0);return -1;
+    assert(app==&t.window && choose_handler && !strcmp(path,"/fat/notes.txt"));
+    assert(!t.modal);document_requests++;return 0;
 }
 int desk_app_cancel_close(struct desk_app *app) { (void)app;cancels++;return 0; }
 static int refuse_start;
@@ -438,6 +439,17 @@ int main(int argc,char **argv) {
     assert(t.dialog.choices[1].id==TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_TEXT);
     tool_files_dialog(&t,TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_CALCULATOR);assert(t.modal==4 && launched==1);
     tool_files_dialog(&t,1003);assert(!t.modal && launched==1 && !t.job.busy);
+    strcpy(t.window.configure.text," txt md ");
+    activate(TOOL_OPEN_WITH);assert(t.modal==4 && t.dialog.count==3);
+    assert(t.dialog.choices[2].id==FILES_MORE_APPS);
+    desk_dialog_configure(&t.dialog,(struct desk_rect){0,0,320,240});
+    struct desk_rect more=t.dialog.buttons[2].frame,text=t.dialog.buttons[1].frame;
+    assert(t.dialog.buttons[2].enabled && more.w>0 && more.h>0);
+    assert(more.x>=text.x+text.w && more.x+more.w<=320 && more.y+more.h<=240);
+    tool_files_dialog(&t,FILES_MORE_APPS);assert(!t.modal && document_requests==1 && launched==1);
+    strcpy(t.window.configure.text," txtx md ");
+    activate(TOOL_OPEN_WITH);assert(t.dialog.count==2);tool_files_dialog(&t,1003);
+    t.window.configure.text[0]=0;
     activate(TOOL_OPEN_WITH);int saved_selection=t.table.body.selected;t.table.body.selected=0;
     tool_files_dialog(&t,TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_TEXT);assert(!t.modal && launched==2);
     t.table.body.selected=saved_selection;

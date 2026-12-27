@@ -2,8 +2,20 @@
 # volumes and self-hosting rebuilds retain their own explicit bundle sets.
 DESKTOP_TOOLKITS ?= auto
 TOOLKIT_DIR := build/desktop-toolkits
+# Refresh a staged client when its in-tree sources change. An unstaged
+# build still follows the explicit port bootstrap described in docs/wayland.md.
+QT_EDITOR_ELF := build/qt/native/target/bin/srvros_editor.elf
+ifneq ($(wildcard $(QT_EDITOR_ELF)),)
+QT_HOST_PREFIX ?= $(CURDIR)/build/qt/host/usr
+ifneq ($(wildcard $(QT_HOST_PREFIX)/bin/ninja),)
+$(QT_EDITOR_ELF): private export PATH := $(QT_HOST_PREFIX)/bin:$(PATH)
+$(QT_EDITOR_ELF): private export LD_LIBRARY_PATH := $(QT_HOST_PREFIX)/lib/x86_64-linux-gnu$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
+endif
+$(QT_EDITOR_ELF): userspace/qt/editor.cpp userspace/qt/platform.h
+	ninja -C build/qt/native/target -j2 srvros_editor
+endif
 TOOLKIT_PORTS := build/gtk3/prefix/lib/libgtk-3.a build/gtk3/prefix/share/glib-2.0/schemas/gschemas.compiled \
-    build/qt/native/target/bin/srvros_editor.elf build/wayland/lib/libwayland-server.a \
+    $(QT_EDITOR_ELF) build/wayland/lib/libwayland-server.a \
     build/wayland/lib/libffi.a build/wayland/lib/xdg.o
 TOOLKIT_MISSING := $(filter-out $(wildcard $(TOOLKIT_PORTS)),$(TOOLKIT_PORTS))
 ifeq ($(DESKTOP_TOOLKITS),auto)

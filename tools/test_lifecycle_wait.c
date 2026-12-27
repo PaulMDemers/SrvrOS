@@ -147,6 +147,16 @@ static void default_documents(struct lifecycle_worker *worker) {
     await_state(&job->state,LIFE_DONE);
     assert(job->origin==7 && job->options.count==1 && job->options.preferred==0 && job->options.saved);
     life_publish(&job->state,LIFE_IDLE);
+    /* A profile carried to a base image can still clear the missing editor. */
+    assert(srv_bundle_set_document_default(home,"/file.txt","srvros.gtkeditor"));
+    assert(life_document_submit(worker,DOCUMENT_OPEN,0,&profile,"/file.TXT",""));
+    await_state(&job->state,LIFE_DONE);assert(!job->result && !*job->preferred.id);
+    life_publish(&job->state,LIFE_IDLE);
+    assert(life_document_submit(worker,DOCUMENT_CHOOSE,7,&profile,"/file.txt",""));
+    await_state(&job->state,LIFE_DONE);
+    assert(job->options.count==1 && job->options.preferred==-1 && job->options.saved);
+    assert(job->options.items[0].application==DESK_APP_TEXT);
+    life_publish(&job->state,LIFE_IDLE);
     assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.txt",""));
     await_state(&job->state,LIFE_DONE);assert(job->result);life_publish(&job->state,LIFE_IDLE);
     assert(!srv_bundle_document_default(home,"/file.txt",id));
