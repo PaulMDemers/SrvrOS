@@ -1,0 +1,14 @@
+const efi = @import("std").os.uefi;
+const inner = @import("agent_mapping.zig");
+pub const panel_fixture = true;
+pub const separate_observer = true;
+pub const agents = inner.agents;
+pub const reportRefusal = inner.reportRefusal;
+pub const wake_survey = true;
+pub const grub_report = true;
+pub const hold_failure = true;
+pub const provider_survey = true;
+pub const terminal_label = inner.terminal_label;
+pub const beforeLimine = inner.beforeLimine;
+pub const main = inner.main;
+pub var measurement: []const u8 = "";

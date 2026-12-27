@@ -1747,3 +1747,50 @@ digest in the [paired kernel observer](../../kernel/diagnostics/pro121_efi_pair.
 Preserve the normal loader policy, known-good recovery and an attended
 failure display. These results identify no physical writer, prove no
 SSD completion boundary and grant no authority to change hardware.
+
+### Inherited CPU mappings · 2026-12-26
+
+The [attended observer](../../boot/pro121-handoff/agent_mapping.zig)
+reports the CPU view of physical page `0xfed91000` before invoking
+Limine. It unloads the child without starting it. The
+[walker](../../boot/pro121-handoff/cpu_mapping.c) treats addresses from
+CR3 and present non-leaf entries only as candidates. Each page must
+be at least 1 MiB, uniquely covered by an EFI loader or boot services
+data descriptor with WB capability, readable, non-runtime and WB
+under the paging-structure cache policy. Paths into the target page
+are never followed. This relies on the running firmware's identity
+access to its own readable RAM under the
+[UEFI x64 execution environment](https://uefi.org/specs/UEFI/2.10/02_Overview.html).
+No read through a CPU leaf, remapper register read or DMA table walk
+is requested.
+
+Two walks of the four-level CPU hierarchy are bounded to 2,048
+table visits each. They compare summaries and a fingerprint of
+present entries ignoring hardware access and dirty bits. Three
+samples of the CPU controls bracket the walks. The existing
+[x86 cache model](../../kernel/src/x86_cache.c) combines variable
+MTRRs and PAT following the
+[Intel SDM volume 3A, table 13-7](https://cdrdv2-public.intel.com/835754/253668-sdm-vol-3a.pdf#page=459).
+The PAT bit is 7 on a 4 KiB leaf and 12 on 2 MiB and 1 GiB leaves.
+
+Read the complete `PRO STOP CPU` block. A refusal gives a numeric
+reason from `enum refusal`, failing level and descriptor type when
+known. Partial counts carry no qualification. On a stable pair,
+`aliases` counts every mapping including the identity mapping,
+`nonUC` counts non-UC effective types and `UC` is the hexadecimal
+mask of UC PAT slots effective as UC at the target. Only with
+`id=1` do the level, writable/user/executable flags, PAT index and
+MTRR/PAT/effective triplet describe an identity mapping. `WP` is
+CR0.WP. Even a unique UC mapping may be writable or executable.
+No result authorizes access or proves that cached translations
+match the page tables.
+
+Run `bash tools/pro121_early/test_cpu_mapping.sh` on the Ubuntu
+KVM host with the repository Zig toolchain and OVMF. The independent
+KVM-only EFI application compares the actual guest tables across a
+successful ExitBootServices and repeats the survey after exit. It
+never starts Limine. Its emulated firmware has a mapping at the Pro
+address, without requiring a remapper there. The test reports full
+continuity refusal separately from a stable target summary. The
+physical observer contains no such exit test. It requires a photo and
+manual restart on either result.
