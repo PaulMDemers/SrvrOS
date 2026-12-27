@@ -9,7 +9,7 @@ static uint32_t period;
 static bool cpu_pwm,pro112,pro121,air62_pwm;
 static bool (*session_owns_pwm)(void);
 static struct backlight_trial trial;
-static uint32_t pro112_saved;
+static uint32_t pro112_saved,pro112_selected,pro112_dim;
 static bool sample_pwm(uint32_t *raw,bool allow_dark) {
     if(!available) return false;
     uint32_t cpu=device.read(device.context,0),control=device.read(device.context,1);
@@ -34,7 +34,7 @@ static bool write_verified(uint32_t value) {
 }
 static bool backlight_bind_profile_inner(struct backlight_io io,enum backlight_profile profile) {
     pro112=profile==BACKLIGHT_PRO11_2;
-    pro112_saved=0;
+    pro112_saved=pro112_selected=pro112_dim=0;
     available=false;air62_pwm=cpu_pwm=false;
     air61=profile==BACKLIGHT_AIR6_1;
     air61_owner=(struct display_access_token){0};
@@ -110,22 +110,55 @@ int backlight_air62_percent(const struct display_access_token *owner,unsigned va
     if(!air62_pwm || !owner || owner->owner!=0x4169723632ull || !display_access_pinned(owner))return -1;
     return backlight_percent_inner(value);
 }
+static bool panel112_owned(const struct display_access_token *owner) {
+    return pro112 && available && owner && owner->owner==0x112 && display_access_pinned(owner);
+}
+
+/* Keep the exact selected PWM word through idle. Brightness controls
+ * continue to see the user's selection, including the first F1/F2 press. */
+bool backlight_pro112_idle(const struct display_access_token *owner,bool dim) {
+    if(!panel112_owned(owner) || pro112_saved)return false;
+    if(dim==(pro112_selected!=0))return true;
+    uint32_t raw;
+    if(!sample(&raw))return false;
+    if(dim) {
+        unsigned duty=raw&65535,minimum=(period*5+50)/100;
+        if(duty<=minimum)return false;
+        unsigned lower=duty/2;
+        uint32_t next=(period<<16)|(lower<minimum?minimum:lower);
+        if(!write_verified(next))return false;
+        pro112_selected=raw;
+        pro112_dim=next;
+    } else {
+        if(raw!=pro112_dim || !write_verified(pro112_selected))return false;
+        pro112_selected=pro112_dim=0;
+    }
+    return true;
+}
+
 int backlight_pro112_percent(const struct display_access_token *owner,unsigned value) {
-    if(!pro112 || pro112_saved || !owner || owner->owner!=0x112 || !display_access_pinned(owner)) return -1;
+    if(!panel112_owned(owner) || pro112_saved || (value && (value<5 || value>100)))return -1;
+    if(pro112_selected) {
+        uint32_t raw;
+        if(!sample(&raw) || raw!=pro112_dim)return -1;
+        if(!value)return (int)(((pro112_selected&65535)*100+period/2)/period);
+        if(!backlight_pro112_idle(owner,false))return -1;
+    }
     return backlight_percent_inner(value);
 }
 /* Zero duty belongs only to the sleep interval. Verify the same route,
  * frequency and exact dark value before restoring the original duty. */
 bool backlight_pro112_sleep(const struct display_access_token *owner,bool dark) {
-    if (!pro112 || !owner || owner->owner!=0x112 || !display_access_pinned(owner) ||
-        dark==(pro112_saved!=0)) return false;
+    if (!panel112_owned(owner) || dark==(pro112_saved!=0)) return false;
     uint32_t raw,off=period<<16;
     if (dark) {
-        if (!sample(&raw)) return false;
-        uint32_t saved=raw;
+        if (!sample(&raw) || (pro112_selected && raw!=pro112_dim)) return false;
+        /* Wake counts as activity. Restore the selection directly. */
+        uint32_t saved=pro112_selected ? pro112_selected : raw;
         device.write_duty(device.context,off);
         if (!sample_pwm(&raw,true) || raw!=off) return false;
         pro112_saved=saved;
+        pro112_selected=pro112_dim=0;
         return true;
     }
     if (!sample_pwm(&raw,true) || raw!=off || !write_verified(pro112_saved)) return false;

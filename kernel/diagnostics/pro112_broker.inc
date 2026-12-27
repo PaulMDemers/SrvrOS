@@ -149,7 +149,7 @@ static void b112_retired(bool restored) {
 #endif
 static const struct display_present_backend b112_backend={
 #ifdef SRVROS_PRO112_INTERACTIVE
-    .pro112_desktop=true,.brightness=pwm112_level,
+    .pro112_desktop=true,.brightness=pwm112_level,.idle_dim=pwm112_idle,
 #endif
 #ifdef SRVROS_PRO112_LIVE
     .set_checkpoint=live112_checkpoint,

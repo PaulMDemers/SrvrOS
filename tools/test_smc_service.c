@@ -7,6 +7,11 @@
 #include "../kernel/src/drivers/smc.c"
 #include "smc_model.h"
 static uint64_t clock_us=1000000;
+static unsigned power_reads;
+void power_status(struct power_snapshot *out) {
+    power_reads++;
+    *out=(struct power_snapshot){.state=POWER_ACTIVE,.flags=POWER_ENERGY_VALID,.sampled_us=clock_us};
+}
 static bool chipset=true,firmware=true,spawn_ok=true,delay_ok=true;
 static struct pci_device devices[]={ {.vendor_id=0x8086,.device_id=0x1626,.class_code=3}, {.vendor_id=0x8086,.device_id=0x9cc3,.class_code=6} };
 static struct acpi_table_info table={.signature="DSDT",.physical_address=0x1000,.length=35034};
@@ -278,6 +283,16 @@ int main(void) {
         uint16_t words[]={1,1,0,12634,6298,6483,75,1};
         battery_sample(words);
         assert(light_pending && trial_power.value.sample.relative_soc==75 && snapshot.samples==8);
+        assert(!power_reads);
+        struct sbs_snapshot dc=trial_power.value.sample;
+        discharge112(&dc);
+        assert(!power_reads);
+        dc.current_ua=-1600000;
+        discharge112(&dc);discharge112(&dc);
+        assert(power_reads==1);
+        dc.completed_us+=2000000;
+        discharge112(&dc);
+        assert(power_reads==2);
         transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
         check_light(85);
         assert(power_trace.light_peak==255 && power_trace.light_slider==2);
