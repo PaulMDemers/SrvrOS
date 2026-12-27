@@ -8,11 +8,10 @@ import subprocess
 import sys
 import tarfile
 
-from build import SOURCE
-
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path.insert(0, str(HERE.parent))
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+from build import SOURCE
 import cpu_pair_exit as pair
 
 CONFIG = b"timeout: 0\n\n/Paired CPU paths\n    protocol: limine\n    path: boot():/srvros.elf\n"
