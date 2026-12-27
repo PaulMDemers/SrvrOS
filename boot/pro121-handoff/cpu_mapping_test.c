@@ -46,10 +46,10 @@ int main(void)
         struct walk a = start(l);
         memory[0][0] = 0x101001 | NX;
         memory[4-l][(TARGET >> (12+9*(l-1))) & 511] |= (l == 1 ? 128 : PAGE);
-        assert(!survey(&a) && reads == 5-l && a.r.level == l && a.r.wp);
+        assert(!survey(&a) && reads == 5-l && a.r.direct.level == l && a.r.wp);
         assert(a.r.identity == 1 && a.r.aliases == 1 && !a.r.non_uc);
-        assert(a.r.index == 4 && !a.r.mt && a.r.pt == 6 && !a.r.effective);
-        assert(!a.r.user && !a.r.writable && !a.r.executable && a.r.uc_slots == 0x88);
+        assert(a.r.direct.index == 4 && !a.r.direct.mt && a.r.direct.pt == 6 && !a.r.direct.effective);
+        assert(!a.r.direct.user && !a.r.direct.writable && !a.r.direct.executable && a.r.uc_slots == 0x88);
     }
     struct walk a = start(2), b = a;
     assert(!survey(&a));
@@ -62,7 +62,7 @@ int main(void)
     a = start(3);
     ctx.cache.mask[0] = 0;
     memory[1][4] = memory[1][3] | 24;
-    assert(!survey(&a) && a.r.aliases == 2 && a.r.non_uc == 1 && a.r.effective == 6);
+    assert(!survey(&a) && a.r.aliases == 2 && a.r.non_uc == 1 && a.r.direct.effective == 6);
     a = start(1);
     memory[0][0] = 0;
     assert(!survey(&a) && !a.r.aliases && !a.r.identity && reads == 1);

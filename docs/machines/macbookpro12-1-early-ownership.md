@@ -1794,3 +1794,36 @@ address, without requiring a remapper there. The test reports full
 continuity refusal separately from a stable target summary. The
 physical observer contains no such exit test. It requires a photo and
 manual restart on either result.
+
+### Distinguishing both CPU mappings · 2026-12-26
+
+The first Pro photo established two effective UC mappings and reported
+permissions only for the identity path. The next observer records the
+virtual address of the target 4 KiB page within each leaf. It adds
+the in-leaf offset to the virtual leaf base and sign extends bit 47
+for the four-level walk. The address is output data only. No mapped
+register or leaf backing is read. Each record includes the intersection
+of writable and user permissions along the path, the accumulated
+execute restriction and the actual leaf cache selector. Both records
+are compared in full across the two walks. A missing identity or extra
+alternate path stops the report. A single identity with no alternate
+gets a one-line mapping inventory.
+
+For `PRO STOP ALIAS`, transcribe the block through the CRC line.
+`I` is the identity address and `A` is the alternate. `T` counts table
+visits and `N` counts mappings. `L` values 1, 2 and 3 mean 4 KiB,
+2 MiB and 1 GiB respectively. `WUX` gives page-table write, user and
+execute permissions in that order. `WP` separately reports CR0.WP.
+`i` is the PAT selector and `MPE` lists the MTRR, PAT and effective
+memory types. The [decoder](../../tools/pro121_early/cpu_alias_report.py)
+checks the release, canonical addresses, offsets, cache consistency
+and CRC32 of all preceding lines including their CRLF endings. This
+detects transcription errors. It confers no access rights.
+
+Run `bash tools/pro121_early/test_cpu_mapping.sh` and
+`python3 -IB tools/pro121_early/cpu_alias_report.py --test`.
+The VM-only synthetic pair profile additionally links
+`cpu_alias_model.c` and uses the `MODEL` label after the OVMF census.
+The live VM control uses `OVMF`. Neither is accepted as a physical
+report. The native build continues to stop before Limine. Nothing in
+these results establishes safe access across EFI exit.

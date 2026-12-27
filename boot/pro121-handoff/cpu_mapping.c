@@ -13,10 +13,16 @@ struct descriptor {
     uint32_t type, pad;
     uint64_t base, virt, pages, attr;
 };
-struct report {
-    uint32_t tables, aliases, identity, non_uc, level, writable, user, executable;
-    uint32_t index, mt, pt, effective, wp, descriptor, failed_level, uc_slots;
+struct mapping {
+    uint64_t address; // canonical virtual address of TARGET, not the leaf base
+    uint32_t level, writable, user, executable, index, mt, pt, effective;
 };
+struct report {
+    uint32_t tables, aliases, identity, non_uc;
+    uint32_t wp, descriptor, failed_level, uc_slots;
+    struct mapping direct, other;
+};
+_Static_assert(sizeof(struct mapping) == 40 && sizeof(struct report) == 112, "EFI report");
 struct context {
     uint64_t root, cr4, efer;
     bool large;
@@ -32,7 +38,7 @@ struct walk {
 };
 enum refusal {
     OK, BAD_MAP, BAD_CPU, BAD_CR3, BUDGET, TABLE_ADDRESS, TABLE_TYPE,
-    TABLE_CACHE, ENTRY, MISALIGNED, CACHE, DRIFT
+    TABLE_CACHE, ENTRY, MISALIGNED, CACHE, DRIFT, EXTRA_ALIAS
 };
 
 static int descriptor(const struct walk *w, uint64_t page, uint32_t *type)
@@ -100,16 +106,16 @@ static int visit(struct walk *w, uint64_t table, unsigned level, uint64_t prefix
         if (!x86_cache_page(c, TARGET, index, &mt, &pt, &et)) return CACHE;
         w->r.aliases++;
         w->r.non_uc += et != 0;
-        if (va + (TARGET - base) != TARGET) continue;
-        w->r.identity++;
-        w->r.level = level;
-        w->r.writable = !!(perms & 2);
-        w->r.user = !!(perms & 4);
-        w->r.executable = !(perms & NX);
-        w->r.index = index;
-        w->r.mt = mt;
-        w->r.pt = pt;
-        w->r.effective = et;
+        // With LA57 excluded, bit 47 selects the upper canonical half.
+        // A high-half address is data only. Never use it as a pointer.
+        uint64_t address = va + (TARGET - base);
+        if (address & (1ull << 47)) address |= 0xffff000000000000ull;
+        const bool direct = address == TARGET;
+        struct mapping *m = direct ? &w->r.direct : &w->r.other;
+        if (m->level) return EXTRA_ALIAS; // also handles an alias at VA zero
+        w->r.identity += direct;
+        *m = (struct mapping){address, level, !!(perms & 2), !!(perms & 4),
+                              !(perms & NX), index, mt, pt, et};
     }
     return OK;
 }
@@ -127,7 +133,6 @@ static int survey(struct walk *w)
     for (unsigned i = 0; i < 8; i++) {
         unsigned mt, pt, et;
         if (!x86_cache_page(&c->cache, TARGET, i, &mt, &pt, &et)) return CACHE;
-        w->r.mt = mt;
         if (!pt && !et) w->r.uc_slots |= 1u << i;
     }
     w->hash = 14695981039346656037ull;
@@ -200,7 +205,7 @@ static const volatile uint64_t *identity(uint64_t addr)
     return (const volatile uint64_t *)(uintptr_t)addr;
 }
 
-int pro121_mapping(const void *map, size_t count, size_t stride, struct report *out)
+int pro121_aliases(const void *map, size_t count, size_t stride, struct report *out)
 {
     struct context first, second, last;
     struct walk a = {map, count, stride, &first, identity, 0, {0}};

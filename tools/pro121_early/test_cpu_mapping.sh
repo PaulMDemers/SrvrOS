@@ -6,6 +6,8 @@ mkdir "$d/images"
 echo "$d"
 cc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined,address -I kernel/include boot/pro121-handoff/cpu_mapping_test.c kernel/src/x86_cache.c -o "$d/test-mapping"
 "$d/test-mapping"
+cc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined,address -I kernel/include boot/pro121-handoff/cpu_alias_test.c kernel/src/x86_cache.c -o "$d/test-alias"
+"$d/test-alias"
 z=build/tooling/zig/zig
 a=boot/pro121-handoff
 $z build-exe -target x86_64-uefi -O ReleaseSmall -I kernel/include "$a/cpu_mapping_vm.c" kernel/src/x86_cache.c -Mroot="$a/cpu_mapping_vm.zig" -femit-bin="$d/images/post.efi"

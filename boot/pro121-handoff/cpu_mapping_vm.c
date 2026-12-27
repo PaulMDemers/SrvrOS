@@ -53,7 +53,7 @@ int prepare_walk(const void *map, size_t count, size_t stride)
 {
     before = (struct walk){map, count, stride, &baseline, track, 0, {0}};
     return sample(&baseline) && !survey(&before) && before.r.identity == 1 &&
-        before.r.aliases == 1 && !before.r.non_uc && !before.r.user;
+        before.r.aliases == 1 && !before.r.non_uc && !before.r.direct.user;
 }
 
 int after_exit(void)
@@ -71,7 +71,7 @@ int after_exit(void)
     const bool unchanged = equal(&before, &w);
 
     struct report r;
-    if (pro121_mapping(before.map, before.count, before.stride, &r) ||
+    if (pro121_aliases(before.map, before.count, before.stride, &r) ||
         __builtin_memcmp(&r, &before.r, sizeof(r))) return 4;
     // A distinct refusal code retains the full-map continuity failure.
     if (unchanged != (differences == 0)) return 5;
