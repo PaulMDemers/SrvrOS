@@ -9183,3 +9183,12 @@ checks for `be25b1f1502e46d2`.
 No Limine or kernel start in this observation, no VT-d table reads
 and no ownership grant. Next test in simulation whether status can
 be sampled after EFI exit before the loader changes remapping.
+
+### Post-exit observation simulation scope · 2026-12-26
+
+From `be170a74e`, main inspected at `45b12d762`. Use the existing
+same-boot Q35 harness, a test-only EFI event and an external VM
+breakpoint at the pinned loader's successful EFI exit. Compare
+emulated firmware and loader changes with a complete access trace.
+Only disposable fixtures and Pro tooling are in scope. No hardware
+trial, installed boot changes, native grants or production changes.
