@@ -39,12 +39,13 @@ static int toolkit_matches(const struct toolkit_app *app, const struct srv_bundl
 
 /* Files can offer More apps without doing any manifest I/O in its input
  * loop. This is a bounded hint only. Reopen the bundles for every choice. */
-static unsigned toolkit_catalog(char *extensions,size_t capacity) {
+static unsigned toolkit_catalog(const char *root,char *extensions,size_t capacity) {
     size_t used=0;
     if(capacity)extensions[0]=0;
     unsigned mask = 0;
     for (unsigned i = 0; i < TOOLKIT_COUNT; ++i) {
         struct srv_bundle bundle;
+        if (root && strcmp(root,toolkit_apps[i].root)) continue;
         if (srv_bundle_open(toolkit_apps[i].root, &bundle) != SRV_BUNDLE_OK ||
             !toolkit_matches(&toolkit_apps[i], &bundle)) continue;
         mask |= 1u << i;

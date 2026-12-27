@@ -1,5 +1,9 @@
 /* Single-document GTK editor for a private Wayland session. */
 #include "platform.h"
+#ifdef SRVROS_GTK_BUNDLE
+#include "../wayland/document_drop.h"
+#include <glib-unix.h>
+#endif
 #include "dialogs.h"
 #include "document.h"
 #include <string.h>
@@ -18,6 +22,9 @@ typedef struct {
     TextFormat format;
     GQueue undo, redo;
     gboolean busy;
+#ifdef SRVROS_GTK_BUNDLE
+    struct editor_drop drop;
+#endif
 } Editor;
 
 static char *contents(Editor *e) {
@@ -243,6 +250,20 @@ static void menu(Editor *e, GtkWidget *bar, GtkAccelGroup *keys, const char *nam
     }
 }
 
+#ifdef SRVROS_GTK_BUNDLE
+static gboolean dropped(gint fd, GIOCondition events, gpointer data) {
+    Editor *e = data;
+    int ready = editor_drop_read(&e->drop, fd);
+    if (ready < 0) return G_SOURCE_REMOVE;
+    if (ready && !e->busy && !gtk_grab_get_current()) {
+        e->busy = TRUE;
+        load(e, FALSE, e->drop.path);
+        e->busy = FALSE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+#endif
+
 int main(int argc, char **argv) {
     if (!start_gtk(&argc, &argv)) return 1;
     /* The bridge positions popups by their visible extents. */
@@ -307,6 +328,10 @@ int main(int argc, char **argv) {
         load(&e, FALSE, argv[1]);
         e.busy = FALSE;
     }
+#ifdef SRVROS_GTK_BUNDLE
+    int fd = editor_drop_fd();
+    if (fd >= 0) g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, dropped, &e);
+#endif
     gtk_main();
     g_queue_clear_full(&e.undo, free_revision);
     g_queue_clear_full(&e.redo, free_revision);

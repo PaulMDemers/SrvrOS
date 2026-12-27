@@ -268,7 +268,9 @@ static void life_work(struct lifecycle_worker *w) {
         if(life_state(&j->state)!=LIFE_QUEUED)continue;
         j->begin_us=(uint64_t)srv_monotonic_us();
         if(j->application==DESK_APP_FILES && !srv_profile_has_store(&j->profile))
-            toolkit_catalog(j->extensions,sizeof(j->extensions));
+            toolkit_catalog(NULL,j->extensions,sizeof(j->extensions));
+        else if(j->bundle[0]=='/')
+            toolkit_catalog(j->bundle,j->extensions,sizeof(j->extensions));
         else j->extensions[0]=0;
         j->pid=desktop_launch_application(&w->owner,&j->application,j->path,j->bundle,&j->profile);
         j->end_us=(uint64_t)srv_monotonic_us();j->elapsed=j->end_us-j->begin_us;
@@ -278,7 +280,7 @@ static void life_work(struct lifecycle_worker *w) {
         life_publish(&j->state,LIFE_DONE);
     }
     if(life_state(&w->catalog.state)==LIFE_QUEUED) {
-        w->catalog.toolkit_mask=toolkit_catalog(NULL,0);
+        w->catalog.toolkit_mask=toolkit_catalog(NULL,NULL,0);
         w->catalog.result=(struct srv_bundle_catalog){0};
         if(srv_profile_has_store(&w->catalog.profile)) srv_bundle_catalog_profile(w->catalog.profile.home,&w->catalog.result);
         life_publish(&w->catalog.state,LIFE_DONE);
