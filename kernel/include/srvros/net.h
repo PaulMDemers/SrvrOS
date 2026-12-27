@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <srvros/syscall_numbers.h>
+#include <srvros/ipv6.h>
 
 struct process;
 struct net_bounded_probe;
@@ -52,6 +53,9 @@ int64_t net_udp_send_checked(uint64_t handle, uint32_t ip, uint16_t port,
  * selects the default TTL. Configured TCP opens apply TTL before sending. */
 int64_t net_ipv4_ttl(uint64_t handle, bool set, uint8_t ttl);
 int64_t net_connect_with_ttl(uint32_t ip, uint16_t port, bool nonblock, uint8_t ttl);
+int64_t net_ipv6_address(bool intern,uint32_t id,uint8_t address[16]);
+int64_t net_udp6(uint64_t handle,unsigned mode);
+int64_t net_listen6(uint16_t port,uint8_t ttl,unsigned mode);
 int64_t net_listen_new(uint16_t port, uint8_t ttl, bool loopback);
 int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback);
 int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl);

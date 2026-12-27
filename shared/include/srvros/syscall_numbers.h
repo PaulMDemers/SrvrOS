@@ -192,6 +192,7 @@
 #define SYS_INOTIFY_REMOVE 190
 #define SYS_PROCESS_PRIORITY 191
 #define SYS_CPU_STATS 192
+#define SYS_NET_IPV6 193
 
 /* One record per online CPU. Global load is in millionths of a runnable
  * thread. Interrupt time is currently charged to the interrupted context. */

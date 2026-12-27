@@ -3650,9 +3650,9 @@ static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_
     if (op == SRV_NET_TTL_LISTEN || op == SRV_NET_TTL_LOOPBACK || op == SRV_NET_TTL_LISTEN_NEW) {
         bool independent = op == SRV_NET_TTL_LISTEN_NEW;
         if (a > UINT16_MAX || (!b && op == SRV_NET_TTL_LISTEN) || b > UINT8_MAX ||
-            c > (independent ? 1u : 0u) || d) return SRV_ERR_INVAL;
+            c == 3 || c > (independent ? SRV_LISTEN_V6_LINK : 0u) || d) return SRV_ERR_INVAL;
         uint64_t irq = irq_save();
-        handle = independent ? net_listen_new((uint16_t)a, (uint8_t)b, c != 0) :
+        handle = c>=SRV_LISTEN_DUAL ? net_listen6(a,b,c) : independent ? net_listen_new((uint16_t)a, (uint8_t)b, c != 0) :
             net_listen_scoped((uint16_t)a, (uint8_t)b, op == SRV_NET_TTL_LOOPBACK);
         fd = handle < 0 ? (handle == SRV_ERR_NFILE ? handle : SRV_ERR_ADDRINUSE) :
             process_handle_alloc(process, PROCESS_FILE_NET_LISTENER, (uint64_t)handle);
@@ -4574,7 +4574,7 @@ static bool signal_experimental_raw_allowed(const struct isr_frame *frame) {
     case SYS_NET_CONNECT:case SYS_NET_UDP_OPEN:case SYS_NET_UDP_BIND:case SYS_NET_UDP_SENDTO:
     case SYS_NET_UDP_RECVFROM:case SYS_NET_SOCKNAME:case SYS_NET_PEERNAME:case SYS_NET_SHUTDOWN:
     case SYS_NET_ERROR:case SYS_NET_LIST:case SYS_NET_STATUS_INFO:case SYS_NET_ARP_LIST:case SYS_NET_PING:
-    case SYS_NET_IPV4_TTL:case SYS_NET_UDP_BROADCAST:
+    case SYS_NET_IPV6:case SYS_NET_IPV4_TTL:case SYS_NET_UDP_BROADCAST:
     case SYS_NET_PEEK:case SYS_UNIX_BIND:case SYS_UNIX_LISTEN:case SYS_UNIX_CONNECT:case SYS_UNIX_ACCEPT:
     case SYS_UNIX_UNLINK:case SYS_SOCKET_TRY_IO:return false;
     case SYS_PREAD:case SYS_PWRITE:case SYS_PIPE_MESSAGE:
@@ -4686,6 +4686,26 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_NET_CONNECT:
         frame->rax = (uint64_t)syscall_net_connect((uint32_t)frame->rdi, (uint16_t)frame->rsi, frame->rdx);
         return;
+    case SYS_NET_IPV6: {
+        uint8_t address[16];
+        void *user=(void *)frame->rdx;
+        if(frame->rdi==SRV_IP6_UDP) {
+            uint64_t irq=irq_save();
+            struct process_file *file=process_file_at(process_current(),frame->rsi);
+            frame->rax=file && file->type==PROCESS_FILE_NET_UDP && frame->rdx<=SRV_UDP6_LINK ?
+                net_udp6(file->handle,frame->rdx):SRV_ERR_INVAL;
+            irq_restore(irq);
+            return;
+        }
+        bool intern=frame->rdi==SRV_IP6_INTERN;
+        if(frame->rdi>SRV_IP6_ADDRESS || frame->rsi>UINT32_MAX) { frame->rax=SRV_ERR_INVAL;return; }
+        if(intern && !copy_from_user(address,user,16)) { frame->rax=SRV_ERR_FAULT;return; }
+        uint64_t irq=irq_save();
+        frame->rax=net_ipv6_address(intern,frame->rsi,address);
+        irq_restore(irq);
+        if(!intern && !frame->rax && !copy_to_user(user,address,16)) frame->rax=SRV_ERR_FAULT;
+        return;
+    }
     case SYS_NET_IPV4_TTL:
         frame->rax = (uint64_t)syscall_net_ipv4_ttl(frame->rdi, frame->rsi, frame->rdx, frame->rcx, frame->r8);
         return;
@@ -5322,23 +5342,27 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
         return process_scope_display_allowed(process_current()) &&
             gui_server_is_owner(process_pid(process_current()));
     case SYS_RANDOM:
-        /* Portable profile UUIDs are public identifiers and need only a short
-         * best-effort read. Keep the privileged entropy interface restricted. */
-        return frame->rsi<=ISOLATED_RANDOM_MAX && !frame->rdx;
+        /* Bound each request. Never substitute best-effort output for entropy. */
+        return (frame->rsi<=ISOLATED_RANDOM_MAX && !frame->rdx) ||
+            (frame->rsi<=256 && frame->rdx==SRV_RANDOM_REQUIRE_ENTROPY);
     case SYS_GUI_SEND: case SYS_GUI_RECV: case SYS_GUI_WAIT: case SYS_GUI_WAIT_IO:
     case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
     case SYS_GUI_SURFACE_BLIT: case SYS_GUI_SURFACE_COPY:
-    case SYS_THREAD_CREATE: case SYS_THREAD_EXIT: case SYS_THREAD_JOIN:
-    case SYS_THREAD_DETACH: case SYS_THREAD_STATUS: case SYS_THREAD_SIGNAL:
-    case SYS_SIGNAL_CONFIG: case SYS_SIGNAL_POLL:
-    case SYS_PIPE: case SYS_PIPE2: case SYS_PIPE_PAIR: case SYS_PIPE_PAIR_FLAGS:
+    case SYS_PIPE_PAIR: case SYS_PIPE_PAIR_FLAGS:
     case SYS_PIPE_MESSAGE: case SYS_PIPE_SEND_RIGHTS: case SYS_PIPE_RECV_RIGHTS:
-    case SYS_POLL: case SYS_DUP: case SYS_DUP2: case SYS_DUP3:
+    case SYS_DUP: case SYS_DUP2: case SYS_DUP3:
     case SYS_SPAWN_BG_ARGS_FDS: case SYS_FS_WRITE:
     case SYS_PTY_CREATE: case SYS_TTY_GETATTR: case SYS_TTY_SETATTR: case SYS_IOCTL:
     case SYS_PROC_GROUP:
         return gui_scoped_member(process_pid(process_current()));
+    /* Runtime operations scoped to the current process and its descriptors. */
+    case SYS_THREAD_CREATE: case SYS_THREAD_EXIT: case SYS_THREAD_JOIN:
+    case SYS_THREAD_DETACH: case SYS_THREAD_STATUS: case SYS_THREAD_SIGNAL:
+    case SYS_SIGNAL_CONFIG: case SYS_SIGNAL_POLL:
+    case SYS_EVENT_CREATE: case SYS_EVENT_SET: case SYS_EVENT_WAIT: case SYS_EVENT_CLOSE:
+    case SYS_MEMINFO: case SYS_RLIMIT: case SYS_USAGE: case SYS_CPU_STATS: case SYS_PROCESS_PRIORITY:
+    case SYS_PIPE: case SYS_PIPE2: case SYS_POLL:
     case SYS_PROCESS_CREDENTIALS:
     case SYS_EXIT: case SYS_FORK: case SYS_EXEC:
     case SYS_GETPID: case SYS_GETPPID: case SYS_EXEPATH:
@@ -5353,14 +5377,13 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_FILE_STREAM: case SYS_MOUNT_SNAPSHOT: case SYS_FILE_CHANGE:
         return true;
     case SYS_DIRECTORY:
-        return frame->rdi==SRV_DIRECTORY_READ ||
-            ((frame->rdi==SRV_DIRECTORY_READ_INFO || frame->rdi==SRV_DIRECTORY_PATH) &&
+        return frame->rdi==SRV_DIRECTORY_READ || frame->rdi==SRV_DIRECTORY_PATH ||
+            (frame->rdi==SRV_DIRECTORY_READ_INFO &&
              gui_scoped_member(process_pid(process_current())));
     case SYS_FCNTL:
         return frame->rsi==SRV_F_GETFL || frame->rsi==SRV_F_SETLK ||
-            (frame->rsi==SRV_F_SETLKW && gui_scoped_member(process_pid(process_current()))) ||
-            ((frame->rsi==SRV_F_SETFL || frame->rsi==SRV_F_SETFD || frame->rsi==SRV_F_GETFD) &&
-             gui_scoped_member(process_pid(process_current())));
+            frame->rsi==SRV_F_GETFD || frame->rsi==SRV_F_SETFD || frame->rsi==SRV_F_SETFL ||
+            (frame->rsi==SRV_F_SETLKW && gui_scoped_member(process_pid(process_current())));
     case SYS_READ:
         return !process_fd_is_console(process_current(),frame->rdi,true);
     case SYS_WAIT:

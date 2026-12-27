@@ -776,11 +776,11 @@ static void partition_name(char *out, uint64_t out_size, const char *base, uint6
     out[pos] = '\0';
 }
 
-static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only) {
+static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only, bool clean) {
     bool copy_ram = diagnostic_ram || live_ram;
     struct block_device *disk = (copy_ram || boot_image_only) ? NULL : block_find("ahci0");
     if (!disk && !copy_ram && !boot_image_only) disk=block_find("virtio0");
-    if (disk != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", disk, FS_NORMAL)) {
+    if (disk != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", disk, clean ? FS_CLEAN : FS_NORMAL)) {
         return;
     }
     if (disk != NULL) {
@@ -795,7 +795,7 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_ima
             char name[16];
             partition_name(name, sizeof(name), disk->name, order[i]);
             struct block_device *partition = block_find(name);
-            if (partition != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", partition, FS_NORMAL)) {
+            if (partition != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", partition, clean ? FS_CLEAN : FS_NORMAL)) {
                 return;
             }
         }
@@ -4073,7 +4073,8 @@ void kmain(void) {
         /* The USB metadata was saved without a writable system disk.
          * Keep /fat in the reserved boot inode range during this trial. */
         mount_exfat_volume(ram_boot && cmdline_has_token(cmdline,"srvros.capture=posix"),
-            ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse);
+            ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse,
+            cmdline_has_token(cmdline,"srvros.exfat=clean"));
     }
 #ifdef SRVROS_SELFHOST
     if (cmdline_has_token(cmdline,"srvros.storage=ram") &&

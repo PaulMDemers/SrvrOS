@@ -22,6 +22,7 @@
 #include "socket_signal.h"
 
 #include "socket_slots.h"
+#include <srvros/ipv6.h>
 #define REAL_SOCKET_OPTIONS_MAX SRV_OPEN_MAX
 
 int __posix_signal_dispatch_pending(void);
@@ -32,6 +33,7 @@ ssize_t __posix_read_with_socket_error(int fd, void *buffer, size_t length, int 
 ssize_t __posix_write_with_socket_error(int fd, const void *buffer, size_t length, int *socket_error);
 
 struct posix_socket {
+    int v6only;
     int used;
     int domain;
     int type;
@@ -59,6 +61,7 @@ struct posix_socket {
 };
 
 struct real_socket_options {
+    int domain;
     int used;
     int type;
     int so_reuseaddr;
@@ -126,18 +129,20 @@ static int fill_sockaddr(uint32_t ip,
     uint16_t port,
     struct sockaddr *addr,
     socklen_t *addrlen) {
-    if (addr == 0 || addrlen == 0 || *addrlen < sizeof(struct sockaddr_in)) {
+    if (!addr || !addrlen) {
         errno = EINVAL;
         return -1;
     }
-    struct sockaddr_in *in = (struct sockaddr_in *)addr;
-    memset(in, 0, sizeof(*in));
-    in->sin_family = AF_INET;
-    in->sin_port = htons(port);
-    in->sin_addr.s_addr = srv_ip_to_sockaddr(ip);
-    *addrlen = sizeof(*in);
+    struct sockaddr_in in = {0};
+    in.sin_family = AF_INET;
+    in.sin_port = htons(port);
+    in.sin_addr.s_addr = srv_ip_to_sockaddr(ip);
+    memcpy(addr, &in, *addrlen < sizeof(in) ? *addrlen : sizeof(in));
+    *addrlen = sizeof(in);
     return 0;
 }
+
+#include "ipv6.inc"
 
 static int fill_sockaddr_un(const char *path, struct sockaddr *addr, socklen_t *addrlen) {
     if (addr == 0 || addrlen == 0 || *addrlen < sizeof(struct sockaddr_un)) {
@@ -341,6 +346,7 @@ static int real_options_set_from_socket(int fd, const struct posix_socket *socke
     if (options == 0) {
         return -1;
     }
+    options->domain = socket->domain;
     options->type = socket->type;
     options->so_reuseaddr = socket->so_reuseaddr;
     options->so_rcvbuf = socket->so_rcvbuf;
@@ -690,7 +696,7 @@ int __posix_socket_close(int fd) {
 int socket(int domain, int type, int protocol) {
     int flags = type & (SOCK_NONBLOCK | SOCK_CLOEXEC);
     int base_type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC);
-    if (domain != AF_INET && domain != AF_UNIX) {
+    if (domain != AF_INET && domain != AF_INET6 && domain != AF_UNIX) {
         errno = EAFNOSUPPORT;
         return -1;
     }
@@ -702,7 +708,7 @@ int socket(int domain, int type, int protocol) {
         errno = EPROTONOSUPPORT;
         return -1;
     }
-    if (domain == AF_INET && protocol != 0 &&
+    if (domain != AF_UNIX && protocol != 0 &&
         ((base_type == SOCK_STREAM && protocol != IPPROTO_TCP) ||
             (base_type == SOCK_DGRAM && protocol != IPPROTO_UDP))) {
         errno = EPROTONOSUPPORT;
@@ -715,8 +721,14 @@ int socket(int domain, int type, int protocol) {
                 if (!sockets[j].used && socket_object_generations[j] != UINT64_MAX) { object = j; break; }
             if (object < 0) { errno = EMFILE; return -1; }
             long udp_fd = -1;
-            if (domain == AF_INET && base_type == SOCK_DGRAM) {
+            if (domain != AF_UNIX && base_type == SOCK_DGRAM) {
                 udp_fd = srv_net_udp_open();
+                if (udp_fd >= 0 && domain == AF_INET6 &&
+                    srv_syscall3(SYS_NET_IPV6, SRV_IP6_UDP, udp_fd, 0) < 0) {
+                    srv_close(udp_fd);
+                    errno = EAFNOSUPPORT;
+                    return -1;
+                }
                 if (udp_fd < 0) {
                     errno = EMFILE;
                     return -1;
@@ -727,6 +739,7 @@ int socket(int domain, int type, int protocol) {
             socket_slots[i] = &sockets[object];
             sockets[object].used = 1;
             sockets[object].domain = domain;
+            sockets[object].v6only = 0;
             sockets[object].type = base_type;
             sockets[object].protocol = protocol;
             sockets[object].port = 0;
@@ -817,16 +830,14 @@ int bind(int fd, const struct sockaddr *addr, socklen_t addrlen) {
         memcpy(socket->unix_path, path, strlen(path) + 1);
         return 0;
     }
-    if (addrlen < sizeof(struct sockaddr_in)) {
-        errno = EINVAL;
-        return -1;
+    uint32_t ip;
+    uint16_t port;
+    if(endpoint(socket,addr,addrlen,&ip,&port,1)<0) return -1;
+    if(socket->type==SOCK_DGRAM && socket->domain==AF_INET6) {
+        unsigned mode=ip==SRV_IP6_LOOP ? SRV_UDP6_LOOP : ip==SRV_IP6_LINK ? SRV_UDP6_LINK :
+                      socket->v6only ? SRV_UDP6_ONLY : 0;
+        if(srv_syscall3(SYS_NET_IPV6,SRV_IP6_UDP,socket->listener_fd,mode)<0) { errno=EINVAL;return -1; }
     }
-    const struct sockaddr_in *in = (const struct sockaddr_in *)addr;
-    if (in->sin_family != AF_INET) {
-        errno = EAFNOSUPPORT;
-        return -1;
-    }
-    uint16_t port = ntohs(in->sin_port);
     if (socket->type == SOCK_DGRAM) {
         if (socket->listener_fd < 0 || srv_net_udp_bind(socket->listener_fd, port) < 0) {
             errno = EADDRINUSE;
@@ -834,15 +845,14 @@ int bind(int fd, const struct sockaddr *addr, socklen_t addrlen) {
         }
     }
     if (socket->type == SOCK_STREAM) {
-        uint32_t ip = sockaddr_ip_to_srv(in->sin_addr.s_addr);
-        if ((ip >> 24) == 127 && ip != INADDR_LOOPBACK) {
+        if ((ip >> 24) == 127 && ip != INADDR_LOOPBACK && !SRV_IP6_KEY(ip)) {
             errno = EINVAL;
             return -1;
         }
-        socket->loopback = ip == INADDR_LOOPBACK;
+        socket->loopback = ip == INADDR_LOOPBACK || ip == SRV_IP6_LOOP;
     }
     socket->port = port;
-    socket->bind_ip = sockaddr_ip_to_srv(in->sin_addr.s_addr);
+    socket->bind_ip = ip;
     return 0;
 }
 
@@ -878,6 +888,10 @@ int listen(int fd, int backlog) {
     socket->connecting = 1;
     int ttl = socket->ipv4_ttl_preference;
     int scoped = socket->loopback;
+    if(socket->domain==AF_INET6 && (!socket->bind_ip || SRV_IP6_KEY(socket->bind_ip)))
+        scoped = socket->bind_ip==SRV_IP6_LINK ? SRV_LISTEN_V6_LINK :
+                 socket->loopback ? SRV_LISTEN_V6_LOOP :
+                 socket->v6only ? SRV_LISTEN_V6 : SRV_LISTEN_DUAL;
     long listener = ipv4_ttl_call(SRV_NET_TTL_LISTEN_NEW, socket->port, ttl, scoped, 0);
     if (!socket_connect_completion_current(fd, generation, -1, listener, socket, object_generation)) return -1;
     socket->connecting = 0;
@@ -943,7 +957,7 @@ static int accept_with_flags(int fd, struct sockaddr *addr, socklen_t *addrlen, 
             uint32_t peer_ip = 0;
             uint16_t peer_port = 0;
             if (srv_net_peername((int)connection, &peer_ip, &peer_port) == 0) {
-                (void)fill_sockaddr(peer_ip, peer_port, addr, addrlen);
+                (void)fill_endpoint(saved_options.domain,peer_ip, peer_port, addr, addrlen);
             }
         }
         return (int)connection;
@@ -1012,7 +1026,7 @@ static int accept_with_flags(int fd, struct sockaddr *addr, socklen_t *addrlen, 
         uint32_t peer_ip = 0;
         uint16_t peer_port = 0;
         if (srv_net_peername((int)connection, &peer_ip, &peer_port) == 0) {
-            (void)fill_sockaddr(peer_ip, peer_port, addr, addrlen);
+            (void)fill_endpoint(options.domain,peer_ip, peer_port, addr, addrlen);
         }
     }
     return (int)connection;
@@ -1078,14 +1092,9 @@ int connect(int fd, const struct sockaddr *addr, socklen_t addrlen) {
         return -1;
     }
 
-    const struct sockaddr_in *in = (const struct sockaddr_in *)addr;
-    if (in->sin_family != AF_INET) {
-        errno = EAFNOSUPPORT;
-        return -1;
-    }
-
-    uint16_t port = ntohs(in->sin_port);
-    uint32_t remote_ip = sockaddr_ip_to_srv(in->sin_addr.s_addr);
+    uint32_t remote_ip;
+    uint16_t port;
+    if(endpoint(socket,addr,addrlen,&remote_ip,&port,0)<0) return -1;
     if (port == 0 || remote_ip == INADDR_ANY) {
         errno = EINVAL;
         return -1;
@@ -1182,7 +1191,7 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen) {
         /* The native name reports the outgoing interface. An unconnected
          * socket retains its bind address, including the wildcard. */
         if (!socket->connected) ip = socket->bind_ip;
-        return fill_sockaddr(ip, port, addr, addrlen);
+        return fill_endpoint(socket->domain,ip, port, addr, addrlen);
     }
 
     if (native_seqpacket(fd)) return fill_sockaddr_un(0, addr, addrlen);
@@ -1190,7 +1199,8 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen) {
         errno = EBADF;
         return -1;
     }
-    return fill_sockaddr(ip, port, addr, addrlen);
+    struct real_socket_options *options=real_options_for_fd(fd,0);
+    return fill_endpoint(options?options->domain:AF_INET,ip,port,addr,addrlen);
 }
 
 int getpeername(int fd, struct sockaddr *addr, socklen_t *addrlen) {
@@ -1210,13 +1220,13 @@ int getpeername(int fd, struct sockaddr *addr, socklen_t *addrlen) {
                 errno = ENOTCONN;
                 return -1;
             }
-            return fill_sockaddr(socket->peer_ip, socket->peer_port, addr, addrlen);
+            return fill_endpoint(socket->domain,socket->peer_ip, socket->peer_port, addr, addrlen);
         }
         if (socket->listener_fd < 0 || srv_net_peername(socket->listener_fd, &ip, &port) < 0) {
             errno = ENOTCONN;
             return -1;
         }
-        return fill_sockaddr(ip, port, addr, addrlen);
+        return fill_endpoint(socket->domain,ip, port, addr, addrlen);
     }
 
     if (native_seqpacket(fd)) return fill_sockaddr_un(0, addr, addrlen);
@@ -1224,7 +1234,8 @@ int getpeername(int fd, struct sockaddr *addr, socklen_t *addrlen) {
         errno = ENOTCONN;
         return -1;
     }
-    return fill_sockaddr(ip, port, addr, addrlen);
+    struct real_socket_options *options=real_options_for_fd(fd,0);
+    return fill_endpoint(options?options->domain:AF_INET,ip,port,addr,addrlen);
 }
 
 int shutdown(int fd, int how) {
@@ -1529,14 +1540,9 @@ ssize_t sendto(int fd,
         return -1;
     }
 
-    const struct sockaddr_in *in = (const struct sockaddr_in *)dest_addr;
-    if (in->sin_family != AF_INET) {
-        errno = EAFNOSUPPORT;
-        return -1;
-    }
-
-    uint16_t port = ntohs(in->sin_port);
-    uint32_t remote_ip = sockaddr_ip_to_srv(in->sin_addr.s_addr);
+    uint32_t remote_ip;
+    uint16_t port;
+    if(endpoint(socket,dest_addr,addrlen,&remote_ip,&port,0)<0) return -1;
     if (port == 0 || remote_ip == INADDR_ANY) {
         errno = EINVAL;
         return -1;
@@ -1665,16 +1671,7 @@ ssize_t recvfrom(int fd,
     }
 
     if (src_addr != 0 && addrlen != 0) {
-        struct sockaddr_in address;
-        memset(&address, 0, sizeof(address));
-        address.sin_family = AF_INET;
-        address.sin_port = htons(remote_port);
-        address.sin_addr.s_addr = srv_ip_to_sockaddr(remote_ip);
-        size_t copied = *addrlen < sizeof(address) ? *addrlen : sizeof(address);
-        if (copied != 0) {
-            memcpy(src_addr, &address, copied);
-        }
-        *addrlen = sizeof(address);
+        if(fill_endpoint(socket->domain,remote_ip,remote_port,src_addr,addrlen)<0) return -1;
     }
     return result;
 }
@@ -1810,6 +1807,11 @@ static int ipv4_tos_default(int fd, struct posix_socket *socket) {
 
 int setsockopt(int fd, int level, int option_name, const void *option_value, socklen_t option_len) {
     struct posix_socket *socket = socket_at(fd);
+    if(level==IPPROTO_IPV6 && option_name==IPV6_V6ONLY && socket && socket->domain==AF_INET6) {
+        if(!option_value || option_len<sizeof(int) || socket->listening) { errno=EINVAL;return -1; }
+        int value;memcpy(&value,option_value,sizeof(value));socket->v6only=!!value;
+        return 0;
+    }
     if (level == SOL_SOCKET && option_name == SO_BROADCAST) {
         if (!option_value || option_len < sizeof(int)) { errno = EINVAL; return -1; }
         int value;
@@ -1925,6 +1927,11 @@ int setsockopt(int fd, int level, int option_name, const void *option_value, soc
 
 int getsockopt(int fd, int level, int option_name, void *option_value, socklen_t *option_len) {
     struct posix_socket *socket = socket_at(fd);
+    if(level==IPPROTO_IPV6 && option_name==IPV6_V6ONLY && socket && socket->domain==AF_INET6) {
+        if(!option_value || !option_len || *option_len<sizeof(int)) { errno=EINVAL;return -1; }
+        memcpy(option_value,&socket->v6only,sizeof(int));*option_len=sizeof(int);
+        return 0;
+    }
     if (level == SOL_SOCKET && option_name == SO_BROADCAST) {
         if (!option_value || !option_len || *option_len < sizeof(int)) { errno = EINVAL; return -1; }
         int value;
@@ -2176,6 +2183,7 @@ static int parse_decimal_octet(const char **text, uint32_t *octet) {
 }
 
 int inet_pton(int af, const char *src, void *dst) {
+    if(af==AF_INET6 && src && dst) return parse_ipv6(src,dst);
     if (af != AF_INET || src == 0 || dst == 0) {
         errno = EAFNOSUPPORT;
         return -1;
@@ -2219,6 +2227,7 @@ static char *write_u8(char *out, uint8_t value) {
 }
 
 const char *inet_ntop(int af, const void *src, char *dst, socklen_t size) {
+    if(af==AF_INET6 && src && dst) return format_ipv6(src,dst,size);
     if (af != AF_INET || src == 0 || dst == 0 || size < INET_ADDRSTRLEN) {
         errno = EINVAL;
         return 0;
@@ -2663,8 +2672,22 @@ int srv_getaddrinfo_trace(const char *node,
         return hints && (hints->ai_flags & AI_NUMERICSERV) ? EAI_NONAME : EAI_SERVICE;
     }
     int numeric_only = hints != 0 && (hints->ai_flags & AI_NUMERICHOST);
-    /* This resolver constructs only sockaddr_in results. A numeric caller
-     * requesting another family must not get an IPv4 result or trigger DNS. */
+    int family=hints?hints->ai_family:AF_UNSPEC;
+    if(family==AF_INET6 || (family==AF_UNSPEC && node && strchr(node,':'))) {
+        struct in6_addr v6;
+        if(!node) v6=(hints && (hints->ai_flags&AI_PASSIVE))?in6addr_any:in6addr_loopback;
+        else if(!numeric_only && (!strcasecmp(node,"localhost") || !strcasecmp(node,"localhost."))) v6=in6addr_loopback;
+        else if(inet_pton(AF_INET6,node,&v6)!=1) return EAI_NONAME;
+        struct addrinfo *ai=calloc(1,sizeof(*ai));
+        struct sockaddr_in6 *a=calloc(1,sizeof(*a));
+        if(!ai || !a) { free(ai);free(a);return EAI_MEMORY; }
+        a->sin6_addr=v6;a->sin6_port=htons(port);a->sin6_family=AF_INET6;
+        ai->ai_family=AF_INET6;ai->ai_addr=(struct sockaddr *)a;ai->ai_addrlen=sizeof(*a);
+        ai->ai_socktype=hints && hints->ai_socktype?hints->ai_socktype:SOCK_STREAM;
+        ai->ai_protocol=hints && hints->ai_protocol?hints->ai_protocol:
+            (ai->ai_socktype==SOCK_DGRAM?IPPROTO_UDP:IPPROTO_TCP);
+        *res=ai;return 0;
+    }
     if (numeric_only && hints->ai_family != AF_UNSPEC && hints->ai_family != AF_INET) {
         return EAI_FAMILY;
     }
@@ -2756,6 +2779,12 @@ int getnameinfo(const struct sockaddr *addr,
     socklen_t servlen,
     int flags) {
     (void)flags;
+    if(addr && addrlen>=sizeof(struct sockaddr_in6) && addr->sa_family==AF_INET6) {
+        const struct sockaddr_in6 *a=(const struct sockaddr_in6 *)addr;
+        if(host && !inet_ntop(AF_INET6,&a->sin6_addr,host,hostlen)) return EAI_FAIL;
+        if(serv && servlen) snprintf(serv,servlen,"%u",(unsigned)ntohs(a->sin6_port));
+        return 0;
+    }
     if (addr == 0 || addrlen < sizeof(struct sockaddr_in) || addr->sa_family != AF_INET) {
         return EAI_FAIL;
     }
@@ -2833,10 +2862,11 @@ int getservbyport_r(int port,
 }
 
 unsigned int if_nametoindex(const char *ifname) {
-    return ifname != 0 && strcmp(ifname, "eth0") == 0 ? 1u : 0u;
+    return !ifname?0u:!strcmp(ifname,"eth0")?1u:!strcmp(ifname,"lo")?2u:0u;
 }
 
 char *if_indextoname(unsigned int ifindex, char *ifname) {
+    if(ifindex==2 && ifname) { strcpy(ifname,"lo");return ifname; }
     if (ifindex != 1 || ifname == 0) {
         errno = ENODEV;
         return 0;

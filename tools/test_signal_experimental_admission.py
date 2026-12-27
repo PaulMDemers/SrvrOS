@@ -32,11 +32,18 @@ fixture = r'''
 #include <stdio.h>
 #include <srvros/process_credentials.h>
 #include <srvros/syscall_numbers.h>
+#include <srvros/session_scope.h>
+#include <srvros/random.h>
 struct isr_frame {uint64_t rax,rdi,rsi,rdx,rcx,r8,r9;};
 struct process;
 struct process_credentials {uint32_t uid;};
 /* Model the privileged process for the experimental gate checks. */
 static struct process *process_current(void) {return NULL;}
+static uint64_t process_pid(struct process *p) {(void)p;assert(0);return 0;}
+static bool process_scope_display_allowed(struct process *p) {(void)p;assert(0);return false;}
+static bool gui_server_is_owner(uint64_t pid) {(void)pid;assert(0);return false;}
+static bool gui_scoped_member(uint64_t pid) {(void)pid;assert(0);return false;}
+static bool gui_scoped_peer(uint64_t pid,uint64_t peer) {(void)pid;(void)peer;assert(0);return false;}
 static struct process_credentials process_get_credentials(const struct process *p) {
     assert(!p);return (struct process_credentials){.uid=0};
 }
@@ -71,6 +78,7 @@ fixture += r'''
     else if(frame->rax==SYS_SESSION_SCOPE) {membership++;frame->rax=92;}
 }
 '''
+fixture += next(line for line in text.splitlines() if line.startswith('#define ISOLATED_RANDOM_MAX ')) + '\n'
 fixture += outer_admission
 fixture += r'''
 int main(void) {
@@ -94,6 +102,9 @@ int main(void) {
     }
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     struct isr_frame f={.rax=SYS_NET_IPV4_TTL,.rdi=SRV_NET_TTL_CONNECT};
+    syscall_dispatch(&f);
+    assert((int64_t)f.rax==SRV_ERR_NOTSUP && !backends && !fd_checks);
+    f=(struct isr_frame){.rax=SYS_NET_IPV6};
     syscall_dispatch(&f);
     assert((int64_t)f.rax==SRV_ERR_NOTSUP && !backends && !fd_checks);
     f=(struct isr_frame){.rax=SYS_NET_UDP_BROADCAST,.rdi=SRV_NET_BROADCAST_SET,.rdx=1};

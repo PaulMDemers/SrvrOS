@@ -40,7 +40,7 @@
 
 #define TCP_MAX_CONNECTIONS 128
 #define UDP_MAX_SOCKETS 8
-#define UDP_RX_QUEUE 4
+#define UDP_RX_QUEUE 64
 #define UDP_PAYLOAD_MAX SRV_NET_UDP_PAYLOAD_MAX
 #define NET_LISTENERS SRV_OPEN_MAX
 #define NET_PENDING_REQUESTS 8
@@ -87,7 +87,9 @@ _Static_assert(TCP_SEGMENT_PAYLOAD_MAX <= SRV_SOCKET_TCP_TRY_COPY_MAX, "TCP send
 #define TCP_LOOPBACK 0x7f000001u
 
 struct net_listener {
+    uint8_t families;
     bool loopback;
+    bool link_only;
     bool used;
     uint64_t id;
     uint32_t refs;
@@ -164,6 +166,9 @@ struct udp_datagram {
 };
 
 struct udp_socket {
+    uint8_t families;
+    bool local_only;
+    bool link_only;
     bool used, link_lost;
     uint64_t id;
     uint32_t refs;
@@ -1230,12 +1235,12 @@ static struct udp_socket *find_udp_socket(uint64_t id) {
     return s && !s->link_lost ? s : NULL;
 }
 
-static struct udp_socket *find_udp_socket_for_port(uint16_t port) {
+static struct udp_socket *find_udp_family(uint16_t port,uint8_t families) {
     if (port == 0) {
         return 0;
     }
     for (uint64_t i = 0; i < UDP_MAX_SOCKETS; i++) {
-        if (udp_sockets[i].used && udp_sockets[i].local_port == port) {
+        if (udp_sockets[i].used && udp_sockets[i].local_port == port && (udp_sockets[i].families & families)) {
             return &udp_sockets[i];
         }
     }
@@ -1252,7 +1257,7 @@ static uint16_t allocate_udp_port(void) {
         if (next_udp_port > TCP_CLIENT_PORT_LAST) {
             next_udp_port = TCP_CLIENT_PORT_FIRST;
         }
-        if (!udp_port_reserved(port) && find_udp_socket_for_port(port) == 0) {
+        if (!udp_port_reserved(port) && find_udp_family(port,SRV_IP_DUAL) == 0) {
             return port;
         }
     }
@@ -1288,7 +1293,9 @@ static void udp_deliver(uint16_t dst_port,
     uint16_t remote_port,
     const uint8_t *payload,
     uint16_t length) {
-    struct udp_socket *socket = find_udp_socket_for_port(dst_port);
+    struct udp_socket *socket = find_udp_family(dst_port,SRV_IP6_KEY(remote_ip)?SRV_IP6_ONLY:SRV_IP4_ONLY);
+    if(socket && ((socket->local_only && remote_ip!=SRV_IP6_LOOP) ||
+                  (socket->link_only && remote_ip==SRV_IP6_LOOP))) return;
     if (socket == 0) {
         return;
     }
@@ -1329,6 +1336,7 @@ static void handle_udp(const uint8_t *ip, uint16_t ip_header_length, uint16_t ip
         handle_dns_packet(udp + 8, udp_length - 8);
     }
 
+    if(ip[12]==127) return;
     udp_deliver(dst_port, read_be32(ip + 12), src_port, udp + 8, udp_length - 8);
 }
 
@@ -1445,7 +1453,9 @@ static struct tcp_connection *alloc_connection(uint16_t local_port,
     uint16_t remote_port,
     const uint8_t *remote_mac) {
     struct net_listener *listener = find_listener_for_port(local_port);
-    if (!listener || (listener->loopback && remote_ip != TCP_LOOPBACK)) {
+    if (!listener || !(listener->families & (SRV_IP6_KEY(remote_ip)?SRV_IP6_ONLY:SRV_IP4_ONLY)) ||
+        (listener->link_only && remote_ip == SRV_IP6_LOOP) ||
+        (listener->loopback && remote_ip != TCP_LOOPBACK && remote_ip != SRV_IP6_LOOP)) {
         return 0;
     }
 
@@ -1798,17 +1808,23 @@ static uint32_t tcp_receive_advance(uint8_t flags, uint16_t payload_length) {
 /* Local sends use the regular TCP receive path, but never the NIC. Queue
  * them so ACKs cannot recurse into a sender before it publishes sequence
  * numbers and transmit history. A full ring applies transport backpressure. */
+static void handle_tcp(const uint8_t *,uint16_t,const uint8_t *,uint16_t,uint16_t,uint32_t);
+#include "net_ipv6.inc"
+
 #define TCP_LOCAL_SLOTS 32
 struct local_segment {
     uint16_t length;
-    uint8_t bytes[ETH_HEADER_SIZE + 20 + 1500];
+    bool ipv6;
+    uint8_t bytes[ETH_HEADER_SIZE + 40 + 1500];
 };
 static struct local_segment local_segments[TCP_LOCAL_SLOTS];
 static unsigned local_head, local_count;
 
 static bool transmit_tcp(const uint8_t *mac, uint32_t dst, uint8_t *segment,
                          uint16_t length, uint8_t ttl) {
-    if (dst != TCP_LOOPBACK) {
+    if(SRV_IP6_KEY(dst) && !ip6_local(dst))
+        return ip6_emit(mac,ip6_address(dst),IP_PROTO_TCP,segment,length,ttl);
+    if (dst != TCP_LOOPBACK && !ip6_local(dst)) {
         write_be16(segment + 16, tcp_checksum(local_ip, dst, segment, length));
         return send_ipv4_packet_from(mac, local_ip_bytes, dst, IP_PROTO_TCP, segment, length, ttl);
     }
@@ -1819,10 +1835,17 @@ static bool transmit_tcp(const uint8_t *mac, uint32_t dst, uint8_t *segment,
     }
     struct local_segment *slot = &local_segments[(local_head + local_count) % TCP_LOCAL_SLOTS];
     uint8_t *ip = slot->bytes + ETH_HEADER_SIZE;
-    write_be32(ip + 12, TCP_LOOPBACK);
-    write_be32(ip + 16, TCP_LOOPBACK);
-    write_be16(segment + 16, tcp_checksum(TCP_LOOPBACK, dst, segment, length));
-    copy_bytes(ip + 20, segment, length);
+    slot->ipv6=ip6_local(dst);
+    if(slot->ipv6) {
+        ip6_header(ip,ip6_address(dst),ip6_address(dst),IP_PROTO_TCP,length,ttl);
+        write_be16(segment+16,ip6_sum(ip,IP_PROTO_TCP,segment,length));
+        copy_bytes(ip+40,segment,length);
+    } else {
+        write_be32(ip + 12, TCP_LOOPBACK);
+        write_be32(ip + 16, TCP_LOOPBACK);
+        write_be16(segment + 16, tcp_checksum(TCP_LOOPBACK, dst, segment, length));
+        copy_bytes(ip + 20, segment, length);
+    }
     slot->length = length;
     local_count++;
     net_request_poll();
@@ -1912,7 +1935,7 @@ static bool send_tcp_segment(struct tcp_connection *connection,
     uint8_t flags,
     const uint8_t *payload,
     uint16_t payload_length) {
-    bool local = connection->remote_ip == TCP_LOOPBACK;
+    bool local = connection->remote_ip == TCP_LOOPBACK || ip6_local(connection->remote_ip);
     uint64_t irq = local ? bounded_connection_lock() : 0;
     uint32_t seq = connection->local_seq;
     bool sent = tcp_tx_has_space(connection, flags, payload_length) &&
@@ -2455,7 +2478,7 @@ static void handle_tcp(const uint8_t *frame,
     if (data_offset < 20 || data_offset > ip_payload_length) {
         return;
     }
-    if (tcp_checksum(src_ip, read_be32(ip + 16), tcp, ip_payload_length) != 0) {
+    if (!SRV_IP6_KEY(src_ip) && tcp_checksum(src_ip, read_be32(ip + 16), tcp, ip_payload_length) != 0) {
         return;
     }
 
@@ -2721,13 +2744,18 @@ void net_handle_ethernet_frame(const uint8_t *frame, uint16_t length) {
         (void)dhcp_rx_refused(NET_DHCP_RX_OWNER);return;
     }
     dhcp_identity5_record(frame,length,false);
-    if (!initialized || frame == 0 || length < ETH_HEADER_SIZE || !is_for_local_mac(frame)) {
+    if (!initialized || frame == 0 || length < ETH_HEADER_SIZE ||
+        (!is_for_local_mac(frame) && !(frame[0]==0x33 && frame[1]==0x33 && read_be16(frame+12)==0x86dd))) {
         (void)dhcp_rx_refused(NET_DHCP_RX_ETHERNET);return;
     }
 
     rx_frames++;
     uint16_t ethertype = read_be16(frame + 12);
-    if (ethertype == ETH_TYPE_ARP) {
+    if (ethertype == 0x86dd) {
+        uint64_t irq=bounded_connection_lock();
+        ip6_receive(frame,length,false);
+        bounded_connection_unlock(irq);
+    } else if (ethertype == ETH_TYPE_ARP) {
         handle_arp(frame, length);
     } else if (ethertype == ETH_TYPE_IPV4) {
         handle_ipv4(frame, length);
@@ -2822,7 +2850,8 @@ static void drain_local_tcp(void) {
             break;
         }
         struct local_segment *slot = &local_segments[local_head];
-        handle_tcp(slot->bytes, ETH_HEADER_SIZE + 20 + slot->length,
+        if(slot->ipv6) ip6_receive(slot->bytes,54+slot->length,true);
+        else handle_tcp(slot->bytes, ETH_HEADER_SIZE + 20 + slot->length,
                    slot->bytes + ETH_HEADER_SIZE, 20, slot->length, TCP_LOOPBACK);
         local_head = (local_head + 1) % TCP_LOCAL_SLOTS;
         local_count--;
@@ -2886,6 +2915,9 @@ static void net_init_mode(bool quiet) {
         return;
     }
 
+    ip6_link[0]=0xfe;ip6_link[1]=0x80;
+    copy_bytes(ip6_link+8,local_mac,3);ip6_link[8]^=2;
+    ip6_link[11]=0xff;ip6_link[12]=0xfe;copy_bytes(ip6_link+13,local_mac+3,3);
     initialized = true;
     if (!quiet) console_printf("net: provider=%s\n",net_device_name());
     if (!quiet && managed_worker) console_write("net: IPv4 managed by the wired link service\n");
@@ -4812,7 +4844,7 @@ int64_t net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, 
     return -1;
 }
 
-static int64_t listen_tcp(uint16_t port, uint8_t ttl, bool loopback, bool allow_alias) {
+static int64_t listen_tcp(uint16_t port, uint8_t ttl, bool loopback, bool allow_alias,uint8_t families) {
     /* An independent listener would outlive the user-controlled connection
      * and prevent probe_worker_table_empty() at disconnect. This policy
      * also holds during the gap between connection generations. */
@@ -4834,7 +4866,7 @@ static int64_t listen_tcp(uint16_t port, uint8_t ttl, bool loopback, bool allow_
 
     struct net_listener *existing = find_listener_for_port(port);
     if (existing) {
-        if (!allow_alias || existing->owner != owner || existing->loopback != loopback ||
+        if (!allow_alias || existing->owner != owner || existing->families != families || existing->loopback != loopback ||
             existing->refs == UINT32_MAX) return -1;
         /* A configured open cannot change an already shared listener. */
         if (ttl && ttl != (existing->ipv4_ttl ? existing->ipv4_ttl : SRV_IPV4_TTL_DEFAULT))
@@ -4853,6 +4885,8 @@ static int64_t listen_tcp(uint16_t port, uint8_t ttl, bool loopback, bool allow_
             listener_by_port[port]=(uint8_t)(i+1);
             listeners[i].ipv4_ttl = ttl;
             listeners[i].loopback = loopback;
+            listeners[i].families = families;
+            listeners[i].link_only = false;
             if (next_listener_id == 0) {
                 next_listener_id = 1;
             }
@@ -4863,14 +4897,21 @@ static int64_t listen_tcp(uint16_t port, uint8_t ttl, bool loopback, bool allow_
     return SRV_ERR_NFILE;
 }
 
+int64_t net_listen6(uint16_t port,uint8_t ttl,unsigned mode) {
+    int64_t handle=listen_tcp(port,ttl,mode==SRV_LISTEN_V6_LOOP,false,
+                              mode==SRV_LISTEN_DUAL?SRV_IP_DUAL:SRV_IP6_ONLY);
+    if(handle>=0 && mode==SRV_LISTEN_V6_LINK) find_listener(handle)->link_only=true;
+    return handle;
+}
+
 int64_t net_listen_new(uint16_t port, uint8_t ttl, bool loopback) {
-    return listen_tcp(port, ttl, loopback, false);
+    return listen_tcp(port, ttl, loopback, false,SRV_IP4_ONLY);
 }
 
 /* Native callers may reopen their own listener. Independent POSIX sockets
  * use net_listen_new instead, even if the two callers share a process. */
 int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback) {
-    return listen_tcp(port, ttl, loopback, true);
+    return listen_tcp(port, ttl, loopback, true,SRV_IP4_ONLY);
 }
 
 int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
@@ -4895,6 +4936,7 @@ int64_t net_udp_open(void) {
         if (!udp_sockets[i].used) {
             clear_bytes((uint8_t *)&udp_sockets[i], sizeof(udp_sockets[i]));
             udp_sockets[i].used = true;
+            udp_sockets[i].families=SRV_IP4_ONLY;
             udp_sockets[i].id = next_udp_socket_id++;
             udp_sockets[i].refs = 1;
             udp_sockets[i].owner = owner;
@@ -4908,6 +4950,17 @@ int64_t net_udp_open(void) {
     return -1;
 }
 
+int64_t net_udp6(uint64_t handle,unsigned mode) {
+    struct udp_socket *socket=find_udp_socket(handle);
+    if(!socket || socket->local_port) return SRV_ERR_INVAL;
+    if(mode && mode!=SRV_UDP6_ONLY && mode!=SRV_UDP6_LOOP && mode!=SRV_UDP6_LINK)
+        return SRV_ERR_INVAL;
+    socket->families=mode?SRV_IP6_ONLY:SRV_IP_DUAL;
+    socket->local_only=mode==SRV_UDP6_LOOP;
+    socket->link_only=mode==SRV_UDP6_LINK;
+    return 0;
+}
+
 int64_t net_udp_bind(uint64_t socket_id, uint16_t port) {
     struct udp_socket *socket = find_udp_socket(socket_id);
     if (!initialized || socket == 0 || socket->local_port != 0) {
@@ -4919,7 +4972,7 @@ int64_t net_udp_bind(uint64_t socket_id, uint16_t port) {
         return -1;
     }
 
-    struct udp_socket *existing = find_udp_socket_for_port(selected);
+    struct udp_socket *existing = find_udp_family(selected,socket->families);
     if (existing != 0 && existing != socket) {
         return -1;
     }
@@ -4964,8 +5017,31 @@ int64_t net_udp_send_checked(uint64_t socket_id,
             remote_port, buffer, (uint16_t)length, socket->ipv4_ttl) ? (int64_t)length : -1;
     }
 
-    if (remote_ip == local_ip) {
-        udp_deliver(remote_port, local_ip, socket->local_port, buffer, (uint16_t)length);
+    if(SRV_IP6_KEY(remote_ip)) {
+        if(!(socket->families&SRV_IP6_ONLY) || length>1452) return SRV_ERR_INVAL;
+        uint8_t mac[6];
+        uint16_t source=socket->local_port;
+        int64_t rc=ip6_route(remote_ip,mac,dontwait);
+        if(rc) return rc;
+        if(!transfer_current(transfer) || find_udp_socket(socket_id)!=socket ||
+           socket->local_port!=source) return SRV_ERR_BADF;
+        uint8_t frame[1514],*ip=frame+14,*udp=ip+40;
+        write_be16(udp,source);write_be16(udp+2,remote_port);
+        write_be16(udp+4,length+8);write_be16(udp+6,0);
+        copy_bytes(udp+8,buffer,length);
+        const uint8_t *dst=ip6_address(remote_ip);
+        if(!ip6_local(remote_ip))
+            return ip6_emit(mac,dst,IP_PROTO_UDP,udp,length+8,64)?(int64_t)length:-1;
+        ip6_header(ip,dst,dst,IP_PROTO_UDP,length+8,64);
+        uint16_t sum=ip6_sum(ip,IP_PROTO_UDP,udp,length+8);
+        write_be16(udp+6,sum?sum:0xffff);
+        uint64_t irq=bounded_connection_lock();
+        ip6_receive(frame,62+length,true);
+        bounded_connection_unlock(irq);
+        return length;
+    }
+    if (remote_ip == local_ip || remote_ip == TCP_LOOPBACK) {
+        udp_deliver(remote_port, remote_ip, socket->local_port, buffer, (uint16_t)length);
         return (int64_t)length;
     }
 
@@ -5102,7 +5178,9 @@ int64_t net_sockname(uint64_t handle, uint32_t *ip_out, uint16_t *port_out) {
         if (connection == 0) {
             return -1;
         }
-        *ip_out = connection->remote_ip == TCP_LOOPBACK ? TCP_LOOPBACK : local_ip;
+        *ip_out = SRV_IP6_KEY(connection->remote_ip) ?
+            (connection->remote_ip==SRV_IP6_LOOP?SRV_IP6_LOOP:SRV_IP6_LINK) :
+            connection->remote_ip == TCP_LOOPBACK ? TCP_LOOPBACK : local_ip;
         *port_out = connection->local_port;
         return 0;
     }
@@ -5232,8 +5310,12 @@ int64_t net_connect_try(uint32_t remote_ip, uint16_t remote_port) {
 
     uint8_t remote_mac[6];
     /* Do not even allocate a client port before cache-only route admission. */
-    if ((remote_ip >> 24) == 127 && remote_ip != TCP_LOOPBACK) return -1;
-    if (remote_ip == TCP_LOOPBACK) clear_bytes(remote_mac, sizeof(remote_mac));
+    if(SRV_IP6_KEY(remote_ip)) {
+        struct ip6_peer *peer=ip6_peer(remote_ip);
+        if(peer && !__atomic_load_n(&peer->resolved,__ATOMIC_ACQUIRE)) return SRV_ERR_AGAIN;
+        if(ip6_route(remote_ip,remote_mac,true)) return -1;
+    } else if ((remote_ip >> 24) == 127 && remote_ip != TCP_LOOPBACK) return -1;
+    else if (remote_ip == TCP_LOOPBACK) clear_bytes(remote_mac, sizeof(remote_mac));
     else if (!arp_cache_lookup(route_next_hop(remote_ip), remote_mac)) return SRV_ERR_AGAIN;
     struct tcp_connection *connection = alloc_client_connection(remote_ip, remote_port, remote_mac);
     if (!connection) return -1;
@@ -5251,8 +5333,10 @@ int64_t net_connect_with_ttl(uint32_t remote_ip, uint16_t remote_port, bool nonb
     }
 
     uint8_t remote_mac[6];
-    if ((remote_ip >> 24) == 127 && remote_ip != TCP_LOOPBACK) return -1;
-    if (remote_ip == TCP_LOOPBACK) clear_bytes(remote_mac, sizeof(remote_mac));
+    if(SRV_IP6_KEY(remote_ip)) {
+        if(ip6_route(remote_ip,remote_mac,false)) return -1;
+    } else if ((remote_ip >> 24) == 127 && remote_ip != TCP_LOOPBACK) return -1;
+    else if (remote_ip == TCP_LOOPBACK) clear_bytes(remote_mac, sizeof(remote_mac));
     else if (!resolve_route_mac(remote_ip, remote_mac)) {
         return -1;
     }

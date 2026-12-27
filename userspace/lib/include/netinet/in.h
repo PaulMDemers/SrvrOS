@@ -46,7 +46,7 @@ struct ipv6_mreq {
 #define IP_MULTICAST_LOOP 34
 #define IP_ADD_MEMBERSHIP 35
 #define IP_DROP_MEMBERSHIP 36
-/* Source compatibility for callers that handle unsupported IPv6 sockets. */
+#define IPV6_V6ONLY 26
 #define IPV6_UNICAST_HOPS 16
 #define IPV6_MULTICAST_HOPS 18
 #define IPV6_MULTICAST_LOOP 19

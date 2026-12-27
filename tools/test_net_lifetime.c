@@ -795,6 +795,32 @@ static void ephemeral_listeners(void) {
     assert(net_listen(port)>0 && !find_listener(handles[NET_LISTENERS-1]));
 }
 
+static void ipv6_ethernet(void) {
+    reset();
+    uint8_t peer[16]={0xfe,0x80,[15]=2},frame[128]={0};
+    ip6_link[0]=0xfe;ip6_link[1]=0x80;ip6_link[15]=1;
+    uint8_t *ip=frame+14,*msg=ip+40;
+    memcpy(frame,local_mac,6);frame[6]=2;frame[11]=2;write_be16(frame+12,0x86dd);
+    ip6_header(ip,peer,ip6_link,58,8,64);
+    msg[0]=128;write_be16(msg+2,ip6_sum(ip,58,msg,8));
+    ip6_receive(frame,62,false);
+    assert(frames==1 && last_length==62 && last_frame[54]==129);
+    assert(ip6_equal(last_frame+38,peer) && ip6_sum(last_frame+14,58,last_frame+54,8)==0);
+    msg[5]^=1;ip6_receive(frame,62,false);
+    assert(frames==1);
+    memset(msg,0,32);
+    ip6_header(ip,peer,ip6_link,58,24,255);
+    msg[0]=135;memcpy(msg+8,ip6_link,16);write_be16(msg+2,ip6_sum(ip,58,msg,24));
+    ip6_receive(frame,78,false);
+    assert(frames==2 && last_frame[54]==136 && !memcmp(last_frame+80,local_mac,6));
+    ip[7]=254;ip6_receive(frame,78,false);
+    assert(frames==2);
+    ip6_header(ip,ip6_loop,ip6_link,58,8,64);
+    msg[0]=128;write_be16(msg+2,0);write_be16(msg+2,ip6_sum(ip,58,msg,8));
+    ip6_receive(frame,62,false);
+    assert(frames==2);
+}
+
 static void loopback_listener(void) {
     reset();
     local_ip = 0x0a00020f;
@@ -832,7 +858,7 @@ int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"close")) final_close(false);
     else if(!strcmp(argv[1],"pending")) final_close(true);
-    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); }
+    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); }
     else if(!strcmp(argv[1],"inherited")) inherited_connection();
     else if(!strcmp(argv[1],"backlog")) inherited_backlog();
     else if(!strcmp(argv[1],"abort")) abort_controls();

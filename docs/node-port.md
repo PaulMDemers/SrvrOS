@@ -4290,6 +4290,9 @@ accounting, simultaneous TCP listeners and the upstream replay.
 The [M62.2 platform audit](node-platform.md) expands the sample to 104
 upstream files and covers symlink timestamps and IPv4 bind semantics.
 
+The [M62.3 audit](node-ipv6.md) adds six IPv6 cases, a private Ethernet
+peer and a launcher that runs Node as UID and GID 1001.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).
