@@ -1942,6 +1942,8 @@ ifeq ($(HOST_EXE),)
 endif
 	touch $@
 
+include tools/desktop_toolkits.mk
+
 # A separate, opt-in image never replaces the normal development disk.
 .PHONY: system-package-image FORCE_SYSTEM_PACKAGES
 system-package-image: build/srvros-addons.exfat
@@ -2178,7 +2180,11 @@ $(IMAGE): $(LIMINE_DIR)/.ready $(KERNEL) $(INITRAMFS) boot/limine.conf
 	mkdir -p $(ISO_ROOT)/EFI/BOOT
 	cp $(KERNEL) $(ISO_ROOT)/boot/srvros.elf
 	cp $(INITRAMFS) $(ISO_ROOT)/boot/initramfs.tar
+ifeq ($(TOOLKIT_ENABLED),1)
+	sed '/srvros.a1466.capture=1/s/$$/ srvros.ram-fallback=on/' boot/limine.conf > $(ISO_ROOT)/boot/limine/limine.conf
+else
 	cp boot/limine.conf $(ISO_ROOT)/boot/limine/limine.conf
+endif
 	cp $(LIMINE_DIR)/limine-bios.sys $(ISO_ROOT)/boot/limine/
 	cp $(LIMINE_DIR)/limine-bios-cd.bin $(ISO_ROOT)/boot/limine/
 	cp $(LIMINE_DIR)/limine-uefi-cd.bin $(ISO_ROOT)/boot/limine/
@@ -2330,11 +2336,11 @@ presentation-screens: $(IMAGE) $(EXFAT_IMAGE)
 
 .PHONY: run
 run: $(IMAGE)
-	$(PYTHON) tools/qemu_run.py --qemu "$(QEMU)" --display-device "$(if $(QEMU_DISPLAY),$(QEMU_DISPLAY),virtio)" -- -M q35 -m 512M -boot d -serial stdio -no-reboot
+	$(PYTHON) tools/qemu_run.py $(if $(filter 1,$(TOOLKIT_ENABLED)),--ram-fallback) --qemu "$(QEMU)" --display-device "$(if $(QEMU_DISPLAY),$(QEMU_DISPLAY),virtio)" -- -M q35 -m 512M -boot d -serial stdio -no-reboot
 
 .PHONY: run-net
 run-net: $(IMAGE)
-	$(PYTHON) tools/qemu_run.py --qemu "$(QEMU)" --display-device "$(if $(QEMU_DISPLAY),$(QEMU_DISPLAY),virtio)" -- -M q35 -m 512M -boot d -serial stdio \
+	$(PYTHON) tools/qemu_run.py $(if $(filter 1,$(TOOLKIT_ENABLED)),--ram-fallback) --qemu "$(QEMU)" --display-device "$(if $(QEMU_DISPLAY),$(QEMU_DISPLAY),virtio)" -- -M q35 -m 512M -boot d -serial stdio \
 		-netdev user,id=net0,hostfwd=tcp:127.0.0.1:8080-10.0.2.15:80 \
 		-device e1000,netdev=net0 \
 		-no-reboot
@@ -2363,7 +2369,7 @@ run-ahci2-net: $(IMAGE) $(EXFAT_IMAGE) $(SECOND_EXFAT_IMAGE)
 
 .PHONY: run-virtio-net
 run-virtio-net: $(IMAGE)
-	$(PYTHON) tools/qemu_run.py --qemu "$(QEMU)" --display-device "$(if $(QEMU_DISPLAY),$(QEMU_DISPLAY),virtio)" --virtio-devices -- -M q35 -m 512M -boot d -serial stdio \
+	$(PYTHON) tools/qemu_run.py $(if $(filter 1,$(TOOLKIT_ENABLED)),--ram-fallback) --qemu "$(QEMU)" --display-device "$(if $(QEMU_DISPLAY),$(QEMU_DISPLAY),virtio)" --virtio-devices -- -M q35 -m 512M -boot d -serial stdio \
 		-netdev user,id=net0,hostfwd=tcp:127.0.0.1:8080-10.0.2.15:80 \
 		-device virtio-net-pci,netdev=net0,disable-legacy=on \
 		-no-reboot

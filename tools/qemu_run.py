@@ -33,6 +33,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--display-device", choices=("std", "virtio"), default="virtio")
+    parser.add_argument("--ram-fallback", action="store_true", help="use a volatile copy of the system image when diskless")
     parser.add_argument("--virtio-devices", action="store_true", help="enable modern VirtIO input/RNG and kernel drivers; disk/network are supplied after --")
     parser.add_argument("qemu_args", nargs=argparse.REMAINDER, help="QEMU arguments following --")
     args = parser.parse_args(argv)
@@ -41,6 +42,8 @@ def main(argv=None):
         extra_args = extra_args[1:]
     with tempfile.TemporaryDirectory(prefix="srvros-qemu-iso-") as directory:
         cmdline=boot_cmdline(args.display_device)
+        if args.ram_fallback:
+            cmdline+=" srvros.ram-fallback=on"
         if args.virtio_devices:
             cmdline+=" srvros.virtio=on"
             extra_args=["-device","virtio-keyboard-pci","-device","virtio-tablet-pci",

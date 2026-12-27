@@ -756,6 +756,35 @@ static void output_view_tests(void) {
     assert(view_count==2 && delivered_view.x==701 && s.clients[0].generation==1);
     forget(&s,0);
 }
+static void toolkit_launcher(void) {
+    static struct lifecycle_worker worker;
+    struct session s={.scene={.focus=-1,.apps=1},.worker=&worker};
+    desk_palette_init(&s.scene.launcher);
+    launcher_catalog(&s);
+    assert(s.scene.launcher.count==DESK_APP_COUNT);
+    s.toolkit_mask=3;
+    s.bundle_catalog.count=SRV_BUNDLE_PROFILE_MAX;
+    for(unsigned i=0;i<SRV_BUNDLE_PROFILE_MAX;i++) {
+        snprintf(s.bundle_catalog.items[i].id,SRV_BUNDLE_ID,"org.example.app%u",i);
+        strcpy(s.bundle_catalog.items[i].name,"Profile app");
+    }
+    launcher_catalog(&s);
+    assert(s.scene.launcher.count==LAUNCHER_APP_SLOTS);
+    /* A duplicate profile ID must not redirect the system editor. */
+    strcpy(s.bundle_catalog.items[0].id,"srvros.gtkeditor");
+    launcher_catalog(&s);
+    assert(s.scene.launcher.count==LAUNCHER_APP_SLOTS-1);
+    assert(!strcmp(s.scene.launcher.items[DESK_APP_COUNT].label,"GTK Editor"));
+    assert(!strcmp(s.scene.launcher.items[DESK_APP_COUNT+1].label,"Qt Editor"));
+    launcher_result(&s,(struct desk_palette_result){.id=bundle_launcher_id("srvros.gtkeditor")});
+    assert(life_state(&worker.launch[0].state)==LIFE_QUEUED);
+    assert(!strcmp(worker.launch[0].bundle,"/fat/apps/GtkEditor.app"));
+    s.toolkit_mask=0;
+    launcher_catalog(&s);
+    assert(s.scene.launcher.count==DESK_APP_COUNT+SRV_BUNDLE_PROFILE_MAX);
+    assert(!strcmp(s.scene.launcher.items[DESK_APP_COUNT].label,"Profile app"));
+}
+
 static void connection_lifetime(void) {
     struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
     memset(&clipboard,0,sizeof(clipboard));alive=1;queue_full=0;send_allow=-1;sends=0;
@@ -1964,6 +1993,7 @@ int main(int argc,char **argv) {
     clipboard_client_retirement();
     delayed_control_delivery();
     output_view_tests();
+    toolkit_launcher();
     connection_lifetime();
     shutdown_dialog_lifetime();
     supervised_shutdown_policy();

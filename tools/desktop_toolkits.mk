@@ -1,0 +1,45 @@
+# The ordinary live disk and installer share this payload. Small device
+# volumes and self-hosting rebuilds retain their own explicit bundle sets.
+DESKTOP_TOOLKITS ?= auto
+TOOLKIT_DIR := build/desktop-toolkits
+TOOLKIT_PORTS := build/gtk3/prefix/lib/libgtk-3.a build/gtk3/prefix/share/glib-2.0/schemas/gschemas.compiled \
+    build/qt/native/target/bin/srvros_editor.elf build/wayland/lib/libwayland-server.a \
+    build/wayland/lib/libffi.a build/wayland/lib/xdg.o
+TOOLKIT_MISSING := $(filter-out $(wildcard $(TOOLKIT_PORTS)),$(TOOLKIT_PORTS))
+ifeq ($(DESKTOP_TOOLKITS),auto)
+TOOLKIT_ENABLED := $(if $(TOOLKIT_MISSING),0,1)
+else ifeq ($(DESKTOP_TOOLKITS),1)
+TOOLKIT_ENABLED := 1
+else ifeq ($(DESKTOP_TOOLKITS),0)
+TOOLKIT_ENABLED := 0
+else
+$(error DESKTOP_TOOLKITS must be auto, 0 or 1)
+endif
+
+# Invalidate both images when the choice changes, including 1 -> 0 -> 1.
+.PHONY: FORCE_TOOLKIT_CONFIG
+$(TOOLKIT_DIR)/enabled: FORCE_TOOLKIT_CONFIG
+	@mkdir -p $(@D)
+	@echo $(TOOLKIT_ENABLED) > $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
+
+$(EXFAT_IMAGE) build/srvros.ext4: $(TOOLKIT_DIR)/enabled
+ifeq ($(TOOLKIT_ENABLED),1)
+$(EXFAT_IMAGE) build/srvros.ext4: $(TOOLKIT_DIR)/editors.valid
+$(EXFAT_IMAGE) build/srvros.ext4: private DEV_ARGS += --bundle=$(TOOLKIT_DIR)/GtkEditor.app --bundle=$(TOOLKIT_DIR)/QtEditor.app
+endif
+
+$(TOOLKIT_DIR)/editors.valid: tools/desktop_toolkits.mk tools/wayland_bundles.py tools/pack_runtime_elf.py \
+    $(wildcard userspace/wayland/*.h userspace/gtk/*.[ch] userspace/lib/assets/fonts/DejaVu*.ttf) \
+    $(addprefix userspace/wayland/,bridge.c clipboard.c runtime.c outputs.c) \
+    $(wildcard build/gtk3/prefix/lib/*.a build/gtk3/prefix/lib/pkgconfig/*.pc build/wayland/include/*.h) \
+    build/userspace/desktop_runtime/libdeskruntime.a build/userspace/widgets/libdeskwidgets.a $(USER_SYSROOT)/.ready build/tools/srvapp-host$(HOST_EXE) \
+    $(if $(TOOLKIT_MISSING),missing-toolkit-ports,$(TOOLKIT_PORTS))
+	@mkdir -p $(@D)
+	$(PYTHON) tools/wayland_bundles.py $(@D) --inspector build/tools/srvapp-host$(HOST_EXE)
+	touch $@
+
+.PHONY: missing-toolkit-ports
+missing-toolkit-ports:
+	@echo "Missing $(TOOLKIT_MISSING). Build the toolkit ports as described in docs/wayland.md." >&2
+	@exit 1

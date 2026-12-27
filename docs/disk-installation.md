@@ -21,7 +21,9 @@ publication before first boot. Booting changes the system volume. All steps
 operate on regular files without mounting or formatting a host device.
 
 The builder packages a fresh copy of the live system payload with native
-Unix permissions in the 128 MiB `build/srvros.ext4`. It never imports
+Unix permissions in `build/srvros.ext4`. The base image is 128 MiB.
+Payloads over 96 MiB, including the [toolkit editors](wayland.md#desktop-image),
+use 160 MiB to leave writable space after filesystem overhead. It never imports
 changes from a previously booted `build/srvros.exfat`. To supply your own
 matching image, add `--ext4 PATH` to `prepare`.
 The FAT32 EFI partition still carries Limine, the kernel

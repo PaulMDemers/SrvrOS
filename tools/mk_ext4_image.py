@@ -41,14 +41,18 @@ def build(destination, arguments):
         root.mkdir()
         root.chmod(0o755)
         populate(fs, fs.chain(fs.root), root)
+        # Leave space for the journal, inode tables, reserved blocks and
+        # user files. The two static toolkit editors add about 30 MiB.
+        payload = sum(p.stat().st_size for p in root.rglob('*') if p.is_file())
+        size = '160M' if payload > 96 * 1024 * 1024 else '128M'
         output = Path(tmp) / 'system.ext4'
         # mke2fs copies host uids. Supply root ownership without privileges,
         # loop devices, host mounts, or modifications to the source files.
         subprocess.run(['fakeroot', 'sh', '-ec',
                         'chown -R 0:0 "$1" && exec mke2fs -q -t ext4 -b 4096 -I 256 '
                         '-O has_journal,extent,metadata_csum -E lazy_itable_init=0,lazy_journal_init=0 '
-                        '-L srvros-system -d "$1" -F "$2" 128M',
-                        'mk_ext4_image', root, output], check=True)
+                        '-L srvros-system -d "$1" -F "$2" "$3"',
+                        'mk_ext4_image', root, output, size], check=True)
         subprocess.run(['e2fsck', '-fn', output], check=True)
         output.replace(destination)
 
