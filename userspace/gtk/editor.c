@@ -254,7 +254,7 @@ static gboolean closing(GtkWidget *window, GdkEvent *event, Editor *e) {
     return stop;
 }
 
-typedef enum { NEW, OPEN, SAVE, SAVE_AS, QUIT, UNDO, REDO, CUT, COPY, PASTE, ALL, FIND, NEXT } Action;
+typedef enum { NEW, OPEN, SAVE, SAVE_AS, QUIT, UNDO, REDO, CUT, COPY, PASTE, ALL, FIND, NEXT, FULLSCREEN } Action;
 typedef struct { const char *label, *shortcut; Action id; } Item;
 
 static void activate(GtkMenuItem *item, Editor *e) {
@@ -275,6 +275,11 @@ static void activate(GtkMenuItem *item, Editor *e) {
         case ALL: g_signal_emit_by_name(e->view, "select-all", TRUE); break;
         case UNDO: restore(e, &e->undo, &e->redo); break;
         case REDO: restore(e, &e->redo, &e->undo); break;
+        case FULLSCREEN:
+            if (gdk_window_get_state(gtk_widget_get_window(GTK_WIDGET(e->window))) & GDK_WINDOW_STATE_FULLSCREEN)
+                gtk_window_unfullscreen(e->window);
+            else gtk_window_fullscreen(e->window);
+            break;
         case QUIT: break;
     }
     e->busy = FALSE;
@@ -343,6 +348,7 @@ int main(int argc, char **argv) {
         {"_Paste", "<Control>v", PASTE}, {"Select _All", "<Control>a", ALL}, {0}});
     menu(&e, bar, keys, "_Search", (Item[]){
         {"_Find…", "<Control>f", FIND}, {"Find _Next", "F3", NEXT}, {0}});
+    menu(&e, bar, keys, "_View", (Item[]){{"_Full Screen", "F11", FULLSCREEN}, {0}});
     g_object_unref(keys);
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_box_pack_start(GTK_BOX(box), scroll, TRUE, TRUE, 0);

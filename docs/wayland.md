@@ -74,7 +74,10 @@ Click inside the lake or press Space to switch scenes. D selects day and N
 selects night. Press Enter to edit the window title, type US ASCII and press
 Enter to repaint the scene with the new title. Backspace deletes a character, Ctrl+U clears the draft and
 Escape cancels editing. Outside the editor, Escape closes the application.
-Use the native window controls to resize. Press Ctrl+Alt+Esc to end the
+M toggles maximize, F toggles fullscreen and I minimizes the window.
+Press R and drag inside the window to resize from its bottom right corner.
+S cycles the sample child through drawing, clipping, restacking and removal.
+With the pointer inside, T requests a text cursor. Press Ctrl+Alt+Esc to end the
 desktop session. At the next prompt run
 `run /fat/bin/deskd --bundle /fat/apps/Weston.app` for the upstream sample.
 
@@ -85,30 +88,72 @@ is a statically linked SrvrOS Wayland executable. Only the native bridge
 owns a [desktop connection](desktop-connections.md). It launches the child
 with one inherited Unix stream endpoint in `WAYLAND_SOCKET`. The other
 endpoint is registered once with libwayland-server. Bundled clients also
-receive `SRVROS_BUNDLE_ROOT` to locate their resources. No desktop admission
-rules change. There is no system listener or general peer authentication.
+receive `SRVROS_BUNDLE_ROOT` to locate their resources. The bridge opts in to managed window state. There is no system listener or general peer authentication.
 
 [bridge.c](../userspace/wayland/bridge.c) maps each xdg_toplevel to a
 native window. A top-level with a parent becomes a native modal dialog,
-with one child allowed per parent and one level of nesting. Native opens
+with one live child per parent and up to two levels of nesting. Native opens
 are serialized. Each window has its own configure serial, buffer snapshot,
 output membership and frame callback. The bridge routes keyboard and
 pointer events by window. Desktop context actions become right-clicks
 or Menu key events. Both scroll axes use the native logical deltas.
 An unanswered close request is canceled after two seconds so an editor
-can ask whether to save. It uses a 10 ms event loop timeout since
-the native combined GUI wait set cannot watch sockets. The bridge copies
-committed XRGB8888 or premultiplied ARGB8888 rows from a read-only pool
-before returning the buffer to the client. Popups blend over their parent. Top-level alpha is flattened against black.
+can ask whether to save. When idle, the bridge waits for native GUI input
+and the private Wayland stream together. SrvrOS implements this socket
+pair as a duplex pipe. A 100 ms deadline services connector discovery.
+In-flight transfers and busy connections use a 10 ms fallback.
+
+The bridge snapshots committed XRGB8888 or premultiplied ARGB8888 pixels
+before releasing the shared buffer. For unchanged, unscaled, unrotated
+buffers it copies the bounding rectangle of pending surface damage.
+First frames, mapping changes and missing damage use a full snapshot.
+Native composition and publication still use full frames. Popups blend
+over their parent. Top-level alpha is flattened against black.
 The last snapshot is clipped or padded during resize. A frame callback
 indicates native submission. It provides no scanout timestamp. On shutdown
 the bridge drains native releases and the close acknowledgement before
 disposing of the canvas.
 
+### Window controls
+
+The bridge requests maximize, restore, fullscreen and minimize from deskd.
+Initial state travels with the open request. Later state changes return
+through a native configure or a state update at the current generation.
+Fullscreen uses the output containing the window. The output argument
+is advisory. If that display exceeds native surface limits the current
+mode is retained. Minimized windows return via Alt+Tab. Interactive
+resize requires a current pointer press on that window and a matching
+native capture. Native bounds and memory limits still apply.
+
+The [subcompositor](../userspace/wayland/subsurface.h) supports direct
+children of a toplevel, synchronized and desynchronized buffers, clipped
+placement and ordering above or below the parent and siblings. Positions
+and stacking latch on parent commit. Nested subsurface trees remain outside
+this profile. Cursor shape requests use the latest pointer enter serial.
+Text, link, crosshair, copy, move, unavailable and edge resize shapes map
+to native cursors. The desktop shows copy or move during an active drag.
+Unsupported shapes fall back to the desktop arrow. Custom bitmap cursors
+and drag icons are not drawn.
+
+Run the following after building the toolkit desktop image.
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --windows --gtk-editor --editor --kernel build/kernel/srvros.elf
+```
+
+The Alpine Lake client tests a child drawing independently before the
+parent commits, clipped stacking above and below the parent, fullscreen from maximized,
+restoring both states, minimize and reactivation, and a bottom-right
+resize. In the editors use **View → Full Screen** or **F11** to enter
+and leave fullscreen. The guest test checks both transitions and samples
+the painted canvas outside the original window. It also browses from
+`/fat/tmp` to `/fat` and back before saving and reopening each document.
+
 ### Menus and clipboard
 
 Menus use xdg_positioner and xdg_popup v1. The bridge anchors and clips
-a chain of popups within its native parent. Pointer coordinates follow the
+a chain of popups within its native parent. It applies requested flips,
+slides and size constraints in that order. Pointer coordinates follow the
 topmost hit surface. A button press keeps its original target until
 release or the start of a data-device drag. An outside press dismisses
 a grabbed popup and consumes the matching release.
@@ -583,7 +628,7 @@ tools/host-env.sh python3 tools/wayland_smoke.py --gtk-editor --kernel build/ker
 
 Boot the saved ISO with its matching exFAT disk and enter
 `run /fat/bin/deskd --bundle /fat/apps/GtkEditor.app`. The editor uses
-a wrapping GtkTextView, File, Edit and Search menus, and modal GTK dialogs.
+a wrapping GtkTextView, File, Edit, View and Search menus, and modal GTK dialogs.
 
 * Ctrl+N, Ctrl+O, Ctrl+S and Ctrl+Shift+S start, open, save and save as.
   The [compact chooser](../userspace/gtk/dialogs.c) fits the 420×240
@@ -639,9 +684,8 @@ The last command generates target headers and compiles the same client
 with the SrvrOS SDK. It stops before linking. The QEMU test exercises
 requests observed from Qt through Alpine Lake, including the named seat,
 opaque regions, size hints, origin-aligned window geometry, cursor shape
-and a null attachment after destroying the xdg role. Native window sizing
-and the native arrow remain in control. The bridge accepts opaque-region
-hints and continues to copy full frames. It rejects window margins.
+and a null attachment after destroying the xdg role. The bridge accepts
+opaque-region hints and rejects window margins.
 
 ### Native Qt event loop
 
@@ -692,9 +736,13 @@ uses SrvrOS as the name.
 
 ### Qt text editor
 
-The [editor](../userspace/qt/editor.cpp) uses QPlainTextEdit with File
-and Edit menus. It supports Ctrl+N/O/S, Save As, undo and redo, cut, copy,
-paste, select all, Ctrl+F and F3. Open and Save As use a typed path.
+The [editor](../userspace/qt/editor.cpp) uses QPlainTextEdit with File,
+Edit and View menus. It supports Ctrl+N/O/S, Save As, undo and redo, cut, copy,
+paste, select all, Ctrl+F and F3. Open and Save As use a folder list,
+Up button and editable name. Both editors share the [directory listing
+and location rules](../userspace/wayland/document_picker.h) and use
+their own toolkit widgets. Double-click a folder to browse it or enter
+an absolute path under `/fat`. These dialogs are specific to the editors.
 Use `/fat/tmp/doc` on the disposable disk. The editor accepts UTF-8 files
 up to 1 MiB without NUL bytes and uses QSaveFile for replacement. Closing,
 opening or starting a new document prompts for unsaved changes.

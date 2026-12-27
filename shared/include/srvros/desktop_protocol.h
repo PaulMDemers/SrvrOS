@@ -28,6 +28,23 @@
 /* Managed windows can request coalesced content bounds. DESK_OUTPUT_VIEW
  * carries desk_output_view in text. All coordinates are logical pixels. */
 #define DESK_OPEN_OUTPUT_VIEW 4u
+/* Managed toplevels opt in to window state. DESK_CONFIGURE.serial carries
+ * the state matching the new surface. STATE.value updates it without a
+ * resize. REQUEST.width selects bits to update in value. A resize instead
+ * supplies a valid xdg edge in height and echoes the pointer press serial. */
+#define DESK_OPEN_WINDOW_STATE 8u
+#define DESK_WINDOW_MAXIMIZED 1u
+#define DESK_WINDOW_FULLSCREEN 2u
+#define DESK_WINDOW_RESIZING 4u
+#define DESK_WINDOW_MINIMIZE 8u
+/* REQUEST.width == CURSOR selects a transient shape for this generation.
+ * Values 1..10 share the native resize edge bits. */
+#define DESK_WINDOW_CURSOR 16u
+enum desk_pointer_shape {
+    DESK_SHAPE_ARROW=0, DESK_SHAPE_TEXT=16, DESK_SHAPE_LINK, DESK_SHAPE_CROSS,
+    DESK_SHAPE_COPY, DESK_SHAPE_MOVE, DESK_SHAPE_FORBIDDEN, DESK_SHAPE_DRAG
+};
+#define DESK_WINDOW_MODES (DESK_WINDOW_MAXIMIZED | DESK_WINDOW_FULLSCREEN | DESK_WINDOW_MINIMIZE)
 struct desk_output_view {
     int32_t x, y, width, height, canvas_width, canvas_height;
 };
@@ -39,7 +56,7 @@ enum desk_packet_type {
     DESK_KEY, DESK_CLOSE_REQUEST, DESK_CANCEL_CLOSE, DESK_TITLE, DESK_LAUNCH,
     DESK_PREFERENCES_SET, DESK_PREFERENCES,
     DESK_CLIPBOARD_SET, DESK_CLIPBOARD_GET, DESK_CLIPBOARD_ACK, DESK_CLIPBOARD_DATA, DESK_MENU_SET, DESK_MENU_ACTION, DESK_NOTIFY, DESK_NOTIFY_ACK, DESK_CONTEXT, DESK_BRIGHTNESS, DESK_AUDIO, DESK_RESIZE_REFUSED, DESK_OPEN_REPLY, DESK_CLOSE_ACK, DESK_APP_SERVICE, DESK_OPEN_DOCUMENT, DESK_OPEN_DOCUMENT_REPLY, DESK_DISPLAY, DESK_DISPLAY_STATE, DESK_WALLPAPER_REMOVE, DESK_WALLPAPER_RESULT, DESK_OUTPUT_VIEW,
-    DESK_TEXT_DROP
+    DESK_TEXT_DROP, DESK_WINDOW_REQUEST, DESK_WINDOW_STATE
 };
 /* Desktop-issued release serial. width is the total UTF-8 byte length,
  * height the byte offset. A zero width is the destination's completion

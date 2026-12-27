@@ -31,6 +31,16 @@ the server retries the latest position. Other windows receive no extra
 traffic. This optional extension needs a matching kernel, desktop and
 client library.
 
+A managed window can also opt in with `DESK_OPEN_WINDOW_STATE`. The open
+request's `surface` field holds initial mode bits. The compositor reports
+the applied state in `DESK_CONFIGURE.serial` on resize or in
+`DESK_WINDOW_STATE.value` at the existing generation. With
+`DESK_WINDOW_REQUEST`, use `width` as a mask and `value` for the requested
+modes. For interactive resize use a zero mask, an xdg edge in `height`,
+the current generation and the captured press serial. Cursor changes use
+`DESK_WINDOW_CURSOR` in `width` and the native shape in `value`. See the
+[Wayland bridge](wayland.md#window-controls) for the client behavior.
+
 Window IDs increase for the process lifetime, including refused requests. A new
 window never reuses an old ID, even if its application record or compositor slot
 is reused. Kernel-authenticated PID and window ID form the routing identity.
@@ -88,8 +98,7 @@ termination policy. This can affect all windows in that process.
 
 `desk_connection_wait` checks every registered window before waiting on the one
 GUI queue. The caller must also exclude active jobs, service transfers and its
-own timer deadlines. For worker readiness use the combined wait below;
-parented dialogs remain later work. Window registries grow under explicit
+own timer deadlines. For worker readiness use the combined wait below. Window registries grow under explicit
 metadata budgets.
 
 ## Validation

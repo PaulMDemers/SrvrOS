@@ -333,6 +333,7 @@ test and writes Q35 receipts under `build/browser-glib-prereq/`.
 | [Files to running GTK and Qt editors](wayland.md#local-file-drops) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops` | `desktop-toolkits` |
 | [Files and toolkit editor associations](wayland.md#desktop-image) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents` and repeat with `--live-documents` | `desktop-toolkits` |
 | [Standard desktop with GTK and Qt editors](wayland.md#desktop-image) after `make DESKTOP_TOOLKITS=1 all` | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py` | `desktop-toolkits` |
+| [Wayland window controls and subsurfaces](wayland.md#window-controls) with both native editors | `tools/host-env.sh python3 tools/wayland_smoke.py --windows --gtk-editor --editor --kernel build/kernel/srvros.elf` | `wayland` |
 | [GTK text editor](wayland.md#gtk-text-editor) after the GTK port build | `tools/host-env.sh python3 tools/wayland_smoke.py --gtk-editor --kernel build/kernel/srvros.elf` | `wayland` |
 | GTK 3 Linux bridge, document I/O and SDK compile with native dependencies through ATK and GdkPixbuf | `tools/host-env.sh python3 tools/gtk3_smoke.py --target-deps build/atk-gdkpixbuf/prefix` | `gtk3` |
 | [GTK 3 on the Linux host](wayland.md#gtk-3-bring-up) with GTK 3 headers and the Wayland port | `tools/host-env.sh python3 tools/gtk3_smoke.py` | `gtk3` |

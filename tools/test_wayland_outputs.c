@@ -80,6 +80,15 @@ static void native_geometry(void) {
 }
 
 static void buffer_geometry(void) {
+    struct buffer_damage area = {0};
+    buffer_damage_add(&area, -2, 3, 1, 1);
+    buffer_damage_add(&area, 3, 5, -10, 9);
+    assert(!area.right && !area.bottom);
+    buffer_damage_add(&area, 7, 6, 3, 3);
+    buffer_damage_add(&area, -1, 4, 8, 2);
+    assert(!area.left && area.top == 4 && area.right == 10 && area.bottom == 9);
+    buffer_damage_add(&area, INT32_MAX, 2, INT32_MAX, 3);
+    assert(area.right == UINT32_MAX-1 && area.top == 2);
     /* Six labelled squares in a 3 by 2 client buffer. Read the displayed
      * image in row order, including nonsquare quarter turns and flips. */
     static const unsigned order[8][6] = {

@@ -361,7 +361,13 @@ static void protocol_tests(void) {
     bad=packet_message(DESK_OPEN_REPLY,0,0,0);assert(gui_send(&bad)==-1);
     bad=packet_message(DESK_CLOSE_ACK,0,0,0);assert(gui_send(&bad)==-1);
     bad=packet_message(DESK_OUTPUT_VIEW,0,0,0);assert(gui_send(&bad)==-1);
-    bad=packet_message(DESK_TEXT_DROP+1,0,0,0);assert(gui_send(&bad)==-1);
+    bad=packet_message(DESK_WINDOW_STATE,0,0,0);assert(gui_send(&bad)==-1);
+    bad=packet_message(DESK_WINDOW_REQUEST,0,0,0);assert(gui_send(&bad)==0);
+    current_pid=1;assert(gui_recv(&temp)==1);
+    bad=packet_message(DESK_WINDOW_REQUEST,2,0,0);assert(gui_send(&bad)==-1);
+    bad=packet_message(DESK_WINDOW_STATE,2,0,0);assert(gui_send(&bad)==0);
+    current_pid=2;assert(gui_recv(&temp)==1);
+    bad=packet_message(DESK_WINDOW_STATE+1,0,0,0);assert(gui_send(&bad)==-1);
     bad=packet_message(DESK_TEXT_DROP,0,0,0);assert(gui_send(&bad)==0);
     current_pid=1;assert(gui_recv(&temp)==1);
     bad=packet_message(DESK_TEXT_DROP,2,0,0);assert(gui_send(&bad)==0);

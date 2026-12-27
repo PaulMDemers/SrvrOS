@@ -25,4 +25,5 @@ int drag_claim_icon(struct wl_resource *);
 void drag_modifier(int move);
 int drag_export(struct desk_app *, const struct desk_packet *);
 void drag_packet(struct desk_app *, struct wl_resource *surface, const struct desk_packet *);
+int drag_pending(void);
 void drag_pump(void);

@@ -18,10 +18,14 @@ static int export_pending;
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
+static struct wl_subcompositor *subcompositor;
 static struct xdg_wm_base *wm;
 static struct wl_surface *surface;
 static struct xdg_toplevel *top;
 static struct wl_pointer *pointer;
+static struct wl_seat *input_seat;
+static int resize_next, maximized, fullscreen;
+static uint32_t enter_serial;
 static struct wp_cursor_shape_manager_v1 *cursor_manager;
 static struct wp_cursor_shape_device_v1 *cursor_device;
 static int width, height, night, dirty, configured, done, busy, waiting;
@@ -73,6 +77,48 @@ static uint32_t landscape(int x, int y) {
 }
 #endif
 
+/* Cycle a partially clipped child above and below the parent, then
+ * destroy it. The parent image itself is unchanged throughout. */
+static void sample_layer(void) {
+    static struct wl_surface *child;
+    static struct wl_subsurface *sub;
+    static int step;
+    if (!subcompositor) fail("subcompositor");
+    if (!step) {
+        child = wl_compositor_create_surface(compositor);
+        sub = wl_subcompositor_get_subsurface(subcompositor, child, surface);
+        wl_subsurface_set_position(sub, -8, 10);
+        char path[256];
+        if (snprintf(path, sizeof(path), "%s/sub-XXXXXX", getenv("TMPDIR")) >= sizeof(path)) fail("layer path");
+        int fd = mkstemp(path);
+        uint32_t pixels[32 * 24];
+        for (unsigned i = 0; i < 32 * 24; i++) pixels[i] = 0x00ef2db4;
+        if (fd < 0 || unlink(path) || write(fd, pixels, sizeof(pixels)) != sizeof(pixels)) fail("layer storage");
+        struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, sizeof(pixels));
+        close(fd);
+        struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, 32, 24, 128, WL_SHM_FORMAT_XRGB8888);
+        wl_shm_pool_destroy(pool);
+        wl_surface_attach(child, buffer, 0, 0);
+        wl_surface_damage(child, 0, 0, 32, 24);
+        wl_surface_commit(child);
+        wl_buffer_destroy(buffer);
+        /* Flush the synchronized cache without committing the parent.
+         * Its pending negative offset must still wait for that commit. */
+        wl_subsurface_set_desync(sub);
+        step++;
+        return;
+    } else if (step == 1) {
+        wl_subsurface_set_sync(sub);
+    } else if (step == 2) {
+        wl_subsurface_place_below(sub, surface);
+    } else {
+        wl_subsurface_destroy(sub);
+        wl_surface_destroy(child);
+    }
+    step = (step + 1) % 4;
+    dirty = 1;
+}
+
 static void draw(void) {
     /* Exercise a nonzero offset and padding beyond the last visible pixel. */
     int stride = width * 4 + 16;
@@ -121,6 +167,16 @@ static void draw(void) {
 }
 
 static void size(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states) {
+    int resizing = 0;
+    maximized = fullscreen = 0;
+    uint32_t *state;
+    wl_array_for_each(state, states) {
+        maximized |= *state == XDG_TOPLEVEL_STATE_MAXIMIZED;
+        fullscreen |= *state == XDG_TOPLEVEL_STATE_FULLSCREEN;
+        resizing |= *state == XDG_TOPLEVEL_STATE_RESIZING;
+    }
+    fprintf(stderr, "wldemo: size %dx%d max=%d fullscreen=%d resizing=%d\n",
+            w, h, maximized, fullscreen, resizing);
     width = w ? w : 480;
     height = h ? h : 320;
     if (width < 1 || height < 1 || width > 1440 || height > 900) fail("size");
@@ -140,15 +196,21 @@ static void close_window(void *d, struct xdg_toplevel *t) { done = 1; }
 static void ping(void *d, struct xdg_wm_base *w, uint32_t serial) { xdg_wm_base_pong(w, serial); }
 static void enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *w,
                   wl_fixed_t x, wl_fixed_t y) {
+    enter_serial = s;
     if (!cursor_device)
         cursor_device = wp_cursor_shape_manager_v1_get_pointer(cursor_manager, p);
     wp_cursor_shape_device_v1_set_shape(cursor_device, s, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
 }
-static void leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *w) {}
+static void leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *w) { enter_serial = 0; }
 static void motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {}
 static void axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t delta) {}
 static void button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t state) {
     if (b == 0x110 && state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        if (resize_next) {
+            resize_next = 0;
+            xdg_toplevel_resize(top, input_seat, s, XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT);
+            return;
+        }
         night = !night;
         dirty = 1;
     }
@@ -252,6 +314,23 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     }
 #endif
     if (active(XKB_MOD_NAME_CTRL) || active(XKB_MOD_NAME_ALT) || active(XKB_MOD_NAME_LOGO)) return;
+    if (sym == XKB_KEY_s) { sample_layer(); return; }
+    if (sym == XKB_KEY_t && enter_serial) {
+        wp_cursor_shape_device_v1_set_shape(cursor_device, enter_serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT);
+        return;
+    }
+    if (sym == XKB_KEY_m) {
+        if (maximized) xdg_toplevel_unset_maximized(top);
+        else xdg_toplevel_set_maximized(top);
+        return;
+    }
+    if (sym == XKB_KEY_f) {
+        if (fullscreen) xdg_toplevel_unset_fullscreen(top);
+        else xdg_toplevel_set_fullscreen(top, NULL);
+        return;
+    }
+    if (sym == XKB_KEY_i) { xdg_toplevel_set_minimized(top); return; }
+    if (sym == XKB_KEY_r) { resize_next = 1; return; }
     if (sym == XKB_KEY_Return) {
         editing = 1;
         draft[0] = 0;
@@ -368,6 +447,8 @@ static void global(void *d, struct wl_registry *r, uint32_t id, const char *name
         }
     } else if (!strcmp(name, "wl_compositor"))
         compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
+    else if (!strcmp(name, "wl_subcompositor"))
+        subcompositor = wl_registry_bind(r, id, &wl_subcompositor_interface, 1);
     else if (!strcmp(name, "wl_shm"))
         shm = wl_registry_bind(r, id, &wl_shm_interface, 1);
     else if (!strcmp(name, "xdg_wm_base")) {
@@ -377,8 +458,8 @@ static void global(void *d, struct wl_registry *r, uint32_t id, const char *name
         cursor_manager = wl_registry_bind(r, id, &wp_cursor_shape_manager_v1_interface, 1);
     } else if (!strcmp(name, "wl_seat")) {
         if (version < 2) fail("seat version");
-        struct wl_seat *seat = wl_registry_bind(r, id, &wl_seat_interface, 2);
-        wl_seat_add_listener(seat, &seats, NULL);
+        input_seat = wl_registry_bind(r, id, &wl_seat_interface, 2);
+        wl_seat_add_listener(input_seat, &seats, NULL);
     }
 }
 
@@ -424,6 +505,7 @@ int main(void) {
     if (keyboard) wl_keyboard_destroy(keyboard);
     if (cursor_device) wp_cursor_shape_device_v1_destroy(cursor_device);
     wp_cursor_shape_manager_v1_destroy(cursor_manager);
+    if (subcompositor) wl_subcompositor_destroy(subcompositor);
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(xdg);
     wl_surface_attach(surface, NULL, 0, 0);
