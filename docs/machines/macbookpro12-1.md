@@ -9260,3 +9260,30 @@ Use host and OVMF tests before preparing an attended EFI stop. Limit
 changes to the Pro observer, tests and unit notes. Inspect CPU paging
 metadata only. No remapper access, loader policy changes, VT-d table
 walks, device writes or automatic reboot. Keep installed recovery.
+
+### CPU mapping trial prepared · 2026-12-26
+
+Source `f1d66a4ae` on `device/macbookpro12-1/home-acceptance`.
+Local release `ea9dc4520d578548` in `efi-cpumap-1ce540032`.
+No physical install, one-shot selection or reboot. Current
+`67797f99737744c2`, recovery `f9cbab44a38847a8` and workspace
+`8ADF-57E0` verified. Prior policy receipt `be25b1f1502e46d2`.
+
+* Host checks passed all three leaf sizes, permission propagation,
+  cache selection, mixed aliases, drift and 16 refusals.
+* KVM/OVMF refused full CPU map continuity despite unchanged CPU
+  controls. Tracing confirmed 40 permission changes at guest RAM
+  pages `1fac5000` through `1faec000`. A fresh double walk after exit
+  matched the summary for the Pro address. Pre-exit OVMF showed
+  one writable supervisor 2 MiB identity leaf with MTRR/PAT/effective
+  types 0/6/0. These observations apply only to the VM.
+* Exact stage, manual restart, missing observer, kernel halt,
+  Ubuntu shim and GRUB checks passed. The native build rejected
+  foreign hardware. A fixture using real OVMF CPU tables displayed
+  the expected census and the invalid-map control stopped. Both
+  simulated slot write failures restored the prior diagnostic.
+* The attended trial stops before Limine. Keep AC and USB attached,
+  photograph the complete result or refusal, power off manually and
+  restart Ubuntu. Use the local checkpoint and return verifier.
+  Require fresh CPU mapping evidence across exit before considering
+  a physical register read. No GPU, remapping, SSD or Wi-Fi grants.
