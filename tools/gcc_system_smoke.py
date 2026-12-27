@@ -73,7 +73,19 @@ def generation(args, image, disk, logs, commits, number):
             run('git --version', 'git version 2.56.1.srvros')
             run('curl -q --version')
             run('srvapp inspect /fat/apps/Sketch.app')
+            run('cc -o /fat/tmp/tcc-test /out/ports/srvros/gcc/probe.c')
+            run('/fat/tmp/tcc-test', 'GCC_NATIVE_42')
         run('sh port/verify.sh', 'GCC14_REBUILD_OK', timeout=1800)
+        if number == 2 and args.tools:
+            # The package manager itself isn't owned by any package receipt.
+            # Compile it against the catalog from this checkout.
+            run('cd /out/os')
+            run('export inc=-I/out/ports/srvros/portkit')
+            run('export buildcc=/out/sdk/stage2/gcc')
+            run('export manager=/out/local/bin/srvrports')
+            run('$buildcc $inc -Ikernel/include -o $manager tools/portkit/srvrports.c kernel/src/sha256.c',
+                timeout=600)
+            run('$manager list')
         if number < 2:
             run('sh /out/os/tools/selfhost/native/prepare.sh single gcc', timeout=3600)
             start = len(output)

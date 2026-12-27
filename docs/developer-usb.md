@@ -105,6 +105,19 @@ disk. The generated UEFI live images do not embed GCC. Keep a hardware
 or virtio entropy source available even offline. Curl initializes TLS
 during its build check.
 
+The check compares both image files and both selectors byte for byte.
+With `--tools` the last boot also compiles `srvrports` from the checkout
+and installs it under `/out/local/bin`. For manual staging with installed
+packages, run the following after the fetch to add the manager.
+
+```sh
+cd /out/os
+export inc=-I/out/ports/srvros/portkit
+export manager=/out/local/bin/srvrports
+/out/sdk/stage2/gcc $inc -Ikernel/include -o $manager tools/portkit/srvrports.c kernel/src/sha256.c
+$manager list
+```
+
 For manual replay add `--stage-only` to the second command. Boot the
 live image, mount the new disk at `/out`, run
 `sh /out/sdk/port/gcc-install.sh`, then follow the

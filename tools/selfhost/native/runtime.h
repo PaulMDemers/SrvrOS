@@ -154,7 +154,11 @@ static void prepare_runtime(void)
     WORDS(p,cc) add(&mk," tinycc/%s.o",p);
     add(&mk,"\n" SEED "-nostdlib -o cc driver.o libtcc.o runtime.o\n\t./cc --version\n");
     put("bootstrap/Makefile",mk.data);
-    if (system_gcc) add(&libs,"CC = " CC "\nAR = /fat/bin/ar\nall: libc libsrvrui\n");
+    /* These archives also serve the onboard TinyCC linker. Keep the
+     * zero-initialized TLS template in .tbss and use the sibling loader
+     * that does not depend on the host SDK's C++ destructor runtime. */
+    if (system_gcc) add(&libs,"CC = " CC " -fno-function-sections -fno-data-sections "
+        "-DSRVROS_BOOTSTRAP_LOADER\nAR = /fat/bin/ar\nall: libc libsrvrui\n");
     else add(&libs,"CC = ../bootstrap/seedcc\nAR = ../ar/ar\nall: libc libsrvrui\n");
     library(&libs,"c","lib");
     library(&libs,"srvrui","desktop render widgets");
