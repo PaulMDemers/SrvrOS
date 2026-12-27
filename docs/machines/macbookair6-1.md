@@ -1,5 +1,23 @@
 # MacBookAir6,1 — local bring-up
 
+## GCC integration after the December 27 rebase
+
+SrvrOS `2eb46d41b` on `214e6c7ac` pins merged Ports `95b16b6`, Apps
+`3077f72a7` and Widgets `7ddcbd3e6`. The rebase retained the preferred
+8 MiB heap below the stack and the expanded mmap and TLS layout. Both
+compiler profiles now insert their kernel marker at the boot message
+so unrelated line shifts in main.c do not break TinyCC preparation.
+
+Host preparation produced 3,689 TinyCC inputs and 3,703 GCC inputs.
+Host GCC compiled 380 runtime and userspace units and linked all 255
+kernel units from the prepared GCC tree. That kernel booted in QEMU
+with the matched development disk, ran uname and passed exFAT fsck.
+The standard `smoke-native-sketch` guest separately built, launched,
+edited and saved Sketch and passed the drawing comparison. Driver,
+native compiler, portkit, memory, process loader, developer cache,
+USB installation and documentation checks passed. The two-generation
+GCC image comparison below applies to the earlier revisions.
+
 ## Native GCC system builds and persistent workstation
 
 On December 27, 2026, Q35/KVM with 4 GiB of RAM booted a previous
