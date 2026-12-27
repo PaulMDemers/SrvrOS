@@ -9311,3 +9311,13 @@ including metadata. The local receipt, photo and replay are under
   paths, including their leaf sizes, permissions and PAT selectors.
   A post-exit access decision still requires fresh evidence after
   successful EFI exit. No ownership, DMA completion or write grant.
+
+### CPU alias inventory scope · 2026-12-26
+
+From `5e1628f1a`, main inspected at `936265a67`. Extend the Pro
+EFI CPU walker to distinguish the identity and alternate mappings
+by canonical address, inherited permissions, leaf size and cache
+selector. Compare both walks and exercise the report with synthetic
+tables and the existing VM controls. Prepare a pre-Limine attended
+photo stop only. Preserve loader policy, recovery and all device
+restrictions. No remapper reads, page-table edits or post-exit grant.
