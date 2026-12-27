@@ -9192,3 +9192,30 @@ breakpoint at the pinned loader's successful EFI exit. Compare
 emulated firmware and loader changes with a complete access trace.
 Only disposable fixtures and Pro tooling are in scope. No hardware
 trial, installed boot changes, native grants or production changes.
+
+### Successful EFI return observed in Q35 · 2026-12-26
+
+Source `27c450e8a` on `device/macbookpro12-1/home-acceptance`, unchanged
+pins and unmodified Limine v11.4.1. The [post-exit VM comparison](macbookpro12-1-early-ownership.md#q35-observation-at-successful-efi-return-2026-12-26)
+distinguished three histories behind the same preboot and kernel
+statuses. Both features were still on when the default loader alone
+made the change. Both were already off for the simulated firmware
+change. Only interrupt remapping remained on in the split case.
+
+* All seven Q35 cases passed with full trace replay. A stale EFI
+  map key forced an actual retry before measurement. A temporary
+  disable and restore was visible only in the trace.
+* The replay rejected 420 bad reads, six altered records and 12
+  damaged or substituted logs. A separate host check replayed all
+  seven captures through the shared C sampler and rejected 210
+  single-word changes. The prior seven Q35 comparison cases and
+  existing host tests passed again without the new probe.
+* Evidence and exact pins are local under `efi-boundary-be170a74e`.
+  The test uses a paused virtual CPU and reads the emulated unit
+  through QTest. No physical EFI installation, selection or reboot.
+  No native remapping, GPU, storage, Wi-Fi or USB changes.
+
+Next qualify a loader-side diagnostic in simulation, including
+register access and a reserved handoff record. Repeating the
+installed observer cannot capture this point. The Pro's actual
+writer, DMA completion and continuous protection remain unresolved.
