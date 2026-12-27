@@ -9389,3 +9389,37 @@ changes to the Pro VM fixture, tests and notes. Use only private guest
 pages for injected changes. Preserve native boot files, recovery,
 scheduling, USB timing, storage and the Wi-Fi fence. No remapper or
 GPU access, physical install or reboot.
+
+### Paired CPU paths at EFI return · VM results · 2026-12-27
+
+Tested `7a887a4b7025f6ea7e2fdfb9690aa39f4df4f2c5` on
+`device/macbookpro12-1/home-acceptance`. Private logs, replay and
+checksums are in `../hardware-macbookpro12-1/efi-pair-exit-c9517b112`
+relative to the repository. The [guest and replay procedure](macbookpro12-1-early-ownership.md)
+ran in 19 isolated single-vCPU KVM guests.
+
+All 38 pre-exit walks matched the two addresses, leaf sizes, WUX,
+WP and selected cache fields from the Pro's `661700fe5f1b3bae` photo.
+The full UC mask differed (guest 0x88, Pro 0x08). Both unchanged
+controls kept the pair across EFI exit with shared and separate
+lower tables. All 16 observable changes were rejected, including
+permission changes, selector changes with unchanged effective type,
+lost, moved or extra aliases, a replacement table with identical
+contents and a change between the two post-exit walks.
+
+The remaining guest removed and restored the high alias within the
+exit notification. Its endpoint pair still matched. No guest passed
+whole-map continuity. All restored CR3, cleared the private pages
+and reported zero grants. The first replay checker could miss a
+damaged fingerprint when the two samples intentionally differed.
+After adding a checksum and explicit disagreement checks, the final
+replay rejected 2,603 single-word faults and 2,584 mutations with
+updated checksums. The 768-combination host regression and original
+single-path VM control also passed.
+
+This standalone EFI test leaves continuous coverage, cached CPU
+translations and DMA safety unproven. Next exercise the two-path
+observer inside diagnostic Limine in a VM with device access still
+blocked. No physical or remapper access was enabled. The installed
+loader and GRUB configuration were unchanged, the one-shot was
+clear and the Mac stayed in Ubuntu.
