@@ -8344,7 +8344,7 @@ build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/
 # Private receive transport. Compile the freestanding object, but never
 # include it in the boot path or grant a physical device to these tests.
 .PHONY: test-pro112-rx
-PRO112_RX_CASES := live-watch-sta-ok live-watch-sta-revision live-watch-sta-attach live-watch-sta-startup \
+PRO112_RX_CASES := d11-address live-watch-sta-ok live-watch-sta-revision live-watch-sta-attach live-watch-sta-startup \
                    live-watch-sta-tune-error live-watch-sta-mpc-error live-watch-sta-disabled live-watch-sta-radio-error \
                    live-watch-sta-channel-error live-watch-sta-scanning live-watch-sta-target live-watch-sta-partial \
                    live-watch-sta-mistune live-watch-sta-default live-watch-sta-unlisted live-watch-sta-dfs \
@@ -8378,7 +8378,7 @@ build/pro112-rx/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_RX -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@
 -include build/pro112-rx/pro112_rx.d build/pro112-rx/bcm4360_sta.d
-build/tests/pro112-rx$(HOST_EXE): $(PRO112_RX_SRC) tools/test_pro112_session.inc tools/test_pro112_sta_vendor.inc tools/test_pro112_sta_trace.inc tools/pro112_query.h tools/pro112_start_queue.h tools/test_pro112_cutoff.inc $(DMA_TEST_DEPS) kernel/diagnostics/pro112_rx.h kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(wildcard kernel/diagnostics/bcm4360*.inc) kernel/src/arch/x86_64/ioapic.c kernel/src/arch/x86_64/ioapic.h
+build/tests/pro112-rx$(HOST_EXE): $(PRO112_RX_SRC) tools/test_pro112_session.inc tools/test_pro112_sta_vendor.inc tools/test_pro112_sta_trace.inc tools/pro112_query.h tools/pro112_d11_address.h tools/pro112_start_queue.h tools/test_pro112_cutoff.inc $(DMA_TEST_DEPS) kernel/diagnostics/pro112_rx.h kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(wildcard kernel/diagnostics/bcm4360*.inc) kernel/src/arch/x86_64/ioapic.c kernel/src/arch/x86_64/ioapic.h
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) -Wno-unused-parameter -DSRVROS_IRQ_HANDLERS_HOST_TEST -DSRVROS_PRO112_RX $(PRO112_RX_SRC) -Wl,--gc-sections -o $@
 build/pro112-rx/transport.o: build/pro112-rx/pro112_rx.o build/pro112-rx/bcm4360_sta.o
@@ -13875,7 +13875,7 @@ pro112-build-replay: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC)
 
 # The private object and linked host executable stay outside the checkout.
 .PHONY: test-pro112-sta-start-local
-test-pro112-sta-start-local: $(PRO112_RX_SRC) tools/test_pro112_sta_start.inc $(DMA_TEST_DEPS)
+test-pro112-sta-start-local: $(PRO112_RX_SRC) tools/pro112_d11_address.h tools/test_pro112_sta_start.inc $(DMA_TEST_DEPS)
 	@test -n "$(strip $(PRO112_SESSION))" && test -n "$(strip $(PRO112_CLOCK_SESSION))" && test -n "$(strip $(PRO112_STA_TRACE))" || \
 		{ echo "Supply EROM and D11 clock sessions and a pinned STA reply trace" >&2; exit 1; }
 	@case "$$(realpath -m "$(BCM4360_DIR)")/" in "$(CURDIR)/"*) echo "Use an external BCM4360_DIR" >&2; exit 1;; esac

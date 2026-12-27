@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import subprocess
 
-from pro112_query import verified_inputs
+from pro112_d11_dma import verified_dma_inputs
 from pro112_sta_trace import archive
 
 
@@ -12,6 +12,15 @@ from pro112_sta_trace import archive
 HELD = {
     0: {"d3a5e7a15ccf744ff859d14e3e67f8063e09f35451d65dcff5b67ede232e25f6"},
     1: {"e849c2268808082a88965e65d93c72c17f999e7869a1f6d441d64043416baf97"},
+}
+
+# First held producer with the OSL pool relocated. Keep every request
+# including changed addresses in the transcript. No DMA at these bases.
+RELOCATED = {
+    0x41000000: "bd212f975af68e38822244caeb6f30b8f5cf7d1c0dfaebe83de5845ca003ecfa",
+    0x81000000: "b2a4ed87ded2aa093ea8e40e0262703b649910a3be64efe0da7c79384142c2b0",
+    0xC1000000: "498765b9753b823d09c224b48c4df0e0133917a5dfae6162b225c475865e8554",
+    0xFFEF0000: "a5a9d133b5fa71ddb589a1f049f8a98748706ac137d7434c6a37943a0556c0a4",
 }
 
 # Five observed full transcripts at each return. Only the 16-bit write
@@ -45,7 +54,7 @@ def main():
     for arg in ("program", "erom", "clock", "trace"):
         parser.add_argument(arg, type=Path)
     args = parser.parse_args()
-    _, words = verified_inputs(args.erom, args.clock)
+    words = verified_dma_inputs(args.erom, args.clock)
     (count, rows), = archive(args.trace, words)
     command = [args.program.resolve(), "live-watch-sta-vendor"]
 
@@ -69,6 +78,9 @@ def main():
         run(1, fault, expected=UP, shutdown=shutdown)
     for cut in range(1, 152):
         run(1, 22, cut, expected=UP)
+    for fault, digest in enumerate(RELOCATED.values(), 30):
+        run(1, fault, expected={digest})
+    print("PASS D11 DMA64 window and four OSL relocations, predicted IOVAs only")
     print("PASS vendor STA supervised RX and detach, 256 mappings reclaimed, "
           "160 startup and 151 teardown interruptions, host memory only")
 

@@ -2,6 +2,7 @@
  * through supervised receive and detach. The PCI image, register banks, clock
  * and DMA addresses below are entirely local. No payload leaves the model. */
 #include <srvros/sha256.h>
+#include "pro112_d11_address.h"
 #ifdef NDEBUG
 #error Vendor startup requires assertions
 #endif
@@ -99,13 +100,15 @@ static void first_producer(unsigned tail) {
     unsigned low=d[0x228/4],index=d[0x224/4];
     assert(starting && result->step==9 && result->active==POSTED && !result->held);
     assert(result->rx_maps==POSTED && result->map_count==POSTED && !result->tx_maps);
-    assert(low==0x1019000 && tail==low+4096 && d[0x220/4]==0x036c0851);
+    assert(low==bus->physical+0x19000 && tail==low+4096 && d[0x220/4]==0x036c0851);
+    assert(predicted_iova(d[0x220/4],low,d[0x22c/4],4096)==bus->physical+0x19000);
     assert(ring_inventory() && result->ring_live==6 && result->ring_prior==4);
     unsigned bases[4],room=0;
     for(unsigned i=0;i<4;i++) {
         volatile uint32_t *tx=d+0x200/4+16*i;
         assert(tx[0]==0x03780841 && idle_at(tx,0)==(fault!=NO_IDLE));
         bases[i]=tx[2];
+        assert(predicted_iova(tx[0],tx[2],tx[3],4096)==bases[i]);
     }
     assert(idle_at(d+0x220/4,0)==(fault!=NO_IDLE));
     uint32_t *ring=(void *)(bus->pool+(low-bus->physical));
@@ -113,6 +116,11 @@ static void first_producer(unsigned tail) {
         const uint32_t *p=ring+4*i;
         assert(!p[0] && p[1]==2048 && p[3]==0x80000000);
         assert(inside(p[2],bus->physical,bus->capacity,2048));
+        /* Compare the device format with an independently allocated OSL
+         * packet, including low word bits 31 and 30. */
+        uint64_t addr=predicted_iova(p[1],p[2],p[3],2048);
+        assert(buffers[i].direction==2 && buffers[i].mapping.length==2048);
+        assert(addr==buffers[i].mapping.pa);
     }
     if(fault==BAD_DESCRIPTOR)ring[4*(POSTED-1)+2]=ring[2];
     if(fault==LOST_ROUTE)fixture_lose_route();
@@ -287,7 +295,8 @@ static bool startup_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned
                             result->active,elapsed};
     sha256_append(&transcript,(const uint8_t *)event,sizeof event);
     if(queue) {
-        const unsigned long bases[]={0x1019000,0x1014000,0x1028000,0x1038000,0x1048000};
+        unsigned long base=bus->physical;
+        const unsigned long bases[]={base+0x19000,base+0x14000,base+0x28000,base+0x38000,base+0x48000};
         assert(n==4 && queue_ops<START_OPS && result->step==(queue_ops<RESET_OPS?8u:9u));
         struct query_op op=startup_queue_op(queue_ops++,bases);
         assert(off==op.off && write==op.write && *value==op.value);
@@ -399,6 +408,15 @@ static bool vendor_finish(struct pro112_rx *owner,struct sta_result *r,bool ok) 
 
 bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
     assert(scanf("%u%u%u",&ready,&fault,&interrupt_at)==3);
+    /* Relocate the OSL pool only in producer-only runs. No additional
+     * mapping or DMA permission is given for these counterfactuals. */
+    static const unsigned pools[]={0x41000000,0x81000000,0xc1000000,0xffef0000};
+    if(fault>RX_PAST) {
+        unsigned i=fault-RX_PAST-1;
+        assert(i<sizeof pools/sizeof pools[0] && ready==1 && !interrupt_at);
+        ops->physical=pools[i];
+        fault=NORMAL;
+    }
     assert(ready<=1 && fault<=RX_PAST);
     if(fault==DMA_BATCH)assert(interrupt_at<=TEARDOWN_OPS);
     else assert(interrupt_at<=80 && !(fault && interrupt_at));

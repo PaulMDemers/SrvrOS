@@ -1,6 +1,7 @@
 /* The PCI registry, I/O APIC holds, PMM, broker, STA queue path and
  * translation builder are real. No PCI hardware or published remapper. */
 #include "dma_fixture.h"
+#include "pro112_d11_address.h"
 #include <srvros/vtd_legacy.h>
 #include <srvros/irq_handlers.h>
 #include "../kernel/diagnostics/pro112_rx.h"
@@ -140,14 +141,85 @@ static uint64_t *child_table(uint64_t entry) {
     return arena+(pa-TABLE)/8;
 }
 static uint64_t leaf(unsigned long long address) {
+    /* The requester is 02:00.0 in domain 1, with a four-level walk.
+     * Reject out-of-width addresses before indexing. Otherwise a raw
+     * D11 client tag would alias the same low leaf as the PCIe IOVA. */
+    if (address>>48 || (arena[4]&4095)!=1 || arena[5]) return 0;
     uint64_t *ctx=child_table(arena[4]);
+    if ((ctx[0]&4095)!=1 || ctx[1]!=0x102) return 0;
     uint64_t *page=child_table(ctx[0]);
     for (unsigned shift=39;shift>12;shift-=9) {
         uint64_t entry=page[(address>>shift)&511];
-        if (!entry) return 0;
+        if ((entry&4095)!=3) return 0;
         page=child_table(entry);
     }
     return page[(address>>12)&511];
+}
+/* Simulate the two transactions using device-visible addresses only.
+ * Each descriptor page and packet slot must fit a single 4 KiB leaf. */
+static void *device_range(uint64_t iova,unsigned bytes,unsigned permission) {
+    unsigned offset=iova&4095;
+    uint64_t entry=leaf(iova);
+    if (!bytes || bytes>4096-offset || (entry&4095)!=permission) return NULL;
+    return (uint8_t *)pmm_phys_to_virt(entry&~4095ull)+offset;
+}
+static const uint32_t *device_ring(void) {
+    volatile uint32_t *q=regs+0x220/4;
+    return device_range(predicted_iova(q[0],q[2],q[3],4096),4096,1);
+}
+static uint8_t *device_slot(const uint32_t *desc) {
+    if (!desc || desc[0] || desc[1]!=SIZE) return NULL;
+    return device_range(predicted_iova(desc[1],desc[2],desc[3],SIZE),SIZE,2);
+}
+static void check_address_model(void) {
+    for (unsigned bit=0;bit<32;bit++) {
+        unsigned mask=1u<<bit;
+        assert(predicted_iova(0,mask,0x80000000,1)==mask);
+        assert(predicted_iova(0,DATA,0x80000000^mask,SIZE)==UINT64_MAX);
+    }
+    for (unsigned ae=1;ae<4;ae++)
+        assert(predicted_iova(ae<<16,DATA,0x80000000,SIZE)==UINT64_MAX);
+    assert(predicted_iova(0,0xfffff800,0x80000000,SIZE)==0xfffff800);
+    assert(predicted_iova(0,0xfffff801,0x80000000,SIZE)==UINT64_MAX);
+    assert(predicted_iova(0,DATA,0x80000000,0)==UINT64_MAX);
+    assert(!leaf((1ull<<63)|DATA) && !leaf((1ull<<63)|rx.base));
+    assert(!leaf((1ull<<48)|DATA) && !leaf((1ull<<32)|DATA) && !leaf(0x80000000|DATA));
+    assert(!device_range(DATA,SIZE,1) && !device_range(rx.base,4096,2));
+    assert(!device_range(DATA+SIZE+1,SIZE,2));
+}
+/* Vary bits 31:30 independently for ring reads and packet writes.
+ * Build unpublished images only. None of the alternative low-word
+ * interpretations may alias a mapped page for the same transaction. */
+static void address_matrix(void) {
+    memory_setup();
+    maps[0]=(struct vtd_range){0x200,{0x100000,0,4096,DMA_TO_DEVICE}};
+    maps[1]=(struct vtd_range){0x200,{0x200000,0,128*4096,DMA_FROM_DEVICE}};
+    uint32_t *q=regs+0x220/4;
+    uint32_t *ring=pmm_phys_to_virt(maps[0].mapping.physical);
+    uint8_t *data=pmm_phys_to_virt(maps[1].mapping.physical);
+    for (unsigned r=0;r<4;r++) for (unsigned w=0;w<4;w++) {
+        uint32_t base=0x1019000|(r<<30), packets=DATA|(w<<30);
+        maps[0].mapping.iova=base;
+        maps[1].mapping.iova=packets;
+        assert(vtd_legacy_build(&layout));
+        q[0]=0x036c0851; q[2]=base; q[3]=0x80000000;
+        assert(device_ring()==ring);
+        for (unsigned i=0;i<256;i++) {
+            uint32_t *desc=ring+i*4;
+            desc[0]=0; desc[1]=SIZE; desc[2]=packets+SIZE*i; desc[3]=0x80000000;
+            assert(device_slot(desc)==data+SIZE*i);
+            for (unsigned bits=1;bits<=3;bits++)
+                assert(!leaf(desc[2]^(bits<<30)));
+        }
+        for (unsigned bits=1;bits<=3;bits++) {
+            assert(!leaf(base^(bits<<30)));
+            q[0]^=bits<<16;
+            assert(!device_ring());
+            q[0]^=bits<<16;
+        }
+        assert(vtd_legacy_revoked(&layout,0x200));
+        assert(!device_ring() && !device_slot(ring));
+    }
 }
 static bool start(void *ctx) {
     assert(ctx==&layout && !starts++ && mapped==2 && (read_card(4)&0xffff)==0x402);
@@ -161,10 +233,14 @@ static bool start(void *ctx) {
     assert(leaf(base)==(maps[0].mapping.physical|1));
     assert(!leaf(base-4096) && !leaf(base+4096) && !leaf(DATA-4096) && !leaf(DATA+128*4096));
     for (unsigned i=0;i<128;i++) assert(leaf(DATA+4096*i)==((maps[1].mapping.physical+4096*i)|2));
-    uint32_t *ring=pmm_phys_to_virt(maps[0].mapping.physical);
+    check_address_model();
+    const uint32_t *ring=device_ring();
+    assert(ring && ring==pmm_phys_to_virt(maps[0].mapping.physical));
+    const uint8_t *data=pmm_phys_to_virt(maps[1].mapping.physical);
     for (unsigned i=0;i<256;i++) {
         assert(!ring[4*i] && ring[4*i+1]==SIZE && ring[4*i+2]==DATA+SIZE*i &&
                ring[4*i+3]==0x80000000 && !leaf(addresses[i]));
+        assert(device_slot(ring+4*i)==data+SIZE*i);
     }
     prepare_queue();
     if (CASE("drift-start")) lines[0x34]^=1;
@@ -186,6 +262,7 @@ static bool unmap(void *ctx,const struct dma_mapping *m) {
         const uint8_t *p=pmm_phys_to_virt(m->physical);
         for (unsigned i=0;i<m->bytes;i++) assert(!p[i]);
         assert(vtd_legacy_revoked(&layout,0x200) && !child_table(arena[4])[0]);
+        assert(!device_ring() && !leaf(DATA) && !leaf(DATA+128*4096-1));
     }
     ++unmaps;
     return !CASE("lost-unmap");
@@ -274,7 +351,9 @@ static void config(void) {
 }
 int main(int argc,char **argv) {
     assert(argc==2);
-    test=argv[1]; config();
+    test=argv[1];
+    if (CASE("d11-address")) { address_matrix();return 0; }
+    config();
     struct sta_bus ops={.regs=(volatile uint8_t *)regs,.pool=heap,.capacity=sizeof heap,.physical=0x1000000,
         .base=0xa0600000,.ram_base=0xa0400000,.single_batch=true,.read=read_card,.delay=delay,.batch=&rx.batch,.before_listen=listen};
     struct sta_revision captured={.vendor=0x14e4,.device=0x43a0,.board=0x134,.board_vendor=0x106b,

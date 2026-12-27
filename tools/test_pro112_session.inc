@@ -81,10 +81,13 @@ static bool fixture_delay(uint64_t us) {
         return false;
     }
     /* Fill only the translated buffers. The STA staging pool stays empty. */
-    uint8_t *data=pmm_phys_to_virt(maps[1].mapping.physical);
+    const uint32_t *ring=device_ring();
+    assert(ring);
     for (unsigned i=0;i<8;i++) {
         assert(!heap[addresses[i]-0x1000000]);
-        data[i*SIZE]=8;
+        uint8_t *slot=device_slot(ring+4*i);
+        assert(slot);
+        slot[0]=8;
     }
     regs[0x230/4]=0x20000000|(result.initial_index+8*16);
     lines[0x34]|=REMOTE_IRR;

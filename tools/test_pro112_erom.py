@@ -1,6 +1,7 @@
 import subprocess
 import unittest
 
+from pro112_d11_dma import check_client_window
 from pro112_erom import check_profile, decode, receipt
 
 
@@ -35,6 +36,27 @@ class Inventory(unittest.TestCase):
                 decode(prefix + default[:i] + [value] + default[i+1:] + [15])
         with self.assertRaises(ValueError):
             decode(prefix + default*2 + [15])
+
+    def test_dma64_window(self):
+        sample = dict(dma64_bit=True, iost="0x1008",
+                      ccinfo={"windows": {"70": "0x18101000", "80": "0x18001000"}})
+        # Insert the extended slave address between the low Gen2 aperture
+        # and its wrapper in the small synthetic ROM.
+        window = [0x13d, 0x80000000, 8, 0x80000000]
+
+        def check(region, observed=sample):
+            layout = decode(self.words[:16] + region + self.words[16:])
+            check_client_window(layout, observed)
+
+        check(window)
+        for bad in ([], window*2, [0x3d, *window[1:]], [0x13d, 0x70000000, *window[2:]],
+                    [*window[:3], 0x40000000], [0x13d, 0x80000000, 0x1000]):
+            with self.subTest(region=bad), self.assertRaises(ValueError):
+                check(bad)
+        for bad in ({"dma64_bit": False}, {"iost": "0x8"},
+                    {"ccinfo": {"windows": {"70": "0x18103000", "80": "0x18001000"}}}):
+            with self.subTest(sample=bad), self.assertRaises(ValueError):
+                check(window, {**sample, **bad})
 
     def test_rejections(self):
         for end in range(len(self.words)):
