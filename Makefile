@@ -3316,6 +3316,16 @@ build/tests/dialog-host$(HOST_EXE): tools/test_dialog.c $(HOST_DESK_WIDGETS_A) $
 
 .PHONY: test-file-picker
 test-widgets: test-file-picker
+ifeq ($(shell uname -s),Linux)
+.PHONY: test-document-dialog
+test-file-picker: test-document-dialog
+test-document-dialog: build/tests/document-dialog-host$(HOST_EXE)
+	$<
+build/tests/document-dialog-host$(HOST_EXE): tools/test_document_dialog.c userspace/wayland/document_filter.h \
+    userspace/lib/include/srvros/document_dialog.h userspace/lib/include/srvros/document_selection.h shared/include/srvros/io_limits.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $< -o $@
+endif
 test-file-picker: build/tests/file-picker-host$(HOST_EXE)
 	build/tests/file-picker-host$(HOST_EXE)
 	build/tests/tool-picker-host$(HOST_EXE)
