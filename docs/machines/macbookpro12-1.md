@@ -9219,3 +9219,12 @@ Next qualify a loader-side diagnostic in simulation, including
 register access and a reserved handoff record. Repeating the
 installed observer cannot capture this point. The Pro's actual
 writer, DMA completion and continuous protection remain unresolved.
+
+### Loader observation scope · 2026-12-26
+
+From `9f729855e`, main inspected at `11206fad6`. Build a separate
+diagnostic from Limine v11.4.1 sources in disposable storage. Validate
+the post-success read, a reserved same-boot record, refusal paths
+and handoff to the Q35 kernel against the external VM trace. Work
+is confined to Pro test tooling and the unit record. Preserve the
+pinned production loader, boot selection and hardware safeguards.
