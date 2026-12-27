@@ -728,19 +728,39 @@ use `GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER` or
 `QFileDialog::getExistingDirectory()`. Enter the desired folder and
 activate **Choose folder** to return the displayed directory.
 
-The numbered filter button cycles through up to eight named groups.
-Each group accepts up to six case-sensitive basename patterns. A star
-matches any sequence and a question mark matches one UTF-8 character.
-Patterns control the listing. Folders stay visible and a typed path
-can still select a file outside the active pattern. GTK pattern filters
-and Qt name filters report the selected group back to the caller. MIME
-rules, bracket expressions and larger sets use toolkit fallbacks.
+### Filename and MIME filters
+
+The numbered button cycles through up to eight named groups. A file
+appears if it matches any of the group's six possible rules. Folders
+stay visible and a typed path can still select a file outside the active
+filter. These rules only affect the listing.
+
+* Filename patterns are case-sensitive. `*` matches any sequence and
+  `?` matches one Unicode character. Use `[abc]`, `[0-9]` and `[!0-9]`
+  for sets, inclusive ranges and exclusions. A leading caret inside a
+  set also negates it. Backslash quotes the next character. Ranges use
+  Unicode scalar order. There is no locale folding or normalization.
+* MIME rules compare the last extension with the
+  [SDK table](../userspace/lib/include/srvros/document_rules.h) using
+  ASCII case folding. For example, `image/jpeg` includes `.JPG` and
+  `image/*` includes all listed image types. The picker never opens a file
+  to infer its format. `application/octet-stream` and `*/*` include files
+  with unknown or missing extensions.
+
+GTK applications can mix `gtk_file_filter_add_pattern()` and
+`gtk_file_filter_add_mime_type()` in a single GtkFileFilter. Read the
+chosen group with `gtk_file_chooser_get_filter()`. Qt applications can
+call `setMimeTypeFilters()`, `selectMimeTypeFilter()` and
+`selectedMimeTypeFilter()` on QFileDialog. Calling `setNameFilters()`
+replaces the MIME list. Unknown MIME types, malformed patterns, named
+POSIX classes and oversized requests use toolkit fallbacks.
 
 The [extended SDK](../userspace/lib/include/srvros/document_selection.h)
 uses version 2 of the private protocol. Initialize a zeroed request with
 `version = 2`, a mode, an optional starting path and optional named
-filters. Use `srv_document_pattern()` to append each pattern and check
-its return value. Labels hold up to 55 bytes and patterns up to 63 bytes.
+filters. Append rules with `srv_document_pattern()` or
+`srv_document_mime()` and check for a negative return before showing
+the dialog. Labels hold up to 55 bytes and patterns up to 63 bytes.
 `srv_document_select()` returns the path count, zero on cancellation or
 a negative value on error. Only success replaces the result. The bridge
 continues to handle version 1 clients.
