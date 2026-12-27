@@ -1,5 +1,4 @@
 #include "dialogs.h"
-#include "../wayland/document_picker.h"
 #include <string.h>
 
 /* The desktop supplies the frame and a 420x240 modal client area. */
@@ -15,6 +14,18 @@ GtkDialog *editor_dialog(GtkWindow *parent, const char *title, const char *actio
     gtk_dialog_set_default_response(dialog, GTK_RESPONSE_ACCEPT);
     return dialog;
 }
+
+#ifdef __SRVROS__
+#include <srvros/document_dialog.h>
+
+char *choose_document(GtkWindow *parent, const char *current, gboolean save) {
+    (void)parent;
+    char path[SRV_DOCUMENT_PATH];
+    int selected = srv_document_dialog(save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN, current, path);
+    return selected == 1 ? g_strdup(path) : NULL;
+}
+#else
+#include "../wayland/document_picker.h"
 
 typedef struct {
     GtkDialog *dialog;
@@ -145,3 +156,4 @@ char *choose_document(GtkWindow *parent, const char *current, gboolean save) {
     g_free(p.dir);
     return chosen;
 }
+#endif

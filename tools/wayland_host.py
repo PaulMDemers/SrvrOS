@@ -10,6 +10,8 @@ def build_bridge(work):
     server = ['gcc', '-D_GNU_SOURCE', '-Wall', '-Werror', f'-I{WAYLAND}/include',
               '-idirafter', ROOT / 'shared/include', '-idirafter', ROOT / 'userspace/lib/include',
               '-idirafter', ROOT / 'build/sysroot/srvros/include']
+    subprocess.run([*server, ROOT / 'tools/test_document_dialog.c', '-o', work / 'dialog'], check=True)
+    subprocess.run([work / 'dialog'], check=True, timeout=5)
     outputs = ROOT / 'userspace/wayland/outputs.c'
     subprocess.run([*server, outputs, ROOT / 'tools/test_wayland_outputs.c', '-l:libwayland-server.so.0',
                     '-l:libwayland-client.so.0', '-o', work / 'outputs'], check=True)
