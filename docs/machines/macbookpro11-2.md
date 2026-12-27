@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-27. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-27. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
@@ -14,23 +14,29 @@ Dated sections retain the bring-up history.
 
 ### Keyboard backlight in Unified Home · 27 December 2026
 
-Base `90b3ae707`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`.
-Test F6 to brighten, F5 to dim and the slider in Settings → Devices.
-Ubuntu exposes `smc::kbd_backlight` at 0 of 255. Both inventory passes
-found a two-byte `LKSB` of type `{lkb`. Use the existing SMC worker
-on this board after a complete pair of fan readings and a matching
-write-only descriptor. Keep both fans, battery sampling, screen brightness
-and saved Wi-Fi working. Stop on a transport fault and switch the light
-off on normal exit. Confirm visible changes on the physical keyboard.
+**Verified on this Mac.** Installed release `8dba542880f65b1b` from
+`edbb637b3` matched the VM-qualified image. The operator confirmed visible
+changes with F5, F6 and the Settings slider. Session
+`session-000663a230c113a7-00` recorded 24 increases and 19 decreases,
+reached 255 and returned to zero on exit with no light errors.
+The slider confirmation comes from the operator. This session's
+`slider=0` counter recorded no separate slider command.
 
-Candidate `edbb637b3`, release `8dba542880f65b1b`, passed the SMC,
-desktop, GUI, saved Wi-Fi and profile key tests. Ordinary Home staging
-matched both exact-stage Retina VM checks. Ubuntu reported a temporary
-brightness change from 0 to 32 and back to 0. The guest uses the full
-0–255 range in Settings → Devices. F6 starts at 16 on the first press.
-The light stays untouched until an explicit command. The exit log records
-`pro112-keys` and `pro112-keylight` for comparison with visible behavior.
-Physical SrvrOS keyboard illumination remains to be confirmed.
+Built-in BCM4360 Wi-Fi reconnected automatically, completed WPA2 and DHCP
+and received three of three gateway replies. The SMC completed 28 fan
+pairs and 20 battery samples without failures or rejected samples. All
+four logs verified on replay. All 573 prior workspace files were unchanged.
+Ubuntu returned with no pending one-shot boot. Installed recovery
+`b9104e58fb899f42` matched its private archive.
+
+Base `90b3ae707`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`.
+Ubuntu exposed `smc::kbd_backlight` and reported 0 → 32 → 0. Both inventory
+passes found a two-byte `LKSB` of type `{lkb`. Unified Home verified the
+write-only descriptor with flags `0x50` after reading both fans. The
+worker leaves brightness untouched until the first explicit command.
+F6 raises the level, F5 lowers it and Settings → Devices offers the full
+0–255 range. Ordinary desktop staging matched both Retina VM checks.
+SMC, desktop, GUI, Wi-Fi and profile key tests passed.
 
 The baseline `d43e2c59673ce497` from main `1069b2d19` passed two native
 boots with the built-in BCM4360. The first saved a network, the second
