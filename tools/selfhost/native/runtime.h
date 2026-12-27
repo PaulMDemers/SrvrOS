@@ -51,6 +51,7 @@ static void runtime_file(const char *path)
     if (!strcmp(group,"lib") && (ends(path,"/desk_render.c") || ends(path,"/desk_font.c"))) return;
     char *dst=fmt("bootstrap/%s/%s",group,leaf(path));
     readall(source(path),buf,FILE_LIMIT);
+    if (system_gcc) { put(dst,buf); return; }
     if (ends(path,"/desk_font.c") || ends(path,"/desk_font_2x.inc")) fonts();
     prefix(dst,ends(path,".c")?"#include \"compat.h\"\n":"");
 }
@@ -118,7 +119,7 @@ static void library(struct list *mk, const char *lib, const char *groups)
         for (int j=i;j<i+7 && j<n;j++) s=fmt("%s %s",s,objs[j]);
         steps[k++]=s;
     }
-    steps[k++]=fmt("../ar/ranlib lib%s.a",lib);
+    steps[k++]=fmt("%s lib%s.a",system_gcc ? "/fat/bin/ranlib" : "../ar/ranlib",lib);
     for (int i=0;i<k;i++) {
         if (!(i%24)) add(mk,"build-%s-%d:%s\n",lib,i,i?fmt(" build-%s-%d",lib,i-24):"");
         if (strlen(steps[i])>219) fail("make command too long",steps[i]);
@@ -153,7 +154,12 @@ static void prepare_runtime(void)
     WORDS(p,cc) add(&mk," tinycc/%s.o",p);
     add(&mk,"\n" SEED "-nostdlib -o cc driver.o libtcc.o runtime.o\n\t./cc --version\n");
     put("bootstrap/Makefile",mk.data);
-    add(&libs,"CC = ../bootstrap/seedcc\nAR = ../ar/ar\nall: libc libsrvrui\n");
+    /* These archives also serve the onboard TinyCC linker. Keep the
+     * zero-initialized TLS template in .tbss and use the sibling loader
+     * that does not depend on the host SDK's C++ destructor runtime. */
+    if (system_gcc) add(&libs,"CC = " CC " -fno-function-sections -fno-data-sections "
+        "-DSRVROS_BOOTSTRAP_LOADER\nAR = /fat/bin/ar\nall: libc libsrvrui\n");
+    else add(&libs,"CC = ../bootstrap/seedcc\nAR = ../ar/ar\nall: libc libsrvrui\n");
     library(&libs,"c","lib");
     library(&libs,"srvrui","desktop render widgets");
     put("lib/Makefile",libs.data);

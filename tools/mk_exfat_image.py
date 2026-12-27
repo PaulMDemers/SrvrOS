@@ -238,7 +238,7 @@ def extra_entries(children, allocate, payloads, label):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--node-npm|--node-cxx|--node-cache|--compact-desktop|--pro121-home|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--node-npm|--node-cxx|--node-cache|--compact-desktop|--pro121-home|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--local=DIR] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
@@ -286,6 +286,7 @@ def main():
     schedule_ca = False
     app_names = []
     app_data = {}
+    local = None
     sdk = None
     bundles = []
     system_store, system_keys = None, []
@@ -311,6 +312,11 @@ def main():
             air62_checklist=True
             continue
         if arg in ("--work-disk", "--work-disk-1g", "--work-disk-1536m"):
+            continue
+        if arg.startswith("--local="):
+            if local is not None or not SYSTEM_BUILD:
+                raise ValueError("--local requires one work disk")
+            local = bundle_files(Path(arg.split("=", 1)[1]))
             continue
         if arg.startswith("--sdk="):
             sdk = bundle_files(Path(arg.split("=", 1)[1]))
@@ -813,6 +819,8 @@ def main():
         if data:
             bin_files.append((name, allocate_clusters(len(data)), data))
     bundle_payloads = []
+    if local:
+        local_cluster, local_size = bundle_directory(local, allocate_clusters, bundle_payloads, "local")
     if sdk:
         sdk_cluster, sdk_size = bundle_directory(sdk, allocate_clusters, bundle_payloads, "sdk")
     wallpapers_cluster, wallpapers_size = (0, 0)
@@ -870,6 +878,10 @@ def main():
         file_entry("bin", bin_dir_cluster, b"", attributes=0x10, data_length=BIN_DIRECTORY_SIZE),
         "root",
     )
+    if local:
+        offset = append_directory_entry(
+            root, offset, file_entry("local", local_cluster, b"", attributes=0x10, data_length=local_size), "root"
+        )
     if sdk:
         offset = append_directory_entry(
             root, offset, file_entry("sdk", sdk_cluster, b"", attributes=0x10, data_length=sdk_size), "root"

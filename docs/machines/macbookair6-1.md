@@ -1,5 +1,67 @@
 # MacBookAir6,1 — local bring-up
 
+## GCC integration after the December 27 rebase
+
+SrvrOS `2eb46d41b` on `214e6c7ac` pins merged Ports `95b16b6`, Apps
+`3077f72a7` and Widgets `7ddcbd3e6`. The rebase retained the preferred
+8 MiB heap below the stack and the expanded mmap and TLS layout. Both
+compiler profiles now insert their kernel marker at the boot message
+so unrelated line shifts in main.c do not break TinyCC preparation.
+
+Host preparation produced 3,689 TinyCC inputs and 3,703 GCC inputs.
+Host GCC compiled 380 runtime and userspace units and linked all 255
+kernel units from the prepared GCC tree. That kernel booted in QEMU
+with the matched development disk, ran uname and passed exFAT fsck.
+The standard `smoke-native-sketch` guest separately built, launched,
+edited and saved Sketch and passed the drawing comparison. Driver,
+native compiler, portkit, memory, process loader, developer cache,
+USB installation and documentation checks passed. The two-generation
+GCC image comparison below applies to the earlier revisions.
+
+## Native GCC system builds and persistent workstation
+
+On December 27, 2026, Q35/KVM with 4 GiB of RAM booted a previous
+GCC-built UEFI image, fetched SrvrOS `ebcc60604` from GitHub with
+Ports `5de5953`, Apps `4ffe2abfd`, Widgets `7ddcbd3e6` and their
+selected dependencies, then built two generations of SrvrOS. The
+second build ran offline after booting the first output. Both 208 MiB
+images had SHA-256
+`ebf4e87fd4c3297a187c8da7a672f9c79c1b30951206c8861d1045479d4938e2`.
+The separate developer selectors were also byte-identical.
+
+The [workstation procedure](../developer-usb.md#persistent-gcc-144-profile)
+starts with the verified GCC 14.4 rebuild below and receipt-checked
+packages. The [Binutils profile](../../ports/srvros/binutils245/PORT.md)
+uses release configuration and generators on Linux. SrvrOS compiled
+145 units plus the heap for GNU as and ld 2.45.1 and used the new linker
+to relink the assembler. The host staged the persistent toolchain and
+copied the exported images between boots. The guest fetched and staged
+the system sources, compiled and linked them, built Limine and wrote
+the UEFI images. GCC remains on the development volume.
+
+The [replay](../../tools/gcc_system_smoke.py) checked 12,692 Git blobs,
+3,697 SDK inputs, 255 kernel units, 133 userspace commands, 92 linked
+programs and 14 application bundles. All bundled apps had read/write,
+non-executable stacks. The new kernel passed a sparse 4 GiB mapping
+test and a write, reopen and readback of 128 MiB plus 64 KiB on exFAT.
+The onboard TinyCC test, GCC C17 and C++17, hosted C++ and C++23 tests
+passed. The system archives keep a single zero-initialized TLS section
+and use the bootstrap sibling loader for compatibility with TinyCC.
+
+The first final desktop check stopped when a client log message split
+the launch marker's CR and LF. After fixing the host parser, a repeat
+boot of the same second image launched Terminal and Sketch, checked the
+welcome resource and closed both cleanly. The guest and host filesystem
+checks passed.
+
+The [single-drive test](../../tools/developer_usb_smoke.py) with
+`--gcc --catalog` cold-booted a disposable copy twice. It checked 33
+package receipts, built Sketch with the installed GCC, ran the older
+G++ vector test, Ninja, CMake, GDB and Python, and recovered the saved
+program, marker and bundle after reboot. The boot partitions were
+unchanged. This was a virtual USB trial. No physical machine boot,
+BIOS image or hardware acceptance is claimed.
+
 ## GCC 14 self-rebuild and hosted C++
 
 On December 25, 2026, one offline Q35/KVM session with 4 GiB of RAM

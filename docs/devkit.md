@@ -291,10 +291,11 @@ output file on the developer volume. That fallback uses temporary disk space
 and remains subject to file-size limits. Rebuild statically linked programs
 against the updated libc to pick up native device handling.
 
-Ordinary writes now buffer up to 128 MiB per file, subject to available
-contiguous memory. Growth can temporarily require both the old and new
-allocation. At the final growth step that can total 249.5 MiB.
-Large copies can delay interrupts. The heap can reuse freed blocks and
-retains its backing pages. Prefer streaming I/O for large sequential outputs. The development
+Large buffered files grow in page-backed kernel windows. Each window
+has a stride based on installed RAM. Available frames and filesystem
+capacity limit actual growth. Prefer streaming I/O for large sequential
+outputs. Processes have a 4 GiB mmap arena above the executable and
+stack area, with a separate 64 MiB TLS range. Sparse mappings can span
+the arena without committing all the pages. The development
 compiler uses append streams for large ELF links. The linker produces a
 private temporary file and only publishes it after a successful close.

@@ -46,9 +46,18 @@ def personalize(path, serial):
             raise ValueError("expected saved identities under /out")
         if not any(root[i] == 0 for i in range(0, disk.cluster, 32)):
             raise ValueError("first root cluster is full")
+        profile = PROFILE
+        if "sdk" in names:
+            try:
+                gcc = disk.read("sdk/stage2/gcc")
+            except StopIteration:
+                gcc = b""
+            if gcc.startswith(b"\x7fELF"):
+                profile += (b"export PATH=/out/sdk/stage2:/out/sdk/sdk/bin:/fat/bin:/out/local/bin:/\n"
+                            b"export CC=/out/sdk/stage2/gcc\nexport CXX=/out/sdk/stage2/g++\n")
         disk.add_directory_files("srvros-work", {
             ".workspace": f"SRVROS-WORKSPACE-V1 {serial:08x}\n".encode(),
-            ".profile": PROFILE,
+            ".profile": profile,
             **{name: (Path(__file__).parent/"developer"/name).read_bytes()
                for name in ("srvr.sh", "kernel.sh", "package.sh", "incremental.c", "loader.sh", "selector.c")},
         })
