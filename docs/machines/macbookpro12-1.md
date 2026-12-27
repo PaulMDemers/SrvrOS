@@ -9228,3 +9228,26 @@ the post-success read, a reserved same-boot record, refusal paths
 and handoff to the Q35 kernel against the external VM trace. Work
 is confined to Pro test tooling and the unit record. Preserve the
 pinned production loader, boot selection and hardware safeguards.
+
+### Loader observation results · 2026-12-26
+
+Source `6915ff963` on `device/macbookpro12-1/home-acceptance`.
+The [Q35 loader diagnostic](macbookpro12-1-early-ownership.md)
+and clean rebuild matched byte for byte. Exact pins, outputs, checksums
+and traces are local under `efi-loader-9f729855e`.
+
+* All 14 VM cases passed. With EFI starting at `c3000000` and kernel
+  at `41000000`, the loader distinguished both active, both inactive
+  and only interrupt remapping active at the successful return. The
+  retry sampled only after success. A control without debugger stops
+  reproduced the default result. A temporary disable and restore was
+  invisible to all three snapshots.
+* All six refusal cases passed, including restoration after an identity
+  mismatch. Host checks rejected 768 bit flips, 12 invalid records with
+  recomputed checksums and 46 altered observations or logs. The original
+  pinned loader passed a fresh VM regression. Production boot files and
+  selection remain unchanged. No physical trial or hardware changes.
+* Next qualify CPU mapping and cache attributes across EFI exit for
+  the Pro's shared unit. The VM addresses and scratch allocation are
+  specific to Q35. Keep the physical SSD running, Wi-Fi fenced and
+  native VT-d changes, GPU reset and retirement blocked.
