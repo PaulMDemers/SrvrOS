@@ -14,6 +14,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### CPU package idle power · 27 December 2026
+
+**Experiment pending.** Base `47d672713`, Apps `3077f72a7`, UI
+`7ddcbd3e6`, Ports `20aa037c4`. The prior desktop held graphics
+forcewake from 3.14 to 244.29 seconds. Does releasing that request
+between completed frames reduce the 10.71 W measured while dimmed?
+
+On this unit's Home branch, change only the Pro11,2 presentation
+callbacks and the power log and decoder. Compare two idle intervals
+at the same dim brightness in one discharge. Leave CPU frequency,
+scheduler, fan policy, Wi-Fi and panel timing unchanged. Measure CPU0
+active time from the existing reference counter. Verify the wake
+handshake before any further engine access, including on lid sleep
+and desktop exit. Stop on lost ownership or unconfirmed wake.
+
+Use USB, the internal panel and saved Wi-Fi. Leave the desktop untouched
+for two minutes after dimming. Check brightness and drag Text on return,
+restore AC and use Return to console. Preserve installed battery release
+`2e58a75da16bc99b` and recovery `b9104e58fb899f42`.
+
 ### Battery runtime and idle dimming · 27 December 2026
 
 **Verified on this Mac.** Release `2e58a75da16bc99b` from `554bda67d`
