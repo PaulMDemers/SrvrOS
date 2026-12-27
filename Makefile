@@ -3995,7 +3995,15 @@ build/tests/pro112-timer-reader$(HOST_EXE): tools/test_pro112_timer_reader.c too
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/smc_transport.c -o $@
 
-test-vtd-kernel-q35: build/vtd-q35/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI test-pro112-smc-timer
+.PHONY: test-pro112-pcie-observe
+test-pro112-pcie-observe: build/tests/vtd-fault-page$(HOST_EXE)
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_pcie_observe.py
+build/tests/vtd-fault-page$(HOST_EXE): tools/test_vtd_fault_page.c kernel/diagnostics/vtd_fault_page.h tools/pro112_d11_address.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+test-vtd-kernel-q35: build/vtd-q35/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI test-pro112-smc-timer test-pro112-pcie-observe
 	$(PYTHON) -B -m unittest discover -s tools -p test_vtd_q35_supervisor.py
 	$(PYTHON) -B tools/test_vtd_kernel_q35.py $(QEMU) $<
 VTD_STORAGE := build/vtd-q35/ahci.o build/vtd-q35/xhci.o

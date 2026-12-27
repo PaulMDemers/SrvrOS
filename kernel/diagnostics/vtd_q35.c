@@ -12,7 +12,7 @@
 extern void __real_pci_init(void);
 extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
 static const struct pci_device *edu[2],*controller[2];
-static bool cutoff,pci_only,tco,smc_model,lost_barriers;
+static bool cutoff,read_cutoff,pci_only,tco,smc_model,lost_barriers;
 static bool storage,extra_port,paired,exclusive,recovery;
 static enum { NO_LEVEL, LEVEL_PENDING, LEVEL_SERVICE, LEVEL_HELD, LEVEL_LOST,
               LEVEL_CLEAN, LEVEL_SILENT, LEVEL_NO_EOI, LEVEL_RECOVER, LEVEL_TIMEOUT,
@@ -132,7 +132,8 @@ void __wrap_pci_init(void) {
     hidden=scenario("srvros.vtd-test=hidden");
     bool retire=storage || dropped || hidden || scenario("srvros.vtd-test=retire");
     pci_only=scenario("srvros.vtd-test=cutoff-pci");
-    cutoff=pci_only || scenario("srvros.vtd-test=cutoff-vtd");
+    read_cutoff=scenario("srvros.vtd-test=cutoff-read");
+    cutoff=pci_only || read_cutoff || scenario("srvros.vtd-test=cutoff-vtd");
 #ifdef SRVROS_VTD_WATCH
     CHECK(!storage && !retire && !pci_only);
     if (scenario("srvros.vtd-test=watch-level")) level_test=LEVEL_PENDING;

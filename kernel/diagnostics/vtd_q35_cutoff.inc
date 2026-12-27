@@ -61,9 +61,12 @@ static void test_cutoff(void) {
      * cache. Repeat on the same pages with a different payload. */
     verify_copy(p,1);
     verify_copy(dev+1,1);
-    issue(p,8,false);
-    wait_complete(p,0);
-    issue(p,8,true);
+    if (!read_cutoff) {
+        issue(p,8,false);
+        wait_complete(p,0);
+    }
+    CHECK(vtd_fault_sample(rd,VTD_Q35_CAP,NULL));
+    issue(p,8,!read_cutoff);
     CHECK((p->bar[0x98/4]&1) && p->in_flight);
     owner_lost=true;
     CHECK(dma_cutoff_trip(&stop_key) && stop_key.attempted &&
@@ -85,7 +88,12 @@ static void test_cutoff(void) {
         CHECK(denial.state==VTD_CONFIRMED && denial.attempts==1 && rd(0x88)==112);
         CHECK(expected_fault() && equal(after));
         observed_fault=true;
-        console_write("vtd-guest: independent VT-d cutoff faulted active write, master still on\n");
+        struct vtd_fault_page fault;
+        CHECK(vtd_fault_sample(rd,VTD_Q35_CAP,&fault));
+        console_printf("vtd-guest: primary fault source=%x read=%u page=%x reason=%u\n",
+                       (uint64_t)fault.source,(uint64_t)fault.read,fault.page,(uint64_t)fault.reason);
+        console_write(read_cutoff ? "vtd-guest: independent VT-d cutoff faulted active read, master still on\n" :
+                                    "vtd-guest: independent VT-d cutoff faulted active write, master still on\n");
     }
     issue(dev+1,8,false);
     wait_complete(dev+1,1);

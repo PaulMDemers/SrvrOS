@@ -3,6 +3,7 @@
  * retry, power transition or reclamation of remapper pages in this test. */
 #include "../src/arch/x86_64/msi_pci.h"
 #include <srvros/timer.h>
+#include "vtd_fault_page.h"
 #include "../src/arch/x86_64/lapic.h"
 
 enum { PAGE=4096, PAGES=21, WORDS=PAGES*PAGE/8,
@@ -111,9 +112,14 @@ static bool equal(const uint64_t *image) {
 #include "vtd_q35_exclusive.inc"
 
 static bool observed_fault;
+static uint32_t edu_page(bool output) {
+    /* Exercise both upper bits of the 32-bit IOVA in the read case. */
+    return (read_cutoff?0xc1019000u:INPUT)+(output?PAGE:0);
+}
 static bool expected_fault(void) {
-    return rd(0x34)==2 && rd(0x220)==OUTPUT && !rd(0x224) &&
-           rd(0x228)==0x30 && rd(0x22c)==0x80000002;
+    struct vtd_fault_page fault;
+    return vtd_fault_sample(rd,VTD_Q35_CAP,&fault) && fault.source==targets[0].source &&
+           fault.reason==2 && fault.read==read_cutoff && fault.page==edu_page(!read_cutoff);
 }
 static struct vtd_job stop_job(void) {
     return (struct vtd_job){targets[0],root,root+PAGE,root+2*PAGE,root+3*PAGE+64,deadline,TOKEN,64};
@@ -147,6 +153,10 @@ static void install(void) {
     CHECK(root && root+PAGES*PAGE<0x20000000 && pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED));
     actual=pmm_phys_to_virt(root);
     CHECK(actual);
+    if (read_cutoff || scenario("srvros.vtd-test=cutoff-vtd"))
+        console_printf("vtd-guest: arena=%x input0=%x output0=%x input1=%x output1=%x\n",
+                       root,ranges[0].mapping.physical,ranges[1].mapping.physical,
+                       ranges[2].mapping.physical,ranges[3].mapping.physical);
     if (exclusive) {
         console_printf("vtd-guest: arena=%x input0=%x output0=%x input1=%x output1=%x sata=%x usb=%x\n",
                        root,ranges[0].mapping.physical,ranges[1].mapping.physical,
@@ -224,7 +234,7 @@ static bool attach(void *ctx,uint16_t id) { return !active && grant_ok(ctx,id) &
 static bool map(void *ctx,const struct dma_mapping *m) {
     struct endpoint *p=ctx;
     if (active || p->maps>=2 || m->bytes!=PAGE || m->physical>=0x20000000 ||
-        m->iova!=(p->maps ? OUTPUT : INPUT) || m->direction!=(p->maps ? DMA_FROM_DEVICE : DMA_TO_DEVICE))
+        m->iova!=edu_page(p->maps!=0) || m->direction!=(p->maps ? DMA_FROM_DEVICE : DMA_TO_DEVICE))
         return false;
     ranges[2*p->n+p->maps++]=(struct vtd_range){targets[p->n].source,*m};
     return true;
@@ -336,8 +346,8 @@ static void setup_endpoint(unsigned n) {
     CHECK(dma_domain_open(&p->domain,&p->claim,&io,32));
     struct msi_request r={&p->claim,targets[n],&p->ticket,p,serve,stopped};
     if (!polled(p)) CHECK(msi_reserve(&p->route,&r));
-    CHECK(dma_alloc_buffer(&p->domain,&p->input,INPUT,PAGE,DMA_TO_DEVICE));
-    CHECK(dma_alloc_buffer(&p->domain,&p->output,OUTPUT,PAGE,DMA_FROM_DEVICE));
+    CHECK(dma_alloc_buffer(&p->domain,&p->input,edu_page(false),PAGE,DMA_TO_DEVICE));
+    CHECK(dma_alloc_buffer(&p->domain,&p->output,edu_page(true),PAGE,DMA_FROM_DEVICE));
     uint64_t *src=dma_cpu_address(&p->domain,&p->input);
     CHECK(src);
     src[0]=0x636f707900ull+n;

@@ -16,7 +16,8 @@ REJECTIONS = {"storage-stale": "stale drain refused before submission",
               "storage-claim-loss": "lost claim refused before submission",
               "storage-drain-lost": "lost drain reply quarantined without retry"}
 HELD = ("storage-exclusive", "storage-tail-lost")
-CASES = ("cutoff-pci", "cutoff-vtd", "inventory", "domains", "missing-receipt", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
+FAULT_CASES = ("cutoff-read", "cutoff-vtd")
+CASES = ("cutoff-pci", *FAULT_CASES, "inventory", "domains", "missing-receipt", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
          "loaded", "inactive-queue", "storage-refused", "storage-interrupted", "storage-drift", "storage-released",
          "storage-master", "storage-intx", "storage-msi", *REJECTIONS, *HELD, supervisor.INHIBITED, *supervisor.HALTS, *smc.CASES)
 
@@ -80,7 +81,7 @@ def trial(qemu, kernel, case):
                          "-action", "watchdog=poweroff"])
         model = case in smc.CASES
         traced = model or tco or case in REJECTIONS or case in HELD or case in supervisor.HALTS
-        if traced:
+        if traced or case in FAULT_CASES:
             trace.enable(args, folder, tco or model)
         if model or case in supervisor.HALTS:
             flushed = int(case in smc.ACTIVE) if model else supervisor.HALTS[case][0]
@@ -165,9 +166,14 @@ def trial(qemu, kernel, case):
                 if case in HELD:
                     markers.append("retired source still fenced")
                 markers.append("inherited pages unchanged")
-        elif case in ("cutoff-pci", "cutoff-vtd"):
+        elif case in ("cutoff-pci", *FAULT_CASES):
+            if case in FAULT_CASES:
+                events = (folder/"trace").read_text()
+                trace.fault_page(log, events, case == "cutoff-read")
+                trace.challenge_fault(log, events, case == "cutoff-read")
             markers += ["four-level translation",
                         "independent PCI cutoff blocked active write, queue untouched" if case == "cutoff-pci"
+                        else "independent VT-d cutoff faulted active read, master still on" if case == "cutoff-read"
                         else "independent VT-d cutoff faulted active write, master still on",
                         "protected payload unchanged, both pages pinned, peer DMA and MSI verified"]
         elif case == "missing-receipt":

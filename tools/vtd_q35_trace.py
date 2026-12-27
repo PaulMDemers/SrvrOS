@@ -26,10 +26,12 @@ def reg(offset, value):
     return f"vtd_reg_write addr {offset:#x} size 0x4 value {value:#x}"
 
 
-def descriptors(root, selective):
+def descriptors(root, selective, *, include_iec=True):
     token = 0x51494452 if selective else 0x5149444e
     status = root+3*PAGE+64*selective
     values = (0x3000010031, 0x100e2, 0x14) if selective else (0x11, 0xd2, 4)
+    if not include_iec:
+        values = values[:2]
     return [f"vtd_inv_desc invalidate desc type {kind} high 0x0 low {word:#x}"
             for kind, word in zip(("context-cache", "iotlb", "iec"), values)] + [
         f"vtd_inv_desc invalidate desc type wait high {status:#x} low {(token << 32)+0x65:#x}"]
@@ -199,3 +201,58 @@ def challenge(log, trace):
             continue
         raise RuntimeError(f"accepted changed trace {i}")
     print("PASS", len(cases), "altered hardware traces refused")
+
+
+def fault_page(log, trace, read):
+    """Compare the guest's single FRCD against both independent QEMU accesses."""
+    root, *frames = addresses(log, "arena input0 output0 input1 output1")
+    base = 0xc1019000 if read else 0x400000
+    require(len(set(frames)) == 4 and all(0 < f < 0x20000000 and not f % PAGE and
+            f not in (base, base+PAGE) and not root <= f < root+21*PAGE for f in frames),
+            "aliased DMA backing")
+
+    def translation(index):
+        source = 6+index//2
+        page = base+(index % 2)*PAGE
+        return f"vtd_dmar_translate dev 00:0{source}.00 iova {page:#x} -> gpa {frames[index]:#x} mask 0xfff"
+
+    page = base if read else base+PAGE
+    # QEMU splits one eight-byte transfer. The primary record can only
+    # describe the page. Never derive the request offsets from that record.
+    expected = [reg(0x20, root), reg(0x88, 64), *descriptors(root, False),
+                *(translation(i) for i in (0, 2, 1, 3))]
+    if not read:
+        expected.append(translation(0))
+    expected.extend([reg(0x88, 112), *descriptors(root, True, include_iec=False)])
+    for offset in (8, 12):
+        expected.append(f"vtd_dmar_fault sid 0x30 fault 2 addr {page+offset:#x} write {int(not read)}")
+    expected.extend([translation(2), translation(3)])
+    prefixes = ("vtd_dmar_translate", "vtd_dmar_fault", "vtd_inv_desc",
+                "vtd_reg_write addr 0x20 ", "vtd_reg_write addr 0x88 ")
+    require([s for s in trace.splitlines() if s.startswith(prefixes)] == expected,
+            "unexpected DMA mapping, invalidation or fault sequence")
+    prefix = "vtd-guest: primary fault "
+    receipt = f"{prefix}source=0x0000000000000030 read={int(read)} page={page:#018x} reason=2"
+    require([s for s in log.splitlines() if s.startswith(prefix)] == [receipt],
+            "missing, ambiguous or mismatched guest primary fault")
+
+
+def challenge_fault(log, trace, read):
+    """Negative controls on copies of the actual guest and QEMU evidence."""
+    receipt = next(s for s in log.splitlines() if s.startswith("vtd-guest: primary fault "))
+    first, second = [s for s in trace.splitlines() if s.startswith("vtd_dmar_fault")]
+    page = int(receipt.split("page=")[1].split()[0], 16)
+    altered = [receipt.replace("0030 ", "0038 "), receipt.replace(f"read={int(read)}", f"read={int(not read)}"),
+               receipt.replace(f"{page:#018x}", f"{page | 1 << 63:#018x}"), receipt+"\n"+receipt]
+    tests = [(log.replace(receipt, bad), trace) for bad in altered]
+    for bad in ("", second, first.replace("sid 0x30", "sid 0x38"),
+                first.replace(f"{page+8:#x}", f"{page+4:#x}"), first+"\n"+first):
+        tests.append((log, trace.replace(first, bad)))
+    tests.append((log, trace.replace("low 0x100e2", "low 0x100a2")))
+    for i, (guest, events) in enumerate(tests):
+        try:
+            fault_page(guest, events, read)
+        except RuntimeError:
+            continue
+        raise RuntimeError(f"accepted altered fault evidence {i}")
+    print("PASS", len(tests), "altered fault observations refused")
