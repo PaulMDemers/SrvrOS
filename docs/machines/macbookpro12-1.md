@@ -9174,7 +9174,12 @@ receipt, all four trial files, Ubuntu loaders, Home and recovery
 matched. The first collection found no workspace volume. Ubuntu
 logged repeated descriptor timeouts at hub port `1-2.1`, followed
 by enumeration failure. The photo, transcription and initial failure
-are preserved under `efi-policy-f453e1d0b`. USB comparison pending.
+are preserved under `efi-policy-f453e1d0b`. After reconnecting the
+drive in the same Ubuntu boot, the collector verified USB workspace
+`8ADF-57E0`. All 594 file paths and digests matched the preboot
+snapshot, including `.srvros/meta`. The final receipt and archived
+metadata passed independent verification. This closes the return
+checks for `be25b1f1502e46d2`.
 No Limine or kernel start in this observation, no VT-d table reads
 and no ownership grant. Next test in simulation whether status can
 be sampled after EFI exit before the loader changes remapping.
