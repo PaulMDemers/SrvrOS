@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -68,6 +69,10 @@ def main():
         print("ext2 guest committed replacement replay PASS", flush=True)
         disk.unlink()
         create(Path(folder)/"clean", disk, 1024)
+        other = Path(folder)/"other.img"
+        create(Path(folder)/"second", other, 1024)
+        devices += ["-drive", f"if=none,id=second,file={other},format=raw,cache=writethrough",
+                    "-device", "usb-storage,drive=second"]
         cases = [
             ("mount -w ext2 usb0 /vol", "type=ext2 mode=rw"),
             ("df /vol", "df: /vol type=ext2 device=usb0 mode=rw"),
@@ -75,6 +80,12 @@ def main():
             ("cat /vol/nested/link", b"changed\r\n"),
             ("write /vol/nested/New.txt durable", "write: /vol/nested/New.txt 7 bytes"),
             ("run /ext2-rename", "ext2 rename guest PASS"),
+            ("mount -w ext2 usb1 /other", "type=ext2 mode=rw"),
+            ("run /fat/bin/cp /vol/hello /vol/transfer", "exited status=0"),
+            ("run /fat/bin/chmod 600 /vol/transfer", "exited status=0"),
+            ("run /fat/bin/mv /vol/transfer /other/private", "exited status=0"),
+            ("cat /other/private", b"durable\r\n"),
+            ("unmount /other", b""),
             ("sync", "sync: complete"),
             ("unmount /vol", b""),
             ("mount usb0 /vol", "type=ext2 mode=ro"),
@@ -86,6 +97,11 @@ def main():
         ]
         run_guest("qemu-system-x86_64", iso, devices, cases, out/"ext2-write.log")
         subprocess.run(["e2fsck", "-fn", disk], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["e2fsck", "-fn", other], check=True, stdout=subprocess.DEVNULL)
+        assert b"transfer" not in subprocess.check_output(["debugfs", "-R", "ls -p /", disk])
+        assert re.search(rb"Mode:\s+0600\b", subprocess.check_output(["debugfs", "-R", "stat /private", other]))
+        assert subprocess.check_output(["debugfs", "-R", "cat /private", other]) == b"durable"
+        print("ext2 cross-volume move retained private access and removed source PASS")
         for path, expected in [("/Hello", b"changed"), ("/archive/empty/link", b"changed"),
                                ("/hello", b"durable")]:
             assert subprocess.check_output(["debugfs", "-R", "cat "+path, disk],

@@ -2137,6 +2137,10 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
     if(process_has_open_vfs_prefix(path) || (q.operation!=SRV_FILE_DELETE && process_has_open_vfs_prefix(destination))) return SRV_FILE_BUSY;
     if(q.operation==SRV_FILE_RENAME) return fs_rename(path,destination)?0:-1;
     if(q.operation==SRV_FILE_DELETE) return (q.expected_type==VFS_NODE_DIRECTORY?fs_delete_directory(path):fs_delete_file(path))?0:-1;
+    /* Both copy paths create a new inode. Keep the caller's identity and
+     * mask the source access bits, even for a privileged desktop. Never
+     * propagate set-ID or sticky bits to a new owner. */
+    uint64_t mode=process_creation_mode(destination,node->metadata.mode&0777);
     if(q.operation==SRV_FILE_DUPLICATE) {
         const uint8_t *snapshot=NULL;uint64_t length=0;
         bool read=vfs_read_all(node,&snapshot,&length);
@@ -2146,15 +2150,13 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
         /* The source owns this immutable read buffer until release. The syscall
          * gate spans both operations, including owned I/O continuations, so no
          * other filesystem syscall can replace either guarded path in between. */
-        bool ok=credentials.uid ?
-            fs_write_file_owned(destination,snapshot,length,process_creation_mode(destination,0666),
-                credentials.uid,credentials.gid) :
-            fs_write_file(destination,snapshot,length);
+        bool ok=fs_write_file_owned(destination,snapshot,length,mode,credentials.uid,credentials.gid);
         vfs_release_data(node,snapshot);return ok?0:-1;
     }
     uint8_t *data=q.length?kmalloc(q.length):NULL;
     if(q.length && (!data || !copy_from_user(data,q.data,q.length))) { kfree(data);return -1; }
-    bool ok=fs_write_file(destination,data,q.length);kfree(data);return ok?0:-1;
+    bool ok=fs_write_file_owned(destination,data,q.length,mode,credentials.uid,credentials.gid);
+    kfree(data);return ok?0:-1;
 }
 
 static int64_t syscall_seek(uint64_t fd, int64_t offset, uint64_t whence) {

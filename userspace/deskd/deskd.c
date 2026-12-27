@@ -3127,7 +3127,9 @@ struct ssd_trial {
     uint64_t started, visible, pid;
     unsigned step;
     int closing, done, general, files, places, write;
-    char folder[80],payload[64];
+    char folder[80],payload[64],script[64];
+    uint64_t original,executable,duplicate;
+    unsigned uid,gid;
 };
 
 /* This rehearsal only supplies input to the normal Files client. Wait for
@@ -3149,6 +3151,54 @@ static int ssd_trial_matches(struct ssd_trial *trial,const char *name) {
     return ssd_trial_read(path,data,sizeof(data))==(int)strlen(trial->payload) && !strcmp(data,trial->payload);
 }
 
+/* A second token-bound fixture opts into metadata checks. The ordinary
+ * one-file desktop rehearsal never runs the command-line tests. */
+static int ssd_trial_file(struct ssd_trial *trial,const char *name,const char *expected,
+                          unsigned uid,unsigned gid,unsigned mode,uint64_t *inode) {
+    char path[128],data[64];
+    struct stat st;
+    snprintf(path,sizeof(path),"%s/%s",trial->folder,name);
+    if(lstat(path,&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1 || !st.st_ino ||
+       st.st_uid!=uid || st.st_gid!=gid || (st.st_mode&07777)!=mode ||
+       ssd_trial_read(path,data,sizeof(data))!=(int)strlen(expected) || strcmp(data,expected) ||
+       (*inode && *inode!=st.st_ino)) {
+        desk_log("desktop-ssd: metadata mismatch file=%s\n",name);
+        return -1;
+    }
+    *inode=st.st_ino;
+    desk_log("desktop-ssd: checked %s uid=%u gid=%u mode=%04o inode=%llu bytes=%u\n",
+             name,uid,gid,mode,(unsigned long long)*inode,(unsigned)strlen(expected));
+    return 0;
+}
+
+static int ssd_trial_copies(struct ssd_trial *trial) {
+    /* The clients have exited. Only replace the file created by the
+     * preceding successful cp -p. Stop at the first discrepancy. */
+    unsigned uid=trial->uid,gid=trial->gid;
+    uint64_t masked=0,preserved=0,replaced=0;
+    const char *folder=trial->folder;
+    char args[256];
+    desk_log("desktop-ssd: testing cp with umask 0077\n");
+    snprintf(args,sizeof(args),"%s/z-mode.txt %s/masked.txt",folder,folder);
+    if(srv_spawn_args("/fat/bin/cp",args) ||
+       ssd_trial_file(trial,"masked.txt",trial->script,0,0,0700,&masked))return -1;
+    snprintf(args,sizeof(args),"-p %s/z-mode.txt %s/preserved.txt",folder,folder);
+    if(srv_spawn_args("/fat/bin/cp",args) ||
+       ssd_trial_file(trial,"preserved.txt",trial->script,uid,gid,0751,&preserved))return -1;
+    snprintf(args,sizeof(args),"-p %s/source.txt %s/replaced.txt",folder,folder);
+    if(srv_spawn_args("/fat/bin/cp",args) ||
+       ssd_trial_file(trial,"replaced.txt",trial->payload,uid,gid,0600,&replaced))return -1;
+    snprintf(args,sizeof(args),"%s/z-mode.txt %s/replaced.txt",folder,folder);
+    if(srv_spawn_args("/fat/bin/cp",args) ||
+       ssd_trial_file(trial,"replaced.txt",trial->script,uid,gid,0600,&replaced) ||
+       ssd_trial_file(trial,"source.txt",trial->payload,uid,gid,0600,&trial->original) ||
+       ssd_trial_file(trial,"z-mode.txt",trial->script,uid,gid,0751,&trial->executable) ||
+       ssd_trial_file(trial,"verified.txt",trial->payload,0,0,0600,&trial->duplicate))return -1;
+    const uint64_t ids[]={trial->original,trial->executable,trial->duplicate,masked,preserved,replaced};
+    for(unsigned i=0;i<6;i++)for(unsigned j=0;j<i;j++)if(ids[i]==ids[j])return -1;
+    return 0;
+}
+
 static int ssd_trial_prepare(struct ssd_trial *trial) {
     char token[17];
     if(ssd_trial_read("/Home-ssd-files",token,sizeof(token))!=16)return -1;
@@ -3159,13 +3209,25 @@ static int ssd_trial_prepare(struct ssd_trial *trial) {
     if(!dir)return -1;
     struct dirent *entry;
     int found=0;
+    errno=0;
     while((entry=readdir(dir))) {
         if(!strcmp(entry->d_name,".") || !strcmp(entry->d_name,".."))continue;
-        if(found || strcmp(entry->d_name,"source.txt")) {found=0;break;}
-        found=1;
+        int flag=!strcmp(entry->d_name,"source.txt")?1:!strcmp(entry->d_name,"z-mode.txt")?2:0;
+        if(!flag || (found&flag)) {found=0;break;}
+        found|=flag;
     }
-    closedir(dir);
-    return found && ssd_trial_matches(trial,"source.txt")?0:-1;
+    int bad=errno;
+    if(closedir(dir) || bad || !(found&1))return -1;
+    if(found==1)return ssd_trial_matches(trial,"source.txt")?0:-1;
+    char source[128];
+    struct stat st;
+    snprintf(source,sizeof(source),"%s/source.txt",trial->folder);
+    if(lstat(source,&st) || !st.st_uid || !st.st_gid || geteuid() || getegid())return -1;
+    trial->uid=st.st_uid;
+    trial->gid=st.st_gid;
+    snprintf(trial->script,sizeof(trial->script),"#!/bin/false\n# %s\n",token);
+    return ssd_trial_file(trial,"source.txt",trial->payload,trial->uid,trial->gid,0600,&trial->original) ||
+           ssd_trial_file(trial,"z-mode.txt",trial->script,trial->uid,trial->gid,0751,&trial->executable)?-1:0;
 }
 
 static void ssd_trial_key(struct session *s,unsigned usage,unsigned modifiers,unsigned codepoint) {
@@ -3219,6 +3281,9 @@ static int ssd_trial_input(struct session *s,struct ssd_trial *trial) {
         if(trial->step==4 && !ssd_trial_matches(trial,"source copy.txt"))return -1;
         if(trial->step==6 && (!ssd_trial_matches(trial,"verified.txt") ||
            !ssd_trial_matches(trial,"source.txt")))return -1;
+        if(trial->executable && (trial->step==4 || trial->step==6) &&
+           ssd_trial_file(trial,trial->step==4?"source copy.txt":"verified.txt",
+                          trial->payload,0,0,0600,&trial->duplicate))return -1;
         desk_log("desktop-ssd: Files input step=%u action=%s menu=%llu\n",trial->step,trial->step==1?"Home":label,
             (unsigned long long)menus->revision);
         if(trial->step==1)ssd_trial_key(s,SRV_KEY_HOME,0,0);
@@ -6305,6 +6370,12 @@ int main(int argc,char **argv) {
     desk_log("deskd: %s frames=%llu fb_bytes=%llu\n",failed?"FAIL":"exited",
         (unsigned long long)frames,(unsigned long long)bytes);
     if(ssd_auto && (!ssd.done || !s.exiting || s.child_errors || s.child_reaped!=(ssd.files?2u:3u)))failed=1;
+    if(ssd_auto && ssd.write && ssd.executable && !failed) {
+        mode_t previous=umask(0077);
+        if(ssd_trial_copies(&ssd))failed=1;
+        umask(previous);
+        desk_log("desktop-ssd: permissions=%s\n",failed?"FAIL":"PASS");
+    }
     if(ssd_auto)desk_log("desktop-ssd: result=%s reaped=%u errors=%u\n",failed?"FAIL":"PASS",s.child_reaped,s.child_errors);
     return failed?1:s.session_child && s.end_committed?s.end_action:0;
 }

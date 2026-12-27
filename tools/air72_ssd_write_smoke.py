@@ -40,6 +40,26 @@ def debug(path, command):
     return subprocess.check_output(["debugfs", "-R", command, path], text=True)
 
 
+def set_fields(disk, ubuntu, path, **fields):
+    """Copy only the edited inode block back to the disposable disk."""
+    for field, value in fields.items():
+        subprocess.run(["debugfs", "-w", "-R", f"set_inode_field {path} {field} {value}", ubuntu], check=True)
+    block = int(re.search(r"located at block (\d+)", debug(ubuntu, f"imap {path}"))[1])
+    with disk.open("r+b") as raw, ubuntu.open("rb") as volume:
+        volume.seek(block * 4096)
+        raw.seek(BASE + block * 4096)
+        raw.write(volume.read(4096))
+
+
+def check_attributes(ubuntu, path, uid, gid, mode):
+    stat = debug(ubuntu, f"stat {path}")
+    owner = re.search(r"User:\s+(\d+)\s+Group:\s+(\d+)", stat)
+    access = re.search(r"Mode:\s+([0-7]+)", stat)
+    if not owner or not access or (int(owner[1]), int(owner[2]), int(access[1], 8)) != (uid, gid, mode):
+        raise RuntimeError(f"Expected {uid}:{gid} mode {mode:04o} on {path}, got {stat}")
+    return int(re.search(r"Inode:\s+(\d+)", stat)[1])
+
+
 def protected(disk):
     # The only admitted window is the Linux partition.
     with disk.open("rb") as f:
@@ -70,19 +90,39 @@ def main(home=False):
                         kernel_path=BUILD / "air72-ssd-vm/srvros.elf", immediate=True,
                         cmdline="srvros.log=debug srvros.storage=ram")
         ubuntu = tmp / "ubuntu"
+        partition(disk, ubuntu)
+        path = "/home/paul/existing.txt"
+        set_fields(disk, ubuntu, path, uid=1001, gid=1002)
+        original = check_attributes(ubuntu, path, 1001, 1002, 0o600)
         before = protected(disk)
         for case, value in (("create", "first-boot"), ("overwrite", "second-boot")):
             trial(tmp, iso, disk, case, b"mounted /internal type=ext4 mode=rw", data=True, mutate=True)
             partition(disk, ubuntu)
             subprocess.run(["e2fsck", "-fn", ubuntu], check=True)
-            for path, content in (("home/paul/proof.txt", value), ("home/paul/existing.txt", "updated"),
+            for name, content in (("home/paul/proof.txt", value), ("home/paul/existing.txt", "updated"),
                                   ("usr/share/note.txt", "second-location"),
                                   ("hard-link", "Read-only linked document.\n" * 240)):
-                if debug(ubuntu, f"cat /{path}") != content:
-                    raise RuntimeError(f"{case} persisted bytes mismatch in {path}")
+                if debug(ubuntu, f"cat /{name}") != content:
+                    raise RuntimeError(f"{case} persisted bytes mismatch in {name}")
+            if check_attributes(ubuntu, path, 1001, 1002, 0o600) != original:
+                raise RuntimeError("Editing replaced the original inode")
+            copied = check_attributes(ubuntu, "/home/paul/plain", 0, 0, 0o600)
+            moved = check_attributes(ubuntu, "/home/paul/renamed", 1001, 1002, 0o600)
+            if len({original, copied, moved}) != 3:
+                raise RuntimeError("Copies share an inode")
+            if case == "create":
+                renamed = moved
+            elif renamed != moved:
+                raise RuntimeError("Ordinary overwrite replaced the preserved destination")
+            for name, expected in (("plain", "updated"), ("renamed", "updated" if case == "create" else "script"),
+                                   ("archive/script", "script")):
+                if debug(ubuntu, f"cat /home/paul/{name}") != expected:
+                    raise RuntimeError(f"Wrong {name} contents")
+            check_attributes(ubuntu, "/home/paul/archive", os.getuid(), os.getgid(), 0o700)
+            check_attributes(ubuntu, "/home/paul/archive/script", os.getuid(), os.getgid(), 0o751)
             if protected(disk) != before:
                 raise RuntimeError("write outside Ubuntu")
-            print(f"PASS {case} clean Ubuntu, verified contents, unchanged EFI and GPT", flush=True)
+            print(f"PASS {case} clean Ubuntu, verified contents and Unix metadata, unchanged EFI and GPT", flush=True)
         # Mark recovery required with a valid superblock checksum.
         with disk.open("r+b", buffering=0) as raw:
             raw.seek(BASE + 1024)
@@ -96,13 +136,7 @@ def main(home=False):
             raw.seek(BASE + 1024)
             raw.write(clean)
         # debugfs updates the inode checksum. Only the link count is wrong.
-        path = "/home/paul/existing.txt"
-        subprocess.run(["debugfs", "-w", "-R", f"set_inode_field {path} links_count 2", ubuntu], check=True)
-        block = int(re.search(r"located at block (\d+)", debug(ubuntu, f"imap {path}"))[1])
-        with disk.open("r+b") as raw, ubuntu.open("rb") as volume:
-            volume.seek(block * 4096)
-            raw.seek(BASE + block * 4096)
-            raw.write(volume.read(4096))
+        set_fields(disk, ubuntu, path, links_count=2)
         trial(tmp, iso, disk, "rw-ownership", b"ext4 refused", data=True)
 
 

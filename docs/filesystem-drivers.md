@@ -312,8 +312,10 @@ readback, error cleanup and unchanged read-only disk hashes. Writable tests
 also use `debugfs`, check remounts and inject failures, torn writes and
 power cuts during both mutation and replay.
 With a staged ISO tree, run the following to exercise the rename syscall
-and a write-enabled USB device with an exFAT system in QEMU. The smoke
-test adds its guest program to a temporary copy of the initramfs.
+and two write-enabled USB devices with an exFAT system in QEMU. The
+smoke test adds its guest program to a temporary copy of the initramfs.
+It moves a private file between ext2 volumes, checks source removal and
+destination contents and mode `0600`, then checks both volumes offline.
 
 ```sh
 tools/host-env.sh make build/userspace/test_ext2_rename_guest.elf build/tests/ext2-write-host

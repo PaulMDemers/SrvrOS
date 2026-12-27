@@ -108,8 +108,29 @@ use disposable disks. A [physical write test](machines/macbookair7-2-current.md#
 verified creation, replacement and persistence across a clean reboot on
 the reference Air. A [desktop trial](machines/macbookair7-2-current.md#december-26-files-write-trial)
 verified Duplicate, Rename and Open in Files and the resulting contents
-after reboot. Editing and saving from Text and power-loss recovery remain
-untested on this SSD.
+after reboot. A [physical permission trial](machines/macbookair7-2-current.md#december-26-physical-permission-trial)
+verified a private `0600` duplicate, masked creation, explicit ownership
+preservation and overwrite on the same SSD. Editing and saving from Text
+and power-loss recovery remain untested on this SSD.
+
+On writable ext4, Files Duplicate, Copy To and ordinary `cp` create
+a new inode owned by the calling UID and GID. The caller’s creation
+mask removes bits from the source’s read, write and execute permissions.
+In the privileged RAM desktop a user-owned `0600` file therefore yields
+a `root:root` copy with mode `0600`. The Ubuntu user may need root to
+read that copy. Renaming within the same filesystem keeps the inode,
+ownership and permissions. Ordinary `cp` over an existing file keeps the
+destination’s ownership and access permissions. Only a cross-filesystem
+move can use the `mv` copy-and-remove fallback. Its new file uses the
+caller’s credentials and masked source access bits.
+
+Use `cp -p source destination` to request the source’s numeric UID, GID
+and access permissions, or `cp -a` for a tree of regular files and
+directories. `--preserve=mode` and `--preserve=ownership` select either
+attribute separately. A caller who cannot assign the requested ownership
+gets an error. These options cover the nine access bits and numeric
+ownership only. They do not copy timestamps, special mode bits, ACLs,
+extended attributes or link relationships.
 
 Choose one mode per RAM boot. In the console, use `ssd mount rw` and
 wait for the ownership scan and `mounted /internal type=ext4 mode=rw`.

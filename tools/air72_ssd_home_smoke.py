@@ -10,7 +10,7 @@ import tempfile
 
 import hardware_boot as boot
 from air72_ssd_smoke import BUILD, ROOT, digest, fixture
-from air72_ssd_write_smoke import debug, partition, protected
+from air72_ssd_write_smoke import check_attributes, debug, partition, protected, set_fields
 from desktop_foundation_smoke import QMP
 from displayd_resolution_smoke import build_iso
 from exfat_test_image import ExfatFixture, check_clean_image
@@ -18,7 +18,7 @@ from hardware_boot_smoke import wait_for
 from test_intel_gt_early_q35 import workspace
 
 
-def trial(root, disk, browse, *, data=False, token=None, conflict=False):
+def trial(root, disk, browse, *, data=False, token=None, conflict=False, permissions=False):
     release = "7211223344556677"
     config = boot.limine_config(release, boot.AIR_HOME + "v22-desktop-72ab1234")
     recipe = next(line.split("cmdline: ", 1)[1] for line in config.splitlines() if "cmdline: " in line)
@@ -43,6 +43,15 @@ def trial(root, disk, browse, *, data=False, token=None, conflict=False):
     review.mkdir(exist_ok=True)
     log = review / f"air72-ssd-home-{case}.log"
     log.unlink(missing_ok=True)
+    if write:
+        folder = f"/home/paul/srvros-files-{token}"
+        ubuntu = root / "ubuntu"
+        partition(disk, ubuntu)
+        set_fields(disk, ubuntu, f"{folder}/source.txt", uid=1001, gid=1002)
+        if permissions:
+            set_fields(disk, ubuntu, f"{folder}/z-mode.txt", uid=1001, gid=1002)
+            executable = check_attributes(ubuntu, f"{folder}/z-mode.txt", 1001, 1002, 0o751)
+        original = check_attributes(ubuntu, f"{folder}/source.txt", 1001, 1002, 0o600)
     before = protected(disk) if write else digest(disk)
     cmd = ["qemu-system-x86_64", "-M", "q35", "-m", "2048", "-cdrom", iso,
            "-drive", f"if=pflash,format=raw,readonly=on,file={os.environ['OVMF_CODE']}",
@@ -83,10 +92,23 @@ def trial(root, disk, browse, *, data=False, token=None, conflict=False):
     if write:
         if protected(disk) != before:
             raise RuntimeError("Write outside Ubuntu partition")
-        ubuntu = root / "ubuntu"
         partition(disk, ubuntu)
         subprocess.run(["e2fsck", "-fn", ubuntu], check=True)
-        folder = f"/home/paul/srvros-files-{token}"
+        if check_attributes(ubuntu, f"{folder}/source.txt", 1001, 1002, 0o600) != original:
+            raise RuntimeError("Source inode changed")
+        duplicate = check_attributes(ubuntu, f"{folder}/verified.txt", 0, 0, 0o600)
+        if permissions:
+            ids = {original, duplicate}
+            for name, attrs in (("z-mode.txt", (1001, 1002, 0o751)), ("masked.txt", (0, 0, 0o700)),
+                                ("preserved.txt", (1001, 1002, 0o751)), ("replaced.txt", (1001, 1002, 0o600))):
+                inode = check_attributes(ubuntu, f"{folder}/{name}", *attrs)
+                if inode in ids or (name == "z-mode.txt" and inode != executable):
+                    raise RuntimeError(f"Wrong inode for {name}")
+                ids.add(inode)
+                if debug(ubuntu, f"cat {folder}/{name}") != f"#!/bin/false\n# {token}\n":
+                    raise RuntimeError(f"Wrong {name} contents")
+        if duplicate == original:
+            raise RuntimeError("Duplicate aliases its source")
         for name in ("source.txt", "verified.txt"):
             if debug(ubuntu, f"cat {folder}/{name}") != f"SrvrOS Files trial {token}\n":
                 raise RuntimeError(f"Wrong {name} content")
@@ -110,6 +132,8 @@ def trial(root, disk, browse, *, data=False, token=None, conflict=False):
         if conflict:
             markers += [b"desktop-ssd: Files fixture refused", b"desktop-ssd: result=FAIL"]
         else:
+            if permissions:
+                markers += [b"desktop-ssd: permissions=PASS"]
             # A modal window may be visible before the new parent menu arrives.
             # Require a new revision for each prompt and subsequent action.
             steps = re.findall(rb"desktop-ssd: Files input step=(\d+) [^\n]*? menu=(\d+)", record)
@@ -139,7 +163,7 @@ def trial(root, disk, browse, *, data=False, token=None, conflict=False):
     for marker in markers:
         if marker not in record:
             raise RuntimeError(f"Missing {marker!r} in {case} USB log")
-    status = "verified both files, clean ext4" if write else "unchanged SSD, zero writes and flushes"
+    status = "verified independent inodes, owners and 0600 modes, clean ext4" if write else "unchanged SSD, zero writes and flushes"
     print(f"PASS Home {case}, {status}, clean USB log", flush=True)
 
 
@@ -147,8 +171,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--files-write", action="store_true")
     parser.add_argument("--release")
+    parser.add_argument("--permissions", action="store_true")
     args = parser.parse_args()
-    if args.files_write or args.release:
+    if args.files_write or args.release or args.permissions:
         token = "7211223344556677"
         if args.release:
             if not boot.RELEASE_RE.fullmatch(args.release):
@@ -162,8 +187,8 @@ if __name__ == "__main__":
         for conflict in (False, True):
             with tempfile.TemporaryDirectory(prefix="air72-files-") as folder:
                 tmp = Path(folder)
-                ssd = fixture(tmp, data=True, files_token=token, conflict=conflict)
-                trial(tmp, ssd, True, data=True, token=token, conflict=conflict)
+                ssd = fixture(tmp, data=True, files_token=token, conflict=conflict, permissions=args.permissions)
+                trial(tmp, ssd, True, data=True, token=token, conflict=conflict, permissions=args.permissions)
         raise SystemExit
     with tempfile.TemporaryDirectory(prefix="air72-home-") as folder:
         tmp = Path(folder)

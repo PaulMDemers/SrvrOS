@@ -107,8 +107,11 @@ does not qualify a physical device.
   on this Air’s existing ext4 partition. In a separate
   [Files trial](machines/macbookair7-2-current.md#december-26-files-write-trial),
   Files duplicated and renamed a document and opened it in Text. Ubuntu
-  verified both files after reboot. The Wi-Fi check was incomplete.
-  Ordinary Home still mounts the SSD read-only.
+  verified both files after reboot. The merged build also completed the
+  Wi-Fi connection and DHCP checks. A later [permission trial](machines/macbookair7-2-current.md#december-26-physical-permission-trial)
+  verified root-owned private copies, masked permissions, `cp -p` and
+  overwrite. Wi-Fi scanning was incomplete on that later run. Ordinary
+  Home still mounts the SSD read-only.
 - The [December 24 external ext4 trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
   verified two EFI boots and console file persistence on one 29.3 GiB USB drive
   with AHCI disabled. A 480 MiB stick stopped in recovery before init.

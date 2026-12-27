@@ -23,7 +23,7 @@ LENGTH = 488028160
 FS_UUID = "72827282-7282-4282-8282-728272827282"
 
 
-def fixture(tmp, *, reference=False, data=False, trial_marker=None, conflict=False, files_token=None):
+def fixture(tmp, *, reference=False, data=False, trial_marker=None, conflict=False, files_token=None, permissions=False):
     disk = tmp / "air.raw"
     tree = tmp / "tree"
     docs = tree / "usr/share/doc"
@@ -47,6 +47,11 @@ def fixture(tmp, *, reference=False, data=False, trial_marker=None, conflict=Fal
         home.mkdir(parents=True, mode=0o700)
         (home / "existing.txt").write_text("from-linux")
         (home / "existing.txt").chmod(0o600)
+        package = home / "package"
+        package.mkdir()
+        package.chmod(0o700)
+        (package / "script").write_text("script")
+        (package / "script").chmod(0o751)
         os.link(licenses / "LGPL-3", tree / "hard-link")
         os.mkfifo(home / "pipe")
         with (home / "large").open("xb") as f:
@@ -60,6 +65,10 @@ def fixture(tmp, *, reference=False, data=False, trial_marker=None, conflict=Fal
         source = trial / "source.txt"
         source.write_text(f"SrvrOS Files trial {files_token}\n")
         source.chmod(0o600)
+        if permissions:
+            executable = trial / "z-mode.txt"
+            executable.write_text(f"#!/bin/false\n# {files_token}\n")
+            executable.chmod(0o751)
         if conflict:
             (trial / "verified.txt").write_text("must survive")
     if trial_marker:
@@ -168,11 +177,18 @@ def trial(tmp, iso, disk, case, expected, *, data=False, mutate=False):
                             check("write /internal/home/paul/pipe forbidden", b"write: failed")
                             check("write /internal/home/paul/large forbidden", b"write: failed")
                             check("write /internal/hard-link forbidden", b"write: failed")
+                            home = "/internal/home/paul"
                             if case == "create":
                                 check("cat /internal/home/paul/existing.txt", b"from-linux")
                                 check("write /internal/home/paul/existing.txt updated", b"write: /internal/")
                                 check("write /internal/usr/share/note.txt second-location", b"write: /internal/")
+                                for cmd in (f"cp {home}/existing.txt {home}/plain",
+                                            f"cp -p {home}/existing.txt {home}/preserved",
+                                            f"mv {home}/preserved {home}/renamed",
+                                            f"cp -a {home}/package {home}/archive"):
+                                    check(f"run /fat/bin/{cmd}", b"exited status=0")
                             if case == "overwrite":
+                                check(f"run /fat/bin/cp {home}/package/script {home}/renamed", b"exited status=0")
                                 check("cat /internal/home/paul/existing.txt", b"updated")
                                 check("cat /internal/usr/share/note.txt", b"second-location")
                                 check("cat /internal/home/paul/proof.txt", b"first-boot")
