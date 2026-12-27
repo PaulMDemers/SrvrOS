@@ -1,9 +1,19 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-26 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-27 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
+
+**December 27 physical regression.** Release `f8075f2e626cb672` from
+`ad5dc43f0` completed one of two requested S3 cycles in session
+`000663973952e49c-00`. Home PID 2 resumed, drew four more frames and
+reconnected to Wi-Fi. The second attempt stopped during wake-source
+checks before S3 entry. SrvrOS restored the USB workspace, saved
+`exit.log` and restarted automatically. All 13 hashes and recovery
+`ae7b5048c0683033` verified. Ubuntu returned with no pending one-shot.
+The [second attempt](../air72-sleep.md#december-27-merged-regression)
+reproduced the December 23 refusal. The specific check is still unknown.
 
 **December 26 integration.** Merged main through `7a0b472bf` into
 `device/macbookair7-2/sleep-wake` with Apps `16bacfa4`, UI `7ddcbd3e`
@@ -20,8 +30,7 @@ suspended and resumed in the same boot with the generic S3 fixture.
 Both AIRBOOT and direct Limine correctly refused the Air-specific S3
 image on Q35 and saved USB reports. Home opened the lid checklist in
 Text. The SSD edit and collision checks and the Files USB hotplug
-test also passed in QEMU. Revision 47 remains the latest physical
-sleep observation.
+test also passed in QEMU.
 
 **December 23 baseline.** The sleep branch was rebased on main `3f191f990`
 (#687) with Apps `6815962d0`, UI `4c05fc09c` and Ports `9ee416270`.
@@ -75,7 +84,7 @@ Revision 46, release `a9c5c6ffc80786ec` from `8be686a21`, verified all
 Wi-Fi. On the second dark screen a power tap produced no visible response
 and the operator forced shutdown. There is no second wake or exit log.
 
-**Batch 9 paused after revision 47.** Release `e4ad450a4ea51579`
+**December 23 revision 47.** Release `e4ad450a4ea51579`
 from `2bf35cad6` saved session `000663558902fdbb-00`. All 13 hashes,
 the changed Ubuntu boot ID and recovery `ae7b5048c0683033` verified.
 Home PID 2 returned through Wi-Fi and saved the second preparation.

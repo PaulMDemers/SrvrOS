@@ -2660,6 +2660,28 @@ later notification handler runs. The failing predicate was not logged.
 When work resumes, capture the reason at the initial source checks
 before deciding how to service a retained notification.
 
+### December 27 merged regression
+
+Release `f8075f2e626cb672` from `ad5dc43f0` ran revision 47 with AC and
+the direct workspace USB. In session `000663973952e49c-00` the first
+wake passed the kernel, panel, input and service checks. The compositor
+presented four more frames and Wi-Fi reconnected. The second preparation
+extended the first link log through `00000002-park.log`.
+
+The second request stopped in step 3 before timer parking or wake
+vector setup. The 14 recorded lines covering rearm, wake sources and
+rollback matched December 23. The first arm passed. During the second
+arm, `wake_window` recorded PM status 1 and returned before the second
+status read, with no pairing or samples. The EC reported `0x20` at
+rearm and event setup. The log cannot establish whether that notification
+was still pending during the first idle check. Record the first failing
+condition in the initial checks without relaxing the entry requirements.
+
+Stage 8 confirmed that USB recovery was safe. Interrupts and scheduling
+resumed, the workspace reopened and the trial saved `exit.log` before
+the automatic restart observed by the operator. All 13 hashes verified.
+There was no second S3 entry or wake.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure
