@@ -9378,3 +9378,14 @@ Next test fresh validation of both paths at successful EFI return
 in a VM, including loss of either path, altered permissions, changed
 cache selection and extra aliases. Keep physical post-exit register
 access blocked pending that qualification and live mapping evidence.
+
+### Paired CPU paths at EFI return · scope · 2026-12-27
+
+From `c9517b112`, main inspected at `cdd4ded7d`. Exercise both
+observed 2 MiB paths across a successful EFI exit in disposable
+single-vCPU KVM guests. Test permission, cache and alias changes,
+retain the independent whole-map check and report no grants. Limit
+changes to the Pro VM fixture, tests and notes. Use only private guest
+pages for injected changes. Preserve native boot files, recovery,
+scheduling, USB timing, storage and the Wi-Fi fence. No remapper or
+GPU access, physical install or reboot.
