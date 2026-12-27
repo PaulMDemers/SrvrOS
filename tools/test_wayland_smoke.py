@@ -1,7 +1,7 @@
 """Serial evidence from a desktop and its clients can share a line."""
 import unittest
 
-from wayland_smoke import check_retirements
+from wayland_smoke import check_retirements, check_window_lifetimes
 
 
 class RetirementTest(unittest.TestCase):
@@ -24,6 +24,29 @@ class RetirementTest(unittest.TestCase):
                          (b'pid=16\r\n', b'pid=unknown message\r\n16\r\n')]:
             with self.subTest(new=new), self.assertRaises(RuntimeError):
                 check_retirements(self.complete.replace(old, new))
+
+
+class WindowLifetimeTest(unittest.TestCase):
+    complete = (b'desktop-launch: app=0 pid=15 exec_us=300 async=yes\r\n'
+                b'deskd: opened pid=15 window=0 id=1 parent=0\r\n'
+                b'desktop-launch: app=2 pid=17 exec_us=900 async=yes\r\n'
+                b'app-timing: pid=17 role=2 window=1 stage=canvas-adopt edge=end\r\n'
+                b'deskd: child-exit pid=17 status=0 tick=40\r\n'
+                b'deskd: child-exit pid=15 status=0 tick=42\r\n')
+    split = complete.replace(b'pid=17 exec_us=',
+                             b'pid=1app-timing: pid=17 role=2 window=0 stage=main-entry\r\n'
+                             b'app-phase-sched: pid=17 role=2 window=0 stage=document7 exec_us=')
+
+    def test_launch_interrupted_by_text(self):
+        check_window_lifetimes(self.complete)
+        check_window_lifetimes(self.split)
+
+    def test_invalid_launch(self):
+        for old, new in [(b'document7', b'document8'), (b'async=yes', b'async=no'),
+                         (b'app-phase-sched:', b'unrelated:'), (b'canvas-adopt', b'other'),
+                         (b'pid=17 status=0', b'pid=17 status=1')]:
+            with self.subTest(new=new), self.assertRaises(RuntimeError):
+                check_window_lifetimes(self.split.replace(old, new))
 
 
 if __name__ == '__main__':
