@@ -14,7 +14,7 @@ short and put new trial details in the matching record.
 | MacBookPro8,1 | [Unit](macbookpro8-1.md) | Staged EHCI input, Sandy Bridge page flips and two lid cycles on the unified RAM desktop |
 | MacBookAir7,2 | [Current](macbookair7-2-current.md) · [Journal](macbookair7-2.md) | Integrated Home, internal SSD browsing and opt-in writes, device retirement and recovery |
 | MacBookAir6,1 | [Unit](macbookair6-1.md) | Persistent Home, connected workload and evidence across boots |
-| MacBookPro11,2 | [Unit](macbookpro11-2.md) | Retina 2× Home, sustained input and saved BCM4360 Wi-Fi with automatic reconnection |
+| MacBookPro11,2 | [Unit](macbookpro11-2.md) | Retina 2× Home, sustained input, lid suspend-to-idle and saved BCM4360 Wi-Fi with automatic reconnection |
 | MacBookAir6,2 | [Unit](macbookair6-2.md) | Tear-free USB Home with continuous input, power monitoring, lighting and audio. Private BCM4360 passed DHCP and ping. Saved startup was simulated. SSD is opt-in and read-only. |
 | MacBookAir7,1 | [Unit](macbookair7-1.md) | Saved Wi-Fi, lighting and trackpad timing |
 | MacBookPro12,1 | [Unit](macbookpro12-1.md) | Offline 2× USB Home, trackpad gestures, seven hotkeys and [hardware double buffering](macbookpro12-1.md#2026-12-27--double-buffered-home) |

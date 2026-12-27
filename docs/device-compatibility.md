@@ -46,7 +46,7 @@ Trackpad entries do not cover every gesture, tap threshold or palm rejection.
 | Fan speed readout | 1 fan | 1 fan | 1 fan | 1 fan | 1 fan | 2 fans | 1 fan |
 | Battery level | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Unplug and reconnect | Yes | Yes | Yes | Yes | Yes | Yes | Limited |
-| Lid suspend and wake | — | — | — | — | Yes | — | — |
+| Lid suspend and wake | — | — | — | — | Yes | Yes | — |
 
 Fan and battery readings are observations. Fan control, charger control and
 runtime estimates require separate evidence. GPU idle or CPU sleep-state
@@ -128,6 +128,7 @@ does not qualify a physical device.
 
 ### MacBookPro11,2
 
+- [Lid suspend-to-idle](machines/macbookpro11-2.md#lid-suspend-to-idle-in-unified-home--27-december-2026) resumed the same desktop twice on AC power. The built-in BCM4360 reconnected automatically and passed DHCP and three gateway pings after each wake. Firmware S3 and battery savings remain unverified.
 - [Keyboard brightness](machines/macbookpro11-2.md#keyboard-backlight-in-unified-home--27-december-2026) worked on the internal keyboard with F5 and F6. The operator also confirmed the slider in Settings → Devices.
 - [Standard Unified Home](machines/macbookpro11-2.md#current-handoff) uses 2× presentation and USB Home. On this Mac the private build saved a WPA2 network and reconnected automatically on the next boot using the built-in BCM4360. Both boots passed DHCP and three gateway pings. [Headphone playback](machines/macbookpro11-2.md#headphone-isolation-preflight) was separately confirmed. [Battery monitoring](machines/macbookpro11-2.md#automatic-battery-monitoring) tracked AC removal and reconnection while both fans continued reporting.
 - [Individual USB Wi-Fi tests](machines/macbookpro11-2.md#usb-wi-fi-release-check) passed with Edimax MT7610U at 5 GHz and Realtek RTL8188CU and Netgear RTL8822BU at 2.4 GHz through the tested hub. Switching adapters within one boot remains unverified.

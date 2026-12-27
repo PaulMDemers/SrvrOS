@@ -4,6 +4,8 @@ Updated 2026-12-27. **Native desktop, input, screen and keyboard brightness, spe
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
+Two consecutive lid closes suspended Home to idle. Opening the lid resumed
+the same desktop and restored Wi-Fi each time.
 Edimax, Realtek and Netgear USB Wi-Fi passed their release checks through
 the same hub.**
 
@@ -14,11 +16,33 @@ Dated sections retain the bring-up history.
 
 ### Lid suspend-to-idle in Unified Home · 27 December 2026
 
-**In development, awaiting hardware verification.** Can a lid close and
-reopen suspend and resume the same Pro11,2 Home twice? Base `c2e1ee9fb`,
-Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`. Two inventory
-passes on this machine found a readable-size candidate, one-byte
-`MSLD` of type `ui8 `. Verify its read flag and open state at runtime.
+**Verified twice on this Mac.** Release `a523fd40bb1a3003` from
+`f69c90cc7` passed both Retina VM boots and matched the installed image.
+The operator confirmed wake and automatic Wi-Fi reconnection on both
+lid opens. Session `session-000663a3928717f2-00` recorded both cycles
+in desktop PID 1 with no restart or restore failure.
+
+| Cycle | Suspended | CPU halts | Frame at wake | DHCP | Gateway replies |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 11.5 s | 1,150 | 53 | ACK | 3/3 |
+| 2 | 14.7 s | 1,470 | 476 | ACK | 3/3 |
+
+The built-in BCM4360 joined the saved network at startup and after each
+wake. All three leases completed, with no profile writes or link losses.
+The desktop presented 248 further frames after the second wake, 724 in
+total with zero drops. The display retired cleanly, Home synced and
+released the USB mount, and Ubuntu returned. All four logs matched on
+replay. All 577 prior files were unchanged. Recovery `b9104e58fb899f42`
+matched its archive. Keep the earlier `8dba542880f65b1b` archive too.
+
+**Scope.** AC and USB attached. This is suspend-to-idle with a timed
+lid read. Firmware S3 and battery savings remain unverified. The
+keyboard light stayed at zero. The broader checklist still lacks the
+early Wi-Fi menu and hotkey markers. Confirm the early click separately
+before declaring the startup freeze resolved.
+
+Base `c2e1ee9fb`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`.
+The SMC worker verified the one-byte `MSLD` descriptor and open state.
 
 **First physical attempt incomplete.** On release `3ddbae50e642c632`
 (`7bc902254`) opening the Wi-Fi list a few seconds into startup left
@@ -26,27 +50,11 @@ the desktop visible with no input. The lid had never been closed.
 No new session survived. All 577 prior USB files matched the baseline.
 The specific cause remains unconfirmed.
 
-Retry the early Wi-Fi click first. Queue one Settings launch through
-discovery, saved join and gateway check. Start lid polling after startup.
-The desktop consumes fresh worker results without performing SMC I/O.
-Only the parked loop polls the lid synchronously. Save the initial USB
-log before display entry, omit periodic saves and finish that same
-session on exit.
-
-Use the desktop SMC worker's idle gaps and the pinned Retina presenter.
-After a stable close, park the scheduler, blank the panel and keyboard
-and halt between timed lid reads. Preserve RAM, USB Home and device
-ownership. Recheck the display and restore both brightness levels on
-open. No firmware S3 entry, AML, device reset or wake-vector change.
-The Air7,2 branch (#669) saw a second wake-source refusal. Pro8,1 uses
-different USB, graphics and firmware paths.
-
-Check two lid cycles with the same document, input, audio, Wi-Fi and
-lights after each wake. Record sleep duration, CPU halts, resumed frames
-and clean exit. Stop on a sensor or restore fault. Return to console
-for Ubuntu and compare the saved session. Keep release `8dba542880f65b1b`
-archived and `b9104e58fb899f42` as recovery. Deep sleep and battery
-savings require separate measurements.
+The retry queues early clicks through discovery, autojoin and the
+gateway check. The SMC worker supplies fresh lid samples between
+telemetry transactions. Only the parked loop polls the lid synchronously.
+The initial USB snapshots precede display entry. Use `exit.log` for
+the desktop, lid and reconnect records.
 
 ### Keyboard backlight in Unified Home · 27 December 2026
 
