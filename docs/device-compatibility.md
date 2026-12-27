@@ -6,7 +6,7 @@ Air6,2 reviewed 22 December 2026 through [private Home release `11b8a6446c8a4dd3
 Air7,1 reviewed 22 December 2026 through [Saved Home release `7d205a635fa64b5c`](machines/macbookair7-1.md#saved-home-trackpad-timing).
 
 Seven Intel Macs have run the native desktop. Six have demonstrated tear-free
-presentation on the internal panel. Five have connected using built-in Wi-Fi.
+presentation on the internal panel. Six have connected using built-in Wi-Fi.
 Two more models are planned. No model has a qualified internal-disk installation.
 
 **How to read the tables** — **Yes** means the function worked on the recorded
@@ -56,7 +56,7 @@ measurements do not count as a lid suspend and wake cycle.
 
 | Capability | Air6,1 | Air6,2 | Air7,1 | Air7,2 | Pro8,1 | Pro11,2 | Pro12,1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Built-in Wi-Fi | Yes | Yes | Yes | Yes | Limited | — | Blocked |
+| Built-in Wi-Fi | Yes | Yes | Yes | Yes | Limited | Yes | Blocked |
 | USB Wi-Fi | — | — | — | Yes | — | Yes | — |
 | Wired Ethernet | — | — | — | USB ECM | BCM57765 | USB ECM | — |
 | Persistent USB workspace | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -128,8 +128,8 @@ does not qualify a physical device.
 
 ### MacBookPro11,2
 
-- [Standard offline Unified Home](machines/macbookpro11-2.md#standard-offline-unified-home) uses 2× presentation and USB Home. [Headphone playback](machines/macbookpro11-2.md#headphone-isolation-preflight) was separately confirmed. [Battery monitoring](machines/macbookpro11-2.md#automatic-battery-monitoring) tracked AC removal and reconnection while both fans continued reporting.
-- [Individual USB Wi-Fi tests](machines/macbookpro11-2.md#usb-wi-fi-release-check) passed with Edimax MT7610U at 5 GHz and Realtek RTL8188CU and Netgear RTL8822BU at 2.4 GHz through the tested hub. Switching adapters in one boot and internal BCM4360 operation remain separate work.
+- [Standard Unified Home](machines/macbookpro11-2.md#current-handoff) uses 2× presentation and USB Home. On this Mac the private build saved a WPA2 network and reconnected automatically on the next boot using the built-in BCM4360. Both boots passed DHCP and three gateway pings. [Headphone playback](machines/macbookpro11-2.md#headphone-isolation-preflight) was separately confirmed. [Battery monitoring](machines/macbookpro11-2.md#automatic-battery-monitoring) tracked AC removal and reconnection while both fans continued reporting.
+- [Individual USB Wi-Fi tests](machines/macbookpro11-2.md#usb-wi-fi-release-check) passed with Edimax MT7610U at 5 GHz and Realtek RTL8188CU and Netgear RTL8822BU at 2.4 GHz through the tested hub. Switching adapters within one boot remains unverified.
 
 ### MacBookPro12,1
 

@@ -40,7 +40,10 @@ static bool profile_disk_write(void);
 #include <srvros/workspace.h>
 #include <srvros/scheduler.h>
 extern const uint8_t bcm_home_wrap[16];
-#ifdef SRVROS_AIR62_SAVED
+#ifdef SRVROS_PRO112_WIFI
+static const char profile_path[]="/work/srvros-work/pro112-networks-v1.bin";
+static const char profile_temp[]="/work/srvros-work/pro112-networks-v1.tmp";
+#elif defined(SRVROS_AIR62_SAVED)
 static const char profile_path[]="/work/srvros-work/air62-networks-v1.bin";
 static const char profile_temp[]="/work/srvros-work/air62-networks-v1.tmp";
 #else
@@ -177,7 +180,7 @@ static void profile_rows(void) {
             profiles.offline|=1u<<i;
         }
         profiles.saved|=1u<<i;
-#if defined(SRVROS_AIR71_SAVED) || defined(SRVROS_AIR62_SAVED)
+#if defined(SRVROS_AIR71_SAVED) || defined(SRVROS_AIR62_SAVED) || defined(SRVROS_PRO112_WIFI)
         /* Discovery keeps separate rows for channel 161 and the other
          * band. The saved network identity covers both advertisements. */
         for(unsigned j=i+1;j<personal.count;j++)

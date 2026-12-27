@@ -31,13 +31,17 @@ def source_step(operation, source, stage, run, volume, qemu, release=None):
     if operation == "stage":
         if "desktop_retina" not in inspect.signature(boot.stage).parameters:
             raise ValueError("Selected checkout lacks the Retina staging recipe")
-        release = boot.stage(desktop_retina=True, desktop_volume=volume)
+        # Use ordinary desktop staging on a configured Pro unless the
+        # caller chose a specific diagnostic. Older checkouts lack the selector.
+        standard_wifi = (not any(k.startswith("SRVROS_PRO112_") and v == "1" for k, v in os.environ.items())
+                         and getattr(boot, "pro112_wifi_home", lambda: False)())
+        release = boot.stage(desktop_retina=not standard_wifi, desktop_volume=volume)
         manifest = boot.verify(stage / release, release)
         profile = next(("-pro112-"+name for name in ("series","sample","wake","park","rehearse","flip","pair","dual","motion","startup","immediate","composite","broker","present","live","forced","apps","interactive")
                         if os.environ.get("SRVROS_PRO112_"+name.upper()) == "1"), "")
         if os.environ.get("SRVROS_PRO112_HOME") == "1":
             profile = "-pro112-interactive-home"
-        if os.environ.get("SRVROS_PRO112_UNIFIED") == "1":
+        if standard_wifi or os.environ.get("SRVROS_PRO112_UNIFIED") == "1":
             profile = "-pro112-interactive-home-unified"
         if any(os.environ.get("SRVROS_PRO112_"+key) == "1" for key in ("BIND", "GT", "OPREGION", "ROUTE")):
             profile = "-pro112-series"

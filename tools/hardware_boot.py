@@ -18,6 +18,7 @@ import tempfile
 from intel_edp_alias_flip import CURRENT_VERSION as ALIAS_FLIP_VERSION
 from intel_edp_peer_dma import VERSION as PEER_DMA_BOOT_VERSION
 from workflow.artifacts import copy_sparse_image
+from pro112_home import pro112_desktop_host, wifi_enabled as pro112_wifi_enabled
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / "build/hardware-boot"
@@ -673,12 +674,8 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
 AIR61_HOME_RE = re.compile(r"ram-usb-v[1234567]-air61-home-([0-9a-f]{8})")
 
 
-def pro112_desktop_host(dmi=Path("/sys/class/dmi/id")):
-    try:
-        return ((dmi / "product_name").read_text().strip() == "MacBookPro11,2" and
-                (dmi / "board_name").read_text().strip() == "Mac-3CBD00234E554E41")
-    except OSError:
-        return False
+def pro112_wifi_home():
+    return pro112_desktop_host() and pro112_wifi_enabled()
 
 
 def air61_desktop_host():
@@ -3512,6 +3509,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 if os.environ.get("SRVROS_PRO112_" + key.upper()) == "1"]
     battery_profiles = [key for key in ("info", "values", "desktop")
                         if os.environ.get("SRVROS_PRO112_BATTERY_" + key.upper()) == "1"]
+    wifi112 = os.environ.get("SRVROS_PRO112_WIFI") == "1"
+    if wifi112 and (profiles != ["unified"] or battery_profiles):
+        raise ValueError("Pro11,2 Wi-Fi requires Unified Home without battery diagnostics")
+    if profiles == ["unified"] and not battery_profiles:
+        wifi112 = wifi112 or pro112_wifi_home()
     if len(battery_profiles) > 1:
         raise ValueError("Choose one battery diagnostic")
     if battery_profiles and profiles != ["unified"]:
@@ -3529,7 +3531,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             version = f"ram-usb-v1-retina-pro112-{token}-desktop-{desktop_volume}"
         if profiles == ["unified"]:
             # Keep the metadata-only and bounded value builds explicit.
-            profile = "battery-" + (battery_profiles[0] if battery_profiles else "desktop")
+            profile = "wifi" if wifi112 else "battery-" + (battery_profiles[0] if battery_profiles else "desktop")
         sources["srvros.elf"] = ROOT / "build" / ("pro112-" + profile) / "srvros.elf"
     elif pro121_wake or pro121_auto:
         image = ROOT / ("build/pro121-auto" if pro121_auto else "build/pro121-wake")
@@ -3680,9 +3682,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["srvros.elf"] = ROOT / ("build/air61-wifi/srvros.elf" if air61_wifi else "build/air61-services/srvros.elf")
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and pro112_desktop_host():
-        # Use the same kernel and command as the qualified offline Home trial.
+        # Match Unified Home qualification, including the local Wi-Fi package.
         version = f"ram-usb-v1-retina-pro112-interactive-home-unified-desktop-{desktop_volume}"
-        sources["srvros.elf"] = ROOT / "build/pro112-battery-desktop/srvros.elf"
+        wifi112 = pro112_wifi_enabled()
+        sources["srvros.elf"] = ROOT / "build" / ("pro112-wifi" if wifi112 else "pro112-battery-desktop") / "srvros.elf"
     elif home == AIR71_HOME:
         version = version.replace("ram-usb-", AIR71_HOME, 1)
         if air71_keylight or air71_keylight_range:
@@ -3727,7 +3730,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         target = Path(tmp)
         (target / "loader").mkdir()
         for name, source in sources.items():
-            if pro81_wifi_desktop and name == "initramfs.tar":
+            if wifi112 and name == "srvros.elf":
+                (target / name).touch(mode=0o600)
+                shutil.copyfile(source, target / name)
+            elif pro81_wifi_desktop and name == "initramfs.tar":
                 private = target / name
                 private.touch(mode=0o600)
                 shutil.copyfile(source, private)

@@ -438,15 +438,59 @@ actual workspace partition-table type. Startup does not adjust the panel;
 Settings offers 5–100% only when the captured mode and period still match.
 Physical visible adjustment remains a separate acceptance check.
 
-On the captured MacBookPro11,2 board, build `make pro112-home` and stage
-with `python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"`.
-This selects [offline Unified Home](machines/macbookpro11-2.md#standard-offline-unified-home)
-with 2× page flipping, accelerated input, brightness, speaker controls
-and automatic read-only battery, CPU and dual-fan monitoring. Allow about
-15 seconds for the first percentage in the menu bar and System → Sensors.
-The monitor starts with Home and stops at exit. Keep the internal display active and
-the USB workspace attached. Use the exact-stage VM and recovery checks
-before installing a new release.
+On the configured MacBookPro11,2, ordinary `make` builds the private
+[Unified Home desktop](machines/macbookpro11-2.md#current-handoff) with
+built-in BCM4360 Wi-Fi alongside the generic ISO. To update just Home,
+stage it and check both VM boots, use the usual commands.
+
+```sh
+make pro112-home
+python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"
+tools/trial qualify retina --uuid "$SRVROS_USB_UUID"
+```
+
+No Wi-Fi flags are needed. Verify the same release ID in both stages
+and check recovery before installing the qualified stage. Keep the
+internal display active and the USB workspace attached. Home retains
+2× page flipping, accelerated input, brightness, speaker controls and
+read-only battery, CPU and dual-fan monitoring. Allow about 15 seconds
+for the first percentage in the menu bar and System → Sensors.
+
+**One-time setup on a matching board.** Run
+`make pro112-home-wifi BCM4360_STA="$local_sta_object"` with the local
+amd64 Broadcom STA object. This verifies the driver and stores it under
+`~/.local/share/srvros/private/pro112-home/`. Keep that directory and
+the separate wrapping key below across updates. Both survive
+`make distclean`. Run `make test-pro112-wifi` to check the controller.
+
+Without this setup, Home on the captured board defaults to the offline
+desktop. For an explicit offline test on this Mac, build
+`make pro112-battery-desktop` and prefix the qualification command with
+`SRVROS_PRO112_UNIFIED=1 SRVROS_PRO112_BATTERY_DESKTOP=1`.
+
+The Pro controller uses the measured 02:00.0 endpoint and checks the
+STA board identity before radio startup. It uses polling and the shared
+Haswell DMA path. Release `29a9e1c833a69ad5` saved the network on one
+boot and joined automatically on the next. Both boots passed WPA2,
+DHCP and the gateway check on the [physical Mac](machines/macbookpro11-2.md#current-handoff).
+Independent recovery from a hardware stall remains untested. The VM covers
+the desktop without a physical radio.
+
+In the saved Wi-Fi build, select a WPA2 Personal network in Settings →
+Wi-Fi, click **Save & join**, type the password and press Enter.
+**Connect** alone still joins once. **Ping OK** indicates three gateway
+replies. Use SrvrOS → Return to console to save logs and return to Ubuntu.
+Boot with the same USB workspace attached. The controller looks for
+saved networks and joins automatically. Settings opens if a choice is
+needed. To remove an entry, disconnect, select the network and click
+**Forget**.
+
+After a successful connection the controller stores the network name,
+channel and derived WPA2 key in a wrapped profile on the USB workspace
+at `/work/srvros-work/pro112-networks-v1.bin`. Up to eight networks fit.
+Keep `~/.local/share/srvros/private/pro112-wifi-v1.key` across rebuilds.
+The private image contains the wrapping key. Keep the kernel and its
+EFI copies private and keep the USB profile out of diagnostic archives.
 
 Use `--desktop-volume "$SRVROS_USB_UUID" --desktop-retina` for the Pro's
 attended default-scale trial. It requests the 2880 × 1800 panel mode and

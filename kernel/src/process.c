@@ -395,7 +395,27 @@ void process_context_restore(struct process_context *context, uint64_t value) __
 uint64_t gdt_default_kernel_stack_top(void);
 void gdt_set_kernel_stack(uint64_t stack_top);
 
+#ifdef SRVROS_PRO112_WIFI
+/* The Retina preflight walks every boot page table three times per pass.
+ * Keep the full process table in existing direct-mapped RAM instead of
+ * adding ~25 MiB of 4 KiB kernel mappings to that timed walk. */
+static struct process *processes;
+bool process_bootstrap_table(void) {
+    const uint64_t bytes=sizeof(*processes)*PROCESS_MAX_PROCESSES;
+    const uint64_t pages=(bytes+PMM_FRAME_SIZE-1)/PMM_FRAME_SIZE;
+    if (processes) return false;
+    /* Leave low memory for the display buffers. These pages live until reset. */
+    uint64_t pa=pmm_alloc_frames_above_tagged(pages,128ull<<20,PMM_FRAME_GENERAL);
+    if (!pa) return false;
+    uint8_t *base=pmm_phys_to_virt(pa);
+    if (!base) return false;
+    for (uint64_t i=0;i<bytes;i++) base[i]=0;
+    processes=(struct process *)base;
+    return true;
+}
+#else
 static struct process processes[PROCESS_MAX_PROCESSES];
+#endif
 static uint64_t system_reaper_pid;
 static struct process_file_content file_contents[PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES];
 static struct process_write_file write_files[PROCESS_MAX_WRITE_FILES];

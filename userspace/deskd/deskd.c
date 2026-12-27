@@ -334,7 +334,7 @@ struct session {
     unsigned battery_initial_ac,battery_latest_ac,battery_changes;
     unsigned wifi_flags;
     long gateway_pid;
-    bool gateway_started,gateway_passed;
+    bool gateway_started,gateway_passed,retina_wifi,retina_wifi_prompt;
     uint64_t gateway_notice_until;
     struct srv_battery_status battery_status;
     int battery_result;
@@ -1090,7 +1090,10 @@ static void lifecycle_poll(struct session *s) {
             *session_child_editor(s,j->child_slot)=0;
             for(unsigned t=0;t<TOOLKIT_COUNT;t++)if(!strcmp(j->bundle,toolkit_apps[t].root))
                 *session_child_editor(s,j->child_slot)=t+1;
-            *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;if(!s->light_trial) s->scene.notice[0]=0;
+            *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;
+            if(s->retina_wifi && j->application==DESK_APP_SETTINGS && !strcmp(j->path,"--wifi"))
+                strcpy(s->scene.notice,"Use Save & join for automatic Wi-Fi. Keep USB attached. SrvrOS > Return to console to exit.");
+            else if(!s->light_trial)s->scene.notice[0]=0;
         } else if(j->document_fallback && j->pid==SRV_ERR_INVAL && !s->exiting) {
             char path[SRV_BUNDLE_PATH];strcpy(path,j->path);
             unsigned fallback=j->document_fallback;
@@ -1221,7 +1224,14 @@ static void wifi_update(struct session *s) {
     struct srv_wifi_snapshot v;
     int available=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK;
     s->wifi_flags=available?v.flags:0;
-    if(s->usb_home && !s->gateway_started && (s->wifi_flags&SRV_WIFI_CONNECTED) &&
+    /* Let the controller finish discovery and any saved join before
+     * asking for a network. A successful autojoin needs no Settings window. */
+    if(s->retina_wifi_prompt && !s->exiting && available && !strcmp(v.adapter,"Broadcom BCM4360") &&
+       (v.flags&SRV_WIFI_PROFILES) && !(v.flags&(SRV_WIFI_SCANNING|SRV_WIFI_CONNECTING))) {
+        s->retina_wifi_prompt=false;
+        if(!(v.flags&SRV_WIFI_CONNECTED))spawn_app(s,DESK_APP_SETTINGS,"--wifi");
+    }
+    if((s->usb_home || s->retina_wifi) && !s->gateway_started && (s->wifi_flags&SRV_WIFI_CONNECTED) &&
        !strcmp(v.adapter,"Broadcom BCM4360"))gateway_start(s,true);
     const char *label=available?wifi_label(&v):"";
     if(s->gateway_pid) {
@@ -4168,7 +4178,12 @@ int main(int argc,char **argv) {
     else if(home_wifi) {
         s.wifi_input_budget=32;
         if(home_check)s.scene.automatic_test=1;
-        if(internal_home)strcpy(s.scene.notice,"Choose Connect in Settings. Exit Home to return to Ubuntu.");
+        if(internal_home) {
+            struct srv_wifi_snapshot radio;
+            s.retina_wifi=srv_wifi_snapshot(0,&radio)==SRV_WIFI_OK &&
+                !strcmp(radio.adapter,"Broadcom BCM4360");
+            strcpy(s.scene.notice,"Choose Connect in Settings. Exit Home to return to Ubuntu.");
+        }
         spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
     }
     else if(s.account_session && !strcmp(s.home,"/fat/home/local-owner") && !access("/fat/account-trial/Checklist.txt",R_OK))
@@ -5758,6 +5773,10 @@ int main(int argc,char **argv) {
                 struct desktop_window *w=desktop_window_at(&s.scene,0);
                 if(w && w->pixels && w->application==DESK_APP_TEXT) {
                     home_ready=true;
+                    /* Arm the one-time Wi-Fi prompt after Text owns its window. */
+                    if(retina_home && !s.exiting) {
+                        s.retina_wifi=s.retina_wifi_prompt=true;
+                    }
                     desk_log("\npro112-desktop-ready: text=%llu x=%d y=%d\n",
                         (unsigned long long)session_client(&s,0)->pid,w->frame.x,w->frame.y);
                 }

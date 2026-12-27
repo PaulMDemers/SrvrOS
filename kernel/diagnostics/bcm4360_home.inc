@@ -97,7 +97,7 @@ static bool profile_publish(uint64_t generation,uint64_t serial) {
     if(!home.owner || !wifi_service_profiles(home.owner,&home,generation,serial-1,
         profiles.saved,profiles.offline,profiles.error))return false;
     if(!profiles.paused && profiles.list.count) {
-#ifdef SRVROS_AIR62_SAVED
+#if defined(SRVROS_AIR62_SAVED) || defined(SRVROS_PRO112_WIFI)
         const bool prefer_channel=true;
 #else
         const bool prefer_channel=air71_home;
@@ -247,7 +247,7 @@ static void home_connected(void) {
     if(profiles.remember) {
         if(profile_commit(&profiles.candidate,false)) {
             profiles.saved|=1u<<personal.index;
-#if defined(SRVROS_AIR71_SAVED) || defined(SRVROS_AIR62_SAVED)
+#if defined(SRVROS_AIR71_SAVED) || defined(SRVROS_AIR62_SAVED) || defined(SRVROS_PRO112_WIFI)
             for(unsigned i=0;i<personal.count;i++)
                 if(profile_equal(&profiles.candidate,personal.row[i].ssid,personal.row[i].size))
                     profiles.saved|=1u<<i;

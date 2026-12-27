@@ -3151,6 +3151,13 @@ void kmain(void) {
     arch_test_breakpoint();
     pmm_init(memmap_request.response,
         hhdm_request.response != NULL ? hhdm_request.response->offset : 0);
+#ifdef SRVROS_PRO112_WIFI
+    extern bool process_bootstrap_table(void);
+    if (!process_bootstrap_table()) {
+        console_write("process: cannot allocate process table\n");
+        halt_forever();
+    }
+#endif
     acpi_init(rsdp_request.response != NULL ? rsdp_request.response->address : NULL);
 #ifdef SRVROS_AIR71_SAVED
     air71_battery_tables("discovery");
@@ -3576,6 +3583,10 @@ void kmain(void) {
         selected=selected && pro112_wake_recipe(cmdline);
 #endif
         bool sampled=selected && haswell_air61_register_sample();
+#ifdef SRVROS_PRO112_WIFI
+        wifi_fb112=selected && !sampled && cmdline_has_token(cmdline,"srvros.pro112-interactive=full") &&
+            pro112_wifi_use_framebuffer(vmm_air61_read_window_result(),vmm_air61_read_window_pass(0));
+#endif
 #if defined(SRVROS_PRO112_REHEARSE) || defined(SRVROS_PRO112_PAIR)
         bool qualified=sampled;
 #endif
@@ -4212,7 +4223,10 @@ void kmain(void) {
     bool ordinary_bcm_wifi = !ehci_display && !ehci_trackpad_desktop_trial && (!ehci_s3_regular || wifi_resume_check) &&
         !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured();
     bool bcm_wifi_desktop = ehci_s3_wifi || ehci_wifi_desktop || ordinary_bcm_wifi;
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    const bool defer_radio = display_profile_is_pro112_board() && (qualified112 || wifi_fb112) &&
+        pro112_wake_recipe(cmdline) && cmdline_has_token(cmdline,"srvros.pro112-interactive=full");
+#elif defined(SRVROS_AIR62_WIFI)
     const bool defer_radio = map62;
 #else
     const bool defer_radio = air61_wifi;
@@ -4273,7 +4287,9 @@ void kmain(void) {
 #elif defined(SRVROS_AIR_BCM4360)
     else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
 #endif
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    else if(defer_radio)console_write("pro112-wifi: network deferred to Home\n");
+#elif defined(SRVROS_AIR62_WIFI)
     else if(defer_radio)console_write("air62-wifi: network deferred to Home\n");
 #endif
     else if(air61_wifi)console_write("air61-wifi: network deferred to Home\n");
@@ -4785,6 +4801,15 @@ void kmain(void) {
                 audio_init_pro112_home();
                 gui_light_pro112();
             }
+#ifdef SRVROS_PRO112_WIFI
+            if (wifi_fb112 && defer_radio && xhci_pro112_trial_input_ready() &&
+                workspace_mount_hold_valid(home112_hold) && display_present_handoff_idle() &&
+                display_access_allowed() && !display_present_available()) {
+                console_write("pro112-wifi: using the boot framebuffer for Wi-Fi Settings\n");
+                console_sync();
+                if (!pro112_wifi_run(b112_launch_desktop)) halt_forever();
+            } else
+#endif
             live112_run();
             bool quiet112=true;
             if (unified112) {
