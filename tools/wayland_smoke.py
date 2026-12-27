@@ -26,6 +26,7 @@ BUILD = ROOT / 'build/wayland'
 CAIRO = ROOT / 'build/cairo/prefix'
 PANGO = ROOT / 'build/pango/prefix'
 GTK_DEPS = ROOT / 'build/atk-gdkpixbuf/prefix'
+GTK = ROOT / 'build/gtk3/prefix'
 QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
 QT_EDITOR = QT_CLIENT.with_name('srvros_editor.elf')
 
@@ -46,7 +47,12 @@ def check_window_lifetimes(output):
     # Text can preempt deskd in the middle of the desktop-launch prefix.
     # Match the full asynchronous launch fields and use canvas adoption for
     # Text's window, whose open message can also be interrupted.
-    launched = re.findall(rb'launch: app=\d+ pid=(\d+) exec_us=\d+ async=yes', output)
+    # A burst of Text startup timings can also split the PID itself.
+    # Require both halves, the exec time and a matching adopted PID.
+    timing = rb'(?:app-timing|app-phase-sched): pid=\d+ role=2 [^\r\n]{1,512}'
+    launches = re.sub(rb'(launch: app=\d+ pid=\d*)(?:' + timing + rb'\r?\n){1,8}'
+                      + timing + rb'?(?=\d+ exec_us=\d+ async=yes)', rb'\1', output)
+    launched = re.findall(rb'launch: app=\d+ pid=(\d+) exec_us=\d+ async=yes', launches)
     opened = re.findall(rb'deskd: opened pid=(\d+) window=0 ', output)
     adopted = re.findall(rb'app-timing: pid=(\d+) role=2 window=1 stage=canvas-adopt edge=end', output)
     exited = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
@@ -55,25 +61,41 @@ def check_window_lifetimes(output):
         raise RuntimeError('Missing independent native window lifetimes')
 
 
-def graphics_flags(prefix, option):
+def package_flags(prefix, option, packages):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PKG_CONFIG')}
     env['PKG_CONFIG_LIBDIR'] = str(prefix / 'lib/pkgconfig')
-    packages = ['cairo-gobject', 'cairo-ft', 'pixman-1']
-    if prefix in (PANGO, GTK_DEPS):
-        packages += ['pangocairo', 'pangofc']
-    if prefix == GTK_DEPS:
-        packages += ['atk', 'gdk-pixbuf-2.0']
     return shlex.split(subprocess.check_output(
         ['pkg-config', '--static', option, *packages],
         env=env, text=True, timeout=15))
 
 
-def compile_guests(tmp, qt=False, graphics=None):
+def graphics_flags(prefix, option):
+    packages = ['cairo-gobject', 'cairo-ft', 'pixman-1']
+    if prefix in (PANGO, GTK_DEPS):
+        packages += ['pangocairo', 'pangofc']
+    if prefix == GTK_DEPS:
+        packages += ['atk', 'gdk-pixbuf-2.0']
+    return package_flags(prefix, option, packages)
+
+
+def compile_gtk(tmp):
+    cc = ROOT / 'ports/srvros/webkit/cc'
+    packages = ['gtk+-wayland-3.0', 'fontconfig']
+    obj = tmp / 'gtk.o'
+    subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', '-DSRVROS_GTK_BUNDLE',
+                    *package_flags(GTK, '--cflags', packages), '-c', ROOT / 'userspace/gtk/hello.c',
+                    '-o', obj], check=True)
+    subprocess.run([cc, obj, *package_flags(GTK, '--libs', packages), '-o', BUILD / 'gtk'], check=True)
+
+
+def compile_guests(tmp, qt=False, graphics=None, gtk=False):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
     fonts = ROOT / 'build/fonts'
-    trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt else []
+    if gtk:
+        compile_gtk(tmp)
+    trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt or gtk else []
     for unit in ('outputs', 'runtime', 'clipboard'):
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
                         *trace, '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', tmp / f'{unit}.o'], check=True)
@@ -204,16 +226,18 @@ def bundle(tmp, name, program, graphics=None):
     binary.parent.mkdir(parents=True)
     binary.write_bytes(runtime_elf((BUILD / 'bridge').read_bytes()))
     binary.with_name('client').write_bytes(runtime_elf((BUILD / program).read_bytes()))
-    if program in ('demo', QT_CLIENT, QT_EDITOR):
+    if program in ('demo', 'gtk', QT_CLIENT, QT_EDITOR):
         resources = app / 'Contents/resources'
         resources.mkdir()
         for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
             shutil.copyfile(ROOT / 'userspace/lib/assets/fonts' / font, resources / font)
         (resources / 'NOTICE.txt').write_text(
             'This software is based in part on the work of the FreeType Team.\n')
-        if graphics not in (PANGO, GTK_DEPS):
+        if graphics not in (PANGO, GTK_DEPS, GTK):
             for license_file in (ROOT / 'build/fonts/lib').glob('LICENSE-*'):
                 shutil.copyfile(license_file, resources / license_file.name)
+        if program == 'gtk':
+            shutil.copytree(GTK / 'share/glib-2.0/schemas', resources / 'schemas')
         if graphics:
             shutil.copytree(graphics / 'share/licenses', resources / 'licenses')
     (app / 'Contents/manifest.json').write_text(json.dumps({
@@ -221,6 +245,24 @@ def bundle(tmp, name, program, graphics=None):
         'entry': 'bin/bridge', 'platform': 'x86_64-srvros', 'sdk': 1, 'documents': []
     }))
     return f'--bundle={app}'
+
+
+def gtk_heading(shot, name, previous=None):
+    # Opening the desktop window and setting its title can both precede
+    # presentation. Wait for the greeting pixels, independent of caret blink.
+    for _ in range(12):
+        shot(name)
+        with Image.open(OUT / f'{name}.ppm') as frame:
+            client = frame.crop((33, 108, 513, 428))
+            heading = client.crop((40, 82, 380, 122)).convert('L')
+            if sum(heading.histogram()[:160]) < 100:
+                continue
+            pixels = heading.tobytes()
+            if previous and sum(a != b for a, b in zip(previous, pixels)) < 100:
+                continue
+            frame.save(OUT / f'{name}.png')
+            return pixels
+    raise RuntimeError(f'Missing GTK greeting repaint in {name}')
 
 
 def check_qt_frame(name):
@@ -241,10 +283,12 @@ def check_qt_frame(name):
         return title.tobytes(), heading.tobytes(), text.tobytes()
 
 
-def disk(tmp, qt=False, editor=False, graphics=None):
+def disk(tmp, qt=False, editor=False, graphics=None, gtk=False):
     programs = ['deskd', 'deskclient', 'deskfs', 'desktools', 'deskfind-worker', 'srvapp', 'sh']
-    # Static Qt and its bundled fonts require the larger desktop image.
+    # Static toolkit clients and their resources need the larger desktop image.
     extras = []
+    if gtk:
+        extras.append(bundle(tmp, 'HelloGtk', 'gtk', GTK))
     if qt:
         extras.append(bundle(tmp, 'HelloQt', QT_CLIENT))
     if editor:
@@ -262,6 +306,7 @@ def disk(tmp, qt=False, editor=False, graphics=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-demo', type=Path, help='save the tested ISO and pristine exFAT disk in a new directory')
+    parser.add_argument('--gtk', action='store_true', help='exercise native GTK 3 on Wayland')
     parser.add_argument('--gtk-deps', action='store_true', help='use ATK and GdkPixbuf with the Pango scene')
     parser.add_argument('--pango', action='store_true', help='use native Pango layout with Cairo')
     parser.add_argument('--cairo', action='store_true', help='draw Alpine Lake with native Cairo and Pixman')
@@ -277,6 +322,8 @@ def main():
     if args.extend and not os.environ.get('SRVROS_WAYLAND_DBUS'):
         os.execvp('dbus-run-session', ['dbus-run-session', '--', 'env', 'SRVROS_WAYLAND_DBUS=1',
                                        sys.executable, *sys.argv])
+    if args.gtk and not (GTK / 'lib/libgtk-3.a').is_file():
+        parser.error('first run ports/srvros/gtk3/configure.py')
     if (args.qt and not QT_CLIENT.is_file()) or (args.editor and not QT_EDITOR.is_file()):
         parser.error('first run ports/srvros/qtbase/configure.py --build widgets')
     if args.save_demo and args.save_demo.exists():
@@ -284,8 +331,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
         tmp = Path(work)
-        compile_guests(tmp, args.qt or args.editor, graphics)
-        disk(tmp, args.qt, args.editor, graphics)
+        compile_guests(tmp, args.qt or args.editor, graphics, args.gtk)
+        disk(tmp, args.qt, args.editor, graphics, args.gtk)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
         iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
@@ -332,6 +379,8 @@ def main():
                         (OUT / 'serial.log').write_bytes(output)
                         failures = (b'FAIL', b'exception:', b'bridge failed', b'launch-failed',
                                     b'retirement failed', b'reason=surface-copy', b'kernel panic')
+                        if re.search(rb'wayland: child reaped status=[1-9]', output[consumed:]):
+                            raise RuntimeError('Wayland client exited unsuccessfully')
                         if any(s in output.rsplit(b'\n', 1)[0] for s in failures):
                             raise RuntimeError('Guest failure')
                     consumed = output.index(marker, consumed) + len(marker)
@@ -352,6 +401,32 @@ def main():
                     time.sleep(.3)
 
                 wait(b'srv> ', 100)
+                if args.gtk:
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/HelloGtk.app\n')
+                    wait(b'gtk: Wayland display ready GTK 3.24.52', 45)
+                    wait(b'deskd: opened pid=', 30)
+                    initial = gtk_heading(shot, 'gtk-initial')
+                    for code in ('g', 't', 'k', 'ret'):
+                        key(code)
+                    wait(b'wayland-test: title=[Hello, gtk]')
+                    typed = gtk_heading(shot, 'gtk-typed', initial)
+                    key('ctrl-a')
+                    key('backspace')
+                    qmp.mouse(156, 274)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    wait(b'wayland-test: title=[Hello, SrvrOS]')
+                    if gtk_heading(shot, 'gtk-clicked', typed) != initial:
+                        raise RuntimeError('GTK did not restore the original greeting')
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    exit_desktop()
+                    check_retirements(output, expected=1)
+                    if b'CRITICAL' in output:
+                        raise RuntimeError('GTK reported a critical error')
+
+                desktop_start = len(output)
                 serial.sendall(b'run /fat/bin/wlkeys\n')
                 wait(b'wlkeys: PASS 85 keys, modifiers and focus reset')
                 wait(b'exited status=0')
@@ -425,6 +500,7 @@ def main():
                     wait(b'wldemo: GdkPixbuf 2.44.8 verified 480x320 /fat/tmp/lake-1.png')
                     wait(b'wldemo: frame 480x320 night=1 released=1')
                 # Launch native Text from the dock while the Wayland surface is mapped.
+                text_start = len(output)
                 qmp.mouse(0, 0, 1)
                 qmp.mouse(0, 0, 0)
                 wait(b'desktools: starting role=text')
@@ -434,12 +510,10 @@ def main():
                 check_image('together', (18, 32, 61), (22, 66, 88))
                 key('ctrl-q')
                 wait(b'deskd: child-exit')
-                # Native startup logs can interrupt the demo's serial prefix.
-                # The client rejects duplicate enter events. Require both
-                # the leave suffix and the subsequent validated re-entry.
-                if b'keyboard leave' not in output:
-                    raise RuntimeError('No keyboard focus loss when Text opened')
-                if output.rfind(b'wldemo: keyboard enter') < output.rfind(b'keyboard leave'):
+                # The client rejects any second enter without a valid leave.
+                # Check the new enter after launching Text. Its startup logs
+                # can interleave with individual bytes of the leave message.
+                if b'wldemo: keyboard enter' not in output[text_start:]:
                     wait(b'wldemo: keyboard enter')
                 shortcut('d', 0, 0, 0)
                 shortcut('n', 0, 0, 1)
@@ -454,12 +528,17 @@ def main():
                     key('ctrl-s')
                     wait(b'wldemo: GdkPixbuf 2.44.8 verified 1262x623 /fat/tmp/lake-2.png')
                     wait(b'wldemo: frame 1262x623 night=1 released=1')
+                close_start = len(output)
                 key('meta_l-w')
-                wait(b'wldemo: closed')
                 wait(b'wayland: child reaped status=0')
+                # A complete compositor retirement may interrupt the final
+                # client write. Keep the raw log for the PID checks below.
+                closing = re.sub(rb'deskd: retired pid=\d+\r?\n', b'', output[close_start:])
+                if b'wldemo: closed' not in closing:
+                    raise RuntimeError('Missing Wayland client close notification')
                 wait(b'deskd: child-exit')
                 exit_desktop()
-                check_window_lifetimes(output)
+                check_window_lifetimes(output[desktop_start:])
 
                 serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/Weston.app\n')
                 wait(b'wayland: eight frames submitted')
@@ -478,7 +557,7 @@ def main():
                 wait(b'deskd: child-exit')
                 wait(b'status=0 ')
                 exit_desktop()
-                check_retirements(output)
+                check_retirements(output[desktop_start:])
 
                 if args.qt:
                     serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/HelloQt.app\n')
@@ -518,7 +597,7 @@ def main():
                     wait(b'deskd: child-exit')
                     wait(b'status=0 ')
                     exit_desktop()
-                    check_retirements(output, expected=4)
+                    check_retirements(output[desktop_start:], expected=4)
                     if any(warning in output for warning in (
                             b'creating placeholder screen', b'QStandardPaths: wrong permissions',
                             b'XDG_RUNTIME_DIR not set', b'QWaylandShmBuffer: failed')):
@@ -553,7 +632,7 @@ def main():
                     wait(b'wayland: child reaped status=0')
                     wait(b'deskd: child-exit')
                     exit_desktop()
-                    check_retirements(output, expected=5 if args.qt else 4)
+                    check_retirements(output[desktop_start:], expected=5 if args.qt else 4)
                 if args.editor:
                     start = len(output)
                     serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/QtEditor.app\n')
