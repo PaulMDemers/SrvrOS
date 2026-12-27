@@ -209,6 +209,9 @@ struct client {
     int managed,retiring,cooperative_close;
     int report_view,report_state,state_dirty;
     unsigned pointer_shape;
+    struct desktop_bitmap bitmap,upload;
+    unsigned upload_offset,upload_shape;
+    uint64_t upload_serial,upload_generation,bitmap_generation;
     uint64_t press_serial;
     struct desk_output_view sent_view;
     int configure,awaiting,closing,close_requested,close_request_pending,preferences_dirty;
@@ -853,7 +856,22 @@ static void focus_best(struct session *s) {
         (best<0 || desktop_window_at(&s->scene,j)->z>desktop_window_at(&s->scene,best)->z))best=j;
     focus(s,best);
 }
+static void bitmap_free(struct desktop_bitmap *b) {
+    if(b->pixels)desk_pixels_free(b->pixels,b->width,b->height);
+    *b=(struct desktop_bitmap){0};
+}
+
+static void clear_bitmap(struct session *s,struct client *c) {
+    if(s->scene.pointer_image==&c->bitmap) {
+        desk_damage_add(&s->damage,desktop_cursor_bounds(&s->scene));
+        s->scene.pointer_image=NULL;
+    }
+    bitmap_free(&c->bitmap);
+}
+
 static void forget(struct session *s,int i) {
+    clear_bitmap(s,session_client(s,i));
+    bitmap_free(&session_client(s,i)->upload);
     uint64_t parent=session_client(s,i)->parent_window,pid=session_client(s,i)->pid;
     if(session_client(s,i)->open_request) {
         strcpy(s->scene.notice,"App closed before confirming Open. Check its windows before retrying.");
@@ -975,15 +993,53 @@ static void window_modes(struct session *s,int i,unsigned mask,unsigned value) {
     if((mask&value&DESK_WINDOW_MINIMIZE) && s->scene.focus==i)minimize(s,i);
 }
 
+/* Keep partial transfers separate from the displayed bitmap. Admission
+ * and routing have already checked the sender PID and window lifetime. */
+static void bitmap_packet(struct session *s,struct client *c,const struct desk_packet *p) {
+    struct desk_pointer_chunk chunk;
+    memcpy(&chunk,p->text,sizeof(chunk));
+    if(p->generation!=c->generation || !p->serial ||
+       (p->value!=DESK_SHAPE_BITMAP && p->value!=DESK_SHAPE_DRAG) ||
+       p->x < -DESK_BITMAP_LIMIT || p->x > DESK_BITMAP_LIMIT ||
+       p->y < -DESK_BITMAP_LIMIT || p->y > DESK_BITMAP_LIMIT ||
+       !chunk.width || chunk.width>DESK_BITMAP_LIMIT ||
+       !chunk.height || chunk.height>DESK_BITMAP_LIMIT)return;
+    struct desktop_bitmap *b=&c->upload;
+    if(!p->height) {
+        bitmap_free(b);
+        *b=(struct desktop_bitmap){desk_pixels_alloc(chunk.width,chunk.height),
+                                  p->x,p->y,chunk.width,chunk.height};
+        c->upload_serial=p->serial;c->upload_generation=p->generation;
+        c->upload_offset=0;c->upload_shape=p->value;
+    }
+    if(!b->pixels || p->height!=c->upload_offset || p->serial!=c->upload_serial ||
+       c->upload_generation!=p->generation || p->value!=c->upload_shape ||
+       b->width!=chunk.width || b->height!=chunk.height || b->x!=p->x || b->y!=p->y)return;
+    unsigned count=b->width*b->height-c->upload_offset;
+    if(count>DESK_BITMAP_CHUNK)count=DESK_BITMAP_CHUNK;
+    memcpy(b->pixels+c->upload_offset,chunk.pixels,count*sizeof(uint32_t));
+    c->upload_offset+=count;
+    if(c->upload_offset==b->width*b->height) {
+        clear_bitmap(s,c);
+        c->bitmap=*b;*b=(struct desktop_bitmap){0};
+        c->bitmap_generation=p->generation;c->pointer_shape=p->value;
+    }
+}
+
 static void window_request(struct session *s,int i,const struct desk_packet *p) {
     struct client *c=session_client(s,i);
     struct desktop_window *w=desktop_window_at(&s->scene,i);
     if(!c->report_state || c->closing)return;
+    if(p->width==DESK_WINDOW_BITMAP) {bitmap_packet(s,c,p);return;}
     if(p->width==DESK_WINDOW_CURSOR) {
         unsigned shape=p->value;
         if(p->generation==c->generation && !p->height &&
-           ((shape<=10 && shape!=7) || shape==12 || (shape>=DESK_SHAPE_TEXT && shape<=DESK_SHAPE_DRAG)))
+           ((shape<=10 && shape!=7) || shape==12 || shape==DESK_SHAPE_HIDDEN ||
+            (shape>=DESK_SHAPE_TEXT && shape<=DESK_SHAPE_DRAG))) {
+            clear_bitmap(s,c);
+            bitmap_free(&c->upload);
             c->pointer_shape=shape;
+        }
         return;
     }
     c->state_dirty=1;
@@ -5599,6 +5655,7 @@ int main(int argc,char **argv) {
             if(drag>=0 && !drag_capture_valid(&s,drag,drag_identity,drag_last)) {drag=-1;s.pointer_blocked=(buttons&MOUSE_LEFT)!=0;}
             if(drag<0) snap_preview(&s,0,(struct desk_rect){0});
             unsigned shape=0;
+            const struct desktop_bitmap *image=NULL;
             if(resize>=0 && window_lifetime_valid(&s,resize,resize_identity))shape=resize_edges;
             else if(drag<0 && !s.pointer_pid && !s.pointer_blocked && !s.context_down &&
                 !desk_popup_active(&s.scene.context) && !s.scene.launcher_open && !s.scene.calendar_open &&
@@ -5624,12 +5681,26 @@ int main(int argc,char **argv) {
                 if(i>=0 && desk_widget_contains(desktop_body(desktop_window_at(&s.scene,i)->frame),cx,cy) &&
                    (desktop_fullscreen_at(&s.scene,cx,cy) ||
                     (cy>=44 && !desk_widget_contains(desktop_dock_frame(&s.scene,canvas.width,canvas.height),cx,cy)))) {
-                    shape=session_client(&s,i)->pointer_shape;
+                    struct client *hover=session_client(&s,i);
+                    shape=hover->pointer_shape;
+                    if(shape==DESK_SHAPE_BITMAP) {
+                        if(hover->bitmap_generation==hover->generation && hover->bitmap.pixels)
+                            image=&hover->bitmap;
+                        else shape=0;
+                    }
                     if(shape==DESK_SHAPE_DRAG)shape=0;
                 }
                 int owner=s.scene.focus;
-                if(owner>=0 && pointer_owned(&s,owner) && session_client(&s,owner)->pointer_shape==DESK_SHAPE_DRAG)
+                if(owner>=0 && pointer_owned(&s,owner) && session_client(&s,owner)->pointer_shape==DESK_SHAPE_DRAG) {
+                    struct client *source=session_client(&s,owner);
                     shape=(s.modifiers&SRV_KEY_SHIFT)?DESK_SHAPE_MOVE:DESK_SHAPE_COPY;
+                    image=source->bitmap_generation==source->generation && source->bitmap.pixels?&source->bitmap:NULL;
+                }
+            }
+            if(image!=s.scene.pointer_image) {
+                cursor_damage(&s);
+                s.scene.pointer_image=image;
+                cursor_damage(&s);
             }
             cursor_shape(&s,shape);
         }

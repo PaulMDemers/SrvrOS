@@ -3,6 +3,7 @@
 #include <srvros/desktop_preferences.h>
 #include <srvros/display_layout.h>
 #include <srvros/desktop_protocol.h>
+#include <srvros/desktop_pointer.h>
 #include <srvros/desk_render.h>
 #include <srvros/desk_menu.h>
 #include <srvros/desk_popup.h>
@@ -20,7 +21,14 @@ struct desktop_window {
     struct desk_rect restore;
     char title[96];
 };
+struct desktop_bitmap {
+    uint32_t *pixels;
+    int x,y;
+    unsigned width,height;
+};
+
 struct desktop_scene {
+    const struct desktop_bitmap *pointer_image;
     struct desktop_window windows[DESKD_WINDOWS]; /* Inline compatibility storage. */
     struct desktop_window **records;
     int capacity,*order;

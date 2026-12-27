@@ -16,6 +16,7 @@ class RetirementTest(unittest.TestCase):
             b'retired pid=12', b'retireapp-timing: pid=12 role=2 window=1 stage=close-ack\r\n'
             b'text-runtime: closed window=1 bytes=0\r\nd pid=12')
         split = split.replace(b'pid=16\r\n', b'pid=wayland: child reaped status=0\r\n16\r\n')
+        split = split.replace(b'deskd: retired pid=10', b'deskdwayland: child reaped status=0\r\n: retired pid=10')
         check_retirements(split)
 
     def test_incomplete(self):

@@ -41,6 +41,17 @@ the current generation and the captured press serial. Cursor changes use
 `DESK_WINDOW_CURSOR` in `width` and the native shape in `value`. See the
 [Wayland bridge](wayland.md#window-controls) for the client behavior.
 
+For pointer images, send `DESK_WINDOW_REQUEST` with `width` set to
+`DESK_WINDOW_BITMAP`. Each [chunk](../shared/include/srvros/desktop_pointer.h)
+contains dimensions and up to 20 premultiplied ARGB pixels in row order.
+The serial identifies the image, `height` gives the pixel offset and
+`x` and `y` locate the top-left corner relative to the pointer. A new
+offset-zero packet replaces any incomplete upload. The desktop accepts
+only contiguous data for the same window generation, serial, shape and
+geometry. It switches images after the final pixel and releases both
+buffers on window retirement. A native cursor request cancels the upload.
+Only the capture owner supplies the drag image.
+
 Applications with a persistent canvas may use `desk_app_present_rect`
 for one changed logical rectangle. The caller keeps all pixels current
 and includes every change since the last successful submission. The library

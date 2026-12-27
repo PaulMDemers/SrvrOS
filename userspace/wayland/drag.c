@@ -237,7 +237,7 @@ void drag_start(Client *c, Resource *device, Resource *source, Resource *origin,
         if (source) wl_data_source_send_cancelled(source);
         return;
     }
-    if (icon && !drag_claim_icon(icon)) {
+    if (!drag_claim_icon(icon)) {
         wl_resource_post_error(device, WL_DATA_DEVICE_ERROR_ROLE, "drag icon already has a role");
         return;
     }
