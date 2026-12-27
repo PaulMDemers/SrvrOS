@@ -65,9 +65,10 @@ def dependencies(tree):
 
 def network_clients(clients):
     """Count records, not open counts, callers or packets. Only use the matched root."""
-    tree, origin = clients["tree"], clients["origin"]
+    tree = clients.get("tree")
     dependencies(tree)
-    require(origin["matched"] and origin["interfaces"] == 1 and
+    origin = clients.get("origin")
+    require(origin and origin["matched"] and origin["interfaces"] == 1 and
             origin["network_image_opens"] and origin["path_image_opens"] and
             not origin["close_authorized"] and not origin["disconnect_authorized"],
             "need matched pre-existing image references")
@@ -180,5 +181,5 @@ if __name__ == "__main__":
     elif args.transmit:
         result = transmit(observation)
     else:
-        result = dependencies(observation["efi_clients"]["tree"])
+        result = dependencies(observation["efi_clients"].get("tree"))
     print(json.dumps(result, indent=2))

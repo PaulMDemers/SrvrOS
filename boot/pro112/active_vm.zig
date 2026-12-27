@@ -6,26 +6,41 @@ const Pci = @import("pci.zig").Pci;
 const Services = efi.tables.BootServices;
 const fixture = @import("release_vm.zig");
 const log = fixture.log;
-const vtd = 0xfed90000;
+pub const vtd = 0xfed90000;
 const ring = (1 << 39) + 0x1000;
 const frame = ring + 0x1000;
-const page = 4096;
-const bars = [_]usize{ 0x800a0000, 0x80080000 };
+pub const page = 4096;
+pub const bars = [_]usize{ 0x800a0000, 0x80080000 };
 
-fn rd(address: usize) u32 {
+pub fn rd(address: usize) u32 {
     return @as(*volatile u32, @ptrFromInt(address)).*;
 }
-fn wr(address: usize, value: u32) void {
+pub fn wr(address: usize, value: u32) void {
     @as(*volatile u32, @ptrFromInt(address)).* = value;
 }
-fn load(address: usize) u64 {
+pub fn load(address: usize) u64 {
     return @as(*volatile u64, @ptrFromInt(address)).*;
 }
-fn store(address: usize, value: u64) void {
+pub fn store(address: usize, value: u64) void {
     @as(*volatile u64, @ptrFromInt(address)).* = value;
 }
 fn barrier() void {
     asm volatile ("mfence" ::: .{ .memory = true });
+}
+
+pub fn checkIommu() !void {
+    if (rd(vtd) != 0x10 or load(vtd + 8) != 0x80d2008c222f0606 or
+        load(vtd + 16) != 0xf42 or rd(vtd + 0x1c) != 0 or load(vtd + 0x20) != 0 or rd(vtd + 0x34) != 0 or
+        load(vtd + 0x28) != 0 or load(vtd + 0xf8) != 0) return error.ForeignIommu;
+}
+
+pub fn enable(r: usize) !void {
+    barrier();
+    wr(vtd + 0x20, @intCast(r));
+    wr(vtd + 0x18, 0x40000000);
+    if (rd(vtd + 0x1c) != 0x40000000 or load(vtd + 0x20) != r) return error.Root;
+    wr(vtd + 0x18, 0x80000000);
+    if (rd(vtd + 0x1c) != 0xc0000000) return error.Translation;
 }
 
 fn picReady() !void {
@@ -67,7 +82,7 @@ fn routes() !void {
     }
 }
 
-fn identify(bs: *Services, handle: efi.Handle, n: usize) !void {
+pub fn identify(bs: *Services, handle: efi.Handle, n: usize) !void {
     const io = try bs.openProtocol(Pci, handle, .{ .get_protocol = .{ .agent = efi.handle } }) orelse return error.NoPci;
     if (try io.cfg(0x10) != bars[n] or try io.cfg(0x34) != 0 or try io.cfg(0x3c) != 0x10a + n) return error.WrongBar;
     try bs.closeProtocol(handle, Pci, efi.handle, null);
@@ -86,12 +101,12 @@ test "a completed OVMF transmission can leave an empty ring at a nonzero index" 
     try std.testing.expect(!empty(16, 16));
 }
 
-const Nic = struct {
+pub const Nic = struct {
     bar: usize,
     desc: usize,
     head: u32 = 0,
 
-    fn prepare(self: Nic) !void {
+    pub fn prepare(self: Nic) !void {
         const b = self.bar;
         if (rd(b + 0x100) & 2 != 0 or rd(b + 0x3810) != rd(b + 0x3818)) return error.Busy;
         wr(b + 0xd8, 0xffffffff);
@@ -107,7 +122,7 @@ const Nic = struct {
 
     // The tail is visible while the transmit engine is disabled. Require
     // the queued descriptor and its untouched writeback before resuming.
-    fn queue(self: Nic) !void {
+    pub fn queue(self: Nic) !void {
         const p = self.desc + 16 * self.head;
         if (self.head >= 7 or load(p) != 0 or load(p + 8) != 0 or rd(self.bar + 0x400) & 2 != 0) return error.Reuse;
         store(p, frame);
@@ -117,7 +132,7 @@ const Nic = struct {
         if (rd(self.bar + 0x3810) != self.head or rd(self.bar + 0x3818) != self.head + 1 or load(p + 8) != 0x0b000040) return error.NotQueued;
     }
 
-    fn complete(self: *Nic) !void {
+    pub fn complete(self: *Nic) !void {
         const b = self.bar;
         const p = self.desc + 16 * self.head;
         wr(b + 0x400, 0xa);
@@ -143,9 +158,8 @@ pub const Window = struct {
         const pages = try bs.allocatePages(.{ .address = @ptrFromInt(0x10000000) }, .loader_data, 14);
         const r = @intFromPtr(pages.ptr);
         log("arena={x}", .{r});
-        if (r != 0x10000000 or rd(vtd) != 0x10 or load(vtd + 8) != 0x80d2008c222f0606 or
-            load(vtd + 16) != 0xf42 or rd(vtd + 0x1c) != 0 or load(vtd + 0x20) != 0 or rd(vtd + 0x34) != 0 or
-            load(vtd + 0x28) != 0 or load(vtd + 0xf8) != 0) return error.ForeignIommu;
+        if (r != 0x10000000) return error.Arena;
+        try checkIommu();
         // No EFI calls or timer callbacks while exchanging the emulated rings.
         // On error the test exits the VM without handing control back to firmware.
         const previous = bs.raiseTpl(.high_level);
@@ -186,13 +200,8 @@ pub const Window = struct {
         // Only the boot AHCI requester has pass-through in this fixture.
         store(r + page + 16 * 0xfa, 9);
         store(r + page + 16 * 0xfa + 8, 0x302);
-        barrier();
-        wr(vtd + 0x20, @intCast(r));
-        wr(vtd + 0x18, 0x40000000);
-        if (rd(vtd + 0x1c) != 0x40000000 or load(vtd + 0x20) != r) return error.Root;
-        wr(vtd + 0x18, 0x80000000);
+        try enable(r);
         var w: Window = .{ .root = r, .target = .{ .bar = bars[0], .desc = r + 10 * page }, .peer = .{ .bar = bars[1], .desc = r + 11 * page } };
-        if (rd(vtd + 0x1c) != 0xc0000000) return error.Translation;
         try w.target.prepare();
         try w.peer.prepare();
         try w.target.queue();

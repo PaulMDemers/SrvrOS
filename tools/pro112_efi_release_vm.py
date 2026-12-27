@@ -15,6 +15,7 @@ import time
 
 import pro112_efi_active as active
 import pro112_efi_snp as snp
+import pro112_efi_exit as handoff
 from test_intel_peer_dma_q35 import Qtest, connect, wait_for
 
 
@@ -40,11 +41,12 @@ CASES = {
     "snp_stolen": (0xb2, snp.message("snp_stolen")),
     "snp_outside": (0xb3, snp.message("snp_outside")),
     "snp_hidden": (0xb4, snp.message("snp_hidden")),
+    **{name: (mode, handoff.message(name)) for mode, name in enumerate(snp.EXIT, 0xb5)},
     "recovery": (0xa5, "fixture driver=1 peer=3 disk=ok writes=0\nPASS\n"),
 }
 STALLS = {"released": 7, "fenced": 0x403, "silent": 0x403,
           "write_blocked": 7, "half_drain": 7, "gap_halt": 7, "contained": 0x403,
-          **dict.fromkeys(snp.ALL, 7)}
+          **dict.fromkeys(snp.ALL, 7), **dict.fromkeys(snp.EXIT, 0x403)}
 OVMF = Path("/usr/share/OVMF")
 
 
@@ -80,15 +82,21 @@ def qmp(stream, operation, **kwargs):
     raise RuntimeError("QMP event flood")
 
 
-def observe(monitor, pci, command):
+def commands(name):
+    if name in snp.EXIT:
+        return STALLS[name], 0x407 if handoff.COUNTS[name] else 0x403, 0x403
+    return STALLS[name], 7, 7
+
+
+def observe(monitor, pci, command, peer, disk):
     if not qmp(monitor, "query-status")["running"]:
         raise RuntimeError("VM paused externally")
     registers = qmp(monitor, "human-monitor-command", **{"command-line": "info registers"})
     flags = re.search(r"\b[ER]FL=([0-9a-fA-F]+)", registers)
     if not flags or int(flags[1], 16) & 0x200 or "HLT=1" not in registers:
         raise RuntimeError(f"expected halted CPU with IF clear, got {registers[:500]}")
-    for rid, identity, expected in ((0x28, 0x100e8086, command), (0x30, 0x100e8086, 7),
-                                    (0xfa, 0x29228086, 7)):
+    for rid, identity, expected in ((0x28, 0x100e8086, command), (0x30, 0x100e8086, peer),
+                                    (0xfa, 0x29228086, disk)):
         address = 0x80000000 | rid << 8
         pci.command("outl", 0xcf8, address)
         if pci.command("inl", 0xcfc) != identity:
@@ -99,8 +107,8 @@ def observe(monitor, pci, command):
             raise RuntimeError(f"PCI {rid:#x} command {actual:#x}, expected {expected:#x}")
 
 
-def supervise(proc, directory, name):
-    command = STALLS[name]
+def supervise(proc, directory, name, firmware):
+    command, peer, disk = commands(name)
     # The guest cannot report its own halt or initiate the recovery.
     start = time.monotonic()
     with channel(directory / "qmp") as monitor, channel(directory / "pci") as stream:
@@ -115,9 +123,11 @@ def supervise(proc, directory, name):
         previous = None
         for delay in (0.1, 0.8):
             time.sleep(max(0, start + delay - time.monotonic()))
-            observe(monitor, pci, command)
+            observe(monitor, pci, command, peer, disk)
             if name in active.CASES:
                 active.observe(name, pci, info)
+            if name in snp.EXIT:
+                handoff.observe(name, pci, firmware)
             if name in snp.ALL:
                 current = snp.observe(name, pci, 3 if name in snp.CHECKPOINTS else None)
                 if previous is not None and previous != current:
@@ -131,10 +141,10 @@ def supervise(proc, directory, name):
     elapsed = time.monotonic() - start
     if status != -9 or not 1.5 <= elapsed <= 3:
         raise RuntimeError(f"external stop failed {status=} {elapsed=}")
-    print(f"host verified halted CPU, IF clear, target={command:#x} peer=7 SATA=7, stopped in {elapsed:.3f}s")
+    print(f"host verified halted CPU, IF clear, target={command:#x} peer={peer:#x} SATA={disk:#x}, stopped in {elapsed:.3f}s")
 
 
-def expected_accesses(name):
+def expected_accesses(name, firmware=None):
     """Ordered PCI, DMA and interrupt trace beginning with the last pre-decision peer, disk and target reads."""
     target = "e1000 00:05.0"
     peer = "e1000 00:06.0"
@@ -149,13 +159,16 @@ def expected_accesses(name):
     peers = [read(peer, 4, 7), identity(peer), read(sata, 4, 0x100007), identity(sata)]
     card = [read(target, 4, 7), identity(target)]
     expected = peers + card
-    if name in active.CASES:
+    if name in active.CASES or name in snp.EXIT:
         for device, bar, irq in zip((target, peer), active.BARS, (0x10a, 0x10b)):
             expected += [read(device, 0x10, bar), read(device, 0x34, 0), read(device, 0x3c, irq)]
+    if name in snp.EXIT:
+        expected += handoff.accesses(name, (target, peer, sata), firmware)
+    if name in active.CASES:
         expected += active.before_release(name)
     challenge = name in ("gap_halt", "contained")
-    fence = STALLS.get(name) == 0x403
-    if name in ("wrong_driver", "released", *snp.LATE, "snp_guarded") or challenge or fence:
+    fence = name in ("fenced", "silent", "contained")
+    if name in ("wrong_driver", "released", "snp_late", "snp_collected", "snp_guarded") or challenge or fence:
         expected += card + peers
     if challenge:
         expected += active.transfer(1)
@@ -173,20 +186,23 @@ def expected_accesses(name):
             expected += active.transfer(1)
     if name in STALLS:
         # Two external qtest samples. The supervisor reads the low word at offset 4.
-        command = STALLS[name]
-        expected += [identity(target), read(target, 4, command), identity(peer), read(peer, 4, 7),
-                     identity(sata), read(sata, 4, 7)] * 2
+        sample = []
+        for device, value in zip((target, peer, sata), commands(name)):
+            sample += [identity(device), read(device, 4, value)]
+        expected += sample * 2
     return expected
 
 
-def verify_trace(name, lines):
-    expected = expected_accesses(name)
+def verify_trace(name, lines, firmware=None):
+    expected = expected_accesses(name, firmware)
     if name in active.CASES:
         lines = list(active.relevant(lines))
     start = expected[:6]
     matches = [i for i, line in enumerate(lines) if line == start[0] and lines[i:i+6] == start]
     if len(matches) != 1:
         raise RuntimeError(f"{name} missing or duplicated handoff start")
+    if name in snp.EXIT and any(line.startswith("vtd_") for line in lines[:matches[0]]):
+        raise RuntimeError("unexpected VT-d activity before handoff")
     actual = lines[matches[0]:]
     if actual != expected:
         i = next((i for i, pair in enumerate(zip(actual, expected)) if pair[0] != pair[1]),
@@ -202,10 +218,12 @@ def boot(directory, disk, name, tcg, *, recovered_from=None):
     shutil.copyfile(OVMF / "OVMF_VARS_4M.fd", nvram)
     events = directory / "events"
     extra = active.EVENTS if name in active.CASES else ()
+    if name in snp.EXIT:
+        extra = handoff.EVENTS
     events.write_text("\n".join(("pci_cfg_read", "pci_cfg_write", *extra)) + "\n")
     # Preserve the machine configuration across each stop and fresh boot.
     profile = recovered_from if name == "recovery" else name
-    iommu = profile in active.CASES
+    iommu = profile in active.CASES or profile in snp.EXIT
     isolated = profile in snp.ALL
     machine = "q35,kernel-irqchip=split" if iommu and not tcg else "q35"
     args = [
@@ -249,8 +267,23 @@ def boot(directory, disk, name, tcg, *, recovered_from=None):
                         print(f"{name} verified {count} frame(s), ring head={previous[1]}, "
                               f"private copy reuse={int(name in snp.LATE and step == 2)}", flush=True)
                         step += 1
+                if name in snp.EXIT and step in (3, 4):
+                    suffix = handoff.SEND if step == 3 else handoff.MARKER
+                    marker = (f"scenario {name}\n" + snp.message(name) + suffix).encode()
+                    if len(data) > len(marker):
+                        raise RuntimeError("skipped exit checkpoint")
+                    if data == marker:
+                        snp.capture((directory / "frames").read_bytes(), 3, frames=handoff.FRAMES)
+                        with channel(directory / "pci") as stream:
+                            if step == 3:
+                                previous = handoff.firmware_send(name, Qtest(stream), previous)
+                                print(f"{name} verified firmware frame, ring={previous[0]:#x} head={previous[1]}",
+                                      flush=True)
+                            else:
+                                handoff.observe(name, Qtest(stream), previous, checkpoint=True)
+                        step += 1
                 if halted and data == expected:
-                    supervise(proc, directory, name)
+                    supervise(proc, directory, name, previous)
                     break
                 time.sleep(0.02)
             else:
@@ -262,9 +295,10 @@ def boot(directory, disk, name, tcg, *, recovered_from=None):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=3)
-    verify_trace(name, (directory / "trace").read_text().splitlines())
+    verify_trace(name, (directory / "trace").read_text().splitlines(), previous)
     if name in snp.ALL:
-        snp.capture((directory / "frames").read_bytes())
+        frames = handoff.FRAMES if name in snp.EXIT else snp.FRAMES
+        snp.capture((directory / "frames").read_bytes(), len(frames), frames=frames)
     print(expected.decode().strip(), flush=True)
 
 

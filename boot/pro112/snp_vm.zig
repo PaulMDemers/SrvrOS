@@ -213,8 +213,8 @@ pub fn run(bs: *efi.tables.BootServices, handles: [3]efi.Handle, scenario: fixtu
         .snp_guarded, .snp_stolen, .snp_outside, .snp_hidden => true,
         else => false,
     };
-    if (guarded or scenario == .snp_late or scenario == .snp_collected) {
-        if (guarded) try cooperative(nets, bytes, scenario) else try lateSubmission(nets, bytes, scenario == .snp_collected);
+    if (guarded or scenario == .snp_late or scenario == .snp_collected or scenario.exits()) {
+        if (guarded) try cooperative(nets, bytes, scenario) else try lateSubmission(nets, bytes, scenario == .snp_collected or scenario == .exit_returned);
         for (handles) |h| try bs.closeProtocol(h, Net, efi.handle, null);
         return;
     }

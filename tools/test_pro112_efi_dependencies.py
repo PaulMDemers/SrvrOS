@@ -69,6 +69,11 @@ class NetworkClients(unittest.TestCase):
                         fence=dict(checked_us=[5, 7, 9, 13], engine_idle_proven=False),
                         drain_check=dict(drain_completion_observed=False))
 
+    def test_earlier_inventory_lacks_management_tree(self):
+        del self.clients["tree"]
+        with self.assertRaisesRegex(ValueError, "need a native management inventory"):
+            transmit(self.obs)
+
     def test_records_not_open_counts(self):
         result = transmit(self.obs)
         self.assertNotIn("network_references", result)

@@ -3303,7 +3303,10 @@ python3 -B tools/pro112_efi_dependencies.py RUN --payloads ARCHIVE --screen TRAN
 
 The [offline review](../../tools/pro112_efi_dependencies.py) at
 `4a212c990` pairs the matched entry and exit records with the network
-management tree. On `76acc602bd055dfa`, four of eight Simple Network
+management tree. The earlier `ed856f90d3a6c690` inventory lacks this
+tree. Use the verified PCI census for its Command observations.
+The transmit report refuses that archive. On `76acc602bd055dfa`,
+four of eight Simple Network
 entries were management records. One other entry referenced the image
 on arrival. The remaining three are counted together. Device Path had
 one management entry, one image entry and eight others. An entry may
@@ -3512,6 +3515,63 @@ observable firmware shutdown or independently verified reset can retire
 prior work if its history is unavailable. Keep the hardware hold until
 containment and recovery are established. Replaying more empty polls
 cannot resolve those questions.
+
+### Following the firmware ring through ExitBootServices
+
+27 December 2026. Run `make vm-pro112-efi-release` on the same disposable
+Q35 profile. The [exit cases](../../boot/pro112/exit_vm.zig) keep the
+drivers connected. The [supervisor](../../tools/pro112_efi_exit.py)
+observes both caller submissions on the one-port hub, the matching
+private copies and whether the caller collected the second address.
+The guest closes its own opens and restores callback delivery.
+
+The first attempt expected two frames and intact descriptor bytes.
+Instead, the old 256-byte ring contained `0xaf` throughout after exit.
+Some runs also captured an extra IPv6 multicast listener report.
+The test now waits up to 3,000 one-millisecond stalls for that firmware
+send before exiting. Require the exact 86-byte report, a single ring
+advance, its completed descriptor, the matching packet copy and
+unchanged caller records. This happens even with both addresses
+collected and an empty final poll. The caller cannot identify the
+last firmware send from its own return records.
+
+After successful exit, require cleared boot services and stop before
+the first PCI write. The supervisor checks both NICs' RX and TX controls,
+TX ring registers, interrupt masks, the old ring fill, caller pages,
+VT-d registers and the reserved eight-page arena. It never follows
+packet pointers from the former ring. The fill and report are specific
+to this OVMF build. Either changing requires review.
+
+All three PCI Command words still read 7. Fence both e1000s and AHCI
+at `0x403` before considering a new root. The SATA requester stays
+fenced through teardown. Require a clean initial remapper and a global
+invalidation acknowledgement with both drain bits before publishing
+the peer-only tables. Only the peer has mappings for its descriptor
+and read-only packet pages. Keep INTx disabled.
+
+| Case | Expected observation |
+| --- | --- |
+| `exit_held` | Caller did not collect B. Block the last firmware descriptor fetch between two completed peer transfers. |
+| `exit_returned` | Caller collected B. Require the same late report, denial and peer progress. |
+| `exit_partial` | Acknowledgement `0x12010000` lacks one drain bit. Stop before publishing a root or enabling any master. |
+| `exit_stall` | Halt after one peer completion. The supervisor must find the target still fenced and no fault. |
+| `exit_inherited` | Before exit the supervisor loads root and interrupt table pointers with translation off. Require unchanged pointers, GSTS `0x41000000`, all three fences and no drain, replacement or grant. |
+
+For the denial, enable the emulated target's bus mastering only under
+translation with no target context. Point it at the slot observed by
+the host before exit. Require four denied DWORD reads from requester
+`0x28` at the exact slot, a matching fault record, no fourth packet and
+the target fenced again. Compare the full PCI and VT-d event sequence
+from the last device checks through two halted samples, including both
+peer writebacks in RAM. Stop each guest externally and start a fresh
+guest with the same profile and unchanged disk image.
+
+This probes a new fetch at a previously used address. It cannot account
+for requests already beyond the remapper, prove an Apple firmware
+shutdown, transfer ownership of existing tables or recover a physical
+CPU stalled in MMIO. The Mac resembles the refusal case in its loaded
+table status. Its capabilities, cache behavior and devices differ.
+The [native admission checklist](#admission-checklist) still applies.
 
 ### Kernel DMA request ownership
 

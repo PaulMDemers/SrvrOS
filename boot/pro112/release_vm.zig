@@ -67,6 +67,18 @@ pub const Scenario = enum(u8) {
     snp_stolen = 0xb2,
     snp_outside = 0xb3,
     snp_hidden = 0xb4,
+    exit_held = 0xb5,
+    exit_returned = 0xb6,
+    exit_partial = 0xb7,
+    exit_stall = 0xb8,
+    exit_inherited = 0xb9,
+
+    pub fn exits(self: Scenario) bool {
+        return switch (self) {
+            .exit_held, .exit_returned, .exit_partial, .exit_stall, .exit_inherited => true,
+            else => false,
+        };
+    }
 };
 
 pub fn main() efi.Status {
@@ -276,12 +288,12 @@ fn run(bs: *Services, scenario: Scenario) !void {
     // Exclude normal firmware callbacks from the moment the target is
     // connected. Otherwise a firmware timer can transmit before our first
     // GetStatus. Never consume an unexpected prior return and proceed.
-    const snp = switch (scenario) {
+    const snp = scenario.exits() or switch (scenario) {
         .snp_unknown, .snp_missing, .snp_split, .snp_matched, .snp_late, .snp_collected => true,
         .snp_guarded, .snp_stolen, .snp_outside, .snp_hidden => true,
         else => false,
     };
-    if (snp) _ = bs.raiseTpl(.callback);
+    const prior = if (snp) bs.raiseTpl(.callback) else .application;
     if (attached) try bs.connectController(target.handle, null, null, true);
     try bs.connectController(rig.peer.handle, null, null, true);
     const guard: Guard = .{ .networks = try Networks.read(bs, attached), .peer = try Clients.read(bs, rig.peer), .disk = try Clients.read(bs, rig.disk) };
@@ -300,9 +312,11 @@ fn run(bs: *Services, scenario: Scenario) !void {
     const driver = agent orelse return error.NoDriver;
     if (driver == disk_driver) return error.SharedBootDriver;
     try before.compare(&try Clients.read(bs, target), null, false);
-    // Only the two late controls and the witnessed cooperative handoff
-    // may return here. Keep all caller pages even after removal.
+    // Keep the caller pages across removal or boot services exit.
     if (snp) try @import("snp_vm.zig").run(bs, guard.networks.target, scenario);
+    if (scenario.exits()) {
+        return @import("exit_vm.zig").run(bs, scenario, prior, target.handle, rig.peer.handle);
+    }
     const Window = @import("active_vm.zig").Window;
     var window: ?Window = switch (scenario) {
         .contained, .write_blocked, .half_drain, .gap_halt => try Window.start(bs, target.handle, rig.peer.handle, scenario),

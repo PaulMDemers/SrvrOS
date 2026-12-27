@@ -11,7 +11,9 @@ CASES = {
     "snp_matched": (2, 3, "matched"),
 }
 FRAMES = tuple(bytes.fromhex("52540001020452540001020388b5") + bytes([seq]) + bytes(49) for seq in (1, 2))
-LATE = ("snp_late", "snp_collected")
+EXIT = ("exit_held", "exit_returned", "exit_partial", "exit_stall", "exit_inherited")
+COLLECTED = ("snp_collected", "exit_returned")
+LATE = ("snp_late", "snp_collected", *EXIT)
 # Registered sends, address receipts (0 is empty), matched slots, local result.
 GATED = {
     "snp_guarded": (2, (ROOT, ROOT + PAGE, 0), 3, "balanced"),
@@ -39,12 +41,12 @@ def message(name):
             return text + "refused UnrecordedTraffic\n"
         return text
     if name in LATE:
-        return checkpoints(2) + f"snp late=1 collected={int(name == 'snp_collected')} pinned=3\n"
+        return checkpoints(2) + f"snp late=1 collected={int(name in COLLECTED)} pinned=3\n"
     known, calls, result = CASES[name]
     return f"snp handles=3 instances=1 sent=2 known={known} caller_polls={calls} result={result} pinned=3 disconnect=0\n"
 
 
-def capture(data, count=2):
+def capture(data, count=2, *, frames=FRAMES):
     """QEMU filter-dump on x86. Require the exact frames due at this point."""
     if data[:24] != struct.pack("<IHHIIII", 0xa1b2c3d4, 2, 4, 0, 0, 65536, 1):
         raise RuntimeError("missing QEMU Ethernet capture")
@@ -59,7 +61,7 @@ def capture(data, count=2):
             raise RuntimeError("invalid packet length")
         packets.append(data[pos:pos + size])
         pos += size
-    if count not in (1, 2) or tuple(packets) != FRAMES[:count]:
+    if not 1 <= count <= len(frames) or tuple(packets) != frames[:count]:
         raise RuntimeError("missing, repeated or unexpected fixture frame")
 
 
@@ -83,7 +85,7 @@ def late_arena(name, step):
     if step > 1:
         data[PAGE:PAGE+64] = FRAMES[1]
     second = ROOT + PAGE if step > 1 else 0
-    returned = second if name == "snp_collected" else 0
+    returned = second if name in COLLECTED else 0
     struct.pack_into("<9Q", data, 2*PAGE, ROOT, second, ROOT, 0, returned, 0,
                      min(step, 2), 4 if returned else 2, step-1)
     return data
@@ -136,6 +138,11 @@ def observe(name, pci, step=None):
     if step == 3 and name in (*LATE, "snp_guarded"):
         # Firmware may have freed the ring. Only the caller pages survive.
         return
+    frames = (FRAMES[step-1],) if name in LATE else FRAMES[:due(name, step)]
+    return live_ring(pci, frames)
+
+
+def live_ring(pci, frames):
     bar = BARS[0]
     ring = pci.command("readq", bar + 0x3800)
     head = pci.command("readl", bar + 0x3810)
@@ -149,14 +156,23 @@ def observe(name, pci, step=None):
     # With a return between sends, this OVMF build reuses its private
     # packet copy. Check each frame while it is current. The simultaneous
     # submissions still require two disjoint, intact copies.
-    frames = (FRAMES[step-1],) if name in LATE else FRAMES[:due(name, step)]
     for i, frame in enumerate(frames):
         address, status = struct.unpack_from("<QQ", descriptors, 16*((head-len(frames)+i) % 16))
-        if (status != 0x10b000040 or any(lo < address + 64 and address < hi for lo, hi in spans)
-                or memory(pci, address, 64) != frame):
+        if (status != 0x10b000000 + len(frame) or any(lo < address + len(frame) and address < hi for lo, hi in spans)
+                or memory(pci, address, len(frame)) != frame):
             raise RuntimeError("unexpected firmware descriptor or copied frame")
-        spans.append((address, address + 64))
+        spans.append((address, address + len(frame)))
     return ring, head, descriptors
+
+
+def next_slot(previous, current):
+    """Bind a new frame to exactly one new descriptor, including at wraparound."""
+    ring, head, descriptors = previous
+    pos = 16*head
+    if (current[:2] != (ring, (head+1) % 16) or current[2][:pos] != descriptors[:pos] or
+            current[2][pos+16:] != descriptors[pos+16:]):
+        raise RuntimeError("unexpected ring change after SNP checkpoint")
+    return pos
 
 
 def acknowledge(name, pci, previous):
@@ -169,11 +185,8 @@ def acknowledge(name, pci, previous):
         if (current == previous) != (due(name, 1) == due(name, 2)):
             raise RuntimeError("SNP ring change disagrees with frame counts")
         if current != previous:
-            ring, head, descriptors = previous
-            pos = 16 * head
-            if (current[:2] != (ring, (head+1) % 16) or current[2][:pos] != descriptors[:pos] or
-                    current[2][pos+16:] != descriptors[pos+16:]):
-                raise RuntimeError("unexpected ring change after first SNP checkpoint")
+            _, head, descriptors = previous
+            pos = next_slot(previous, current)
             if name in GATED:
                 ack = 3
             else:

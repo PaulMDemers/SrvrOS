@@ -3,20 +3,42 @@ import struct
 import unittest
 
 import pro112_efi_active as active
+import pro112_efi_exit as handoff
 import pro112_efi_snp as snp
 from pro112_efi_release_vm import CASES, expected_accesses, verify_trace
 
 
 class TraceTest(unittest.TestCase):
+    # A wrapping ring whose final descriptor falls on the next page.
+    firmware = (0x1e000f80, 0, bytes(256))
+
     def test_closed_intervals(self):
         for name in CASES:
-            rows = expected_accesses(name)
-            verify_trace(name, ["earlier enumeration"] + rows)
+            rows = expected_accesses(name, self.firmware)
+            verify_trace(name, ["earlier enumeration"] + rows, self.firmware)
             for i in range(len(rows)):
                 with self.subTest(name=name, lost=i), self.assertRaises(RuntimeError):
-                    verify_trace(name, rows[:i] + rows[i+1:])
+                    verify_trace(name, rows[:i] + rows[i+1:], self.firmware)
             with self.assertRaises(RuntimeError):
-                verify_trace(name, rows[:6] + rows)
+                verify_trace(name, rows[:6] + rows, self.firmware)
+
+    def test_exit_fault_belongs_to_last_firmware_slot(self):
+        rows = expected_accesses("exit_held", self.firmware)
+        fault = "vtd_dmar_fault sid 0x28 fault 2 addr 0x1e001070 write 0"
+        i = rows.index(fault)
+        for old, wrong in (("sid 0x28", "sid 0x30"), ("write 0", "write 1"), ("0x1e001070", "0x1e001060")):
+            with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
+                verify_trace("exit_held", rows[:i] + [fault.replace(old, wrong)] + rows[i+1:], self.firmware)
+        with self.assertRaises(RuntimeError):
+            verify_trace("exit_held", ["vtd_dmar_enable enable 1"] + rows, self.firmware)
+
+    def test_no_replacement_or_grant_on_refusal(self):
+        for name in ("exit_inherited", "exit_partial"):
+            rows = expected_accesses(name, self.firmware)
+            for extra in ("vtd_reg_write addr 0x20 size 0x4 value 0x10003000",
+                          "vtd_dmar_enable enable 1", "pci_cfg_write e1000 00:06.0 @0x4 <- 0x407"):
+                with self.subTest(name=name, extra=extra), self.assertRaises(RuntimeError):
+                    verify_trace(name, rows[:-12] + [extra] + rows[-12:], self.firmware)
 
     def test_regrant_or_peer_disruption(self):
         rows = expected_accesses("fenced")
@@ -29,11 +51,11 @@ class TraceTest(unittest.TestCase):
 
     def test_unexpected_write_after_refusal_or_stall(self):
         for name in CASES:
-            for at in (6, -1, len(expected_accesses(name))):
-                rows = expected_accesses(name)
+            for at in (6, -1, len(expected_accesses(name, self.firmware))):
+                rows = expected_accesses(name, self.firmware)
                 rows.insert(at, "pci_cfg_write e1000 00:05.0 @0x4 <- 0x403")
                 with self.subTest(name=name, at=at), self.assertRaises(RuntimeError):
-                    verify_trace(name, rows)
+                    verify_trace(name, rows, self.firmware)
 
     def test_active_order_and_transient_changes(self):
         rows = expected_accesses("contained")
@@ -106,11 +128,57 @@ class ActiveSampleTest(unittest.TestCase):
             self.info[key] = original
 
 
+class ExitSampleTest(unittest.TestCase):
+    def setUp(self):
+        self.ring, self.head, _ = TraceTest.firmware
+        self.old = bytearray([0xaf])*256
+        self.data = handoff.image(2)
+        self.regs = {active.VTD+0x20: handoff.ROOT, active.VTD+0x1c: 0xc0000000,
+                     active.VTD+0x34: 2, active.VTD+0xf8: 0x1203000000000000,
+                     active.VTD+0x220: 0x1e001000, active.VTD+0x228: 0xc000000200000028}
+        target, peer = active.BARS
+        self.regs.update({target+0x3800: self.ring, target+0x3808: 256, peer+0xd0: 3,
+                          peer+0x3800: 0x1000, peer+0x3804: 0x80, peer+0x3808: 128,
+                          peer+0x3810: 2, peer+0x3818: 2})
+
+    def command(self, op, address, size=None):
+        if op == "read":
+            start = address - handoff.ROOT
+            data = self.old if address == self.ring else self.data[start:start+size]
+            return int.from_bytes(data, "big")
+        self.assertIn(op, ("readq", "readl"))
+        return self.regs.get(address, 0)
+
+    def sample(self):
+        handoff.observe("exit_held", self, TraceTest.firmware)
+
+    def test_exit_rejects_translated_target_or_changed_peer(self):
+        self.sample()
+        for data, offset in ((self.old, 240), (self.data, 0x1280), (self.data, 0x1fa0),
+                             (self.data, 0x5010), (self.data, 0x601c), (self.data, 0x7000)):
+            data[offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaises(RuntimeError):
+                self.sample()
+            data[offset] ^= 1
+        for address in (active.VTD+0x220, active.VTD+0x228, active.VTD+0xf8, active.VTD+0xb8,
+                        active.BARS[0]+0x3810, active.BARS[1]+0x3818):
+            old = self.regs.get(address, 0)
+            self.regs[address] = old ^ 1
+            with self.subTest(address=address), self.assertRaises(RuntimeError):
+                self.sample()
+            self.regs[address] = old
+
+
 class SnpTest(unittest.TestCase):
     def test_frame_evidence(self):
         header = struct.pack("<IHHIIII", 0xa1b2c3d4, 2, 4, 0, 0, 65536, 1)
         first, last = [struct.pack("<4I", 1, 1, 64, 64) + frame for frame in snp.FRAMES]
         snp.capture(header + first + last)
+        report = struct.pack("<4I", 1, 1, 86, 86) + handoff.FRAMES[-1]
+        snp.capture(header + first + last + report, 3, frames=handoff.FRAMES)
+        for extra in (b"", report + report, report[:-1] + b"x"):
+            with self.assertRaises(RuntimeError):
+                snp.capture(header + first + last + extra, 3, frames=handoff.FRAMES)
         snp.capture(header + first, 1)
         for body in (last, first + last):
             with self.assertRaises(RuntimeError):
@@ -164,7 +232,8 @@ class SnpTest(unittest.TestCase):
         return previous
 
     def test_late_return_and_missing_return_at_wrap(self):
-        for name, other in zip(snp.LATE, reversed(snp.LATE)):
+        for name in snp.LATE:
+            other = "snp_late" if name in snp.COLLECTED else "snp_collected"
             with self.subTest(name=name):
                 self.copies[self.ring+4096] = snp.FRAMES[0]
                 previous = self.late_start(name)

@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-26. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-27. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,45 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Firmware exit with an uncollected transmission · 27 December 2026
+
+Start at `24434c4e3` on #681 with main `7a0b472bf` reviewed. Matched
+UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the disposable
+OVMF guest isolate the old firmware ring after ExitBootServices
+without a complete return history, while a second requester still
+works? Compare collected and uncollected sends. Require external
+checks of memory, PCI and VT-d state. Keep all guest pages reserved.
+Do not change the Mac's firmware observer, DMA permissions or recovery.
+
+**VM result.** The [five exit cases](macbookpro11-2-bcm4360-reset-trial.md#following-the-firmware-ring-through-exitbootservices)
+exposed another sender. OVMF transmitted an 86-byte IPv6 report
+after the caller finished, even when both caller buffers had been
+returned. On exit both NICs' transmit registers cleared and the old
+ring filled with `0xaf`. All three PCI Command words still read 7.
+With an initially empty remapper, VT-d denied four reads at the last
+firmware descriptor starting at `0x1e037020`. The peer completed
+transfers on both sides. The guest refused an incomplete drain and
+separately refused inherited tables with GSTS `0x41000000`.
+
+QEMU 10.2.1 and OVMF 2025.11 passed all 46 KVM boots, including 22
+external stops and fresh boots. The five exit cases and their five
+fresh boots also passed under TCG. Both runs preserved the SATA image.
+The fixture uses emulated e1000s on an isolated network.
+
+The 267 public receive cases, 458 private cases on each archived
+input, 25 Q35 drain cases, isolation checks and 366 Pro Python tests
+passed. Rechecking the [three Mac returns](macbookpro11-2-bcm4360-reset-trial.md#what-this-changes-for-the-pro)
+confirmed Command `0x0006` on both sides of exit and `0x0402` after
+the SrvrOS fence. Only the two newer archives include management
+trees. None establishes that prior DMA finished.
+
+**Native blocker.** The Pro already has table pointers loaded. A
+denied new fetch in a cold VM cannot retire work previously accepted
+by the Mac. Keep USB networking and Ubuntu recovery in place. The
+next question is how to verify a reset or power removal independently
+of the CPU and shared remapper, including when a device access stalls.
+No physical register write, boot change or Wi-Fi activation was tested.
 
 ### Passive network list from supervised receive · 26 December 2026
 
