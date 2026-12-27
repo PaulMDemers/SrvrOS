@@ -1,0 +1,35 @@
+{
+  "revisions": {
+    ".": "cfb78741d9742474a48977599dd1b8d319f22304",
+    "ports": "5b1d7929699bc7ddc8d7a240e4856f5ba7dd97a2",
+    "ports/upstream/node": "c7d10158bc31036de6783d66beaaaf551e3167aa",
+    "userspace/widgets": "29001462498a32ef3b8a322cc5cc69ca4ab9388c",
+    "userspace/apps": "6815962d0b839689aebf8ca01e4bbee2e1c61b05"
+  },
+  "node_sha256": "7bf91e01d277909da1d36407c0b1136678ea13b7fe0d0b1fd39e4642bc83bb4d",
+  "iso_sha256": "07b54e072288686acfbea383cc0e10e92c222553a387c0cac3cbbba812775e10",
+  "qemu": "QEMU emulator version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.4)",
+  "kvm": true,
+  "memory_mib": 1024,
+  "vcpus": 1,
+  "timeout_s": 240,
+  "parallel_files": 4065,
+  "fixtures": {
+    "bench.cjs": "f6692a4876e5bd85cba4000fb87d84043dd7f220fcf0c9ac1ff4eb88d0c359c5",
+    "parallel.txt": "34eabf656a464dc203c8092fb132acb0fa086f575d8808ee3a8b03b9b5c64eb5"
+  },
+  "selection": [
+    "test-child-process-spawnsync-input.js"
+  ],
+  "results": {
+    "test-child-process-spawnsync-input.js": {
+      "exit": 1,
+      "wall_ms": 50053.968,
+      "status": "fail"
+    }
+  },
+  "totals": {
+    "fail": 1
+  },
+  "performance": {}
+}

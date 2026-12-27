@@ -6265,6 +6265,11 @@ build/tests/shell-quoting-host$(HOST_EXE): tools/test_shell_quoting.c userspace/
 include tools/dl/build.mk
 include ports/srvros/node/build.mk
 include userspace/code/build.mk
+
+.PHONY: audit-node
+audit-node: $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_ISO)
+	$(PYTHON) tools/node_audit.py --node $< --iso $(NODE_RUNTIME_ISO) $(NODE_APP_FLAGS)
+
 include ports/srvros/awk/build.mk
 include ports/srvros/sqlite/build.mk
 include ports/srvros/jq/build.mk

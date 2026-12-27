@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Run a pinned Node compatibility sample on disposable SrvrOS Q35 disks."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+from statistics import median
+import subprocess
+import sys
+import tempfile
+import time
+
+from node_linux_apps import guest
+from node_npm_exec import unmount
+from node_runtime_smoke import run_status
+from node_workspaces import monitor
+
+
+FIXTURES = Path(__file__).parent / 'fixtures/node-audit'
+SOURCE = Path('ports/upstream/node')
+BUILD = Path('build/node-linux')
+
+
+def sha(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def cases(root):
+    tests = SOURCE / 'test'
+    target = root / 'test/parallel'
+    target.mkdir(parents=True)
+    for name in ('common', 'fixtures'):
+        shutil.copytree(tests / name, root / 'test' / name, symlinks=True)
+    commands = {}
+    for case in (FIXTURES / 'parallel.txt').read_text().split():
+        name = 'test-' + case + ('' if case.endswith('.mjs') else '.js')
+        path = tests / 'parallel' / name
+        shutil.copyfile(path, target / name)
+        flags = re.findall(r'^// Flags: (.+)$', path.read_text(), re.M)
+        commands[name] = ' '.join([*flags, '/vol/test/parallel/' + name])
+    return commands
+
+
+def execute(serial, command, timeout):
+    line = ('run /fat/bin/node ' + command).encode()
+    if len(line) >= 128:
+        raise ValueError(line)
+    start = time.monotonic()
+    serial.sendall(line + b'\n')
+    data = b''
+    status = None
+    first = None
+    while time.monotonic() - start < timeout:
+        try:
+            chunk = serial.recv(16384)
+        except TimeoutError:
+            continue
+        if not chunk:
+            raise RuntimeError(f'guest disconnected: {data[-500:]!r}')
+        data += chunk
+        pos = data.find(b'run: entering')
+        if pos >= 0:
+            if first is None and b'AUDIT ready' in data[pos:]:
+                first = round((time.monotonic() - start) * 1000, 3)
+            status = run_status(data[pos:])
+            if status is not None and b'\nsrv> ' in data[pos:]:
+                break
+        elif b'\nsrv> ' in data:
+            raise RuntimeError(f'launch failed: {data[-500:]!r}')
+    elapsed = round((time.monotonic() - start) * 1000, 3)
+    result = dict(exit=status, wall_ms=elapsed)
+    if first is not None:
+        result['ready_ms'] = first
+    return result, data[max(0, data.find(b'run: entering')):].decode(errors='replace').replace('\r', '')
+
+
+def outcome(status, log):
+    if status is None:
+        return 'timeout'
+    if status or re.search(r'^not ok\b', log, re.M):
+        return 'fail'
+    if re.search(r'^1\.\.0\s+# skip', log, re.I | re.M):
+        return 'skip'
+    return 'pass'
+
+
+def summarize(results):
+    samples = [row for name, row in results.items() if name.startswith('bench-') and 'sample' in row]
+    if not samples:
+        return {}
+    rows = [dict(ready_ms=row['ready_ms'], **row['sample']['metrics']) for row in samples]
+    if len(rows) != 5 or any(row.keys() != rows[0].keys() for row in rows):
+        raise RuntimeError('incomplete or inconsistent benchmark results')
+    stats = {}
+    for key in rows[0]:
+        values = [row[key] for row in rows]
+        stats[key] = dict(min=min(values), median=median(values), max=max(values))
+    return stats
+
+
+def regressions(baseline, current):
+    return sorted(name for name, previous in baseline.items()
+                  if previous['status'] == 'pass' and current.get(name, {}).get('status') != 'pass')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--iso', type=Path, default=BUILD / 'virtio.iso')
+    parser.add_argument('--node', type=Path, default=BUILD / 'node.stripped')
+    parser.add_argument('--cat', type=Path, help='stage the SrvrOS cat executable for input tests')
+    parser.add_argument('--out', type=Path, default=BUILD / 'audit')
+    parser.add_argument('--qemu', default=os.environ.get('QEMU', 'qemu-system-x86_64'))
+    parser.add_argument('--kvm', action='store_true')
+    parser.add_argument('--timeout', type=int, default=120)
+    parser.add_argument('--suite', choices=['parallel', 'bench', 'limits', 'all'], default='all')
+    parser.add_argument('--resume', action='store_true', help='continue a matching interrupted suite after reboot')
+    parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel')
+    parser.add_argument('--compare', type=Path, help='fail on lost passes from an earlier JSON result')
+    args = parser.parse_args()
+    if args.case and args.suite != 'parallel':
+        parser.error('--case requires --suite parallel')
+    baseline = json.loads(args.compare.read_text())['results'] if args.compare else None
+    if args.timeout < 1:
+        parser.error('timeout must be positive')
+    args.out.mkdir(parents=True, exist_ok=True)
+    report = dict(revisions={name: output('git', '-C', name, 'rev-parse', 'HEAD')
+                             for name in ('.', 'ports', str(SOURCE), 'userspace/widgets', 'userspace/apps')},
+                  node_sha256=sha(args.node), iso_sha256=sha(args.iso),
+                  qemu=output(args.qemu, '--version').splitlines()[0], kvm=args.kvm,
+                  memory_mib=1024, vcpus=1, timeout_s=args.timeout,
+                  parallel_files=len(list((SOURCE / 'test/parallel').glob('test-*.*js'))),
+                  fixtures={p.name: sha(p) for p in sorted(FIXTURES.iterdir()) if p.is_file()},
+                  cat_sha256=sha(args.cat) if args.cat else None, selection=args.case, results={})
+    checkpoint = args.out / (args.suite + '.partial')
+    if args.resume:
+        saved = json.loads(checkpoint.read_text())
+        if any(saved.get(k) != v for k, v in report.items() if k != 'results'):
+            parser.error('checkpoint does not match the current inputs')
+        report['results'] = saved['results']
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        tmp = Path(tmp)
+        disk = tmp / 'audit.exfat'
+        programs = ['node=' + str(args.node)]
+        if args.cat:
+            programs.append('cat=' + str(args.cat))
+        subprocess.run([sys.executable, 'tools/mk_exfat_image.py', disk, *programs], check=True)
+        root = tmp / 'root'
+        root.mkdir()
+        commands = {}
+        if args.suite in ('limits', 'all'):
+            shutil.copyfile(FIXTURES / 'limits.cjs', root / 'limits.cjs')
+            commands['limits'] = '/vol/limits.cjs'
+        if args.suite in ('parallel', 'all'):
+            commands.update(cases(root))
+            if args.case:
+                missing = set(args.case) - commands.keys()
+                if missing:
+                    parser.error(f'unknown cases: {sorted(missing)}')
+                commands = {name: commands[name] for name in args.case}
+        if args.suite in ('bench', 'all'):
+            shutil.copyfile(FIXTURES / 'bench.cjs', root / 'bench.cjs')
+            commands.update({f'bench-{n}': '/vol/bench.cjs' for n in range(1, 6)})
+        seed = tmp / 'seed.ext2'
+        subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '4096', '-g', '4096',
+                        '-d', root, seed, '192M'], check=True)
+        volume = tmp / 'work.ext2'
+        remaining = [name for name in commands if name not in report['results']]
+        if not remaining:
+            parser.error('checkpoint has no remaining cases, rerun without --resume')
+        while remaining:
+            shutil.copyfile(seed, volume)
+            with guest(args, disk, memory='1024M', virtio_disk=True, workspace=volume) as (serial, _):
+                monitor(serial, 'mount -w ext2 virtio1 /vol', b'type=ext2 mode=rw')
+                while remaining:
+                    name = remaining.pop(0)
+                    result, log = execute(serial, commands[name], args.timeout)
+                    (args.out / (name + '.log')).write_text(log)
+                    result['status'] = outcome(result['exit'], log)
+                    if not name.startswith('test-') and result['status'] == 'pass':
+                        result['sample'] = json.loads(next(line[6:] for line in log.splitlines() if line.startswith('AUDIT {')))
+                    report['results'][name] = result
+                    temp = checkpoint.with_suffix('.tmp')
+                    temp.write_text(json.dumps(report))
+                    temp.replace(checkpoint)
+                    print(name, result['status'], result['wall_ms'], flush=True)
+                    if result['exit'] is None:
+                        break
+                else:
+                    unmount(serial)
+                    continue
+            print('Timeout, discarding workspace and restarting guest', flush=True)
+        if result['exit'] is not None:
+            subprocess.run(['e2fsck', '-fn', volume], check=True)
+    report['totals'] = dict(Counter(row['status'] for name, row in report['results'].items() if name.startswith('test-')))
+    print(report['totals'])
+    complete = all(row['status'] == 'pass' for name, row in report['results'].items()
+                   if not name.startswith('test-'))
+    report['performance'] = summarize(report['results']) if complete else {}
+    (args.out / (args.suite + '.json')).write_text(json.dumps(report, indent=2) + '\n')
+    checkpoint.unlink()
+    if baseline is not None:
+        lost = regressions(baseline, report['results'])
+        if lost:
+            raise SystemExit(f'lost passing cases: {lost}')
+    if not complete:
+        raise SystemExit('incomplete probe or performance baseline')
+
+
+if __name__ == '__main__':
+    main()

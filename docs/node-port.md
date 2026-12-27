@@ -4278,6 +4278,13 @@ the argument and stepping. The result changes from 300 to 375. The
 JavaScript service test completes `items[0].kg`, recalls it after a
 property edit and checks both the updated weight and the HTTP response.
 
+## Runtime compatibility audit (M62)
+
+The [M62 report](node-audit.md) records the matched runtime, upstream
+test sample, guest measurements, application checks and remaining SDK,
+kernel and package workarounds. The [roadmap](node-roadmap.md) tracks
+longer-term qualification goals.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

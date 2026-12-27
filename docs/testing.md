@@ -714,6 +714,10 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   in one Q35 guest. Require both isolates to pass in order, a syntax error
   and a thrown error to exit 1, and the final expression to print `SRVROS`
   and exit 0. See the [probe limitations](node-port.md#verification-and-limits).
+- `make -j1 audit-node NODE_APP_FLAGS="--kvm --timeout 120"` records the
+  [M62 upstream sample and performance probes](node-audit.md). Use
+  `--suite parallel`, `--suite limits` or `--suite bench` for individual
+  groups. See the audit for the minimal-image exclusions and comparison mode.
 - `make test-node-runtime` boots a disposable Q35 guest with the
   [integrated Node disk](node-port.md#integrated-node-runtime-m4). It checks
   version reporting, arithmetic, an uncaught exception, module loading,
