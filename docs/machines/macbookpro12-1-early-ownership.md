@@ -1549,3 +1549,32 @@ identity with the archived provider, then determine whether a
 read-only observation can distinguish the exit branches. Do not
 invoke provider methods, follow table pointers or infer ownership
 from a type, signature or address match.
+
+#### Pre-Limine PCI policy observation
+
+Run `tools/pro121_early/policy_build.sh` from the repository root for
+host checks and separate EFI images. Only `native.efi` includes the
+Pro observation. The `clean` and `drift` controls exercise an OVMF
+provider and synthetic selector in disposable guests only.
+
+The [observer](../../boot/pro121-handoff/pci_policy.zig) takes the SSD
+controller handle from the existing verified storage survey. For each
+provider it requires a single stable interface, one containing image,
+the expected firmware file, memory type, code digest, table revision
+and method offsets. The SSD's PCI I/O Map and Unmap must both belong
+to that same PCI bus image. Only then does it sample the active byte
+and the OS Info value returned by the archived getter. Two passes
+must agree on the complete value and both identities. No provider
+methods are invoked. Neither VT-d registers nor translation tables
+are needed for this check.
+
+| Low two bits at sampling | Expected request if still active at exit |
+| --- | --- |
+| 0 or 2 | Disable translation and interrupt remapping |
+| 1 | Clear root present bits and disable interrupt remapping |
+| 3 | Clear root present bits |
+
+The observer always stops before the loader runs. A match identifies
+the current dispatch and predicts the branch only if the callback
+runs with the same inputs. It cannot prove callback registration,
+future policy, table lifetime, DMA completion or exclusive ownership.

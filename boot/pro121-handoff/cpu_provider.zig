@@ -9,7 +9,7 @@ const Loaded = efi.protocol.LoadedImage;
 const Map = efi.tables.MemoryMapSlice;
 const Descriptor = efi.tables.MemoryDescriptor;
 const Range = struct { handle: efi.Handle, base: usize, size: usize };
-const Profile = struct {
+pub const Profile = struct {
     runtime: bool,
     file: [16]u8,
     size: usize,
@@ -18,6 +18,12 @@ const Profile = struct {
     hash: [64]u8,
     table: usize,
     slots: [4]usize,
+    revision: ?u64 = null,
+    count: usize = 4,
+
+    fn length(self: Profile) usize {
+        return 8 * (self.count + @as(usize, @intFromBool(self.revision != null)));
+    }
 };
 
 // Q35/OVMF only. CpuIo2Dxe in the separately identified fixture ROM.
@@ -50,19 +56,20 @@ var ranges: [512]Range = undefined;
 var buffer: [131072]u8 align(8) = undefined;
 
 fn owner(images: []const Range, address: usize, profile: Profile) !Range {
-    if (address < 0x100000 or address & 7 != 0 or address > 0x00007fffffffffff - 32) return error.BadTable;
+    if (profile.count == 0 or profile.count > 4) return error.Layout;
+    if (address < 0x100000 or address & 7 != 0 or address > 0x00007fffffffffff - profile.length()) return error.BadTable;
     var found: ?Range = null;
     for (images, 0..) |r, i| {
         if (r.size > std.math.maxInt(usize) - r.base) return error.BadExtent;
         for (images[0..i]) |prev| if (prev.handle == r.handle) return error.DuplicateImage;
-        if (r.size == 0 or address >= r.base + r.size or address + 32 <= r.base) continue;
-        if (found != null or address < r.base or address + 32 > r.base + r.size) return error.TableOverlap;
+        if (r.size == 0 or address >= r.base + r.size or address + profile.length() <= r.base) continue;
+        if (found != null or address < r.base or address + profile.length() > r.base + r.size) return error.TableOverlap;
         found = r;
     }
     const r = found orelse return error.TableOutsideImages;
     if (r.base < 0x100000 or r.base > 0x00007fffffffffff or r.base & 4095 != 0 or r.size > 0x00007fffffffffff - r.base or
         (r.size != profile.size and r.size != std.mem.alignForward(usize, profile.size, 4096))) return error.ProviderExtent;
-    if (address - r.base != profile.table or profile.table + 32 > profile.size) return error.TableOffset;
+    if (address - r.base != profile.table or profile.table + profile.length() > profile.size) return error.TableOffset;
     for (images) |other| if (other.handle != r.handle and other.size != 0 and other.base < r.base + r.size and r.base < other.base + other.size)
         return error.ImageOverlap;
     return r;
@@ -93,15 +100,18 @@ fn coverage(map: Map, r: Range, profile: Profile) !void {
     }
 }
 
-fn inspect(image: []const u8, profile: Profile) !void {
+pub fn inspect(image: []const u8, profile: Profile) !void {
     const base = @intFromPtr(image.ptr);
+    if (profile.count == 0 or profile.count > 4) return error.Layout;
     if (image.len < profile.size or profile.text >= profile.end or profile.end > profile.table or
-        profile.table + 32 > profile.size or (base + profile.table) & 7 != 0) return error.Layout;
+        profile.table + profile.length() > profile.size or (base + profile.table) & 7 != 0) return error.Layout;
     var hash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(image[profile.text..profile.end], &hash, .{});
     if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), &profile.hash)) return error.ProviderText;
-    const table: *const volatile [4]u64 = @ptrCast(@alignCast(image[profile.table..].ptr));
-    for (profile.slots, 0..) |offset, i| {
+    const table: [*]const volatile u64 = @ptrCast(@alignCast(image[profile.table..].ptr));
+    if (profile.revision) |rev| if (table[0] != rev) return error.Revision;
+    const start = @intFromBool(profile.revision != null);
+    for (profile.slots[0..profile.count], start..) |offset, i| {
         if (offset < profile.text or offset >= profile.end) return error.CodeExtent;
         if (table[i] != base + offset) return error.MethodOffset;
     }
@@ -123,10 +133,17 @@ fn enumerate(bs: *Services, list: []const efi.Handle) !usize {
     return list.len;
 }
 
-const Observation = struct { binding: discovery.Binding, image: Range, count: usize };
+pub const Observation = struct { binding: discovery.Binding, image: Range, count: usize };
 fn observe(bs: *Services, comptime fixture: bool, comptime profile: Profile, step: *[]const u8) !Observation {
     step.* = "protocol identity";
     const binding = try discovery.binding(bs, fixture);
+    const observation = try checked(bs, binding, profile, step);
+    step.* = "provider recheck";
+    if (!std.meta.eql(binding, try discovery.binding(bs, fixture))) return error.ProviderDrift;
+    return observation;
+}
+
+pub fn checked(bs: *Services, binding: discovery.Binding, comptime profile: Profile, step: *[]const u8) !Observation {
     step.* = "provider census";
     const n = try census(bs);
     const r = try owner(ranges[0..n], binding.address, profile);
@@ -142,8 +159,6 @@ fn observe(bs: *Services, comptime fixture: bool, comptime profile: Profile, ste
     step.* = "provider code and table";
     const bytes: [*]const u8 = @ptrFromInt(r.base);
     try inspect(bytes[0..r.size], profile);
-    step.* = "provider recheck";
-    if (!std.meta.eql(binding, try discovery.binding(bs, fixture))) return error.ProviderDrift;
     return .{ .binding = binding, .image = r, .count = n };
 }
 

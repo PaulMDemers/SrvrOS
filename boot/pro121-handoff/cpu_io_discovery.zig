@@ -89,6 +89,14 @@ pub fn verifyLegacyIdentity(bs: *Services, handle: efi.Handle, interface: *const
 // Only provider inspection may use this opaque identity. Require the
 // two-pass pairing observed on the Pro (reversed in the OVMF control).
 pub const Binding = struct { handle: efi.Handle, address: usize };
+// Single-provider identity only. Do not call through the interface.
+pub fn unique(bs: *Services, guid: *const efi.Guid) !Binding {
+    const a = try sample(bs, guid);
+    const b = try sample(bs, guid);
+    if (state(a, b) != .present) return error.ProviderIdentity;
+    return .{ .handle = a.handle.?, .address = @intFromPtr(a.direct.?) };
+}
+
 pub fn binding(bs: *Services, comptime fixture: bool) !Binding {
     const selected = if (fixture) &pi else &legacy;
     const other = if (fixture) &legacy else &pi;

@@ -490,6 +490,8 @@ pub fn storageSurvey(bs: *Services, devices: anytype, comptime clients: anytype,
             step = "SSD media clients";
             @import("provider_progress.zig").show("05e  Checking SSD client paths");
             data.clients = try media.capture(bs, s.handle, scratch, get, mediaCompare);
+            if (@hasDecl(@import("root"), "policy_controller"))
+                @import("root").policy_controller = s.handle;
             storage_scanned = true;
             return;
         }
