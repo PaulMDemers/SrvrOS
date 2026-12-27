@@ -167,6 +167,8 @@ tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drag-data
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer gtk-to-qt
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer qt-to-gtk
 ```
 
 The default `DESKTOP_TOOLKITS=auto` includes both editors when both
@@ -258,7 +260,9 @@ The bridge reads at most 4 KiB of UTF-8 text and sends ordered chunks.
 The desktop checks the complete selection before offering it to the
 destination. The clipboard and private Wayland sockets remain separate.
 
-The receiver must read the offer and finish the drop. Only a matching
+The receiver must read the offer and finish the drop. While the source
+waits, the bridge sends pointer leave without a button release. An extra
+release would end Qt's drag loop before the result arrives. Only a matching
 acknowledgement lets the source finish a move. After five seconds without
 confirmation the source cancels. A lost reply can leave a copy in both
 documents. Unsupported formats and oversized selections are declined.
@@ -267,8 +271,11 @@ GTK uses its Wayland data device. Qt needs the drag-enabled static
 libraries from the [Qt port](../ports/srvros/qtbase/PORT.md). An older
 Qt bundle without `QDrag` supports only local text copies. The `--drops`
 test covers replacement prompts and saves. The `--drag-data` test covers
-marked rows and local copies. The `--text-transfer` test checks a copy
-and a move between separate GTK processes and verifies both files.
+marked rows and local copies. The `--text-transfer` test defaults to two
+GTK processes. Pass `gtk-to-qt` or `qt-to-gtk` to select different toolkits.
+Each run checks the offer and completion serials for a copy and a move,
+then reads both saved files from the disposable disk to verify UTF-8,
+source deletion and CRLF preservation.
 
 ## Display output
 

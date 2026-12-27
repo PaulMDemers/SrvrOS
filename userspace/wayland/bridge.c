@@ -708,7 +708,11 @@ static void input(struct view *v, const struct desk_packet *p) {
                     wl_fixed_from_int(x - target->x), wl_fixed_from_int(y - target->y));
         if (!down) {
             if (p->serial && p->surface) {
-                if (!drag_export(&v->app, p)) drag_cancel();
+                /* The data device owns the release until the other seat
+                 * replies. A second release on wl_pointer would end Qt's
+                 * drag loop before it receives the confirmed action. */
+                if (drag_export(&v->app, p)) host.pressed = 0;
+                else drag_cancel();
             } else drag_release();
             pointer_leave();
         }

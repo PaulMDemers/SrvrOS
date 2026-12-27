@@ -22,6 +22,11 @@ OUT = ROOT / 'build/review/desktop-toolkits'
 
 PROFILE = '/fat/home/associations'
 DOCUMENT = 'Notes sample.TXT'
+TRANSFER_PAIRS = {
+    'gtk-to-gtk': ('GtkEditor', 'GtkEditor'),
+    'gtk-to-qt': ('GtkEditor', 'QtEditor'),
+    'qt-to-gtk': ('QtEditor', 'GtkEditor'),
+}
 ORIGINAL = 'café\r\nsecond'.encode()
 
 
@@ -127,7 +132,7 @@ def exercise_documents(qmp, wait, shortcut, shot, editor, live):
     wait(f'file-result role=text op=1 status=0 bytes={len(ORIGINAL) + 4}\r?\n'.encode())
 
 
-def exercise_drops(qmp, wait, shortcut, shot, editor, mode):
+def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
     pointer = [24, 56]
 
     def drag(start, end, cancel=False, selection=False, move=False):
@@ -156,6 +161,13 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode):
             qmp.key('spc' if char == ' ' else char)
         qmp.key('ret')
 
+    def mark_pair(row):
+        drag(row, row)
+        shortcut('ctrl-spc')
+        qmp.key('down')
+        shortcut('ctrl-spc')
+        shot('marked-files')
+
     launch('files new app')
     wait(b'desktools: starting role=files')
     wait(b'file-result role=files op=3 status=0')
@@ -164,6 +176,61 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode):
         qmp.key('slash' if char == '/' else char)
     qmp.key('ret')
     wait(b'file-result role=files op=3 status=0')
+    if mode == 'text-transfer':
+        # Each process owns a private Wayland seat. Move the editor clear
+        # of Files before dropping its document. The launcher focuses an
+        # existing instance, so use a marked pair for the same toolkit.
+        src, dst = TRANSFER_PAIRS[transfer]
+
+        def open_editor(name, title_y, row_y):
+            launch(name.lower().replace('editor', ' editor'))
+            pid = editor(name)
+            drag((180, title_y), (860, title_y))
+            if src == dst:
+                mark_pair((265, row_y))
+            drag((265, row_y), (958, 313))
+            if src == dst:
+                wait(rb'document-route request=\d+ pid=' + pid + rb' application=0', 12)
+                return pid
+            wait(rb'document-route reply pid=' + pid + rb' accepted=1', 15)
+            time.sleep(1)
+            return pid
+
+        source = open_editor(src, 132, 279)
+        if src == dst:
+            target = editor(dst)
+            time.sleep(1)
+        else:
+            target = open_editor(dst, 156, 307)
+            drag((860, 156), (180, 156))
+        if source == target:
+            raise RuntimeError('Expected two separate editor processes')
+        shot('transfer-ready')
+        for move in (False, True):
+            drag((958, 313), (958, 313))
+            wait(rb'deskd: focused pid=' + source + rb' window=', 10)
+            shortcut('ctrl-home')
+            shortcut('shift-end')
+            shot('move-selected' if move else 'copy-selected')
+            drag((790, 202 if src == 'GtkEditor' else 198),
+                 (310, 226 if dst == 'GtkEditor' else 222), selection=True, move=move)
+            action = b'2' if move else b'1'
+            serial = wait(rb'deskd: text-drop offered serial=(\d+) action=' + action, 12).group(1)
+            wait(rb'deskd: text-drop completed serial=' + serial + rb' action=' + action, 12)
+            wait(rb'deskd: focused pid=' + target + rb' window=', 12)
+            time.sleep(2 if move else .6)
+            shortcut('ctrl-s')
+            shot('transfer-moved' if move else 'transfer-copied')
+        shortcut('meta_l-w')
+        wait(rb'deskd: child-exit pid=' + target + rb' status=0 ')
+        drag((958, 313), (958, 313))
+        shortcut('ctrl-s')
+        time.sleep(1)
+        shot('source-saved')
+        shortcut('meta_l-w')
+        wait(rb'deskd: child-exit pid=' + source + rb' status=0 ')
+        return
+
     for name, key in [('GtkEditor', 'g'), ('QtEditor', 'q')]:
         launch(name.lower().replace('editor', ' editor'))
         pid = editor(name)
@@ -172,42 +239,15 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode):
         drag((180, 132), (860, 132))
         shot(name + '-drop-ready')
         row, target = (265, 279), (958, 313)
-        if mode in ('drag-data', 'text-transfer'):
-            group = name == 'QtEditor' or mode == 'text-transfer'
+        if mode == 'drag-data':
+            group = name == 'QtEditor'
             if group:
-                # Mark two files with the keyboard, then drag the first.
-                drag(row, row)
-                shortcut('ctrl-spc')
-                qmp.key('down')
-                shortcut('ctrl-spc')
-                shot('marked-files')
+                mark_pair(row)
             drag(row, target)
             wait(rb'document-route request=\d+ pid=' + pid + rb' application=0', 12)
             if group:
                 sibling = editor(name)
                 time.sleep(1)
-                if mode == 'text-transfer':
-                    # Each editor owns a different private Wayland socket.
-                    for move in (False, True):
-                        drag(target, target)
-                        wait(rb'deskd: focused pid=' + pid + rb' window=')
-                        shortcut('ctrl-home')
-                        shortcut('shift-end')
-                        shot('transfer-selected')
-                        drag((790, 202), (310, 226), selection=True, move=move)
-                        wait(rb'deskd: text-drop completed serial=\d+ action=' + (b'2' if move else b'1'), 10)
-                        wait(rb'deskd: focused pid=' + sibling + rb' window=')
-                        time.sleep(2 if move else .5)
-                        shortcut('ctrl-s')
-                        shot('transfer-moved' if move else 'transfer-copied')
-                    shortcut('meta_l-w')
-                    wait(rb'deskd: child-exit pid=' + sibling + rb' status=0 ')
-                    drag(target, target)
-                    shortcut('ctrl-s')
-                    time.sleep(1)
-                    shortcut('meta_l-w')
-                    wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
-                    return
                 shortcut('ctrl-end')
                 qmp.key('x')
                 shortcut('ctrl-s')
@@ -254,7 +294,7 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode):
         wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
 
 
-def exercise(serial, qmp, output, mode):
+def exercise(serial, qmp, output, mode, transfer, out):
     consumed = 0
 
     def wait(pattern, timeout=50):
@@ -269,7 +309,7 @@ def exercise(serial, qmp, output, mode):
             if not consumed:
                 qmp.boot_if_menu_stalled(output, elapsed)
             if elapsed > timeout:
-                raise RuntimeError(f'Missing {pattern!r}, see {OUT}')
+                raise RuntimeError(f'Missing {pattern!r}, see {out}')
             try:
                 data = serial.recv(16384)
             except socket.timeout:
@@ -277,9 +317,9 @@ def exercise(serial, qmp, output, mode):
             if not data:
                 raise RuntimeError('Guest disconnected')
             output.extend(data)
-            (OUT / 'serial.log').write_bytes(output)
+            (out / 'serial.log').write_bytes(output)
             if any(msg in output for msg in (b'kernel panic', b'launch-failed', b'bridge failed', b'private runtime unavailable', b'CRITICAL')):
-                raise RuntimeError(f'Guest failure, see {OUT}')
+                raise RuntimeError(f'Guest failure, see {out}')
 
     def shortcut(keys):
         qmp.call('human-monitor-command', {'command-line': f'sendkey {keys}'})
@@ -287,10 +327,10 @@ def exercise(serial, qmp, output, mode):
 
     def shot(name):
         time.sleep(.5)
-        frame = OUT / f'{name}.ppm'
+        frame = out / f'{name}.ppm'
         qmp.call('screendump', {'filename': str(frame)})
         with Image.open(frame) as image:
-            image.save(OUT / f'{name}.png')
+            image.save(out / f'{name}.png')
 
     wait({'diskless': b'storage: writable RAM system volume',
           'text-transfer': b'exfat: mounted /fat from ahci0 ',
@@ -318,7 +358,7 @@ def exercise(serial, qmp, output, mode):
         return pid
 
     if mode in ('drops', 'drag-data', 'text-transfer'):
-        exercise_drops(qmp, wait, shortcut, shot, editor, mode)
+        exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer)
     elif mode in ('documents', 'live-documents'):
         exercise_documents(qmp, wait, shortcut, shot, editor, mode == 'live-documents')
     else:
@@ -353,8 +393,8 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--attached', dest='mode', action='store_const', const='attached',
                        help='attach a private copy of the standard AHCI disk')
-    modes.add_argument('--text-transfer', dest='mode', action='store_const', const='text-transfer',
-                       help='copy and move a selection between two independent GTK processes')
+    modes.add_argument('--text-transfer', nargs='?', const='gtk-to-gtk', choices=TRANSFER_PAIRS,
+                       help='copy and move text between editor processes (default: gtk-to-gtk)')
     modes.add_argument('--drag-data', dest='mode', action='store_const', const='drag-data',
                        help='drag selected text in both editors and open a pair of marked files')
     modes.add_argument('--drops', dest='mode', action='store_const', const='drops',
@@ -367,10 +407,15 @@ def main():
                        help='prepare and boot a temporary ext4 installation with OVMF_CODE and OVMF_VARS')
     parser.set_defaults(mode='diskless')
     args = parser.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
+    out = OUT
+    if args.text_transfer:
+        args.mode = 'text-transfer'
+        if args.text_transfer != 'gtk-to-gtk':
+            out = out / args.text_transfer
+    out.mkdir(parents=True, exist_ok=True)
     output = bytearray()
     port = choose_port(30001, 38000)
-    with tempfile.TemporaryDirectory() as work, (OUT / 'qemu.log').open('wb') as log:
+    with tempfile.TemporaryDirectory() as work, (out / 'qemu.log').open('wb') as log:
         control = Path(work) / 'qmp'
         cmd = ['qemu-system-x86_64', '-nic', 'none', '-serial',
                f'tcp:127.0.0.1:{port},server=on,wait=off', '-qmp', f'unix:{control},server=on,wait=off',
@@ -412,13 +457,13 @@ def main():
                 qmp = QMP(control)
                 with qmp.sock, qmp.stream:
                     try:
-                        exercise(serial, qmp, output, args.mode)
+                        exercise(serial, qmp, output, args.mode, args.text_transfer, out)
                     except Exception:
                         if process.poll() is None:
-                            qmp.call('screendump', {'filename': str(OUT / 'failure.ppm')})
+                            qmp.call('screendump', {'filename': str(out / 'failure.ppm')})
                         raise
         finally:
-            (OUT / f'{args.mode}.log').write_bytes(output)
+            (out / f'{args.mode}.log').write_bytes(output)
             stop_process(process)
         if args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
             image = ExfatFixture(disk.read_bytes())
@@ -436,7 +481,7 @@ def main():
                     raise RuntimeError(f'Unexpected destination text {other[:80]!r}')
             if actual != expected:
                 raise RuntimeError(f'Expected {expected!r} in {DOCUMENT}, got {actual[:80]!r}')
-    print(f'Desktop toolkit {args.mode} smoke passed. Evidence in {OUT}')
+    print(f'Desktop toolkit {args.mode} smoke passed. Evidence in {out}')
 
 
 if __name__ == '__main__':

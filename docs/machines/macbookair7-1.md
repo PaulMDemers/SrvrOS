@@ -3,6 +3,22 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native Qt selection transfers
+
+2026-12-27. OS base `51c7b2c33`, ports `78ccd53`. A clean Qt 6.10.2
+Widgets build linked the editor with QDrag, the Wayland client and
+xdg-shell plugins. Verified the packaged client against the runtime
+segments of the new executable.
+
+On the first Qt to GTK move, GTK saved the text but Qt retained the
+selection. The bridge now leaves the pointer without an extra button
+release during export. The 512 MiB Q35 [transfer tests](../wayland.md#selected-text)
+passed in both directions on disposable AHCI disks. Both destinations
+saved two copies of `café` and both sources lost exactly one selection
+with CRLF intact. Local drags and marked files passed. See
+`build/review/desktop-toolkits/{gtk-to-qt,qt-to-gtk}/text-transfer.log`.
+No physical staging.
+
 ## Cross-application selections
 
 2026-12-27. OS `cdd4ded7d`, Apps `3077f72a7`, UI `7ddcbd3e6`,
