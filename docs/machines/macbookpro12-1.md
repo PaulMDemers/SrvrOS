@@ -9287,3 +9287,27 @@ No physical install, one-shot selection or reboot. Current
   restart Ubuntu. Use the local checkpoint and return verifier.
   Require fresh CPU mapping evidence across exit before considering
   a physical register read. No GPU, remapping, SSD or Wi-Fi grants.
+
+### Native CPU mapping return · 2026-12-26
+
+The photo for `ea9dc4520d578548` matched the attended trial built
+from `f1d66a4ae`. Ubuntu returned after the intended GRUB photo stop.
+Verified a new boot, cleared selection, Ubuntu loaders, installed
+payload, current and recovery images and all 594 workspace files
+including metadata. The local receipt, photo and replay are under
+`efi-cpumap-1ce540032`.
+
+* Two matching pre-Limine walks made 132 table visits each. Two CPU
+  mappings covered the shared unit page, one at its identity address.
+  Both were effectively UC. The identity mapping used a 2 MiB leaf,
+  supervisor writable and executable, with CR0.WP set, PAT index 0,
+  and MTRR/PAT/effective types 0/6/0. The UC slot mask was `0x08`.
+* The second mapping contributed to the counts only. A host replay
+  with synthetic tables reproduced all displayed fields for each of
+  the eight possible W/U/X combinations on that mapping. The replay
+  demonstrates ambiguity and does not reconstruct the Pro's tables.
+* The observer stopped before Limine. No VT-d registers or VT-d
+  tables were read. The next inventory should distinguish both CPU
+  paths, including their leaf sizes, permissions and PAT selectors.
+  A post-exit access decision still requires fresh evidence after
+  successful EFI exit. No ownership, DMA completion or write grant.
