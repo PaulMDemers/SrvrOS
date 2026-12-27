@@ -10,6 +10,39 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Independent placement through shutdown · 26 December 2026
+
+Start at `36ae47fad` on #681 with main `11206fad6` reviewed. Matched
+UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the Pro
+STA host fixture vary packet pages, page halves and physical backing
+independently, verify the destination bytes and still reclaim the
+original mappings in order? Stop on a misplaced write or lost ownership.
+Keep native permissions and the physical device unchanged in Ubuntu.
+
+At `f15a99671`, four [host layouts](macbookpro11-2-bcm4360-reset-trial.md#varying-packet-placement-through-supervised-shutdown)
+combine lower or upper half first with two nonidentity packet backings.
+The private descriptor page stays fixed. The host checks physical
+memory directly, then checks the sampled packets in logical order
+and the original vendor addresses before reclamation.
+
+Each input passed 20 clean shutdowns with the original digests and
+16 rejected misdirections. Exchanging two occupied slots preserves
+counts and lengths. Only the test provider knows their expected
+contents and can detect this swap. No RF reception, native DMA
+address or physical shutdown was observed.
+
+The 201 public cases and all 395 private cases on each of the clock
+and resource inputs passed normally and with ASan and UBSan on the
+host harness. The pinned object was unchanged. The freestanding link,
+362 Pro Python checks, DMA, isolation, PCIe observer, Air ring and
+discovery regressions passed.
+
+**Next question.** Can the same independent observation follow a
+relocated descriptor page while the packet backing stays fixed?
+Check stale descriptor fetches and mixed placements through shutdown.
+Keep native access gated on the existing firmware handoff, remapper
+ownership, peer isolation and recovery requirements.
+
 ### Supervised receive buffer changes · 26 December 2026
 
 Start at `ecc042d54` on #681 with main `45b12d762` reviewed. Matched

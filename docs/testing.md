@@ -485,7 +485,7 @@ permutations and checks every byte of the packet backing after
 revocation. The sibling slot on each selected page must stay untouched.
 These checks supply no live DMA observation.
 
-Each private invocation starts 359 fresh processes. For each of two modeled D11
+Each private invocation starts 395 fresh processes. For each of two modeled D11
 clock responses, check a held request, withheld idle evidence, a duplicate
 mapping in the last descriptor and a lost interrupt route. Interrupt
 each of 33 PCI and 47 queue operations separately. Every process must
@@ -516,7 +516,7 @@ filter readback, GSI 18 or MAC changes during the channel read, and
 swapped RX mappings or a changed TX base at the listen callback.
 
 The [supervised continuation](machines/macbookpro11-2-bcm4360-reset-trial.md#supervised-vendor-receive-and-shutdown)
-runs 18 cases plus a separate interruption at each of 148 shutdown
+runs 18 linear cases plus a separate interruption at each of 148 shutdown
 and three detach accesses. The vendor and transport use the same hosted
 PCI pair and GSI 18 hold. Check both a batch of eight synthetic
 completions and an empty batch against their separate shutdown digests.
@@ -546,6 +546,28 @@ build/tests/pro112-rx live-watch-sta-down-count
 For a mismatch before release, require no saved sample, both mappings
 retained, all 129 pages pinned and continued GSI 18 peer service.
 A count change after transport retirement must block vendor reclamation.
+
+The [placement checks](machines/macbookpro11-2-bcm4360-reset-trial.md#varying-packet-placement-through-supervised-shutdown)
+add 36 cases to both the public suite and each private replay. Prefix
+the supervised case with `lower-`, `upper-`, `moved-lower-` or
+`moved-upper-`. For example, run
+
+```sh
+build/tests/pro112-rx lower-live-watch-sta-ok
+build/tests/pro112-rx upper-live-watch-sta-rx-late
+build/tests/pro112-rx moved-lower-live-watch-sta-rx-full
+build/tests/pro112-rx moved-upper-live-watch-sta-rx-wrong-half
+build/tests/pro112-rx moved-upper-live-watch-sta-rx-wrong-page
+build/tests/pro112-rx moved-upper-live-watch-sta-rx-wrong-late
+build/tests/pro112-rx moved-upper-live-watch-sta-rx-exchange
+```
+
+Require an exact match in physical slot order, untouched displaced
+memory and logical sample order before sample clearing. The three
+misdirected writes must fail the transport checks. The exchange case
+uses known synthetic payloads to reject two swapped packets during
+CPU synchronization. Each successful vendor replay must match the
+original shutdown digest for its completion count.
 
 The portable suite also supplies failed, incomplete and inconsistent
 query replies. The default-channel case omits 161 from the list and

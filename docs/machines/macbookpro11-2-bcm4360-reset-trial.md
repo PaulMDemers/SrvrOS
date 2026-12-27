@@ -4119,10 +4119,70 @@ initial bytes are invisible. A payload identical to its initial pattern
 or real alignment padding that changes the guard will be refused.
 This strict diagnostic does not establish every byte was written,
 frame validity, over-the-air reception or the PCIe address emitted.
-The late writes in these tests follow the existing fixed descriptor
-order. The next check is to vary that order in the supervised fixture
-and verify the same accounting through detach, independently of the
-device model's translation calculation.
+The linear cases above keep the original private packet order.
+
+### Varying packet placement through supervised shutdown
+
+26 December 2026. The [host fixture](../../tools/test_pro112_placement.inc)
+now varies which page and half-page each private RX descriptor selects.
+A second control moves physical backing while keeping device addresses
+fixed. These controls exist only in the host test build. The freestanding
+[transport](../../kernel/diagnostics/pro112_rx.c) retains linear slots.
+The device model still uses the D11 address prediction and the VT-d
+walk. No PCIe transaction on the Mac was captured.
+
+**Four layouts.** Keep the read-only descriptor page at simulated
+physical 0x100000. The 128 write-only packet pages always start at
+IOVA 0x04000000. The first eight descriptors target pages 127, 111,
+95, 79, 63, 47, 31 and 15. The next eight use the opposite halves
+of those pages. Repeat one page lower in each group until every slot
+is used once. In the moved cases, reserve and fill the original 512 KiB
+as ordinary memory before the packet allocation. Verify it remains
+unchanged after drain and again after clean detach.
+
+| First descriptor | Device address | Physical destination | Ninth descriptor destination |
+| --- | --- | --- | --- |
+| Lower half first | 0x0407f000 | 0x180000 | 0x180800 |
+| Upper half first | 0x0407f800 | 0x180800 | 0x180000 |
+| Moved, lower first | 0x0407f000 | 0x200000 | 0x200800 |
+| Moved, upper first | 0x0407f800 | 0x200800 | 0x200000 |
+
+**Independent check.** Before publication the test provider snapshots
+the packet allocation. Each synthetic payload begins with the descriptor
+index and its byte complement. At CPU synchronization, after the drain
+and watch closure, the provider walks the physical allocation directly.
+It derives the expected descriptor from the physical page group and
+half, independently of the submitted ring, the transport's placement
+function and the simulated translation. It checks all payload tags,
+lengths and remaining bytes against the expected changes. The transport
+must report the same changed-byte total. Comparing bytes matters because
+a tag may already equal the initial guard.
+
+The CPU sample check runs before STA clears its samples. Require the
+first eight packets in descriptor order for a nonempty sample and no
+late data. Check the original STA addresses before reclamation. Each
+of the four layouts repeats the five clean completion profiles above
+with the existing shutdown digests. All 20 completed with the original
+256 mappings returned in order, both transport mappings retired and
+the driver detached. The full-ring tests cover all 256 destinations,
+including the 248 slots that advance only at stop.
+
+**Negative controls.** Redirect the eighth write to the sibling half
+or an adjacent page by changing the modeled request address. Redirect
+the ninth write during stop in a separate run. Keep the descriptor
+image and reader counts unchanged. The independent check observed the
+misplacement and the ordinary transport refused the batch. A fourth
+case exchanges the first two writes. Both occupied slots and lengths
+still agree, so only the host's known packet identities expose the
+exchange. Its provider fails CPU synchronization on the two wrong
+tags. All 16 failures retained 129 pinned pages, withheld samples and
+vendor teardown, and preserved GSI 18 peer service.
+
+**Limit.** A live receiver normally lacks the fixture's expected
+payloads. The exchange case tests what an independent source of known
+packet contents can establish. It supplies no native packet-identity
+guarantee. Firmware handoff, remapper ownership and recovery remain
+separate hardware gates.
 
 ### Independent DMA containment
 
