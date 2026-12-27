@@ -3,6 +3,23 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## GTK 3 text editor
+
+2026-12-26. OS base `45b12d762`, ports `f50e279`, SrvrApps `4ffe2abfd`
+and SrvrUI `7ddcbd3e6`. Added a native [GTK text editor](../wayland.md#gtk-text-editor)
+and Wayland input regions for its menus. The Linux GTK bridge, SDK
+header probe, region and document tests passed. Q35
+`wayland_smoke.py --gtk --gtk-editor --gtk-deps --extend --kernel build/kernel/srvros.elf`
+passed clipboard transfer through focus changes, File menu activation,
+Save As, undo and redo, replacement, reopening, Find, Cut and cancel
+with unsaved changes. Verified the 14-byte file on exFAT, retirement
+of all six native windows, ATK, GdkPixbuf and VirtIO hotplug.
+The final `--gtk-editor --qt --editor` run also passed file selection
+by mouse, both editors' disk comparisons and the Qt Widgets checks.
+The saved ISO and clean exFAT disk are in `build/gtk3/editors/`.
+Launch with `run /fat/bin/deskd --bundle /fat/apps/GtkEditor.app`.
+`make -j3 test-desktop` passed. No physical boot or DisplayPort changes.
+
 ## Native GTK 3 Wayland client
 
 2026-12-26. OS base `7bc67a9c2`, ports `f50e279` (tested tree `52b00bd`), SrvrApps

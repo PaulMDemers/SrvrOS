@@ -45,6 +45,10 @@ def build(work, prefix, target_glib, target_cairo, target_pango, target_deps):
     subprocess.run(['gcc', *flags, *host, SOURCE, '-l:libgtk-3.so.0', '-l:libgdk-3.so.0',
                     '-l:libpango-1.0.so.0', '-l:libglib-2.0.so.0', '-l:libgobject-2.0.so.0',
                     '-o', work / 'hello'], check=True)
+    subprocess.run(['gcc', *flags, *host, f'-I{SOURCE.parent}', SOURCE.with_name('document.c'),
+                    ROOT / 'tools/test_gtk_document.c', '-l:libglib-2.0.so.0',
+                    '-o', work / 'document-test'], check=True)
+    subprocess.run([work / 'document-test'], cwd=work, check=True, timeout=5)
     build_bridge(work)
 
 
@@ -115,7 +119,7 @@ def main():
         build(work, args.gtk_prefix.resolve(), args.target_glib, args.target_cairo, args.target_pango,
               args.target_deps)
         run(work)
-    print(f'Linux GTK 3 bridge smoke and unlinked SrvrOS object passed. Evidence in {OUT}')
+    print(f'GTK document tests, Linux bridge smoke and SrvrOS object compilation passed. Evidence in {OUT}')
 
 
 if __name__ == '__main__':
