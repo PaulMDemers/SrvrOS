@@ -38,6 +38,22 @@ static void exercise_pro121(void) {
     struct backlight_io io={regs,read_reg,write_duty};
     profile=BACKLIGHT_PRO12_1;expected_period=1388;regs[3]=0;
     exercise();
+    ready();
+    struct display_access_token token;
+    unsigned r=reads,w=writes;
+    assert(display_access_acquire(0x112,&token) && display_access_pin(&token));
+    assert(backlight_pro121_percent(&token,55)==-1);
+    assert(display_access_unpin(&token) && display_access_release(&token,true));
+    assert(display_access_acquire(0x121,&token));
+    assert(backlight_pro121_percent(&token,55)==-1 && display_access_pin(&token));
+    assert(backlight_percent(55)==-1 && backlight_pro121_percent(NULL,55)==-1);
+    assert(backlight_pro121_percent(&token,4)==-1 && backlight_pro121_percent(&token,101)==-1);
+    assert(reads==r && writes==w);
+    assert(backlight_pro121_percent(&token,0)==28 && backlight_pro121_percent(&token,55)==55);
+    assert(!backlight_pro121_finish().restored && writes==w+1);
+    assert(display_access_unpin(&token) && display_access_release(&token,true));
+    assert(backlight_pro121_percent(&token,50)==-1 && backlight_pro121_finish().restored);
+    assert(regs[2]==((1388u<<16)|388) && writes==w+2);
     /* Linux capture at full brightness and one reduced slider position. */
     ready();regs[2]=0x056c056c;
     unsigned before=writes;
@@ -168,6 +184,9 @@ int main(void) {
     assert(!backlight_bind_profile((struct backlight_io){regs,read_reg,write_duty},profile));
     profile=BACKLIGHT_PRO11_2;expected_period=1953;exercise();
     ready();
+    assert(display_access_acquire(0x121,&t) && display_access_pin(&t));
+    assert(backlight_pro121_percent(&t,50)==-1);
+    assert(display_access_unpin(&t) && display_access_release(&t,true));
     struct display_access_token token112={0};
     assert(display_access_acquire(0x112,&token112));
     assert(backlight_pro112_percent(&token112,40)==-1);

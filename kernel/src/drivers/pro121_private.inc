@@ -366,6 +366,16 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     struct private_shared shared={0};
     if(t.phase==6 && !t.reason && w->passes==4 && w->entries==P121_MAX_TABLE && !w->drift) {
         shared=private_locate(baseline,pro->audit.stolen_base,pro->audit.stolen_end);
+#ifdef SRVROS_PRO121_FLIP
+        /* Keep exactly the two vectors before the classifier sorts its input.
+         * The data is only usable after the entire boot census succeeds. */
+        flip_layout.fb=a->fb;
+        flip_layout.cache=cpu->before;
+        for(unsigned i=0;i<PRO121_TOTAL;i++)flip_layout.boot[i]=baseline[i];
+        for(unsigned i=0;i<P121_SPAN;i++)flip_layout.spare[i]=baseline[8704+i];
+        for(unsigned i=0;i<INTEL_BACKING_FENCES;i++)
+            flip_layout.fence[i]=pro->audit.sample[0].fence[i];
+#endif
         c=private_classify(baseline,w->entries,pro->audit.stolen_base,pro->audit.stolen_end);
         if(c.unknown)shared.valid=false;
     }

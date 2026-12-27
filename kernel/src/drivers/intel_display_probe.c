@@ -462,6 +462,13 @@ static bool backing_read(void *opaque,uint32_t off,uint32_t *value) {
 /* Keep the firmware interval reserved without linking a GT wake adapter. */
 #include "pro121_init.inc"
 static bool upload_boot_ok;
+#ifdef SRVROS_PRO121_FLIP
+static struct {
+    struct limine_framebuffer *fb;
+    struct x86_cache_snapshot cache;
+    uint64_t boot[PRO121_TOTAL],spare[P121_SPAN],fence[INTEL_BACKING_FENCES];
+} flip_layout;
+#endif
 #else
 #include "pro121_gt.inc"
 #endif
