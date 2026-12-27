@@ -12,6 +12,29 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Lid suspend-to-idle in Unified Home · 27 December 2026
+
+**In development, awaiting hardware verification.** Can a lid close and
+reopen suspend and resume the same Pro11,2 Home twice? Base `c2e1ee9fb`,
+Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`. Two inventory
+passes on this machine found a readable-size candidate, one-byte
+`MSLD` of type `ui8 `. Verify its read flag and open state at runtime.
+
+Use the desktop SMC worker's idle gaps and the pinned Retina presenter.
+After a stable close, park the scheduler, blank the panel and keyboard
+and halt between timed lid reads. Preserve RAM, USB Home and device
+ownership. Recheck the display and restore both brightness levels on
+open. No firmware S3 entry, AML, device reset or wake-vector change.
+The Air7,2 branch (#669) saw a second wake-source refusal. Pro8,1 uses
+different USB, graphics and firmware paths.
+
+Check two lid cycles with the same document, input, audio, Wi-Fi and
+lights after each wake. Record sleep duration, CPU halts, resumed frames
+and clean exit. Stop on a sensor or restore fault. Return to console
+for Ubuntu and compare the saved session. Keep release `8dba542880f65b1b`
+archived and `b9104e58fb899f42` as recovery. Deep sleep and battery
+savings require separate measurements.
+
 ### Keyboard backlight in Unified Home · 27 December 2026
 
 **Verified on this Mac.** Installed release `8dba542880f65b1b` from
