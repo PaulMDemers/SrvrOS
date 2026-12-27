@@ -8,6 +8,38 @@
 #include <srvros/app_store.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/stat.h>
+
+/* Optional system apps use explicit bundle paths. Keep their identities
+ * separate from both built-in application numbers and profile lookups. */
+static const struct toolkit_app {
+    const char *root, *id, *name;
+} toolkit_apps[] = {
+    {SRV_BUNDLE_SYSTEM_ROOT "/GtkEditor.app", "srvros.gtkeditor", "GTK Editor"},
+    {SRV_BUNDLE_SYSTEM_ROOT "/QtEditor.app", "srvros.qteditor", "Qt Editor"},
+};
+#define TOOLKIT_COUNT (sizeof(toolkit_apps) / sizeof(toolkit_apps[0]))
+#define LAUNCHER_APP_SLOTS (DESK_APP_COUNT + SRV_BUNDLE_PROFILE_MAX + TOOLKIT_COUNT)
+
+static int toolkit_matches(const struct toolkit_app *app, const struct srv_bundle *bundle) {
+    char path[SRV_BUNDLE_PATH];
+    if (strcmp(bundle->id, app->id)) return 0;
+    snprintf(path, sizeof(path), "%s/Contents/bin/bridge", app->root);
+    if (strcmp(bundle->executable, path)) return 0;
+    snprintf(path, sizeof(path), "%s/Contents/bin/client", app->root);
+    struct stat st;
+    return !stat(path, &st) && S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
+static unsigned toolkit_catalog(void) {
+    unsigned mask = 0;
+    for (unsigned i = 0; i < TOOLKIT_COUNT; ++i) {
+        struct srv_bundle bundle;
+        if (srv_bundle_open(toolkit_apps[i].root, &bundle) == SRV_BUNDLE_OK &&
+            toolkit_matches(&toolkit_apps[i], &bundle)) mask |= 1u << i;
+    }
+    return mask;
+}
 
 #define DOCUMENT_HANDLERS (DESK_APP_COUNT + SRV_BUNDLE_PROFILE_MAX + 2)
 enum document_action { DOCUMENT_OPEN, DOCUMENT_CHOOSE, DOCUMENT_SAVE };
@@ -91,6 +123,9 @@ static long desktop_launch_application_unlocked(struct desk_launch_owner *owner,
         enum srv_bundle_result result=bundle_path[0]=='/'?srv_bundle_open(bundle_path,&bundle):
             (srv_profile_has_store(profile)?srv_bundle_find_profile(profile->home,bundle_path,&bundle):SRV_BUNDLE_INVALID);
         if(result==SRV_BUNDLE_OK) {
+            for (unsigned i = 0; i < TOOLKIT_COUNT; ++i)
+                if (!strcmp(bundle.root, toolkit_apps[i].root) && !toolkit_matches(&toolkit_apps[i], &bundle))
+                    return SRV_ERR_INVAL;
             unsigned released=released_bundle_application(bundle.root);
             if(released && strcmp(bundle.id,desk_application_info(released)->key))
                 return SRV_ERR_INVAL;

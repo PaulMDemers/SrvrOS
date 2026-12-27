@@ -63,7 +63,7 @@ def main():
                 shot('128-windows')
                 # Search reaches windows beyond both former widget/registry ceilings.
                 for number,content in ((1,'Alpha'),(64,'Middle'),(128,'Omega')):
-                    shortcut('meta_l-spc');wait(b'launcher opened items=140')
+                    shortcut('meta_l-spc');wait(b'launcher opened windows=128 ')
                     text(f'Growth {number:03}');qmp.key('ret');wait(b'launcher window='+pid+f' id={number}'.encode())
                     text(content);wait(f'window-growth: input id={number} text={content}'.encode())
                 # Traverse the long Window menu to its last item, then activate.

@@ -15,6 +15,13 @@ class QemuRunTest(unittest.TestCase):
         self.assertEqual(command, ["/path with spaces/qemu", "-cdrom", "/tmp/isolated.iso", "-vga", "none",
                                    "-device", "virtio-vga", "-serial", "stdio", "-drive", "file=a b", "-s", "-S"])
 
+    def test_diskless_desktop(self):
+        with patch.object(qemu_run, "build_iso", return_value="/tmp/isolated.iso") as build, \
+             patch.object(qemu_run.subprocess, "call", return_value=0):
+            self.assertEqual(qemu_run.main(["--ram-fallback"]), 0)
+        self.assertEqual(build.call_args.kwargs["cmdline"],
+                         "srvros.log=quiet srvros.virtio-gpu=present srvros.ram-fallback=on")
+
     def test_standard_vga_is_explicit_and_has_no_present_token(self):
         with patch.object(qemu_run, "build_iso", return_value="/tmp/isolated.iso") as build, \
              patch.object(qemu_run.subprocess, "call", return_value=0) as call:

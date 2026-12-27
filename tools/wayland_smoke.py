@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Run the private Wayland bridge in a disposable native desktop guest."""
 import argparse
-import json
 import os
 from pathlib import Path
 import re
-import shlex
 import shutil
 import socket
 import subprocess
@@ -18,19 +16,11 @@ from desktop_foundation_smoke import QMP
 from displayd_frame_smoke import choose_port, connect_serial, stop_process
 from displayd_resolution_smoke import build_iso
 from exfat_test_image import ExfatFixture
-from pack_runtime_elf import runtime_elf
+from wayland_bundles import (BUILD, CAIRO, GTK, GTK_DEPS, PANGO, QT_CLIENT, QT_EDITOR,
+                             bundle, compile_bridge, compile_gtk, package_flags)
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/review/wayland'
-BUILD = ROOT / 'build/wayland'
-CAIRO = ROOT / 'build/cairo/prefix'
-PANGO = ROOT / 'build/pango/prefix'
-GTK_DEPS = ROOT / 'build/atk-gdkpixbuf/prefix'
-GTK = ROOT / 'build/gtk3/prefix'
-QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
-QT_EDITOR = QT_CLIENT.with_name('srvros_editor.elf')
-
-
 def check_retirements(output, expected=3):
     # Serial writes are preemptible. Only splice out complete, recognized
     # client messages interrupting a retirement line. Keep the required
@@ -61,14 +51,6 @@ def check_window_lifetimes(output):
         raise RuntimeError('Missing independent native window lifetimes')
 
 
-def package_flags(prefix, option, packages):
-    env = {k: v for k, v in os.environ.items() if not k.startswith('PKG_CONFIG')}
-    env['PKG_CONFIG_LIBDIR'] = str(prefix / 'lib/pkgconfig')
-    return shlex.split(subprocess.check_output(
-        ['pkg-config', '--static', option, *packages],
-        env=env, text=True, timeout=15))
-
-
 def graphics_flags(prefix, option):
     packages = ['cairo-gobject', 'cairo-ft', 'pixman-1']
     if prefix in (PANGO, GTK_DEPS):
@@ -78,39 +60,21 @@ def graphics_flags(prefix, option):
     return package_flags(prefix, option, packages)
 
 
-def compile_gtk(tmp, editor=False):
-    cc = ROOT / 'ports/srvros/webkit/cc'
-    packages = ['gtk+-wayland-3.0', 'fontconfig']
-    flags = package_flags(GTK, '--cflags', packages)
-    objects = []
-    for unit in (('editor', 'dialogs', 'document') if editor else ('hello',)):
-        obj = tmp / f'gtk-{unit}.o'
-        subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', '-DSRVROS_GTK_BUNDLE',
-                        *flags, '-c', ROOT / f'userspace/gtk/{unit}.c', '-o', obj], check=True)
-        objects.append(obj)
-    binary = 'gtk-editor' if editor else 'gtk'
-    subprocess.run([cc, *objects, *package_flags(GTK, '--libs', packages), '-o', BUILD / binary], check=True)
-
-
 def compile_guests(tmp, qt=False, graphics=None, gtk=False, gtk_editor=False):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
-    native = ROOT / 'build/userspace'
     fonts = ROOT / 'build/fonts'
     if gtk:
         compile_gtk(tmp)
     if gtk_editor:
         compile_gtk(tmp, True)
     trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt or gtk or gtk_editor else []
-    for unit in ('outputs', 'runtime', 'clipboard'):
-        subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
-                        *trace, '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', tmp / f'{unit}.o'], check=True)
-    for name, src, side in [('bridge', 'userspace/wayland/bridge.c', 'server'),
-                            ('demo', 'userspace/wayland/demo.c', 'client'),
+    compile_bridge(tmp, BUILD, trace)
+    for name, src, side in [('demo', 'userspace/wayland/demo.c', 'client'),
                             ('wlkeys', 'tools/test_wayland_keyboard.c', None),
                             ('invalid', 'tools/test_wayland_invalid.c', 'client')]:
         obj = tmp / f'{name}.o'
-        flags = trace if name == 'bridge' else []
+        flags = []
         if name == 'demo':
             if graphics:
                 flags = ['-DSRVROS_WAYLAND_CAIRO', *graphics_flags(graphics, '--cflags')]
@@ -142,9 +106,6 @@ def compile_guests(tmp, qt=False, graphics=None, gtk=False, gtk_editor=False):
                 libs.extend(fonts / 'lib' / f'lib{dep}.a' for dep in ('fontconfig', 'expat', 'freetype'))
             if graphics not in (PANGO, GTK_DEPS):
                 libs.append(fonts / 'lib/libharfbuzz.a')
-        if side == 'server':
-            libs.extend([tmp / 'outputs.o', tmp / 'runtime.o', tmp / 'clipboard.o'])
-            libs.extend([native / 'desktop_runtime/libdeskruntime.a', native / 'widgets/libdeskwidgets.a'])
         subprocess.run([cc, obj, *libs, '-o', BUILD / name], check=True)
 
 
@@ -224,33 +185,6 @@ def check_text(name, pango=False):
             if len(colors) < 60 or colors.get(ink, 0) < minimum * scale * scale:
                 raise RuntimeError(f'Missing antialiased {part} in {name}')
         return title.tobytes()
-
-
-def bundle(tmp, name, program, graphics=None):
-    app = tmp / f'{name}.app'
-    binary = app / 'Contents/bin/bridge'
-    binary.parent.mkdir(parents=True)
-    binary.write_bytes(runtime_elf((BUILD / 'bridge').read_bytes()))
-    binary.with_name('client').write_bytes(runtime_elf((BUILD / program).read_bytes()))
-    if program in ('demo', 'gtk', 'gtk-editor', QT_CLIENT, QT_EDITOR):
-        resources = app / 'Contents/resources'
-        resources.mkdir()
-        for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
-            shutil.copyfile(ROOT / 'userspace/lib/assets/fonts' / font, resources / font)
-        (resources / 'NOTICE.txt').write_text(
-            'This software is based in part on the work of the FreeType Team.\n')
-        if graphics not in (PANGO, GTK_DEPS, GTK):
-            for license_file in (ROOT / 'build/fonts/lib').glob('LICENSE-*'):
-                shutil.copyfile(license_file, resources / license_file.name)
-        if graphics == GTK:
-            shutil.copytree(GTK / 'share/glib-2.0/schemas', resources / 'schemas')
-        if graphics:
-            shutil.copytree(graphics / 'share/licenses', resources / 'licenses')
-    (app / 'Contents/manifest.json').write_text(json.dumps({
-        'format': 1, 'id': f'srvros.{name.lower()}', 'name': name, 'version': '1.0.0',
-        'entry': 'bin/bridge', 'platform': 'x86_64-srvros', 'sdk': 1, 'documents': []
-    }))
-    return f'--bundle={app}'
 
 
 def gtk_heading(shot, name, previous=None):
