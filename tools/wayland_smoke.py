@@ -78,24 +78,30 @@ def graphics_flags(prefix, option):
     return package_flags(prefix, option, packages)
 
 
-def compile_gtk(tmp):
+def compile_gtk(tmp, editor=False):
     cc = ROOT / 'ports/srvros/webkit/cc'
     packages = ['gtk+-wayland-3.0', 'fontconfig']
-    obj = tmp / 'gtk.o'
-    subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', '-DSRVROS_GTK_BUNDLE',
-                    *package_flags(GTK, '--cflags', packages), '-c', ROOT / 'userspace/gtk/hello.c',
-                    '-o', obj], check=True)
-    subprocess.run([cc, obj, *package_flags(GTK, '--libs', packages), '-o', BUILD / 'gtk'], check=True)
+    flags = package_flags(GTK, '--cflags', packages)
+    objects = []
+    for unit in (('editor', 'dialogs', 'document') if editor else ('hello',)):
+        obj = tmp / f'gtk-{unit}.o'
+        subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', '-DSRVROS_GTK_BUNDLE',
+                        *flags, '-c', ROOT / f'userspace/gtk/{unit}.c', '-o', obj], check=True)
+        objects.append(obj)
+    binary = 'gtk-editor' if editor else 'gtk'
+    subprocess.run([cc, *objects, *package_flags(GTK, '--libs', packages), '-o', BUILD / binary], check=True)
 
 
-def compile_guests(tmp, qt=False, graphics=None, gtk=False):
+def compile_guests(tmp, qt=False, graphics=None, gtk=False, gtk_editor=False):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
     fonts = ROOT / 'build/fonts'
     if gtk:
         compile_gtk(tmp)
-    trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt or gtk else []
+    if gtk_editor:
+        compile_gtk(tmp, True)
+    trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt or gtk or gtk_editor else []
     for unit in ('outputs', 'runtime', 'clipboard'):
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
                         *trace, '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', tmp / f'{unit}.o'], check=True)
@@ -226,7 +232,7 @@ def bundle(tmp, name, program, graphics=None):
     binary.parent.mkdir(parents=True)
     binary.write_bytes(runtime_elf((BUILD / 'bridge').read_bytes()))
     binary.with_name('client').write_bytes(runtime_elf((BUILD / program).read_bytes()))
-    if program in ('demo', 'gtk', QT_CLIENT, QT_EDITOR):
+    if program in ('demo', 'gtk', 'gtk-editor', QT_CLIENT, QT_EDITOR):
         resources = app / 'Contents/resources'
         resources.mkdir()
         for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
@@ -236,7 +242,7 @@ def bundle(tmp, name, program, graphics=None):
         if graphics not in (PANGO, GTK_DEPS, GTK):
             for license_file in (ROOT / 'build/fonts/lib').glob('LICENSE-*'):
                 shutil.copyfile(license_file, resources / license_file.name)
-        if program == 'gtk':
+        if graphics == GTK:
             shutil.copytree(GTK / 'share/glib-2.0/schemas', resources / 'schemas')
         if graphics:
             shutil.copytree(graphics / 'share/licenses', resources / 'licenses')
@@ -283,12 +289,14 @@ def check_qt_frame(name):
         return title.tobytes(), heading.tobytes(), text.tobytes()
 
 
-def disk(tmp, qt=False, editor=False, graphics=None, gtk=False):
+def disk(tmp, qt=False, editor=False, graphics=None, gtk=False, gtk_editor=False):
     programs = ['deskd', 'deskclient', 'deskfs', 'desktools', 'deskfind-worker', 'srvapp', 'sh']
     # Static toolkit clients and their resources need the larger desktop image.
     extras = []
     if gtk:
         extras.append(bundle(tmp, 'HelloGtk', 'gtk', GTK))
+    if gtk_editor:
+        extras.append(bundle(tmp, 'GtkEditor', 'gtk-editor', GTK))
     if qt:
         extras.append(bundle(tmp, 'HelloQt', QT_CLIENT))
     if editor:
@@ -307,6 +315,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-demo', type=Path, help='save the tested ISO and pristine exFAT disk in a new directory')
     parser.add_argument('--gtk', action='store_true', help='exercise native GTK 3 on Wayland')
+    parser.add_argument('--gtk-editor', action='store_true', help='exercise the GTK text editor')
     parser.add_argument('--gtk-deps', action='store_true', help='use ATK and GdkPixbuf with the Pango scene')
     parser.add_argument('--pango', action='store_true', help='use native Pango layout with Cairo')
     parser.add_argument('--cairo', action='store_true', help='draw Alpine Lake with native Cairo and Pixman')
@@ -322,7 +331,7 @@ def main():
     if args.extend and not os.environ.get('SRVROS_WAYLAND_DBUS'):
         os.execvp('dbus-run-session', ['dbus-run-session', '--', 'env', 'SRVROS_WAYLAND_DBUS=1',
                                        sys.executable, *sys.argv])
-    if args.gtk and not (GTK / 'lib/libgtk-3.a').is_file():
+    if (args.gtk or args.gtk_editor) and not (GTK / 'lib/libgtk-3.a').is_file():
         parser.error('first run ports/srvros/gtk3/configure.py')
     if (args.qt and not QT_CLIENT.is_file()) or (args.editor and not QT_EDITOR.is_file()):
         parser.error('first run ports/srvros/qtbase/configure.py --build widgets')
@@ -331,8 +340,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
         tmp = Path(work)
-        compile_guests(tmp, args.qt or args.editor, graphics, args.gtk)
-        disk(tmp, args.qt, args.editor, graphics, args.gtk)
+        compile_guests(tmp, args.qt or args.editor, graphics, args.gtk, args.gtk_editor)
+        disk(tmp, args.qt, args.editor, graphics, args.gtk, args.gtk_editor)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
         iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
@@ -425,6 +434,103 @@ def main():
                     check_retirements(output, expected=1)
                     if b'CRITICAL' in output:
                         raise RuntimeError('GTK reported a critical error')
+
+                if args.gtk_editor:
+                    start = len(output)
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/GtkEditor.app\n')
+                    wait(b'gtk: Wayland display ready GTK 3.24.52', 45)
+                    wait(b'wayland-test: title=[Untitled ')
+                    wait(b'deskd: opened pid=')
+                    wait(b'wayland-test: clipboard read 0 bytes')
+                    shot('gtk-editor')
+                    key('g')
+                    wait(b'wayland-test: title=[*Untitled ')
+                    for code in ('t', 'k', 'ret', 'o', 's', 'ctrl-a', 'ctrl-c'):
+                        key(code)
+                    wait(b'wayland-test: clipboard wrote 6 bytes', 8)
+                    key('ctrl-f')
+                    wait(b'wayland-test: title=[Find]', 8)
+                    wait(b'parent=1')
+                    wait(b'wayland-test: clipboard read 6 bytes')
+                    shot('gtk-find')
+                    key('esc')
+                    wait(b'wayland-test: clipboard read 6 bytes')
+                    for code in ('ctrl-end', 'ret', 'ctrl-v'):
+                        key(code)
+                    shot('gtk-paste')
+                    qmp.mouse(30, 65)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    wait(b'wayland-test: popup mapped', 8)
+                    shot('gtk-menu')
+                    # Activate File > Save through the popup's input region.
+                    qmp.mouse(31, 81)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    wait(b'wayland-test: title=[Save As]', 8)
+                    wait(b'parent=1')
+                    wait(b'wayland-test: clipboard read 6 bytes')
+                    shot('gtk-save')
+                    for code in ('n', 'o', 't', 'e', 'ret'):
+                        key(code)
+                    wait(b'wayland-test: title=[note ', 8)
+                    key('x')
+                    wait(b'wayland-test: title=[*note ')
+                    key('ctrl-z')
+                    wait(b'wayland-test: title=[note ')
+                    key('ctrl-shift-z')
+                    wait(b'wayland-test: title=[*note ')
+                    key('ctrl-s')
+                    wait(b'wayland-test: title=[note ')
+                    key('ctrl-n')
+                    wait(b'wayland-test: title=[Untitled ')
+                    key('ctrl-o')
+                    wait(b'wayland-test: title=[Open]', 8)
+                    wait(b'parent=1')
+                    wait(b'wayland-test: clipboard read 6 bytes')
+                    shot('gtk-open')
+                    # Select the saved note in the first row, then click Open.
+                    qmp.mouse(10, 12)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    qmp.mouse(325, 149)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    wait(b'wayland-test: title=[note ', 8)
+                    key('ctrl-a')
+                    key('ctrl-c')
+                    wait(b'wayland-test: clipboard wrote 14 bytes', 8)
+                    shot('gtk-reopened')
+                    key('ctrl-f')
+                    wait(b'wayland-test: title=[Find]')
+                    wait(b'parent=1')
+                    wait(b'wayland-test: clipboard read 14 bytes')
+                    for code in ('o', 's', 'ret'):
+                        key(code)
+                    wait(b'wayland-test: clipboard read 14 bytes')
+                    key('ctrl-x')
+                    wait(b'wayland-test: clipboard wrote 2 bytes')
+                    key('ctrl-n')
+                    wait(b'wayland-test: title=[Unsaved changes]')
+                    wait(b'parent=1')
+                    wait(b'wayland-test: clipboard read 2 bytes')
+                    shot('gtk-unsaved')
+                    key('esc')
+                    wait(b'wayland-test: clipboard read 2 bytes')
+                    key('ctrl-z')
+                    wait(b'wayland-test: title=[note ')
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    exit_desktop()
+                    records = output[start:]
+                    exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', records)
+                    retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
+                    if len(exits) != 1 or retired != exits * 6 or b'CRITICAL' in records:
+                        raise RuntimeError('GTK editor retirement or toolkit failure')
+                    for name in ('editor', 'find', 'paste', 'menu', 'save', 'open', 'reopened', 'unsaved'):
+                        with Image.open(OUT / f'gtk-{name}.ppm') as frame:
+                            frame.save(OUT / f'gtk-{name}.png')
 
                 desktop_start = len(output)
                 serial.sendall(b'run /fat/bin/wlkeys\n')
@@ -717,6 +823,8 @@ def main():
         volume = ExfatFixture((tmp / 'disk.exfat').read_bytes())
         if args.gtk_deps:
             check_scene_support(output, volume)
+        if args.gtk_editor and volume.read('tmp/note') != b'gtk\nos\ngtk\nosx':
+            raise RuntimeError('Incorrect GTK editor file on the disposable disk')
         if args.editor and volume.read('tmp/doc') != b'qt\nos\nqt\nosx':
             raise RuntimeError('Incorrect Qt editor file on the disposable disk')
         if any(n.startswith(('wl-', 'reject-', 'weston-shared-', 'keymap-')) for n, _ in volume.entries(volume.read('tmp'))):

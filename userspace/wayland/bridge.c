@@ -20,10 +20,13 @@
 #include "keyboard.h"
 #include "clipboard.h"
 #include "buffer.h"
+#include "input_region.h"
 
 typedef struct wl_resource Resource;
 typedef struct wl_client Client;
 struct view {
+    struct input_shape input, next_input;
+    int input_changed;
     Resource *surface, *xdg, *top, *popup, *attachment, *frame, *submitted;
     struct wl_listener destroyed;
     struct desk_app app;
@@ -240,6 +243,10 @@ static int apply_mapping(struct view *v, uint32_t w, uint32_t h) {
 
 static void commit(Client *c, Resource *r) {
     struct view *v = lookup(r);
+    if (v->input_changed) {
+        v->input = v->next_input;
+        v->input_changed = 0;
+    }
     if (v->unmap) { unmap(v); return; }
     if (v->dismissed) return;
     if (!v->xdg || (!v->top && !v->popup) || (!v->configured && v->attachment)) {
@@ -300,20 +307,40 @@ static void commit(Client *c, Resource *r) {
 }
 
 /* Opaque regions are an optimization. We always copy the whole surface. */
-static void region_rect(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {}
 static void opaque(Client *c, Resource *r, Resource *region) {}
 
-/* GDK resets the default input region on the first commit. A null
- * region accepts the full surface. Nonrectangular hit testing is pending. */
-static void input_region(Client *c, Resource *r, Resource *region) {
-    if (region) wl_client_post_implementation_error(c, "custom input regions unsupported");
+static void region_add(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
+    shape_update(wl_resource_get_user_data(r), x, y, w, h, 1);
 }
+
+static void region_subtract(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
+    shape_update(wl_resource_get_user_data(r), x, y, w, h, 0);
+}
+
+static void input_region(Client *c, Resource *r, Resource *region) {
+    struct view *v = lookup(r);
+    if (region) {
+        struct input_shape *shape = wl_resource_get_user_data(region);
+        if (shape->count > MAX_REGION_RECTS) {
+            wl_client_post_implementation_error(c, "input region too complex");
+            return;
+        }
+        v->next_input = *shape;
+    } else v->next_input = (struct input_shape){.full = 1};
+    v->input_changed = 1;
+}
+
+static void free_region(Resource *r) { free(wl_resource_get_user_data(r)); }
 
 static void region(Client *c, Resource *r, uint32_t id) {
     static const struct wl_region_interface impl = {
-        .destroy = destroy, .add = region_rect, .subtract = region_rect
+        .destroy = destroy, .add = region_add, .subtract = region_subtract
     };
-    create(c, id, &wl_region_interface, &impl, NULL);
+    struct input_shape *shape = calloc(1, sizeof(*shape));
+    if (!shape) { wl_client_post_no_memory(c); return; }
+    Resource *res = wl_resource_create(c, &wl_region_interface, 1, id);
+    if (!res) { free(shape); wl_client_post_no_memory(c); return; }
+    wl_resource_set_implementation(res, &impl, shape, free_region);
 }
 
 static const struct wl_surface_interface surface_impl = {
@@ -325,7 +352,7 @@ static const struct wl_surface_interface surface_impl = {
 static void surface(Client *c, Resource *r, uint32_t id) {
     FOR_VIEWS(v) {
         if (v->surface || v->xdg || v->top || v->popup || v->opened) continue;
-        *v = (struct view){.root = v, .pending.scale = 1};
+        *v = (struct view){.root = v, .pending.scale = 1, .input.full = 1};
         create_version(c, id, wl_resource_get_version(r), &wl_surface_interface, &surface_impl, &v->surface);
         return;
     }
@@ -582,7 +609,9 @@ static void pointer_leave(void) {
 }
 
 static int contains(struct view *v, int x, int y) {
-    return x >= v->x && y >= v->y && x < v->x + (int)v->width && y < v->y + (int)v->height;
+    int64_t sx = (int64_t)x - v->x, sy = (int64_t)y - v->y;
+    if (sx < 0 || sy < 0 || sx >= v->width || sy >= v->height) return 0;
+    return shape_contains(&v->input, sx, sy);
 }
 
 static void input(struct view *v, const struct desk_packet *p) {
@@ -619,6 +648,10 @@ static void input(struct view *v, const struct desk_packet *p) {
             dismiss(target->child);
             return;
         }
+    }
+    if (!host.pressed && !contains(target, x, y)) {
+        pointer_leave();
+        return;
     }
     wl_fixed_t sx = wl_fixed_from_int(x - target->x), sy = wl_fixed_from_int(y - target->y);
     if (host.hover != target) {

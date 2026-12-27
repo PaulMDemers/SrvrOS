@@ -9,6 +9,7 @@
 #include <srvros/sys.h>
 #include "../userspace/wayland/outputs.h"
 #include "../userspace/wayland/buffer.h"
+#include "../userspace/wayland/input_region.h"
 
 static long clock_us;
 static int count;
@@ -104,7 +105,27 @@ static void buffer_geometry(void) {
     assert(buffer_size((struct buffer_state){.scale = 2}, 6, 3, &width, &height));
 }
 
+static void input_shapes(void) {
+    struct input_shape shape = {0};
+    assert(!shape_contains(&shape, 0, 0));
+    assert(shape_contains(&(struct input_shape){.full = 1}, 0, 0));
+    shape_update(&shape, -2, -1, 12, 11, 1);
+    struct input_shape snapshot = shape;
+    shape_update(&shape, 1, 1, 4, 4, 0);
+    assert(shape_contains(&snapshot, 2, 2));
+    assert(!shape_contains(&shape, 2, 2));
+    assert(shape_contains(&shape, 5, 2));
+    assert(!shape_contains(&shape, 10, 2));
+    shape_update(&shape, 2, 2, 1, 1, 1);
+    assert(shape_contains(&shape, 2, 2));
+    shape_update(&shape, INT32_MAX - 1, 0, 10, 2, 1);
+    assert(shape_contains(&shape, INT32_MAX, 1));
+    for (int i = 0; i < MAX_REGION_RECTS; i++) shape_update(&shape, 0, 0, 1, 1, 1);
+    assert(shape.count > MAX_REGION_RECTS && !shape_contains(&shape, 0, 0));
+}
+
 int main(void) {
+    input_shapes();
     buffer_geometry();
     native_geometry();
     int pair[2];

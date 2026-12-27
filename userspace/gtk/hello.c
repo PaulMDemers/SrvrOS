@@ -1,29 +1,5 @@
 /* GTK 3 raster client for the private Wayland bridge. */
-#include <gtk/gtk.h>
-#include <gdk/gdkwayland.h>
-
-#ifdef SRVROS_GTK_BUNDLE
-#include <fontconfig/fontconfig.h>
-#include <srvros/app_bundle.h>
-#include <stdio.h>
-
-/* Supply the font set before GDK asks Pango for a default font map. */
-static gboolean setup_bundle(void) {
-    char path[SRV_BUNDLE_PATH];
-    FcConfig *fonts = FcConfigCreate();
-    if (!fonts) return FALSE;
-    gboolean ok = srv_bundle_resource_path(path, sizeof(path), "DejaVuSans.ttf") &&
-                  FcConfigAppFontAddFile(fonts, (const FcChar8 *)path) &&
-                  FcConfigSetCurrent(fonts);
-    FcConfigDestroy(fonts);
-    return ok && srv_bundle_resource_path(path, sizeof(path), "schemas") &&
-           g_setenv("GSETTINGS_SCHEMA_DIR", path, TRUE) &&
-           g_setenv("GDK_GL", "disable", TRUE) &&
-           g_setenv("GSETTINGS_BACKEND", "memory", TRUE) &&
-           g_setenv("GTK_IM_MODULE", "gtk-im-context-simple", TRUE) &&
-           g_setenv("GTK_THEME", "Adwaita", TRUE);
-}
-#endif
+#include "platform.h"
 
 static void greet(GtkWidget *widget, gpointer data) {
     GtkEntry *entry = GTK_ENTRY(data);
@@ -36,17 +12,7 @@ static void greet(GtkWidget *widget, gpointer data) {
 }
 
 int main(int argc, char **argv) {
-    if (!g_getenv("WAYLAND_SOCKET")) return 1;
-#ifdef SRVROS_GTK_BUNDLE
-    if (!setup_bundle()) return 1;
-#endif
-    gdk_set_allowed_backends("wayland");
-    if (!gtk_init_check(&argc, &argv) || !GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default())) return 1;
-#ifdef SRVROS_GTK_BUNDLE
-    g_object_set(gtk_settings_get_default(), "gtk-font-name", "DejaVu Sans 12", NULL);
-    fprintf(stderr, "gtk: Wayland display ready GTK %u.%u.%u\n",
-            gtk_get_major_version(), gtk_get_minor_version(), gtk_get_micro_version());
-#endif
+    if (!start_gtk(&argc, &argv)) return 1;
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
     gtk_window_set_title(GTK_WINDOW(window), "Hello GTK");
