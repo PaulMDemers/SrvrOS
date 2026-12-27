@@ -72,7 +72,7 @@ int desk_file_job_start(struct desk_file_job *job,unsigned operation,const char 
 /* Advance request transmission without consuming a reply. 1 fully sent,
  * 0 pending/idle, -1 failure. The job stays busy until poll accepts its reply. */
 int desk_file_job_submit(struct desk_file_job *job);
-/* 1 removed an unsubmitted queued READ/LIST/STAT, 0 unchanged/refused. Never
+/* 1 removed an unsubmitted queued read-only job, 0 unchanged/refused. Never
  * cancels mutations, leased/partial requests, legacy jobs or accepted work.
  * No response is fabricated; ID/payload stay owned and are not reused. */
 int desk_file_job_cancel_unsubmitted(struct desk_file_job *job);

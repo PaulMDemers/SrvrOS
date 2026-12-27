@@ -171,7 +171,8 @@ int desk_file_job_start(struct desk_file_job *j,unsigned operation,const char *p
 }
 int desk_file_job_cancel_unsubmitted(struct desk_file_job *j) {
     if(!j || !j->busy || !j->pool || j->pool->closing || j->channel || j->sent || j->received ||
-       (j->request.operation!=DESK_FILE_READ && j->request.operation!=DESK_FILE_LIST && j->request.operation!=DESK_FILE_STAT))return 0;
+       (j->request.operation!=DESK_FILE_READ && j->request.operation!=DESK_FILE_LIST && j->request.operation!=DESK_FILE_STAT &&
+        j->request.operation!=DESK_FILE_IDENTIFY))return 0;
     struct desk_file_pool *p=j->pool;struct desk_file_job **link=&p->head,*previous=NULL;
     for(unsigned n=0;n<p->bound && *link && *link!=j;n++){previous=*link;link=&previous->queued_next;}
     if(*link!=j)return 0;
@@ -221,6 +222,9 @@ int desk_file_job_poll(struct desk_file_job *j) {
                j->response.length>DESK_FILE_BYTES || j->response.count>DESK_FILE_ENTRIES ||
                j->response.status>DESK_FILE_BUSY || j->response.truncated>1 ||
                (j->request.operation==DESK_FILE_LIST && j->response.length!=j->response.count*sizeof(struct desk_file_entry)) ||
+               (j->request.operation==DESK_FILE_IDENTIFY && (j->response.truncated ||
+                j->response.count!=(j->response.status?0:j->request.length/sizeof(struct desk_file_entry)) ||
+                j->response.length!=j->response.count*sizeof(struct desk_file_type))) ||
                (j->request.operation==DESK_FILE_STAT && (j->response.count || j->response.truncated || j->response.length!=(j->response.status?0:sizeof(struct desk_file_info))))) goto failed;
         }
     }

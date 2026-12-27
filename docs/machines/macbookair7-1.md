@@ -3,6 +3,19 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Content-based MIME detection
+
+2026-12-27. OS base `e272ff217`, ports `da2ed04`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. The desktop worker now samples file prefixes on demand for
+specific MIME filters. Rebuilt the SDK, worker, bridge and desktop bundles.
+The worker, pool and document protocol fixtures passed with address and
+undefined behavior sanitizers. Temporary GTK and Qt probes in a disposable
+512 MiB Q35 guest selected an extensionless UTF-8 note and a longer text
+file named `c.png`. They excluded PNG and PDF signatures named `a.txt`
+and `d.txt`. Qt then returned only `a.txt` for `image/png`. Both standard
+editors passed the focused Q35 Wayland smoke test, including Open, Save
+As and cancellation. No physical staging.
+
 ## MIME and filename filters
 
 2026-12-27. OS base `2fab7d4be`, ports `18b18e9`, Apps `3077f72a7`, UI

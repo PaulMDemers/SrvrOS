@@ -4,7 +4,7 @@
 
 /* The SDK and the bridge must agree on which rules are representable.
  * A slash distinguishes MIME types from basename globs on the v2 wire.
- * File contents are never opened or inspected by the listing filter. */
+ * This table is also the fallback when no content hint is available. */
 static inline unsigned char srv_document_lower(unsigned char c) {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 }

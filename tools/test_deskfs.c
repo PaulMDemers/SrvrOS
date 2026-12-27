@@ -79,6 +79,97 @@ long srv_file_change(const struct srv_file_change *q) {
     if(close(fd)) result=-1;
     return result;
 }
+static void test_content(const char *dir) {
+#define SAMPLE(text) content_type((const unsigned char *)(text), sizeof(text) - 1, 1)
+    assert(!strcmp(SAMPLE("GIF89a"), "image/gif"));
+    assert(!strcmp(SAMPLE("\xff\xd8\xff"), "image/jpeg"));
+    assert(!strcmp(SAMPLE("RIFF\0\0\0\0WEBP"), "image/webp"));
+    assert(!strcmp(SAMPLE("RIFF\0\0\0\0WAVE"), "audio/wav"));
+    assert(!strcmp(SAMPLE("%PDF-1.7"), "application/pdf"));
+    assert(!strcmp(SAMPLE("PK\003\004"), "application/zip"));
+    assert(!strcmp(SAMPLE("\x1f\x8b\x08"), "application/gzip"));
+    assert(!strcmp(SAMPLE("<?xml version='1.0'?>\n<svg width='1'>"), "image/svg+xml"));
+    assert(!strcmp(SAMPLE("\xef\xbb\xbf <!DOCTYPE html>"), "text/html"));
+    assert(!strcmp(SAMPLE("π and café\n"), "text/plain"));
+    assert(!SAMPLE("\x89PNG") && !SAMPLE("\xf0\x9f") && !SAMPLE("abc\0def") && !SAMPLE(""));
+    assert(!content_type((const unsigned char *)"text", 4, 0));
+    unsigned char prefix[CONTENT_SAMPLE + 1];
+    memset(prefix, 'x', CONTENT_SAMPLE);
+    prefix[CONTENT_SAMPLE] = 0;
+    assert(!content_type(prefix, CONTENT_SAMPLE, 0));
+    prefix[8] = ' ';
+    prefix[30] = '\n';
+    assert(!strcmp(content_type(prefix, CONTENT_SAMPLE, 0), "text/plain"));
+    prefix[100] = 0;
+    assert(!content_type(prefix, CONTENT_SAMPLE, 0));
+#undef SAMPLE
+    assert(!desk_file_payload_valid(DESK_FILE_IDENTIFY, 0, 0));
+    assert(!desk_file_payload_valid(DESK_FILE_IDENTIFY, sizeof(struct desk_file_entry) - 1, 0));
+    assert(!desk_file_payload_valid(DESK_FILE_IDENTIFY, sizeof(struct desk_file_entry), 1));
+    assert(!desk_file_payload_valid(DESK_FILE_IDENTIFY, (DESK_FILE_ENTRIES + 1) * sizeof(struct desk_file_entry), 0));
+
+    char path[DESK_FILE_PATH], link[DESK_FILE_PATH];
+    snprintf(path, sizeof(path), "%s/wrong.txt", dir);
+    snprintf(link, sizeof(link), "%s/alias", dir);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, "\x89PNG\r\n\x1a\n", 8) == 8);
+    assert(!ftruncate(fd, DESK_FILE_BYTES + 1) && !close(fd));
+    assert(!symlink(path, link));
+    struct stat st;
+    assert(!stat(path, &st));
+    struct desk_file_entry entry = {.name = "wrong.txt", .inode = st.st_ino,
+                                    .modified = st.st_mtime, .size = st.st_size};
+    struct desk_file_entry batch[CONTENT_FILES+1];
+    for (unsigned i = 0; i <= CONTENT_FILES; ++i) batch[i] = entry;
+    struct desk_file_request q = {.operation = DESK_FILE_IDENTIFY, .length = sizeof(batch)};
+    strcpy(q.path, dir);
+    struct desk_file_response r;
+    assert(desk_file_payload_valid(q.operation, q.length, 0));
+    memcpy(input, batch, sizeof(batch));
+    perform(&q, &r);
+    struct desk_file_type hints[CONTENT_FILES+1];
+    assert(!r.status && r.count == CONTENT_FILES+1 && r.length == sizeof(hints));
+    assert(r.crc == desk_file_crc(output, r.length));
+    memcpy(hints, output, sizeof(hints));
+    assert(!strcmp(hints[0].mime, "image/png") && !strcmp(hints[CONTENT_FILES-1].mime, "image/png"));
+    assert(!hints[CONTENT_FILES].mime[0]);
+
+    strcpy(batch[0].name, "alias");
+    batch[1].inode++;
+    batch[2].size++;
+    batch[3].modified++;
+    batch[4].directory = 1;
+    strcpy(batch[5].name, "../wrong.txt");
+    memset(batch[6].name, 'x', sizeof(batch[6].name));
+    q.length = 8 * sizeof(entry);
+    memcpy(input, batch, q.length);
+    perform(&q, &r);
+    assert(!r.status && r.count == 8);
+    memcpy(hints, output, r.length);
+    for (int i = 0; i < 7; ++i) assert(!hints[i].mime[0]);
+    assert(!strcmp(hints[7].mime, "image/png"));
+    assert(!unlink(link));
+
+    assert(!truncate(path, CONTENT_FILE_LIMIT) && !stat(path, &st));
+    for (unsigned i = 0; i < 8; ++i) {
+        batch[i] = entry;
+        batch[i].size = st.st_size;
+        batch[i].modified = st.st_mtime;
+    }
+    memcpy(input, batch, q.length);
+    perform(&q, &r);
+    memcpy(hints, output, r.length);
+    assert(!strcmp(hints[3].mime, "image/png") && !hints[4].mime[0]);
+    assert(!truncate(path, CONTENT_FILE_LIMIT+1) && !stat(path, &st));
+    entry.size = st.st_size;
+    entry.modified = st.st_mtime;
+    memcpy(input, &entry, sizeof(entry));
+    q.length = sizeof(entry);
+    perform(&q, &r);
+    assert(!r.status && r.count == 1 && !output[0]);
+    assert(!unlink(path));
+}
+
 int main(void) {
     char dir[]="/tmp/srvros-deskfs-test-XXXXXX";assert(mkdtemp(dir));
     struct desk_file_request q={.magic=DESK_FILE_MAGIC,.id=31,.operation=DESK_FILE_WRITE,.length=5};
@@ -191,7 +282,8 @@ int main(void) {
     perform(&q,&r);assert(r.status==DESK_FILE_EXISTS);assert(!unlink(change.destination));
     corrupt_copy=1;perform(&q,&r);assert(r.status==DESK_FILE_IO);corrupt_copy=0;assert(!unlink(change.destination));
     change.size=DESK_FILE_COPY_BYTES+1;memcpy(input,&change,sizeof(change));perform(&q,&r);assert(r.status==DESK_FILE_TOO_LARGE);assert(!unlink(q.path));
+    test_content(dir);
     snprintf(q.path,sizeof(q.path),"%s/folder",dir);assert(!rmdir(q.path));assert(!rmdir(dir));
     assert(!legacy_directory_opens && native_directory_opens>1);
-    puts("deskfs: PASS atomic native directory-open admission, prefix/error refusal, create, guarded overwrite, changed/missing files, empty save, readback, write/sync failure, listing, mkdir, size limits, guarded large duplicate/rename/delete, streamed verification and corruption rejection");
+    puts("deskfs: PASS bounded content detection, atomic native directory-open admission, prefix/error refusal, create, guarded overwrite, changed/missing files, empty save, readback, write/sync failure, listing, mkdir, size limits, guarded large duplicate/rename/delete, streamed verification and corruption rejection");
 }
