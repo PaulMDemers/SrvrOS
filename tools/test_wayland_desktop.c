@@ -47,7 +47,11 @@ int desk_send(uint64_t target, const struct desk_packet *packet) {
         reply = *packet;
     } else {
         desk_clipboard_request(&store, &peer, app->focused, packet, srv_monotonic_us()/10000);
-        if (packet->type == DESK_CLIPBOARD_SET && packet->value) {
+        if (packet->type == DESK_CLIPBOARD_SET && (packet->value & 1)) {
+            if (getenv("TEST_MIME") && store.wire_length) {
+                FILE *wire = fopen("selection.bin", "wb");
+                if (!wire || fwrite(store.data, 1, store.wire_length, wire) != store.wire_length || fclose(wire)) abort();
+            }
             FILE *out = fopen("clipboard.txt", "wb");
             if (!out || fwrite(store.data, 1, store.length, out) != store.length || fclose(out)) abort();
         }
@@ -123,6 +127,14 @@ int desk_window_open(struct desk_connection *connection, struct desk_app *window
     for (int i = 1; editor && i <= 40; i++)
         snprintf(seed + strlen(seed), sizeof(seed) - strlen(seed), "\nLine %d", i);
     desk_clipboard_write_local(&store, seed, strlen(seed));
+    if (getenv("TEST_MIME") && !strcmp(getenv("TEST_MIME"), "paste")) {
+        FILE *wire = fopen("selection.bin", "rb");
+        struct desk_clip_formats formats;
+        if (!wire) abort();
+        store.wire_length = fread(store.data, 1, sizeof(store.data), wire);
+        if (fgetc(wire) != EOF || fclose(wire) || desk_clip_unpack(&formats, store.data, store.wire_length)) abort();
+        store.length = formats.size[DESK_CLIP_TEXT];
+    }
     app->width = width;
     app->height = height;
     app->server = app->focused = 1;
@@ -259,6 +271,23 @@ int desk_connection_poll(struct desk_connection *connection, struct desk_app **w
     }
     long now = srv_monotonic_us();
     if (!next || now < next) return 0;
+    if (getenv("TEST_MIME")) {
+        /* Exercise the same extended keymap in both toolkit text fields.
+         * The input serial also authorizes the ensuing copy. */
+        static const unsigned keys[] = {0x2c, 0x2c, 0xe6, 0x08, 0x08, 0xe6};
+        static const unsigned mods[] = {3, 0, 64, 64, 64, 0};
+        if (stage > sizeof(keys)/sizeof(*keys)) return 0;
+        struct srv_key_event key = {
+            .abi_version = SRV_KEY_EVENT_VERSION, .struct_size = sizeof(key),
+            .time_us = now, .usage = keys[stage-1], .modifiers = mods[stage-1],
+            .flags = (stage == 1 || stage == 3 || stage == 4) ? SRV_KEY_DOWN_EVENT : 0
+        };
+        event->type = DESK_KEY;
+        memcpy(event->text, &key, sizeof(key));
+        ++stage;
+        next = now + 10000;
+        return 1;
+    }
     next = now + 80000;
     if (transfer) return transfer_input(event, now);
     if (editor) return editor_input(window, event, now);
@@ -341,6 +370,6 @@ int desk_window_dispose(struct desk_app *window) {
         refocus = 1;
         return 0;
     }
-    if (editor) return 0;
+    if (editor || getenv("TEST_MIME")) return 0;
     return stage == 10 && greeted ? 0 : -1;
 }

@@ -304,6 +304,14 @@ static void menu(Editor *e, GtkWidget *bar, GtkAccelGroup *keys, const char *nam
 }
 
 #ifdef SRVROS_GTK_BUNDLE
+static gboolean resized_text(gint fd, GIOCondition events, gpointer data) {
+    int size = editor_text_size(fd);
+    if (size < 0) return G_SOURCE_REMOVE;
+    if (size) g_object_set(gtk_settings_get_default(), "gtk-font-name",
+                           size == 20 ? "DejaVu Sans 15" : "DejaVu Sans 12", NULL);
+    return G_SOURCE_CONTINUE;
+}
+
 static gboolean dropped(gint fd, GIOCondition events, gpointer data) {
     Editor *e = data;
     int ready = editor_drop_read(&e->drop, fd);
@@ -387,6 +395,8 @@ int main(int argc, char **argv) {
         e.busy = FALSE;
     }
 #ifdef SRVROS_GTK_BUNDLE
+    int sizes = editor_channel_fd(EDITOR_SIZE_ENV);
+    if (sizes >= 0) g_unix_fd_add(sizes, G_IO_IN | G_IO_HUP | G_IO_ERR, resized_text, NULL);
     int fd = editor_drop_fd();
     if (fd >= 0) g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, dropped, &e);
 #endif

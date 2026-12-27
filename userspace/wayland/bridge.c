@@ -84,11 +84,12 @@ static struct {
     struct wl_listener disconnected;
     pid_t child;
     struct desk_open_document drop;
-    int drop_fd;
+    int drop_fd, size_fd;
+    unsigned char text_size, sent_size;
     int private_fd, socket_fd, done, pressed, swallow;
     uint32_t frames, scale, press_serial, enter_serial;
     uint64_t native_press;
-} host = {.private_fd = -1, .drop_fd = -1};
+} host = {.private_fd = -1, .drop_fd = -1, .size_fd = -1};
 
 #define FOR_VIEWS(v) for (struct view *v = host.views; v < host.views + MAX_SURFACES; v++)
 
@@ -634,7 +635,7 @@ static void pointer(Client *c, Resource *r, uint32_t id) {
 
 static void modifiers(void) {
     wl_keyboard_send_modifiers(host.keyboard, wl_display_next_serial(host.display),
-                               host.keys.depressed, 0, host.keys.locked, 0);
+                               host.keys.depressed, 0, host.keys.locked, host.keys.extended);
 }
 
 static uint32_t input_serial(void) {
@@ -712,10 +713,11 @@ static void keyboard_input(const struct desk_packet *packet) {
         return;
     }
 
+    int previous_group = host.keys.extended;
     unsigned code = keyboard_transition(&host.keys, &key);
-    uint32_t depressed = xkb_depressed(key.modifiers);
+    uint32_t depressed = keyboard_mask(&host.keys, key.modifiers);
     uint32_t locked = (key.modifiers & SRV_KEY_CAPS) ? 2u : 0;
-    int changed = depressed != host.keys.depressed || locked != host.keys.locked;
+    int changed = previous_group != host.keys.extended || depressed != host.keys.depressed || locked != host.keys.locked;
     int modifier = key.usage == 0x39 || (key.usage >= 0xe0 && key.usage <= 0xe7);
     host.keys.depressed = depressed;
     drag_modifier(!!(key.modifiers & SRV_KEY_SHIFT));
@@ -1067,7 +1069,9 @@ static int desktop(void) {
             if (v->top) xdg_toplevel_send_close(v->top);
             continue;
         }
-        if (p.type == DESK_OPEN_DOCUMENT) {
+        if (p.type == DESK_PREFERENCES && window->preferences_valid && !window->parent_window) {
+            host.text_size = window->preferences.text_size;
+        } else if (p.type == DESK_OPEN_DOCUMENT) {
             if (desk_open_document_receive(&host.drop, &p) == 1) {
                 char record[SRV_BUNDLE_PATH] = {0};
                 strcpy(record, host.drop.path);
@@ -1117,6 +1121,14 @@ static int desktop(void) {
             xdg_toplevel_send_close(v->top);
         } else clipboard_packet(&p);
     }
+    if (host.size_fd >= 0 && host.sent_size != host.text_size) {
+        ssize_t n = write(host.size_fd, &host.text_size, 1);
+        if (n == 1) host.sent_size = host.text_size;
+        else if (errno != EINTR && errno != EAGAIN) {
+            close(host.size_fd);
+            host.size_fd = -1;
+        }
+    }
     desk_open_document_tick(&host.drop, host.connection.server);
     drag_pump();
     clipboard_pump();
@@ -1156,7 +1168,8 @@ static int start_client(const char *path, char *document) {
     snprintf(tmp, sizeof(tmp), "TMPDIR=%s", host.runtime.path);
     snprintf(runtime, sizeof(runtime), "XDG_RUNTIME_DIR=%s", host.runtime.path);
     int drop[2] = {-1, -1};
-    char drop_env[48];
+    int sizes[2] = {-1, -1};
+    char drop_env[48], size_env[48];
     if (root && (!strcmp(root, SRV_BUNDLE_SYSTEM_ROOT "/GtkEditor.app") ||
                  !strcmp(root, SRV_BUNDLE_SYSTEM_ROOT "/QtEditor.app"))) {
         if (pipe2(drop, O_NONBLOCK)) {
@@ -1166,12 +1179,15 @@ static int start_client(const char *path, char *document) {
         }
         snprintf(drop_env, sizeof(drop_env), EDITOR_DROP_ENV "=%d", drop[0]);
     }
-    /* Six bridge entries, the validated desktop profile and a terminator.
+    if (drop[0] >= 0 && !pipe2(sizes, O_NONBLOCK))
+        snprintf(size_env, sizeof(size_env), EDITOR_SIZE_ENV "=%d", sizes[0]);
+    /* Seven bridge entries, the validated desktop profile and a terminator.
      * Keep the bundle's private TMPDIR even in a local account session. */
-    char *env[7 + SRV_PROFILE_ENV_CAPACITY] = {socket_env, tmp, runtime};
+    char *env[8 + SRV_PROFILE_ENV_CAPACITY] = {socket_env, tmp, runtime};
     int count = 3;
     if (root) env[count++] = bundle;
     if (drop[0] >= 0) env[count++] = drop_env;
+    if (sizes[0] >= 0) env[count++] = size_env;
 #ifdef __SRVROS__
     for (unsigned i = 0; i < profile.count; ++i)
         if (strncmp(profile.envp[i], "TMPDIR=", 7)) env[count++] = profile.envp[i];
@@ -1188,6 +1204,7 @@ static int start_client(const char *path, char *document) {
     if (!err) {
         err = posix_spawn_file_actions_addclose(&actions, pair[0]);
         if (!err && drop[1] >= 0) err = posix_spawn_file_actions_addclose(&actions, drop[1]);
+        if (!err && sizes[1] >= 0) err = posix_spawn_file_actions_addclose(&actions, sizes[1]);
         if (!err) err = posix_spawn(&host.child, path, &actions, NULL, argv, env);
         posix_spawn_file_actions_destroy(&actions);
     }
@@ -1197,6 +1214,8 @@ static int start_client(const char *path, char *document) {
 #endif
     if (drop[0] >= 0) close(drop[0]);
     host.drop_fd = drop[1];
+    if (sizes[0] >= 0) close(sizes[0]);
+    host.size_fd = sizes[1];
     if (err) {
         close(pair[0]);
         errno = err;
@@ -1332,6 +1351,7 @@ int main(int argc, char **argv) {
     int result = host.display ? run(client, document) : -1;
     if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
     if (host.drop_fd >= 0) close(host.drop_fd);
+    if (host.size_fd >= 0) close(host.size_fd);
 #ifdef __SRVROS__
     dialog_shutdown();
 #endif
