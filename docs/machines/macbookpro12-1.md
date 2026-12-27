@@ -9499,3 +9499,34 @@ USB attached, photograph the entire stop panel including the CRC,
 then power off and restart manually. On return run
 `python3 -IB verify-return.py` and review the photo against the
 checkpoint. Do not infer uninterrupted coverage or grant VT-d access.
+
+### Terminal EFI exit trial · native return · 2026-12-27
+
+Release `f1cd35289f44a14b` from `7c11767b3` completed the Pro
+terminal observation. The photo's CRC `a2e2bfee` verified against
+the staged decoder. The launch, exact installed payload and changed
+Ubuntu boot ID matched the private receipt in
+`../hardware-macbookpro12-1/efi-pair-native-e93cdd701/return.json`.
+
+The two walks before exit and two immediately after successful return
+agreed. RC and WALK were zero, PAIR and WHOLE were one. Each walk
+visited 132 tables. The fingerprint was `2a347484b1ab8561` on both
+sides with hardware accessed and dirty bits ignored. The sampled
+SMI count stayed at 12. CR0.WP was set and the UC mask was `0x08`.
+The identity and alternate addresses `0x00000000fed91000` and
+`0xffff8000fed91000` retained their six checked slots, 2 MiB leaves,
+supervisor writable executable permissions, selector 0 and
+MTRR/PAT/effective types 0/6/0. Both were effectively uncacheable.
+
+The one-shot cleared. Ubuntu loaders, current Home and recovery
+matched their backups. All 594 USB files including metadata matched
+the preflight hashes. Linux disk names changed on return. The EFI,
+Ubuntu and workspace UUIDs still matched. The observer stopped for
+a photo. Neither normal Limine startup nor the kernel ran.
+
+This qualifies the sampled CPU paths for this terminal exit only.
+The observer never accessed VT-d registers or tables. It did not
+establish uninterrupted mappings, cached translation state, SSD DMA
+completion or device ownership. No access was granted. Next compare
+the terminal observer's admission checks with the actual loader path
+in a VM before considering any physical register reads.
