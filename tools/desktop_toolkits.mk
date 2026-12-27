@@ -14,7 +14,7 @@ endif
 # SDK staging replaces the entire sysroot. Do not let a parallel Ninja
 # compile start until both the C++ headers and link response are ready.
 $(QT_EDITOR_ELF): userspace/qt/editor.cpp userspace/qt/platform.h userspace/qt/document_picker.h \
-    userspace/wayland/document_drop.h userspace/lib/include/srvros/document_dialog.h | $(SDK_CXX_LINK)
+    userspace/wayland/document_drop.h userspace/wayland/toolkit_fonts.h userspace/lib/include/srvros/document_dialog.h | $(SDK_CXX_LINK)
 	ninja -C build/qt/native/target -j2 srvros_editor
 endif
 TOOLKIT_PORTS := build/gtk3/prefix/lib/libgtk-3.a build/gtk3/prefix/share/glib-2.0/schemas/gschemas.compiled \
@@ -41,17 +41,17 @@ $(TOOLKIT_DIR)/enabled: FORCE_TOOLKIT_CONFIG
 $(EXFAT_IMAGE) build/srvros.ext4: $(TOOLKIT_DIR)/enabled
 ifeq ($(TOOLKIT_ENABLED),1)
 $(EXFAT_IMAGE) build/srvros.ext4: $(TOOLKIT_DIR)/editors.valid
-$(EXFAT_IMAGE) build/srvros.ext4: private DEV_ARGS += --bundle=$(TOOLKIT_DIR)/GtkEditor.app --bundle=$(TOOLKIT_DIR)/QtEditor.app
+$(EXFAT_IMAGE) build/srvros.ext4: private DEV_ARGS += --toolkit-fonts --bundle=$(TOOLKIT_DIR)/GtkEditor.app --bundle=$(TOOLKIT_DIR)/QtEditor.app
 endif
 
 $(TOOLKIT_DIR)/editors.valid: tools/desktop_toolkits.mk tools/wayland_bundles.py tools/pack_runtime_elf.py \
-    $(wildcard userspace/wayland/*.h userspace/gtk/*.[ch] userspace/lib/assets/fonts/DejaVu*.ttf) \
+    $(wildcard userspace/wayland/*.h userspace/gtk/*.[ch] userspace/lib/assets/fonts/DejaVu*.ttf userspace/lib/assets/fonts/LICENSE-DejaVu.txt) \
     $(addprefix userspace/wayland/,bridge.c clipboard.c dialog_service.c drag.c runtime.c outputs.c) \
     $(wildcard build/gtk3/prefix/lib/*.a build/gtk3/prefix/lib/pkgconfig/*.pc build/wayland/include/*.h) \
     build/userspace/desktop_runtime/libdeskruntime.a build/userspace/widgets/libdeskwidgets.a $(USER_SYSROOT)/.ready build/tools/srvapp-host$(HOST_EXE) \
     $(if $(TOOLKIT_MISSING),missing-toolkit-ports,$(TOOLKIT_PORTS))
 	@mkdir -p $(@D)
-	$(PYTHON) tools/wayland_bundles.py $(@D) --inspector build/tools/srvapp-host$(HOST_EXE)
+	$(PYTHON) tools/wayland_bundles.py $(@D) --shared-fonts --inspector build/tools/srvapp-host$(HOST_EXE)
 	touch $@
 
 .PHONY: missing-toolkit-ports

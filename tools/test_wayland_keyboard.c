@@ -1,6 +1,10 @@
 /* Exercise the same US keymap and event translation on the host or in SrvrOS. */
 #include <stdio.h>
+#include <string.h>
 #include <xkbcommon/xkbcommon.h>
+#if defined(__SRVROS__) || defined(TEST_SRVROS_COMPOSE)
+#include <xkbcommon/srvros-compose.h>
+#endif
 #include "../userspace/wayland/keyboard.h"
 
 #define CHECK(test) do { if (!(test)) { \
@@ -58,9 +62,32 @@ int main(void) {
     xkb_state_update_mask(xkb,keyboard_mask(&layout,0x40),0,0,0,0,layout.extended);
     CHECK(symbol(xkb,0x08)==XKB_KEY_eacute && symbol(xkb,0x22)==XKB_KEY_EuroSign);
     CHECK(symbol(xkb,0x34)==XKB_KEY_dead_acute && symbol(xkb,0x65)==XKB_KEY_Multi_key);
+    CHECK(symbol(xkb,0x31)==XKB_KEY_Multi_key);
     CHECK(symbol(xkb,0x59)==XKB_KEY_KP_1 && symbol(xkb,0x54)==XKB_KEY_KP_Divide);
     xkb_state_update_mask(xkb,129,0,0,0,0,1);
     CHECK(symbol(xkb,0x11)==XKB_KEY_Ntilde && symbol(xkb,0x08)==XKB_KEY_Eacute);
+#if defined(__SRVROS__) || defined(TEST_SRVROS_COMPOSE)
+    struct xkb_compose_table *table = srvros_compose_table(ctx);
+    CHECK(table);
+    struct xkb_compose_state *compose = xkb_compose_state_new(table, XKB_COMPOSE_STATE_NO_FLAGS);
+    CHECK(compose);
+    char result[8];
+    xkb_compose_state_feed(compose, XKB_KEY_dead_acute);
+    CHECK(xkb_compose_state_get_status(compose) == XKB_COMPOSE_COMPOSING);
+    xkb_compose_state_feed(compose, XKB_KEY_e);
+    CHECK(xkb_compose_state_get_utf8(compose, result, sizeof(result)) == 2 && !strcmp(result, "é"));
+    xkb_compose_state_reset(compose);
+    xkb_compose_state_feed(compose, XKB_KEY_Multi_key);
+    xkb_compose_state_feed(compose, XKB_KEY_o);
+    xkb_compose_state_feed(compose, XKB_KEY_c);
+    CHECK(xkb_compose_state_get_utf8(compose, result, sizeof(result)) == 2 && !strcmp(result, "©"));
+    xkb_compose_state_reset(compose);
+    xkb_compose_state_feed(compose, XKB_KEY_dead_tilde);
+    xkb_compose_state_feed(compose, XKB_KEY_Escape);
+    CHECK(xkb_compose_state_get_status(compose) == XKB_COMPOSE_CANCELLED);
+    xkb_compose_state_unref(compose);
+    xkb_compose_table_unref(table);
+#endif
     keyboard_reset(&layout);
     CHECK(layout.extended && keyboard_mask(&layout,0x40)==128);
     xkb_state_unref(xkb);

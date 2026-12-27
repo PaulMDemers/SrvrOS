@@ -41,6 +41,12 @@ static gboolean exchange(gpointer mode) {
         GdkPixbuf *image = gtk_clipboard_wait_for_image(board);
         g_assert(image && gdk_pixbuf_get_width(image)==2 && gdk_pixbuf_get_height(image)==2);
         g_assert_cmpmem(gdk_pixbuf_get_pixels(image), 3, "\x23\x34\x45", 3);
+        const guchar *last = gdk_pixbuf_get_pixels(image) + gdk_pixbuf_get_rowstride(image)
+                           + gdk_pixbuf_get_n_channels(image);
+        if (!memcmp(last, "\xab\xcd\xef", 3))
+            fprintf(stderr, "GTK decoded Qt PNG\n");
+        else
+            g_assert_cmpmem(last, 3, "\x23\x34\x45", 3);
         g_object_unref(image);
         fprintf(stderr, "GTK received all formats\n");
 #ifndef SRVROS_GTK_BUNDLE

@@ -5,7 +5,7 @@
 
 #ifdef SRVROS_GTK_BUNDLE
 #include <fontconfig/fontconfig.h>
-#include <srvros/app_bundle.h>
+#include "../wayland/toolkit_fonts.h"
 #include <stdio.h>
 
 /* Supply the font set before GDK asks Pango for a default font map. */
@@ -13,9 +13,9 @@ static gboolean setup_bundle(void) {
     char path[SRV_BUNDLE_PATH];
     FcConfig *fonts = FcConfigCreate();
     if (!fonts) return FALSE;
-    gboolean ok = srv_bundle_resource_path(path, sizeof(path), "DejaVuSans.ttf") &&
+    gboolean ok = toolkit_font_path(path, sizeof(path), "DejaVuSans.ttf") &&
                   FcConfigAppFontAddFile(fonts, (const FcChar8 *)path) &&
-                  srv_bundle_resource_path(path, sizeof(path), "DejaVuSansMono.ttf") &&
+                  toolkit_font_path(path, sizeof(path), "DejaVuSansMono.ttf") &&
                   FcConfigAppFontAddFile(fonts, (const FcChar8 *)path) &&
                   FcConfigSetCurrent(fonts);
     FcConfigDestroy(fonts);
