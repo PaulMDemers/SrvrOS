@@ -9251,3 +9251,12 @@ and traces are local under `efi-loader-9f729855e`.
   the Pro's shared unit. The VM addresses and scratch allocation are
   specific to Q35. Keep the physical SSD running, Wi-Fi fenced and
   native VT-d changes, GPU reset and retirement blocked.
+
+### Inherited CPU mapping scope · 2026-12-26
+
+From `1ce540032`, integration baseline `11206fad6`. Qualify a
+read-only CPU mapping and cache inventory for the Pro shared unit.
+Use host and OVMF tests before preparing an attended EFI stop. Limit
+changes to the Pro observer, tests and unit notes. Inspect CPU paging
+metadata only. No remapper access, loader policy changes, VT-d table
+walks, device writes or automatic reboot. Keep installed recovery.
