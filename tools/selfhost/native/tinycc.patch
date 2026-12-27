@@ -310,14 +310,6 @@
 +    struct entry old; memcpy(&old,e,sizeof old);
      if(target) {
          /* The destination already owns a checksummed name run. Reuse its
---- a/kernel/kernel/src/main.c
-+++ b/kernel/kernel/src/main.c
-@@ -4851,4 +4851,5 @@
-         boot_set_framebuffer_quiet(false);
-         console_clear();
-+        console_write("srvros: native TinyCC kernel\n");
-         console_write("srvros: boot complete\n");
-         if (a1466_capture) {
 --- a/kernel/kernel/src/memory/vmm_reserved_guard.inc
 +++ b/kernel/kernel/src/memory/vmm_reserved_guard.inc
 @@ -390,5 +390,5 @@

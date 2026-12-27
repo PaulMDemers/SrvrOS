@@ -261,10 +261,11 @@ int main(int argc, char **argv)
     prepare_runtime();
     prepare_system();
     prepare_network();
+    edit("kernel/kernel/src/main.c","console_write(\"srvros: boot complete",
+         fmt("console_write(\"srvros: native %s kernel\\n\");\n        console_write(\"srvros: boot complete",
+             system_gcc ? "GCC 14" : "TinyCC"));
     if (system_gcc) {
         edit("uefi/limits.h","#include <stdint.h>","#include <stdint.h>\n#define ULONG_MAX UINT64_MAX");
-        edit("kernel/kernel/src/main.c","console_write(\"srvros: boot complete",
-             "console_write(\"srvros: native GCC 14 kernel\\n\");\n        console_write(\"srvros: boot complete");
         edit("system/userspace/init/init.c","static int system_main(void) {",
              "static int system_main(void) {\n    write_text(\"init: guest-built GCC system\\n\");");
         copy(PORT "gcc/driver.c","bootstrap/driver.c");
