@@ -111,6 +111,13 @@ a chain of popups within its native parent. Pointer coordinates follow the
 topmost hit surface, and a button drag keeps its original target. An
 outside press dismisses a grabbed popup and consumes the matching release.
 
+The bridge copies a surface's [input region](../userspace/wayland/input_region.h)
+when requested and applies it on the next commit. Up to 64 rectangle
+additions and subtractions are evaluated in surface coordinates. A null
+region restores the full surface, while an empty region excludes all
+pointer hits. The limit applies only when assigning a region for input.
+Opaque hints still allow arbitrary regions.
+
 The [data device](../userspace/wayland/clipboard.c) uses the desktop's
 focused-window clipboard protocol. The bridge offers a fresh snapshot on
 focus and requests a copy from the selected source over a pipe. It accepts
@@ -271,8 +278,9 @@ GDK resets the default input region and sets the buffer scale on commit.
 The bridge advertises wl_compositor v3, honors older bindings and tracks
 scale and transform per surface. The [buffer mapping](../userspace/wayland/buffer.h)
 samples one pixel per logical point from the saved buffer. The host tests
-cover all eight transforms, scales 1–3 and invalid dimensions. Custom
-input regions and client-side decoration margins remain unsupported.
+cover all eight transforms, scales 1–3, invalid dimensions and hit testing
+with holes and overlapping rectangles. Client-side decoration margins
+remain unsupported.
 
 The script also compiles `hello-srvros.o` with the SrvrOS SDK and the
 host toolkit's API headers. The object is unlinked. Host-generated
@@ -412,6 +420,43 @@ a new destination. Launch the sample there with
 The normal desktop image remains unchanged. This build targets software
 rendering. It does not provide GL drivers, a general GTK installation,
 desktop settings services or an AT-SPI bus.
+
+### GTK text editor
+
+After building GTK, run the [editor](../userspace/gtk/editor.c) on a
+disposable Q35 disk. Omit `--save-demo` for repeated runs.
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --gtk-editor --kernel build/kernel/srvros.elf --save-demo build/gtk3/editor-preview
+```
+
+Boot the saved ISO with its matching exFAT disk and enter
+`run /fat/bin/deskd --bundle /fat/apps/GtkEditor.app`. The editor uses
+a wrapping GtkTextView, File, Edit and Search menus, and modal GTK dialogs.
+
+* Ctrl+N, Ctrl+O, Ctrl+S and Ctrl+Shift+S start, open, save and save as.
+  The [compact chooser](../userspace/gtk/dialogs.c) fits the 420×240
+  child window. It lists non-hidden entries starting in `/fat/tmp` or
+  the current file's folder. Double-click a folder, use Up or type a
+  name or path under `/fat`. Enter accepts the name and Escape cancels.
+* Ctrl+X, Ctrl+C, Ctrl+V and Ctrl+A use GTK's plain-text actions and
+  the desktop clipboard (64 KiB). Ctrl+Z and Ctrl+Shift+Z step through
+  up to 32 edits or 4 MiB of snapshots per direction.
+* Ctrl+F searches without case sensitivity. F3 continues and wraps.
+  Ctrl+Q or Super+W closes the window. New, Open and close prompt
+  when the document has unsaved edits.
+
+[Document I/O](../userspace/gtk/document.c) accepts regular UTF-8 files
+up to 1 MiB including the optional byte order mark. It rejects embedded
+NULs, preserves a BOM and uniform CRLF line endings, and saves using
+a sibling temporary file and rename. There is no autosave or recovery
+journal. The Linux GTK test covers encoding, file limits and replacement.
+
+The guest test copies a multiline selection, changes focus through Find,
+pastes, clicks Save in the File menu, replaces and reopens the file,
+and checks the saved bytes on disk. It also checks undo, redo, cutting a
+search result, cancelling a destructive action and closing all windows.
+Frames and serial output are under `build/review/wayland/`.
 
 ## Qt Widgets bring-up
 
