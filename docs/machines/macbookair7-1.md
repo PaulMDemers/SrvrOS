@@ -3,6 +3,70 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native ATK and GdkPixbuf for GTK
+
+2026-12-26. OS base `a7c42cb01`, ports `880e2a8` (tested tree `0d0706c`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Built ATK 2.58.9, GdkPixbuf
+2.44.8 and libpng 1.6.59 on the native Pango prefix. Verified 619
+staged files and 27 relocated pkg-config entries. The larger client
+initially failed text setup with ENOMEM. The ELF loader now selects
+the existing high stack when the low stack would leave less than
+8 MiB of brk space. The stack size and guard are unchanged.
+
+Q35 `wayland_smoke.py --gtk-deps --extend --kernel build/kernel/srvros.elf`
+passed ATK image, title, description and focus changes, hotplug and PNG
+round trips at 480×320 and 1262×623. Both files matched the client area
+pixel for pixel. The GTK bridge and unlinked SDK object passed in all
+five header configurations. The libc and process smokes passed on a
+disposable ISO with the same kernel. ATK is local to the client and
+the only enabled image codec is PNG. Native GDK and GTK remain pending.
+No physical boot or DisplayPort work.
+
+## Native Pango for GTK
+
+2026-12-26. OS base `5a55babc6`, ports `8dcb4ac` (tested tree `813890d`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Built Pango 1.56.4, PangoFT2,
+PangoCairo, FriBidi 1.0.16 and HarfBuzz 10.2.0 with FreeType support.
+Verified 560 staged files and 24 relocated pkg-config entries.
+Q35 `wayland_smoke.py --pango --extend --kernel build/kernel/srvros.elf`
+passed mixed English and Arabic layout, character positions, wrapping,
+editing, resizing and VirtIO hotplug. All four GTK smoke modes passed.
+The GTK SDK object remains unlinked. No physical boot or DisplayPort work.
+
+## Pixman and Cairo for GTK
+
+2026-12-26. OS base `4812caf8e`, ports `3b44205` (tested tree `2dc49d4`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Built static Pixman 0.46.4, Cairo
+1.18.4 and Cairo-GObject. Verified all 444 staged files and relocated
+pkg-config queries. Q35 exercised both the original Alpine Lake demo and
+the [Cairo renderer](../wayland.md#native-pixman-and-cairo). With the
+current `build/kernel/srvros.elf`, the extended guest passed pixel checks,
+title editing, resize, movement across the output seam and VirtIO monitor
+removal and reconnect. The older staged ISO kernel did not expose the
+second display. The GTK 3 sample compiled to an SDK object with native Cairo and GLib headers and
+passed the Linux bridge test. No physical boot or DisplayPort work.
+
+## Native GLib for GTK
+
+2026-12-26. OS base `360c561a4`, ports `a319b10`. Built the
+[static GLib 2.90.1 prefix](../browser-glib-prereq.md#gtk-development-prefix)
+from pinned sources. Verified all 313 staged files by hash. The platform,
+child watch, GObject, GIO document and mount probes each passed twice
+on Q35 with disposable exFAT. The diskless platform control passed twice
+as well. The Linux GTK bridge passed with both the original SDK header
+probe and the target GLib headers. The GTK sample remains unlinked on
+SrvrOS. No physical boot or DisplayPort work.
+
+## GTK 3 bring-up
+
+2026-12-26. OS base `9dfd36033`, ports `a319b10`. Linux GTK 3.24.52
+passed the Wayland bridge test with keyboard entry, UTF-8 clipboard
+transfers, pointer activation, resize and close. All eight buffer transforms
+passed at scales 1–3. The sample compiled to an unlinked SrvrOS object
+against host toolkit headers. Native GTK libraries remain outstanding.
+Linux Qt and Q35 `wayland_smoke.py --qt --editor --extend` passed
+with the revised bridge. No physical boot or DisplayPort work.
+
 ## Wayland and Qt applications
 
 2026-12-26. Rechecked the Wayland and Qt editor changes on OS base

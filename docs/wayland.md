@@ -147,8 +147,9 @@ do not renumber displays. The initial scale comes from the framebuffer
 hint. The compositor then supplies the actual logical canvas and window
 bounds through [desktop view events](desktop-connections.md#admission-and-identity).
 Membership uses the content area, excluding decorations. An edge touching
-a screen without overlapping it does not count. The buffer scale remains
-1 because the desktop expands logical pixels. Physical measurements and
+a screen without overlapping it does not count. The reported output scale
+remains 1 because the desktop expands logical pixels. Clients can choose
+a larger buffer scale and supply pre-transformed buffers. Physical measurements and
 refresh rate are unknown and reported as zero. Mirrored and single-output
 sessions advertise one logical screen.
 
@@ -242,6 +243,146 @@ The experiment uses trusted bundle assets only. It does not install
 system fonts or caches, implement mixed-direction paragraph layout,
 or choose fallback fonts for missing glyphs.
 
+## GTK 3 bring-up
+
+The [GTK 3 sample](../userspace/gtk/hello.c) is a C program using a
+GtkWindow, GtkEntry, GtkLabel and GtkButton. It requires the inherited
+socket and GDK's Wayland backend. SrvrOS draws the window frame.
+
+For the first compatibility check use an Ubuntu x86-64 host with
+`libgtk-3-dev`, the GTK 3 runtime, Adwaita, GCC and Pillow. Build the C
+sysroot and Wayland port above first. The GTK probe does not require Qt.
+
+```sh
+tools/host-env.sh python3 tools/gtk3_smoke.py
+```
+
+For privately unpacked development headers pass `--gtk-prefix PATH`
+pointing to the extracted `usr` directory, including the development
+headers for GLib, ATK, Cairo, GdkPixbuf, Pango, HarfBuzz and FreeType.
+The host uses its installed GTK 3 runtime. The test starts the real bridge
+with a Linux desktop fixture and isolates settings in a temporary home.
+It pastes a UTF-8 greeting from the desktop, submits it with Enter, types
+`gtk`, copies that selection back and clicks **Say hello**. It checks the
+title change, clipboard bytes, resized pixels and clean process exit.
+The trace and frames are in `build/review/gtk3/`.
+
+GDK resets the default input region and sets the buffer scale on commit.
+The bridge advertises wl_compositor v3, honors older bindings and tracks
+scale and transform per surface. The [buffer mapping](../userspace/wayland/buffer.h)
+samples one pixel per logical point from the saved buffer. The host tests
+cover all eight transforms, scales 1–3 and invalid dimensions. Custom
+input regions and client-side decoration margins remain unsupported.
+
+The script also compiles `hello-srvros.o` with the SrvrOS SDK and the
+host toolkit's API headers. The object is unlinked. Host-generated
+configuration headers cannot establish the target ABI.
+
+### Native GLib, GObject and GIO
+
+Build [the static GLib prefix](browser-glib-prereq.md#gtk-development-prefix)
+and test the libraries inside SrvrOS before using them with the GTK sample.
+The first command needs Meson, Ninja and pkg-config. The second uses the
+target's GLib headers and generated `glibconfig.h` only for the SDK object.
+It keeps the host headers and libraries for the Linux executable.
+
+```sh
+tools/host-env.sh python3 tools/gtk_glib.py --fetch --test
+tools/host-env.sh python3 tools/gtk3_smoke.py --target-glib build/glib/prefix
+```
+
+### Native Pixman and Cairo
+
+After building the Wayland, font and GLib ports above, stage the
+[graphics port](../ports/srvros/cairo/PORT.md) and exercise the
+Cairo renderer in a disposable guest. This is an optional build of the
+same Alpine Lake application. The regular Wayland test continues to use
+its original pixel and FreeType renderer.
+
+```sh
+tools/host-env.sh python3 ports/srvros/cairo/configure.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --cairo
+tools/host-env.sh python3 tools/gtk3_smoke.py --target-cairo build/cairo/prefix
+```
+
+The [scene](../userspace/wayland/cairo_scene.c) wraps the padded
+Wayland buffer as an RGB24 Cairo image. It passes that surface through
+a GObject boxed value, renders paths and translucent shapes, then paints
+HarfBuzz glyph runs with Cairo's FreeType backend. The guest uses the
+same bundled fonts and native desktop input as the original client.
+The host checks the reported versions and samples the sailboat, sun,
+crescent and halo before and after resizing, alongside the existing
+keyboard and text assertions. Inspect `build/review/wayland/day.png`,
+`night.png` and `resized.png` before another Wayland run replaces them.
+For the VirtIO hotplug checks use the current kernel explicitly. The
+default ISO staging tree can still contain a kernel from an older build.
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --cairo --extend --kernel build/kernel/srvros.elf
+```
+
+The GTK compatibility command uses the combined target Cairo and GLib
+headers for the unlinked SDK object.
+
+### Native Pango layout
+
+Build [the Pango port](../ports/srvros/pango/PORT.md) after the Cairo
+prefix and the Wayland dependencies above. The new prefix has its own
+HarfBuzz build with FreeType and pthread support.
+
+```sh
+tools/host-env.sh python3 ports/srvros/pango/configure.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --pango --kernel build/kernel/srvros.elf
+tools/host-env.sh python3 tools/gtk3_smoke.py --target-pango build/pango/prefix
+```
+
+The `--pango` option selects the Cairo scene and replaces the manual glyph
+runs with a [Pango layout](../userspace/wayland/pango_text.c). Fontconfig
+uses the two DejaVu faces in the bundle. The client checks both writing
+directions in one paragraph, the signed widths of English and Arabic
+characters, and wrapping at a narrow width followed by a return to one
+line. The day and night greetings mix English and Arabic. The host checks
+antialiased pixels in each part of the greeting and verifies the editable
+title through keyboard input and resize.
+
+The GTK test uses native Pango, FriBidi, HarfBuzz, FreeType, Cairo and
+GLib headers for SDK compilation. It still links the Linux executable
+with the host libraries.
+
+### Native ATK and GdkPixbuf
+
+Build [the ATK and GdkPixbuf port](../ports/srvros/atk-gdkpixbuf/PORT.md)
+after Pango. Use a current kernel for this larger static executable.
+When the low stack would leave less than 8 MiB for the heap, the ELF
+loader uses the existing high stack below the mmap area. This changes
+the virtual address layout without allocating extra pages at launch.
+
+```sh
+tools/host-env.sh make -j3 build/kernel/srvros.elf
+tools/host-env.sh python3 ports/srvros/atk-gdkpixbuf/configure.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --gtk-deps --extend --kernel build/kernel/srvros.elf
+tools/host-env.sh python3 tools/gtk3_smoke.py --target-deps build/atk-gdkpixbuf/prefix
+```
+
+The [scene support code](../userspace/wayland/scene_support.c) gives
+Alpine Lake an in-process ATK image object. It exposes the editable title,
+a day or night description, dimensions and keyboard focus. The smoke test
+observes changes when editing the title, switching scenes, opening and
+closing Text, and resizing. AT-SPI and screen reader access are still
+pending.
+
+With title editing closed, press **Ctrl+S** to export the client area.
+The client picks the first free name from `/fat/tmp/lake-1.png` through
+`lake-99.png`, writes RGB through GdkPixbuf and GIO, then reopens the
+PNG and checks each row. The smoke test reads both files back from exFAT
+and compares them with the corresponding QEMU frames. Find them under
+`build/review/wayland/`. Only the built-in PNG codec is enabled.
+
+The GTK probe now needs host GDK and GTK headers only for the toolkit
+layer of the SDK object. Running the full GTK sample in SrvrOS still
+requires linking native GDK and GTK with Wayland support and packaging
+their resources and theme.
+
 ## Qt Widgets bring-up
 
 [Hello Qt](../userspace/qt/hello.cpp) uses QApplication, a line edit and a
@@ -256,7 +397,7 @@ tools/host-env.sh python3 ports/srvros/qtbase/configure.py --fetch
 ```
 
 The first command builds the bridge on x86-64 Ubuntu and runs the host's
-Qt 6 Wayland plugin through its inherited socket. A [desktop test double](../tools/test_qt_desktop.c)
+Qt 6 Wayland plugin through its inherited socket. A [desktop test double](../tools/test_wayland_desktop.c)
 supplies keyboard, pointer, resize and close events. The test types `qt`,
 clicks **Say hello**, checks the changed title and heading pixels, and
 captures the 640×400 repaint. The editor test compares actual clipboard

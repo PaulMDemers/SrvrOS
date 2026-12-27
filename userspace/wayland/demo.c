@@ -11,6 +11,10 @@
 #include "xdg-client.h"
 #include "cursor-client.h"
 #include "text.h"
+#ifdef SRVROS_WAYLAND_GTK_DEPS
+#include "scene_support.h"
+static int export_pending;
+#endif
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
@@ -48,6 +52,9 @@ static void presented(void *data, struct wl_callback *callback, uint32_t time) {
     fprintf(stderr, "wldemo: frame %dx%d night=%d released=%d\n", width, height, night, !busy);
 }
 
+#ifdef SRVROS_WAYLAND_CAIRO
+#include "cairo_scene.h"
+#else
 static uint32_t landscape(int x, int y) {
     int dx = x - 318, dy = y - 109;
     int far = 104 + abs(x - 138) * 2 / 3;
@@ -64,6 +71,7 @@ static uint32_t landscape(int x, int y) {
     if (night && (x * 37 + y * 79) % 977 < 2) return 0xaedddd;
     return night ? 0x12203d : 0xf58d65;
 }
+#endif
 
 static void draw(void) {
     /* Exercise a nonzero offset and padding beyond the last visible pixel. */
@@ -77,12 +85,23 @@ static void draw(void) {
     if (unlink(path) || ftruncate(fd, length)) fail("prepare pool");
     mapping = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (mapping == MAP_FAILED) fail("mmap");
+#ifdef SRVROS_WAYLAND_CAIRO
+    if (!cairo_scene(mapping + 64, width, height, stride, night)) fail("draw Cairo scene");
+#else
     for (int y = 0; y < height; y++) {
         uint32_t *row = (uint32_t *)(mapping + 64 + y * stride);
         for (int x = 0; x < width; x++)
             row[x] = landscape(x * 480 / width, y * 320 / height);
     }
+#endif
     if (!text_draw(mapping + 64, width, height, stride, night, title)) fail("draw text");
+#ifdef SRVROS_WAYLAND_GTK_DEPS
+    scene_update(title, width, height, night);
+    if (export_pending) {
+        scene_export(mapping + 64, width, height, stride);
+        export_pending = 0;
+    }
+#endif
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, length);
     close(fd);
     if (!pool) fail("shm pool");
@@ -164,6 +183,9 @@ static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial, stru
                            struct wl_array *pressed) {
     if (focused || !keys || s != surface) fail("keyboard enter");
     focused = 1;
+#ifdef SRVROS_WAYLAND_GTK_DEPS
+    scene_focus(focused);
+#endif
     fprintf(stderr, "wldemo: keyboard enter\n");
 }
 
@@ -171,6 +193,9 @@ static void keyboard_leave(void *d, struct wl_keyboard *k, uint32_t serial, stru
     if (!focused || s != surface) fail("keyboard leave");
     xkb_state_update_mask(keys, 0, 0, 0, 0, 0, 0);
     focused = 0;
+#ifdef SRVROS_WAYLAND_GTK_DEPS
+    scene_focus(focused);
+#endif
     fprintf(stderr, "wldemo: keyboard leave\n");
 }
 
@@ -219,6 +244,13 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
         edit_title(sym, code + 8);
         return;
     }
+#ifdef SRVROS_WAYLAND_GTK_DEPS
+    if (active(XKB_MOD_NAME_CTRL) && !active(XKB_MOD_NAME_ALT) && !active(XKB_MOD_NAME_LOGO) &&
+        (sym == XKB_KEY_s || sym == XKB_KEY_S)) {
+        export_pending = dirty = 1;
+        return;
+    }
+#endif
     if (active(XKB_MOD_NAME_CTRL) || active(XKB_MOD_NAME_ALT) || active(XKB_MOD_NAME_LOGO)) return;
     if (sym == XKB_KEY_Return) {
         editing = 1;
@@ -365,6 +397,9 @@ int main(void) {
     static const struct xdg_surface_listener surface_events = {.configure = configure};
     static const struct xdg_toplevel_listener top_events = {.configure = size, .close = close_window};
     if (!text_init()) fail("text init");
+#ifdef SRVROS_WAYLAND_GTK_DEPS
+    scene_init();
+#endif
     struct wl_display *display = wl_display_connect(NULL);
     if (!display) fail("connect");
     struct wl_registry *registry = wl_display_get_registry(display);
@@ -396,6 +431,9 @@ int main(void) {
     wl_surface_destroy(surface);
     if (wl_display_roundtrip(display) < 0) fail("surface teardown");
     wl_display_disconnect(display);
+#ifdef SRVROS_WAYLAND_GTK_DEPS
+    scene_finish();
+#endif
     text_finish();
     fprintf(stderr, "wldemo: closed\n");
     return 0;
