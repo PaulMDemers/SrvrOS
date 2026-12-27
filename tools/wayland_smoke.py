@@ -27,6 +27,7 @@ def check_retirements(output, expected=3):
     # deskd text, exact PID and ordering checks even for split records.
     message = rb'(?:wayland: child reaped status=0|(?:app-timing|app-phase-sched|text-runtime): [^\r\n]{1,512})\r?\n'
     records = re.sub(rb'(deskd: retir[^\r\n]{0,24}?)(?:' + message + rb'){1,8}', rb'\1', output)
+    records = re.sub(rb'deskdwayland: child reaped status=0\r?\n(?=: retired pid=)', b'deskd', records)
     retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
     exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
     if len(exits) != expected or len(set(exits)) != expected or retired != exits:
@@ -552,18 +553,43 @@ def main():
                         with Image.open(OUT / f'damage-{name}.ppm') as frame:
                             if frame.crop((33, 108, 513, 428)).tobytes() != expected.tobytes():
                                 raise RuntimeError(f'Incorrect partial frame when {name}')
+
+                    def wait_pixel(name, point, color, visible=True):
+                        deadline = time.monotonic() + 4
+                        while True:
+                            shot(name)
+                            with Image.open(OUT / f'{name}.ppm') as image:
+                                if (image.getpixel(point) == color) == visible:
+                                    return
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError(f'Unexpected pixel in {name}')
+
                     key('s')
-                    shot('layer-desync')
+                    wait_pixel('layer-desync', (42, 112), (239, 45, 180))
                     with Image.open(OUT / 'layer-desync.ppm') as frame:
-                        if frame.getpixel((42, 112)) != (239, 45, 180):
-                            raise RuntimeError('Child failed to paint before parent commit')
+                        if frame.getpixel((42, 115)) == (50, 235, 133):
+                            raise RuntimeError('Desynchronized leaf escaped synchronized parent')
                     for name in ('above', 'below', 'removed'):
                         key('s')
                         wait(b'wldemo: frame 480x320 night=0 released=1')
-                        shot('layer-' + name)
+                        wait_pixel('layer-' + name, (42, 128), (239, 45, 180), name == 'above')
                         with Image.open(OUT / f'layer-{name}.ppm') as frame:
                             if (frame.getpixel((42, 128)) == (239, 45, 180)) != (name == 'above'):
                                 raise RuntimeError(f'Unexpected child stacking at {name}')
+                            for point, color in [((51, 126), (34, 170, 242)),
+                                                 ((67, 132), (50, 235, 133))]:
+                                if (frame.getpixel(point) == color) != (name == 'above'):
+                                    raise RuntimeError(f'Unexpected descendant stacking at {name}')
+                        if name == 'above':
+                            qmp.mouse(60 - 24, 132 - 56)
+                            wait(b'wldemo: leaf enter 3,4')
+                            qmp.mouse(24 - 60, 56 - 132)
+                    # Removing the last descendant must restore partial
+                    # publication for the single remaining layer.
+                    for _ in range(2):
+                        key('p')
+                        wait(b'wayland-test: damage 80,60 12x8')
+                        wait(b'wldemo: frame 480x320 night=0 released=1')
                     for command, size, state in [
                             ('m', '1262x623', 'max=1 fullscreen=0'),
                             ('f', '1280x800', 'max=1 fullscreen=1'),
@@ -675,6 +701,16 @@ def main():
                         box = (155, 178, 202, 225)
                         if arrow.crop(box).tobytes() == text.crop(box).tobytes():
                             raise RuntimeError('Changing pointer shape did not repaint the cursor')
+                    key('b')
+                    wait_pixel('cursor-bitmap', (174, 195), (100, 243, 57))
+                    key('g')
+                    qmp.mouse(0, 0, 1)
+                    wait_pixel('icon-start', (198, 217), (228, 112, 35))
+                    qmp.mouse(32, 24)
+                    wait_pixel('icon-moved', (230, 241), (228, 112, 35))
+                    qmp.mouse(0, 0, 0)
+                    wait_pixel('icon-released', (230, 241), (228, 112, 35), False)
+                    qmp.mouse(-32, -24)
                     key('r')
                     qmp.mouse(0, 0, 1)
                     wait(b'resizing=1')

@@ -78,7 +78,8 @@ M toggles maximize, F toggles fullscreen and I minimizes the window.
 Press R and drag inside the window to resize from its bottom right corner.
 P toggles a 12×8 pixel marker to test partial updates.
 S cycles the sample child through drawing, clipping, restacking and removal.
-With the pointer inside, T requests a text cursor. Press Ctrl+Alt+Esc to end the
+With the pointer inside, T requests a text cursor and B selects a bitmap.
+Press G and then drag inside the window to exercise a local drag icon. Press Ctrl+Alt+Esc to end the
 desktop session. At the next prompt run
 `run /fat/bin/deskd --bundle /fat/apps/Weston.app` for the upstream sample.
 
@@ -129,15 +130,22 @@ mode is retained. Minimized windows return via Alt+Tab. Interactive
 resize requires a current pointer press on that window and a matching
 native capture. Native bounds and memory limits still apply.
 
-The [subcompositor](../userspace/wayland/subsurface.h) supports direct
-children of a toplevel, synchronized and desynchronized buffers, clipped
-placement and ordering above or below the parent and siblings. Positions
-and stacking latch on parent commit. Nested subsurface trees remain outside
-this profile. Cursor shape requests use the latest pointer enter serial.
+The [subcompositor](../userspace/wayland/subsurface.h) supports nested
+children of toplevels and popups within the twelve surface slots. Create
+parents first. Positions are relative to each parent. The native canvas
+clips the tree, so a child can extend outside its immediate parent. Drawing
+and input follow the same stacking order. Changes to position and stacking
+latch with the parent commit. A synchronized ancestor also holds updates
+from desynchronized descendants.
+
+Cursor shape and bitmap requests require the latest pointer enter serial.
 Text, link, crosshair, copy, move, unavailable and edge resize shapes map
-to native cursors. The desktop shows copy or move during an active drag.
-Unsupported shapes fall back to the desktop arrow. Custom bitmap cursors
-and drag icons are not drawn.
+to native cursors. The [bridge](../userspace/wayland/pointer_image.h)
+snapshots shared memory images before releasing them. The desktop accepts
+premultiplied ARGB cursor and drag images up to 64×64 logical pixels, with
+offsets limited to 64 pixels per axis. Larger images fall back to native
+shapes. A null pointer surface hides the cursor until another selection
+or pointer leave.
 
 Run the following after building the toolkit desktop image.
 
@@ -195,8 +203,9 @@ each are retained. The bridge does not parse or fetch dropped URLs.
 Version 3 defaults to copy. Shift requests a move when the source
 and destination both support it. Older protocol versions use copy.
 Escape, loss of focus and source retirement cancel a pending drag.
-Clipboard offers have a separate lifetime. The native pointer remains
-visible and the bridge retires drag-icon buffers without painting them.
+Clipboard offers have a separate lifetime. While the source holds native
+capture, its drag icon moves with the pointer beneath the copy or move
+indicator. Release or cancellation removes the icon.
 
 Each bundled process has a private Wayland server. The desktop relays
 [plain text](#selected-text) between editor processes. Other MIME types

@@ -808,6 +808,40 @@ static void commit_damage_tests(void) {
     puts("desktop-damage: PASS bounds, scaled cache patches and failed copy isolation");
 }
 
+static void pointer_image_tests(void) {
+    struct session s={.scene={.focus=-1},.children={42}};
+    desk_damage_init(&s.damage,800,600);
+    int before=allocations-frees;
+    struct client *c=&s.clients[0];
+    c->pid=42;c->window=1;c->generation=3;c->report_state=1;
+    struct desk_packet p=desk_packet_new(DESK_WINDOW_REQUEST);
+    p.width=DESK_WINDOW_BITMAP;p.value=DESK_SHAPE_BITMAP;
+    p.generation=3;p.serial=10;p.x=-2;p.y=-3;
+    struct desk_pointer_chunk block={.width=7,.height=3,.pixels={0xff204060}};
+    memcpy(p.text,&block,sizeof(block));
+    incoming(&s,43,&p);assert(!c->upload.pixels);
+    p.generation=2;incoming(&s,42,&p);assert(!c->upload.pixels);
+    p.generation=3;incoming(&s,42,&p);
+    assert(c->upload.pixels && !c->bitmap.pixels);
+    p.height=19;incoming(&s,42,&p);assert(!c->bitmap.pixels);
+    p.height=20;p.serial=11;incoming(&s,42,&p);assert(!c->bitmap.pixels);
+    p.serial=10;incoming(&s,42,&p);
+    assert(!c->upload.pixels && c->bitmap.pixels && c->bitmap.pixels[20]==block.pixels[0]);
+    assert(c->pointer_shape==DESK_SHAPE_BITMAP && c->bitmap.x==-2 && c->bitmap.y==-3);
+    s.scene.pointer_image=&c->bitmap;
+    p.serial=12;p.height=0;p.value=DESK_SHAPE_DRAG;
+    incoming(&s,42,&p);assert(c->upload.pixels && c->bitmap.pixels && c->pointer_shape==DESK_SHAPE_BITMAP);
+    p.width=DESK_WINDOW_CURSOR;p.value=DESK_SHAPE_ARROW;incoming(&s,42,&p);
+    assert(!s.scene.pointer_image && !c->bitmap.pixels && !c->upload.pixels);
+    p.width=DESK_WINDOW_BITMAP;p.value=DESK_SHAPE_BITMAP;
+    block.width=DESK_BITMAP_LIMIT+1;memcpy(p.text,&block,sizeof(block));
+    incoming(&s,42,&p);assert(!c->upload.pixels);
+    block.width=7;memcpy(p.text,&block,sizeof(block));
+    incoming(&s,42,&p);assert(c->upload.pixels);
+    forget(&s,0);assert(allocations-frees==before);
+    puts("desktop-pointer: PASS sender, generation, atomic upload, replacement and retirement");
+}
+
 static void nested_window_tests(void) {
     struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
     alive=1;queue_full=0;send_allow=-1;sends=0;
@@ -2216,7 +2250,7 @@ int main(int argc,char **argv) {
     retired_cache_reuse();
     clipboard_client_retirement();
     delayed_control_delivery();
-    output_view_tests();window_state_tests();nested_window_tests();commit_damage_tests();
+    output_view_tests();window_state_tests();nested_window_tests();commit_damage_tests();pointer_image_tests();
     toolkit_launcher();
     connection_lifetime();
     shutdown_dialog_lifetime();
