@@ -12,12 +12,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Integrating saved Wi-Fi into main · 27 December 2026
+### Standard Home update on main · 27 December 2026
 
-Port the verified controller and standard Home selection to `ba9d76d80`
-with Apps `3077f72a7`, UI `7ddcbd3e6` and Ports `78ccd539c`. Check
-Pro and Air controller behavior, ordinary staging and both Retina VM
-boots. Keep the separate experimental diagnostics on their own branch.
+[PR #783](https://github.com/PaulMDemers/SrvrOS/pull/783) brings the
+controller and Home selection to `ba9d76d80` with Apps `3077f72a7`,
+UI `7ddcbd3e6` and Ports `78ccd539c`. The experimental diagnostics
+remain separate.
+
+A fresh checkout at `6d6ba4b7e` reused the existing driver and produced
+the same compiled profile key as the tested device build. Ordinary
+`make` built the generic ISO and the private Home kernel. Desktop
+staging and Retina qualification selected the same private release
+`d43e2c59673ce497`. Both VM boots passed, including file and screenshot
+persistence and clean unmount with the workspace attached. The host
+checks passed for Pro11,2 and the four Air profiles, along with 445
+staging and 75 trial tests. Physical radio evidence remains on installed
+release `29a9e1c833a69ad5` below.
 
 ### Standard Home with built-in Wi-Fi · 27 December 2026
 
