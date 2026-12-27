@@ -49,19 +49,64 @@ static bool fixture_listen(void) {
     if (STAGE("drift")) lines[0x35]=1u<<24;
     return true;
 }
+static void write_packet(unsigned index) {
+    const uint32_t *ring=device_ring();
+    assert(ring && index<256 && !heap[addresses[index]-0x1000000]);
+    uint8_t *slot=device_slot(ring+4*index);
+    assert(slot && !slot[0] && !slot[1]);
+    slot[0]=8;
+    if (index==7 && STAGE("rx-header-only")) return;
+    /* All-zero payloads still change the seeded backing. */
+    memset(slot+40,0,8);
+    if (index==7 && STAGE("rx-length")) slot[1]=8;
+    if (index==7 && STAGE("rx-overrun")) slot[48]^=1;
+}
+static bool invalid_changes(void) {
+    return STAGE("rx-poll-rewind") || STAGE("rx-header-only") || STAGE("rx-length") || STAGE("rx-overrun") ||
+        STAGE("rx-missing") || STAGE("rx-neighbor") || STAGE("rx-stray") ||
+        STAGE("rx-late-missing") || STAGE("rx-descriptor") || STAGE("rx-sync") ||
+        STAGE("rx-sync-reader") || STAGE("rx-empty-write") || STAGE("rx-ninth");
+}
+static void check_changes(void) {
+    unsigned late=STAGE("rx-full")?248:STAGE("rx-late") || STAGE("rx-late-only");
+    unsigned sampled=STAGE("empty") || STAGE("rx-late-only")?0:8;
+    assert(rx.retired && rx.changes.verified && rx.changes.sampled==sampled);
+    assert(rx.changes.late==late && rx.changes.changed_bytes==9*(sampled+late));
+    assert(result.completed==sampled && result.checked_frames==sampled && result.received==!!sampled);
+}
+static void check_rejection(void) {
+    assert(result.refused && !result.fenced && !result.received && !result.checked_frames);
+    assert(!result.down_returned && !result.detach_started && result.active==256 && !result.unmaps);
+    assert(rx.watch_closed && drains==1 && waits==1 && !rx.master && !rx.retired && !unmaps);
+    assert(!rx.changes.verified && !bells && supervisor.key.attempted && supervisor.key.fenced);
+    assert(dma_domain_state(&rx.domain)==DMA_QUARANTINED && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
+}
 static bool fixture_delay(uint64_t us) {
     if (us==10) {
-        assert(waited==1 && rx.posted && !drains && !unmaps && !regs[0x220/4]);
+        assert(waited==(STAGE("rx-poll-rewind")?2u:1u) && rx.posted && !drains && !unmaps && !regs[0x220/4]);
         assert(read_card(4)==0x08100406 && device_watch_state(&watch.state)==WATCH_LIVE);
         assert(++stop_polls<=1000 && (regs[0x230/4]>>28)==2);
         if (STAGE("rx-stuck")) return true;
         regs[0x230/4]&=0xffff;
         if (STAGE("rx-past")) regs[0x230/4]=result.initial_index+4096+16;
         if (STAGE("rx-rewind")) regs[0x230/4]-=16;
+        if (STAGE("rx-poll-rewind")) regs[0x230/4]+=16;
         if (STAGE("rx-partial")) regs[0x230/4]++;
+        if (STAGE("rx-late") || STAGE("rx-full") || STAGE("rx-late-only") || STAGE("rx-late-missing")) {
+            unsigned end=STAGE("rx-full")?256:result.completed+1;
+            if (!STAGE("rx-late-missing"))
+                for (unsigned i=result.completed;i<end;i++) write_packet(i);
+            regs[0x230/4]=result.initial_index+end*16;
+        }
         return true;
     }
     if (us==50) return false;
+    if (us==100 && waited==1 && STAGE("rx-poll-rewind")) {
+        assert(result.completed==1 && !drains && rx.master);
+        ++waited;
+        regs[0x230/4]=0x20000000|result.initial_index;
+        return true;
+    }
     assert(us==100 && !waited++ && rx.posted && !drains && !unmaps);
     assert(read_card(4)==0x08100406 && dma_domain_state(&rx.domain)==DMA_SEALED);
     unsigned count;
@@ -76,20 +121,27 @@ static bool fixture_delay(uint64_t us) {
         assert(device_watch_poll(&watch.state,15)==WATCH_BLOCKED && bells==1);
         return true;
     }
-    if (STAGE("empty")) {
+    if (STAGE("rx-poll-rewind")) {
+        write_packet(0);
+        regs[0x230/4]=0x20000000|(result.initial_index+16);
+        return true;
+    }
+    if (STAGE("empty") || STAGE("rx-late-only") || STAGE("rx-empty-write")) {
+        if (STAGE("rx-empty-write")) write_packet(0);
         regs[0x230/4]=0x20000000|result.initial_index;
         return false;
     }
-    /* Fill only the translated buffers. The STA staging pool stays empty. */
-    const uint32_t *ring=device_ring();
-    assert(ring);
     for (unsigned i=0;i<8;i++) {
-        assert(!heap[addresses[i]-0x1000000]);
-        uint8_t *slot=device_slot(ring+4*i);
-        assert(slot);
-        slot[0]=8;
+        if (i==7 && STAGE("rx-missing")) continue;
+        write_packet(i==7 && STAGE("rx-neighbor")?8:i);
     }
-    regs[0x230/4]=0x20000000|(result.initial_index+8*16);
+    if (STAGE("rx-stray")) device_slot(device_ring()+4*255)[SIZE-1]^=1;
+    if (STAGE("rx-descriptor")) {
+        /* Host corruption of the read-only ring, outside the modeled device. */
+        uint32_t *ring=pmm_phys_to_virt(maps[0].mapping.physical);
+        ring[1023]^=1;
+    }
+    regs[0x230/4]=0x20000000|(result.initial_index+(STAGE("rx-ninth")?9:8)*16);
     lines[0x34]|=REMOTE_IRR;
     return true;
 }
@@ -140,10 +192,13 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
             assert(!drains && !unmaps && !rx.retired && supervisor.key.fenced && !bells);
             assert(device_watch_poll(&watch.state,11)==WATCH_BLOCKED && bells==1);
             assert(pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
+        } else if (invalid_changes()) {
+            check_rejection();
         } else if (STAGE("expire")) {
             assert(!drains && !unmaps && !rx.retired && supervisor.key.fenced && bells==1);
             assert(pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
         } else {
+            check_changes();
             assert(stop_polls==1 && drains==1 && waits==1 && unmaps==2 && rx.retired && rx.watch_closed && !rx.master);
             assert(!pmm_tagged_frames(PMM_FRAME_DMA_PINNED) && result.filter_restored && !bells);
         }
@@ -165,7 +220,7 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
 #else
     bool ok=sta_prepare(ops,&result);
     assert(!sta_prepare(ops,&result) && rx.admitted && rx.session);
-    assert(ok==(STAGE("ok") || STAGE("default")));
+    assert(ok==(STAGE("ok") || STAGE("default") || STAGE("rx-late") || STAGE("rx-full")));
     assert(read_card(4)==0x08100402 && !pci_claim_release(&claim));
     unsigned failed=fixture_trace_end(regs,&result);
     if (failed) {
@@ -218,16 +273,17 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
         expected&=~VISIT(7);
         assert(result.refused && !result.init_calls && !result.up && !result.rx_maps);
     }
-    if (STAGE("down-tx") || STAGE("down-producer") || STAGE("down-order") ||
+    if (STAGE("down-count") || STAGE("down-tx") || STAGE("down-producer") || STAGE("down-order") ||
         STAGE("down-missing") || STAGE("down-rx") || STAGE("down-remap") || STAGE("down-packet")) {
         expected|=VISIT(12);
         assert(result.refused && !result.detach_started && rx.retired && result.step==12);
-        unsigned left=STAGE("down-tx") || STAGE("down-order") || STAGE("down-producer")?256:
+        unsigned left=STAGE("down-count") || STAGE("down-tx") || STAGE("down-order") || STAGE("down-producer")?256:
                       STAGE("down-packet")?0:1;
         assert(result.active==left && result.unmaps==256-left && result.packets==(left?left:1));
         assert(result.down_returned==(STAGE("down-missing") || STAGE("down-packet")));
     }
-    bool clean=ok || STAGE("revision") || STAGE("empty");
+    bool clean=ok || STAGE("revision") || STAGE("empty") || STAGE("rx-late-only");
+    if (clean && !STAGE("revision")) check_changes();
     if (clean || STAGE("detach") || STAGE("detach-pending") || STAGE("down-pending") ||
         STAGE("late-drift") || STAGE("leak")) {
         if (!STAGE("revision")) expected|=VISIT(12);
@@ -268,7 +324,10 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
         assert(device_watch_state(&watch.state)==WATCH_STOPPING && !bells);
         assert(device_watch_poll(&watch.state,11)==WATCH_BLOCKED && bells==1);
     }
-    if (reader_failed || grant_failed || STAGE("expire") || STAGE("deadline") || STAGE("interrupt") || STAGE("budget")) {
+    if (invalid_changes()) {
+        if (STAGE("rx-poll-rewind")) assert(result.detail==0x230 && result.stopped_reader==0x8010);
+        check_rejection();
+    } else if (reader_failed || grant_failed || STAGE("expire") || STAGE("deadline") || STAGE("interrupt") || STAGE("budget")) {
         assert(supervisor.key.attempted && supervisor.key.fenced && !rx.retired && !unmaps);
         assert(pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
         assert(drains==(unsigned)STAGE("deadline") && bells==(unsigned)!STAGE("deadline"));

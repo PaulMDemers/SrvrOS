@@ -153,6 +153,7 @@ int wlc_up(void *core) {
 unsigned wlc_down(void *core) {
     assert(core==&fixture_core);
     fixture_visit(12);
+    if(FAULT("down-count"))result->completed--;
     assert(!wl_reset(fixture_wl));
     for(unsigned i=0;i<POSTED;i++) {
         if(i==POSTED-1 && FAULT("down-missing"))break;

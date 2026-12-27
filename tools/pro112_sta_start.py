@@ -49,6 +49,13 @@ BATCH = "1cca420099c9a446c98aeb29e4f7aa2e8e44d5b4d1ffccb647e09cff2aee2da3"
 EMPTY = "f0bc30882497a7b6b3edf2f0902075fecff05d7182f9ae2d0fabec7ddf864e6a"
 
 
+# A stop at nine, 256 or one descriptor after a poll of eight, eight
+# or zero, respectively. Only the final reader moves during shutdown.
+LATE = ("0c403a2926133de4b7b5987cbbe940e10d40a64133b41757fb085d9f3dfe5c78",
+        "17f423fe6b33597a5a23c62b9ce6a0090d578fe662e97c458d76f8f258bb2b11",
+        "f45552df9e32d5b05e30f5bf9ba756f67c80ece8815cabe40bc882cc11655402")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("program", "erom", "clock", "trace"):
@@ -80,6 +87,9 @@ def main():
         run(1, 22, cut, expected=UP)
     for fault, digest in enumerate(RELOCATED.values(), 30):
         run(1, fault, expected={digest})
+    for fault, shutdown in enumerate(LATE + (None,) * 7, 34):
+        run(1, fault, expected=UP, shutdown=shutdown)
+    print("PASS three late completion profiles and seven rejected buffer changes")
     print("PASS D11 DMA64 window and four OSL relocations, predicted IOVAs only")
     print("PASS vendor STA supervised RX and detach, 256 mappings reclaimed, "
           "160 startup and 151 teardown interruptions, host memory only")

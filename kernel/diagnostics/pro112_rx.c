@@ -6,6 +6,7 @@
  * the STA allocator. Only the low DMA address becomes an IOVA. The high
  * D11 word still requires independent validation on the physical bridge. */
 enum { SOURCE=0x200, INPUT=18, PAGE=4096, PACKETS=256, SLOT=2048,
+       RX_CTL=0x036c0851, OFFSET=(RX_CTL&0xfe)>>1,
        BYTES=PACKETS*SLOT, DATA=0x4000000, HIGH=0x80000000 };
 _Static_assert(PACKETS*16==PAGE,"one descriptor page");
 
@@ -128,7 +129,7 @@ static bool change_master(struct pro112_rx *p,bool enable) {
 }
 static bool idle(const struct pro112_rx *p) {
     volatile uint32_t *q=p->regs+0x220/4;
-    return q[0]==0x036c0851 && q[1]==(p->base&0xffff) && q[2]==p->base &&
+    return q[0]==RX_CTL && q[1]==(p->base&0xffff) && q[2]==p->base &&
            q[3]==HIGH && q[4]==(0x20000000|(p->base&0xffff)) && !(q[5]&0xf0000000);
 }
 /* Read the owner's D11 aperture directly under the PCI and IRQ lease.
@@ -195,7 +196,8 @@ static bool reader_stopped(const struct pro112_rx *p) {
     const struct sta_result *r=p->result;
     unsigned reader=p->regs[0x230/4];
     unsigned bytes=(reader-r->initial_index)&0xffff;
-    return r->stopped && reader==r->stopped_reader && !(reader&0xf0000000) &&
+    return r->initial_base==p->base && r->initial_index==(p->base&0xffff) &&
+        r->stopped && reader==r->stopped_reader && !(reader&0xf0000000) &&
         !(bytes&15) && bytes/16>=r->completed && bytes/16<=PACKETS &&
         !p->regs[0x220/4] && !(p->regs[0x234/4]&0xf0000000);
 }
@@ -277,6 +279,45 @@ static bool publish(void *ctx,const struct dma_request *r) {
     return p->posted;
 }
 
+/* The owner programs one RX profile, with a 40-byte header. Leave
+ * the length clear and seed only the payload area. An all-zero payload
+ * must be distinguishable from an untouched allocation. */
+static uint8_t initial_byte(unsigned slot,unsigned offset) {
+    if (offset<OFFSET) return 0;
+    return 1+(slot*131+offset)%255;
+}
+
+/* Inspect the private mappings after bus mastering has stopped, the
+ * provider has drained, both tickets have returned and both buffers
+ * belong to the CPU. Never infer the amount written from the cursor. */
+static bool inspect_batch(const struct pro112_rx *p,const uint32_t *ring,const uint8_t *data,
+                          struct pro112_rx_changes *changes) {
+    const struct sta_result *r=p->result;
+    unsigned sampled=r->completed,final=((r->stopped_reader-r->initial_index)&0xffff)/16;
+    if (sampled>final || final>PACKETS || (r->rx_after>>28)>2 ||
+        ((r->rx_after-r->initial_index)&0xffff)!=sampled*16 ||
+        (p->session && r->rx_ctl!=RX_CTL)) return false;
+    unsigned changed=0;
+    for (unsigned i=0;i<PACKETS;i++,ring+=4,data+=SLOT) {
+        if (ring[0] || ring[1]!=SLOT || ring[2]!=DATA+i*SLOT || ring[3]!=HIGH) return false;
+        unsigned length=data[0]|((unsigned)data[1]<<8);
+        if (i<final && (!length || length>SLOT-OFFSET)) return false;
+        unsigned end=i<final?OFFSET+length:0;
+        unsigned payload=0;
+        for (unsigned j=0;j<SLOT;j++) {
+            if (data[j]==initial_byte(i,j)) continue;
+            if (j>=end) return false;
+            if (j>=OFFSET) payload++;
+            changed++;
+        }
+        /* A length alone cannot attest to a packet write. Conservatively
+         * refuse an indistinguishable payload or unexplained tail bytes. */
+        if (i<final && !payload) return false;
+    }
+    *changes=(struct pro112_rx_changes){sampled,final-sampled,changed,true};
+    return true;
+}
+
 static bool post(void *ctx,const struct sta_bus *bus,const struct sta_result *r,const unsigned *addresses) {
     struct pro112_rx *p=ctx;
     if (p->attempted) return false;
@@ -302,11 +343,13 @@ static bool post(void *ctx,const struct sta_bus *bus,const struct sta_result *r,
         !dma_alloc_buffer(&p->domain,&p->ring,p->base,PAGE,DMA_TO_DEVICE) ||
         !dma_alloc_buffer(&p->domain,&p->data,DATA,BYTES,DMA_FROM_DEVICE)) return retain(p);
     uint32_t *out=dma_cpu_address(&p->domain,&p->ring);
-    if (!out) return retain(p);
+    uint8_t *data=dma_cpu_address(&p->domain,&p->data);
+    if (!out || !data) return retain(p);
     const uint32_t *in=(const void *)(bus->pool+(p->base-bus->physical));
     for (unsigned i=0;i<PACKETS;i++,in+=4,out+=4) {
         if (in[0] || in[1]!=SLOT || in[2]!=addresses[i] || in[3]!=HIGH ||
             in[2]<bus->physical || in[2]-bus->physical>bus->capacity-SLOT) return retain(p);
+        for (unsigned j=0;j<SLOT;j++) data[i*SLOT+j]=initial_byte(i,j);
         out[0]=0; out[1]=SLOT; out[2]=DATA+i*SLOT; out[3]=HIGH;
     }
     const struct dma_cutoff_ops emergency={p->supervisor,block_source,config_owned};
@@ -322,15 +365,20 @@ static bool finish(void *ctx,const struct sta_result *r,uint8_t samples[8][2048]
     struct pro112_rx *p=ctx;
     if (p->retired) return false;
     if (!r || r!=p->result || !p->posted || !transition(p,false) ||
-        !r->published || r->rx_error || r->completed>PACKETS ||
-        (r->completed && ((r->rx_after>>28)>2 ||
-         ((r->rx_after-r->initial_index)&0xffff)!=r->completed*16)) ||
+        !r->published || r->refused || r->rx_error || !samples ||
         !dma_sync_for_cpu(&p->domain,&p->ring) || !dma_sync_for_cpu(&p->domain,&p->data))
         return retain(p);
+    const uint32_t *ring=dma_cpu_address(&p->domain,&p->ring);
     uint8_t *bytes=dma_cpu_address(&p->domain,&p->data);
-    if (!bytes || !samples) return retain(p);
-    for (unsigned i=0;i<r->completed && i<8;i++)
-        for (unsigned j=0;j<SLOT;j++) samples[i][j]=bytes[i*SLOT+j];
+    struct pro112_rx_changes changes;
+    if (!ring || !bytes || !guard(p,SOURCE) || !reader_stopped(p) ||
+        !inspect_batch(p,ring,bytes,&changes) || !guard(p,SOURCE) || !reader_stopped(p))
+        return retain(p);
+    for (unsigned i=0;i<changes.sampled && i<8;i++) {
+        const uint8_t *slot=bytes+i*SLOT;
+        unsigned end=OFFSET+slot[0]+((unsigned)slot[1]<<8);
+        for (unsigned j=0;j<SLOT;j++) samples[i][j]=j<end?slot[j]:0;
+    }
     /* Scrub packet storage while still CPU-owned, before PMM retirement. */
     volatile uint8_t *scrub=(volatile uint8_t *)bytes;
     for (unsigned i=0;i<BYTES;i++) scrub[i]=0;
@@ -340,6 +388,7 @@ static bool finish(void *ctx,const struct sta_result *r,uint8_t samples[8][2048]
             for (unsigned j=0;j<SLOT;j++) samples[i][j]=0;
         return retain(p);
     }
+    p->changes=changes;
     p->retired=true;
     return true;
 }
@@ -391,10 +440,16 @@ bool pro112_rx_session_check(struct pro112_rx *p) {
         return false;
     /* After DMA detach its generation is gone. Never call back into the
      * retired provider. Check the outer ownership directly instead. */
-    if (p->retired)
-        return p->watch_closed && supervised(p) && !p->master && !p->domain.generation &&
+    if (p->retired) {
+        const struct sta_result *r=p->result;
+        const struct pro112_rx_changes *c=&p->changes;
+        return c->verified && c->sampled==r->completed && c->sampled<=PACKETS &&
+            c->late<=PACKETS-c->sampled &&
+            ((r->stopped_reader-r->initial_index)&0xffff)==(c->sampled+c->late)*16 &&
+            p->watch_closed && supervised(p) && !p->master && !p->domain.generation &&
             pci_claim_state(p->claim)==PCI_CLAIMED && ioapic_hold_check(p->owner) &&
             ioapic_hold_check(&p->input) && profile(p);
+    }
     return guard(p,SOURCE);
 }
 

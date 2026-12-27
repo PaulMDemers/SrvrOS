@@ -133,6 +133,13 @@ static bool map(void *ctx,const struct dma_mapping *m) {
 static bool sync_mapping(void *ctx,const struct dma_mapping *m,bool device) {
     assert(ctx==&layout && mapped==2 && (device?!starts:drains==1));
     assert(m->physical==maps[m->direction==DMA_FROM_DEVICE].mapping.physical);
+    if (!device && m->direction==DMA_FROM_DEVICE) {
+        if (CASE("live-watch-sta-rx-sync")) {
+            uint8_t *data=pmm_phys_to_virt(m->physical);
+            data[m->bytes-1]^=1;
+        }
+        if (CASE("live-watch-sta-rx-sync-reader")) regs[0x230/4]+=16;
+    }
     return true;
 }
 static uint64_t *child_table(uint64_t entry) {
@@ -456,9 +463,21 @@ int main(int argc,char **argv) {
         return 0;
     }
     uint8_t *bytes=pmm_phys_to_virt(maps[1].mapping.physical);
-    bytes[0]=31; bytes[2*SIZE-1]=19; bytes[2*SIZE]=37;
+    bytes[0]=31;
+    memset(bytes+40,0,31);
+    bytes[SIZE]=(SIZE-40)&255;
+    bytes[SIZE+1]=(SIZE-40)>>8;
+    memset(bytes+SIZE+40,0,SIZE-40);
+    bytes[2*SIZE-1]=19;
     result.completed=2; result.rx_after=0x20008020;
     regs[0x230/4]=(CASE("stuck") || CASE("stop-drift") || CASE("stop-trip"))?0x10008020:0x8020;
+    if (CASE("live-watch-wait")) {
+        /* Slot 2 is visible at stop only. It must never enter saved_rx. */
+        uint8_t *late=device_slot(device_ring()+8);
+        late[0]=37;
+        memset(late+40,0,37);
+        regs[0x230/4]=0x8030;
+    }
     if (live) {
         assert(!ioapic_hold_release(&owner) && !irq_handler_remove(peer_token));
         lines[0x34]|=REMOTE_IRR;
@@ -515,6 +534,7 @@ int main(int argc,char **argv) {
     assert(!(heap[0x10000] || heap[0x10fff]));
     if (CASE("masked") || CASE("live") || CASE("live-watch") || CASE("live-watch-wait")) {
         if (supervisor.watch) assert(rx.watch_closed && !bells && device_watch_state(&watch.state)==WATCH_DONE);
+        assert(rx.changes.verified && rx.changes.sampled==2 && rx.changes.late==(unsigned)CASE("live-watch-wait"));
         assert(ok && first==31 && last==19 && !unused && result.fenced && result.filter_restored);
         assert(rx.retired && unmaps==2 && !pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
         if (live) {

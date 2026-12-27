@@ -48,8 +48,14 @@ struct pro112_supervisor {
  * Only the independent supervisor may revoke a lost grant. No boot registration. */
 enum pro112_startup_point { PRO112_HELD=1, PRO112_INIT_RETURN, PRO112_UP_RETURN,
                             PRO112_POWER, PRO112_CHANNEL, PRO112_RECEIVE };
+/* CPU-owned evidence only. Late slots are never offered to the parser. */
+struct pro112_rx_changes {
+    unsigned sampled,late,changed_bytes;
+    bool verified;
+};
 struct pro112_rx {
     struct sta_batch batch;
+    struct pro112_rx_changes changes;
     struct pro112_supervisor *supervisor;
     struct pro112_cpu_watch *watch;
     bool watching,watch_closed;

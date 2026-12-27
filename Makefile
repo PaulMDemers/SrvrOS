@@ -8361,7 +8361,12 @@ PRO112_RX_CASES := d11-address live-watch-sta-ok live-watch-sta-revision live-wa
                    live-watch-sta-down-tx live-watch-sta-down-rx live-watch-sta-down-producer \
                    live-watch-sta-down-missing live-watch-sta-down-order live-watch-sta-down-remap \
                    live-watch-sta-down-packet live-watch-sta-rx-stuck live-watch-sta-rx-past \
-                   live-watch-sta-rx-rewind live-watch-sta-rx-partial \
+                   live-watch-sta-rx-late live-watch-sta-rx-full live-watch-sta-rx-late-only \
+                   live-watch-sta-rx-header-only live-watch-sta-rx-length live-watch-sta-rx-overrun \
+                   live-watch-sta-rx-missing live-watch-sta-rx-neighbor live-watch-sta-rx-stray \
+                   live-watch-sta-rx-late-missing live-watch-sta-rx-descriptor live-watch-sta-rx-sync \
+                   live-watch-sta-rx-sync-reader live-watch-sta-rx-empty-write live-watch-sta-rx-ninth \
+                   live-watch-sta-rx-rewind live-watch-sta-rx-partial live-watch-sta-rx-poll-rewind live-watch-sta-down-count \
                    live-watch-sta-up-secondary live-watch-sta-up-extra-tx \
                    live-watch-sta-repeat-producer live-watch-sta-early-unmap live-watch-sta-grant-clock live-watch-sta-publish-clock \
                    live-watch-sta-no-clock live-watch-sta-dead-clock live-watch-sta-init-clock live-watch-sta-init-tx \

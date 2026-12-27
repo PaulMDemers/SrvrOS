@@ -1899,6 +1899,11 @@ static void receive_batch(void *iface) {
             r->rx_error=d[0x234/4]&0xf0000000;
             if(r->rx_error || r->rx_after==UINT32_MAX || (r->rx_after>>28)>2)break;
             if(!reader_count(r->rx_after,&r->completed)) {
+#ifdef SRVROS_PRO112_RX
+                /* A rewind to the initial index can otherwise look like
+                 * an empty sample followed by a legitimate late write. */
+                refuse(BAD_QUEUE,0x230);
+#endif
                 r->completed=0;
                 break;
             }

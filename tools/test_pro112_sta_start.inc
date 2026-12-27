@@ -11,7 +11,10 @@ enum { NORMAL, NO_IDLE, BAD_DESCRIPTOR, LOST_ROUTE, FINISH_UP, OWNER_NOT_READY,
        MISSING_PLL, INIT_CLOCK, INIT_TX, UP_CLOCK, UP_ROUTE, UP_SWAP, DENY_PHY,
        FINAL_GATE, DENY_RADIO, RADIO_CLOCK, DENY_CHANNEL, CHANNEL_ROUTE,
        CHANNEL_MAC, LISTEN_SWAP, LISTEN_TX, FINAL_CLOCK,
-       DMA_BATCH, DMA_EMPTY, DMA_EXPIRE, TX_STUCK, DOWN_ROUTE, DETACH_ROUTE, RX_STUCK, RX_PAST };
+       DMA_BATCH, DMA_EMPTY, DMA_EXPIRE, TX_STUCK, DOWN_ROUTE, DETACH_ROUTE, RX_STUCK, RX_PAST,
+       /* Inputs 30..33 are the original held-producer relocation cases. */
+       RX_LATE=34, RX_FULL, RX_LATE_ONLY, RX_MISSING, RX_HEADER, RX_STRAY,
+       RX_NINTH, RX_LATE_MISSING, RX_DESCRIPTOR, RX_OVERRUN };
 enum { RECLAIM_AT=109, DOWN_OPS=148, TEARDOWN_OPS=151 };
 extern const char *fixture_stage;
 void fixture_visit(unsigned);
@@ -376,16 +379,18 @@ static bool vendor_finish(struct pro112_rx *owner,struct sta_result *r,bool ok) 
     assert(!phy_pending && radio_reads==2 && listening && r->up && r->held==1 && r->rx_gate==4);
     assert(r->published && r->mastered && r->rx_tail==0x101a000 && r->map_count==POSTED);
     assert(!r->tx_maps && !r->refilled && !r->timed_out && r->ring_count==10);
-    bool empty=fault==DMA_EMPTY;
-    bool clean=(fault==DMA_BATCH || empty) && !interrupt_at;
+    bool empty=fault==DMA_EMPTY || fault==RX_LATE_ONLY;
+    bool clean=(fault==DMA_BATCH || empty || fault==RX_LATE || fault==RX_FULL) && !interrupt_at;
     assert(ok==(clean && !empty) && owner->detached==clean && interrupted==!!interrupt_at);
-    if(fault==DMA_EXPIRE || fault==RX_STUCK || fault==RX_PAST) {
-        assert(!shutdown_ops && !r->fenced && r->stopped==(fault==RX_PAST) && !owner->retired);
+    if(fault==DMA_EXPIRE || fault==RX_STUCK || fault==RX_PAST || fault>=RX_MISSING) {
+        assert(!shutdown_ops && !r->fenced && r->stopped==(fault==RX_PAST || fault>=RX_MISSING) && !owner->retired);
         assert(!r->down_returned && !r->detach_started && !r->unmaps && r->active==POSTED);
     } else {
         assert(r->fenced && r->stopped && r->filter_restored && owner->retired);
         assert(r->completed==(empty?0u:8u) && r->checked_frames==r->completed && r->received==!empty);
-        assert(r->stopped_reader==0x9000+r->completed*16);
+        unsigned late=fault==RX_FULL?248:fault==RX_LATE || fault==RX_LATE_ONLY;
+        assert(r->stopped_reader==0x9000+(r->completed+late)*16);
+        assert(owner->changes.verified && owner->changes.late==late && owner->changes.sampled==r->completed);
     }
     if(clean) {
         assert(shutdown_ops==TEARDOWN_OPS && r->reset_calls==2 && r->init_calls==1);
@@ -411,13 +416,13 @@ bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
     /* Relocate the OSL pool only in producer-only runs. No additional
      * mapping or DMA permission is given for these counterfactuals. */
     static const unsigned pools[]={0x41000000,0x81000000,0xc1000000,0xffef0000};
-    if(fault>RX_PAST) {
+    if(fault>RX_PAST && fault<RX_LATE) {
         unsigned i=fault-RX_PAST-1;
         assert(i<sizeof pools/sizeof pools[0] && ready==1 && !interrupt_at);
         ops->physical=pools[i];
         fault=NORMAL;
     }
-    assert(ready<=1 && fault<=RX_PAST);
+    assert(ready<=1 && fault<=RX_OVERRUN);
     if(fault==DMA_BATCH)assert(interrupt_at<=TEARDOWN_OPS);
     else assert(interrupt_at<=80 && !(fault && interrupt_at));
     fixture_trace_init("recorded");
@@ -435,6 +440,10 @@ bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
         if(fault==DMA_EXPIRE)fixture_stage="expire";
         if(fault==RX_STUCK)fixture_stage="rx-stuck";
         if(fault==RX_PAST)fixture_stage="rx-past";
+        static const char *const observation[]={"rx-late","rx-full","rx-late-only","rx-missing",
+            "rx-header-only","rx-stray","rx-ninth","rx-late-missing","rx-descriptor","rx-overrun"};
+        _Static_assert(sizeof observation/sizeof *observation==RX_OVERRUN-RX_LATE+1,"observation cases");
+        if(fault>=RX_LATE)fixture_stage=observation[fault-RX_LATE];
         batch_delay=ops->delay;
         batch_listen=ops->before_listen;
         sha256_start(&teardown);

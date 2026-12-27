@@ -14,7 +14,12 @@ bool test_sta_close(uint8_t *first,uint8_t *last,uint8_t *unused) {
     bool ok=close_receive();
     *first=saved_rx[0][0];
     *last=saved_rx[1][2047];
-    *unused=saved_rx[2][0];
+    /* Include the unused part of the short frame and every unsampled
+     * slot in the check for leaked guard bytes or late packet data. */
+    *unused=0;
+    for (unsigned j=40+31;j<2048;j++) *unused|=saved_rx[0][j];
+    for (unsigned i=2;i<SAMPLE_LIMIT;i++)
+        for (unsigned j=0;j<2048;j++) *unused|=saved_rx[i][j];
     clear_sample();
     return ok;
 }
