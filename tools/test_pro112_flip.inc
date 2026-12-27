@@ -3,7 +3,7 @@ static uint32_t fp112_original(unsigned i) {
     return live_table[i]^(fail==ORIGINAL && i==FP112_SPAN-1);
 }
 static void fp112_store(uint32_t to) {
-    assert(plane_rw && requests==1 && disables==1 && posts==1 && writes==RAM112_PAGES);
+    assert(plane_rw && (requests&1) && disables==1 && posts==1 && writes==RAM112_PAGES);
     assert(fp112.arms==fp112.latches+1 && fp112.arms<=FP112_N);
     assert(to==(fp112.arms==fp112.total ? 0 : fp112.arms%2 ? 0x14000000u : 0x15800000u));
     assert(to!=test_live);
@@ -70,6 +70,18 @@ bool live112_client(void) {
     while (n<(fail==CLIENT_EXIT ? 90u : PRO112_CLIENT_LIMIT) && live112_frame(n,&data,&data)) {
         n++;
 #ifdef SRVROS_PRO112_INTERACTIVE
+        if (fail==RH_OK || fail==CLIENT_EXIT || fail==RESUME_TIMEOUT) {
+            if (n==2) assert(live112_dim(true));
+            if (n==3) {
+                assert(!live112.off_at && requests==1);
+                clock_us+=45000000;
+            }
+            if (n==4 || n==5) {
+                assert(live112.off_at && !(requests&1));
+                clock_us+=500000;
+            }
+            if (fail==CLIENT_EXIT && n==90) assert(live112.off_at);
+        }
         if (fail==RH_OK && (n==5 || n==10)) {
             assert(!live112_sleep_begin()); /* Inside a presentation service window. */
             live112_checkpoint(NULL,NULL);

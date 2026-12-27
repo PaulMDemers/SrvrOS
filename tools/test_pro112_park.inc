@@ -5,6 +5,9 @@ enum injection { OK, PTE, BAD_PROFILE, LOW, FAULT, MOVED, WRONG_MAP, NO_POST, LO
 static enum injection problem;
 static unsigned requests,disables;
 static bool test_users;
+#ifdef SRVROS_PRO112_INTERACTIVE
+static bool lose_resume;
+#endif
 bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return !test_users && root==0x1000; }
 #ifdef SRVROS_PRO112_LIVE
 bool vmm_kernel_root_current(uint64_t root) { return root==0x1000; }
@@ -28,7 +31,12 @@ bool pro112_wake_cache(uint64_t root,const unsigned *offsets,unsigned count) {
     return true;
 }
 void pro112_test_wake_store(uint32_t value) {
-    assert(requests<2 && value==(requests ? 0x10000u : 0x10001u));
+    assert(value==((requests&1) ? 0x10000u : 0x10001u));
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (requests>=2) assert(disables==1 && fp112.latches==fp112.arms);
+#else
+    assert(requests<2);
+#endif
     if (++requests==2 && problem==HANDOFF) bad_reg=0x64000;
 }
 uint32_t pro112_test_park_entry(unsigned i) {
@@ -42,10 +50,13 @@ void pro112_test_disable(uint32_t value) {
     if (problem==TIMEOUT) clock_us+=11000;
 }
 uint32_t pro112_test_wake_read(unsigned offset) {
-    if (offset==HSW_REQ) return requests==1;
-    if (offset==HSW_ACK) return (requests==1 && !(problem==LOST && disables)) ||
+    if (offset==HSW_REQ) return requests&1;
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (lose_resume && requests==3 && offset==HSW_ACK) return 0;
+#endif
+    if (offset==HSW_ACK) return ((requests&1) && !(problem==LOST && disables)) ||
                                 (requests==2 && problem==STUCK);
-    assert(requests==1);
+    assert(requests&1);
     switch(offset) {
     case 0x22030: case 0x22034: case 0x22074:
         return problem==MOVED && park112.backing && offset==0x22034 ? 0x978 : 0x970;

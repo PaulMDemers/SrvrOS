@@ -54,9 +54,10 @@ static void discharge112(const struct sbs_snapshot *sample) {
     records++;
     struct power_snapshot cpu;
     power_status(&cpu);
-    console_printf("pro112-drain: us=%u ua=%d uv=%u uah=%u soc=%u cpu_us=%u flags=%u energy=%u shift=%u mhz=%u\n",
+    console_printf("pro112-drain: us=%u ua=%d uv=%u uah=%u soc=%u cpu_us=%u flags=%u energy=%u shift=%u mhz=%u mperf=%u nominal=%u\n",
         last,sample->current_ua,sample->voltage_uv,sample->remaining_capacity,(uint64_t)sample->relative_soc,
-        cpu.sampled_us,(uint64_t)cpu.flags,cpu.raw.energy,(uint64_t)cpu.energy_shift,cpu.active_mhz);
+        cpu.sampled_us,(uint64_t)cpu.flags,cpu.raw.energy,(uint64_t)cpu.energy_shift,cpu.active_mhz,
+        cpu.raw.mperf,(uint64_t)cpu.nominal_mhz);
 }
 static uint64_t fresh_reads,ac_reads,dc_reads;
 static bool monitor112(void) { return info_target && expected_fans==2; }
