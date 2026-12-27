@@ -235,7 +235,7 @@ struct client {
 };
 struct window_record { struct client client;struct desktop_window window;struct pixel_cache cache[2]; };
 struct window_chunk { struct window_chunk *next;size_t bytes;struct window_record records[]; };
-struct child_record { uint64_t pid,last_window,reply_since;unsigned mode,reply_blocked,cooperative_close;struct desk_packet reply;int application; };
+struct child_record { char extensions[sizeof(((struct desk_packet *)0)->text)];uint64_t pid,last_window,reply_since;unsigned mode,reply_blocked,cooperative_close;struct desk_packet reply;int application; };
 struct child_chunk { struct child_chunk *next;size_t bytes;struct child_record records[]; };
 struct display_window_backup { uint64_t identity;struct desk_rect frame,restore;int maximized; };
 struct display_runtime {
@@ -300,7 +300,12 @@ struct session {
     struct desk_palette_item *palette_build;
     struct srv_bundle_catalog bundle_catalog;
     unsigned toolkit_mask;
-    char editor_extensions[sizeof(((struct desk_packet *)0)->text)];
+    char child_extensions[DESKD_WINDOWS][sizeof(((struct desk_packet *)0)->text)];
+    struct {
+        int start_x,start_y,x,y;
+        uint32_t serial;
+        uint64_t source,target,since;
+    } drop;
     char document_path[SRV_BUNDLE_PATH];
     struct document_choices document_options;
     struct child_record **child_records;
@@ -372,6 +377,7 @@ static int children_capacity(const struct session *s) { return s->child_capacity
 #define session_child_mode(s,i) ((i)<DESKD_WINDOWS?&(s)->child_mode[(i)]:&(s)->child_records[(i)]->mode)
 #define session_child_reply_blocked(s,i) ((i)<DESKD_WINDOWS?&(s)->child_reply_blocked[(i)]:&(s)->child_records[(i)]->reply_blocked)
 #define session_child_reply(s,i) ((i)<DESKD_WINDOWS?&(s)->child_reply[(i)]:&(s)->child_records[(i)]->reply)
+#define session_child_extensions(s,i) ((i)<DESKD_WINDOWS?(s)->child_extensions[(i)]:(s)->child_records[(i)]->extensions)
 #define session_child_apps(s,i) ((i)<DESKD_WINDOWS?&(s)->child_apps[(i)]:&(s)->child_records[(i)]->application)
 #define session_child_cooperative(s,i) ((i)<DESKD_WINDOWS?&(s)->child_cooperative_close[(i)]:&(s)->child_records[(i)]->cooperative_close)
 /* Once a process joins a cooperative close, cancellation cannot make an
@@ -1073,7 +1079,7 @@ static void lifecycle_poll(struct session *s) {
             s->launch_started++;
             *session_children(s,j->child_slot)=(uint64_t)j->pid;
             if(s->session_child && s->exiting)*session_child_cooperative(s,j->child_slot)=1;
-            if(j->application==DESK_APP_FILES)strcpy(s->editor_extensions,j->extensions);
+            strcpy(session_child_extensions(s,j->child_slot),j->extensions);
             *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;if(!s->light_trial) s->scene.notice[0]=0;
         } else if(j->document_fallback && j->pid==SRV_ERR_INVAL && !s->exiting) {
             char path[SRV_BUNDLE_PATH];strcpy(path,j->path);
@@ -1085,29 +1091,34 @@ static void lifecycle_poll(struct session *s) {
     }
     document_poll(s);
 }
-static int route_document(struct session *s,unsigned application,const char *path) {
+static int deliver_document(struct session *s,int i,const char *path) {
+    struct client *c=session_client(s,i);
+    unsigned application=desktop_window_at(&s->scene,i)->application;
     size_t length=strlen(path)+1;
-    if(path[0]!='/' || length>160 || s->activation_serial==UINT64_MAX)return 0;
-    unsigned chunks=(unsigned)((length+87)/88);
+    if(path[0]!='/' || length>sizeof(c->open_path) || s->activation_serial==UINT64_MAX)return 0;
+    size_t chunk=sizeof(((struct desk_packet *)0)->text);
+    if(c->open_request || c->input_count+(length+chunk-1)/chunk+4>DESK_INPUT_QUEUE)return 0;
+    c->open_request=++s->activation_serial;c->open_since=srv_ticks();strcpy(c->open_path,path);
+    focus(s,i);
+    for(size_t offset=0;offset<length;) {
+        struct desk_packet p=desk_packet_new(DESK_OPEN_DOCUMENT);
+        unsigned n=length-offset>sizeof(p.text)?sizeof(p.text):(unsigned)(length-offset);
+        p.serial=offset;p.height=n;p.width=offset+n==length;p.input_serial=c->open_request;
+        memcpy(p.text,path+offset,n);queue_input(s,i,p);offset+=n;
+    }
+    desk_log("deskd: document-route request=%llu pid=%llu application=%u\n",
+        (unsigned long long)c->open_request,(unsigned long long)c->pid,application);
+    return 1;
+}
+static int route_document(struct session *s,unsigned application,const char *path) {
     for(int i=0;i<session_capacity(s);i++) {
         struct client *c=session_client(s,i);
-        if(!c->pid || c->closing || c->parent_window || c->open_request ||
-           !(c->service_bits&DESK_SERVICE_OPEN_DOCUMENT) || (unsigned)desktop_window_at(&s->scene,i)->application!=application ||
-           c->input_count+chunks+4>DESK_INPUT_QUEUE)continue;
-        c->open_request=++s->activation_serial;c->open_since=srv_ticks();strcpy(c->open_path,path);
-        focus(s,i);
-        for(size_t offset=0;offset<length;) {
-            struct desk_packet p=desk_packet_new(DESK_OPEN_DOCUMENT);
-            unsigned n=length-offset>sizeof(p.text)?sizeof(p.text):(unsigned)(length-offset);
-            p.serial=offset;p.height=n;p.width=offset+n==length;p.input_serial=c->open_request;
-            memcpy(p.text,path+offset,n);queue_input(s,i,p);offset+=n;
-        }
-        desk_log("deskd: document-route request=%llu pid=%llu application=%u\n",
-            (unsigned long long)c->open_request,(unsigned long long)c->pid,application);
-        return 1;
+        if(c->pid && !c->closing && !c->parent_window && (c->service_bits&DESK_SERVICE_OPEN_DOCUMENT) &&
+           (unsigned)desktop_window_at(&s->scene,i)->application==application && deliver_document(s,i,path))return 1;
     }
     return 0;
 }
+static void receive_file_drop(struct session *s,int source,unsigned serial,const char *path);
 static void open_builtin_document(struct session *s,unsigned application,const char *path) {
     if(application && !route_document(s,application,path))spawn_app(s,application,path);
 }
@@ -2610,7 +2621,10 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         if(!c->open_request || p->serial!=c->open_request || p->value>1)return;
         char path[160];strcpy(path,c->open_path);c->open_request=0;
         desk_log("deskd: document-route reply pid=%llu accepted=%u\n",(unsigned long long)pid,p->value==0);
-        if(p->value && !s->exiting && !c->closing)spawn_app(s,w->application,path);
+        if(p->value && !s->exiting && !c->closing) {
+            if(w->application)spawn_app(s,w->application,path);
+            else document_notice(s,"The editor could not accept the file.");
+        }
         return;
     }
     if(p->type==DESK_NOTIFY) { notification_received(s,i,p);return; }
@@ -2687,11 +2701,16 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         return;
     }
     if(p->type==DESK_LAUNCH && s->scene.apps && !s->exiting) {
-        if((!p->surface || p->surface==DESK_LAUNCH_DOCUMENT_OPEN || p->surface==DESK_LAUNCH_DOCUMENT_CHOOSE) &&
+        if((!p->surface || p->surface==DESK_LAUNCH_DOCUMENT_OPEN || p->surface==DESK_LAUNCH_DOCUMENT_CHOOSE || p->surface==DESK_LAUNCH_DOCUMENT_DROP) &&
            launch_segment(c,pid,p)>0) {
             if(p->surface) {
                 unsigned app=desktop_window_at(&s->scene,i)->application;
-                if(app!=DESK_APP_FILES || c->parent_window || c->close_requested || p->value || c->launch_path[0]!='/')return;
+                if(app!=DESK_APP_FILES || c->parent_window || c->close_requested || c->launch_path[0]!='/')return;
+                if(p->surface==DESK_LAUNCH_DOCUMENT_DROP) {
+                    receive_file_drop(s,i,p->value,c->launch_path);
+                    return;
+                }
+                if(p->value)return;
                 unsigned action=p->surface==DESK_LAUNCH_DOCUMENT_CHOOSE?DOCUMENT_CHOOSE:DOCUMENT_OPEN;
                 if(!life_document_submit(s->worker,action,c->identity,&s->profile,c->launch_path,""))
                     document_notice(s,"The desktop is busy. Try opening the file again.");
@@ -2838,8 +2857,10 @@ static void service(struct session *s) {
             }
             struct desk_packet p=desk_packet_new(DESK_CONFIGURE);
             p.generation=c->generation;p.value=session_scale(s);
-            if(desktop_window_at(&s->scene,i)->application==DESK_APP_FILES && !c->parent_window)
-                strcpy(p.text,s->editor_extensions);
+            if(desktop_window_at(&s->scene,i)->application==DESK_APP_FILES && !c->parent_window) {
+                int slot=child_index(s,c->pid);
+                if(slot>=0)strcpy(p.text,session_child_extensions(s,slot));
+            }
             p.width=desktop_window_at(&s->scene,i)->frame.w-2; p.height=desktop_window_at(&s->scene,i)->frame.h-45;
             if(!control_send(s,i,&p)) continue;
             c->configure=0;c->sent_generation=c->generation;
@@ -2975,7 +2996,7 @@ static void service(struct session *s) {
         if (waited==(long)(*session_children(s,i)))
             desk_log("deskd: child-exit pid=%llu status=%llu tick=%llu\n",(unsigned long long)(*session_children(s,i)),(unsigned long long)status,(unsigned long long)srv_ticks());
         if (waited==(long)(*session_children(s,i)) || (waited<0 && waited!=SRV_ERR_INTR && !desk_process_alive((*session_children(s,i))) && !cooperative_process(s,*session_children(s,i))))
-            { (*session_children(s,i))=0;(*session_child_mode(s,i))=0;(*session_child_last_window(s,i))=0;(*session_child_reply(s,i))=(struct desk_packet){0}; }
+            { session_child_extensions(s,i)[0]=0;(*session_children(s,i))=0;(*session_child_mode(s,i))=0;(*session_child_last_window(s,i))=0;(*session_child_reply(s,i))=(struct desk_packet){0}; }
     }
 }
 /* Only idle maintenance may move to the 100 ms cadence. Publication, retries,
@@ -3186,6 +3207,38 @@ static void context_at(struct session *s,int x,int y,int keyboard) {
     queue_input(s,i,p);
     if(s->trace) desk_log("deskd: context pid=%llu keyboard=%d\n",(unsigned long long)session_client(s,i)->pid,keyboard);
 }
+/* Bind a release to the exact visible editor window. Neither the Files
+ * client nor a delayed reply gets to pick a destination by PID or title. */
+static int drop_target(struct session *s,int x,int y) {
+    if(y<44 || s->scene.launcher_open || s->scene.calendar_open || s->scene.notifications.opened ||
+       desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return -1;
+    int i=hit(s,x,y);
+    if(i<0 || modal_child(s,i)>=0)return -1;
+    struct client *c=session_client(s,i);
+    struct desktop_window *w=desktop_window_at(&s->scene,i);
+    if(!c->pid || c->closing || c->close_requested || c->awaiting || c->open_request ||
+       c->parent_window || w->application || x<=w->frame.x || x>=w->frame.x+w->frame.w-1 ||
+       y<w->frame.y+44 || y>=w->frame.y+w->frame.h-1)return -1;
+    int slot=child_index(s,c->pid);
+    return slot>=0 && *session_child_extensions(s,slot)?i:-1;
+}
+static void receive_file_drop(struct session *s,int source,unsigned serial,const char *path) {
+    if(!serial || s->drop.serial!=serial || s->drop.source!=session_client(s,source)->identity)return;
+    s->drop.source=0;
+    if((uint64_t)srv_ticks()-s->drop.since>100 || s->scene.focus!=source)return;
+    int i=drop_target(s,s->drop.x,s->drop.y);
+    if(i<0 || session_client(s,i)->identity!=s->drop.target)return;
+    int slot=child_index(s,session_client(s,i)->pid);
+    char ext[SRV_BUNDLE_EXTENSION],word[SRV_BUNDLE_EXTENSION+2];
+    if(srv_bundle_document_extension(path,ext)) {
+        snprintf(word,sizeof(word)," %s ",ext);
+        if(strstr(session_child_extensions(s,slot),word)) {
+            if(!deliver_document(s,i,path))document_notice(s,"The editor is busy. Try again.");
+            return;
+        }
+    }
+    document_notice(s,"This file type is not supported by the editor.");
+}
 static void pointer_at(struct session *s,int x,int y,unsigned buttons,int pressed) {
     if (s->pointer_blocked) {
         if (!(buttons&MOUSE_LEFT)) s->pointer_blocked=0;
@@ -3193,6 +3246,7 @@ static void pointer_at(struct session *s,int x,int y,unsigned buttons,int presse
     }
     if(!s->pointer_pid && s->scene.apps && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return;
     if (pressed && !s->pointer_pid) {
+        s->drop.source=0;s->drop.start_x=x;s->drop.start_y=y;
         int i=hit(s,x,y);
         if(i>=0 && modal_child(s,i)>=0) {focus(s,i);return;}
         if (i<0 || session_client(s,i)->closing || session_client(s,i)->awaiting) return;
@@ -3213,6 +3267,16 @@ static void pointer_at(struct session *s,int x,int y,unsigned buttons,int presse
         p.x=x-desktop_window_at(&s->scene,i)->frame.x-1; p.y=y-desktop_window_at(&s->scene,i)->frame.y-44;
         p.generation=session_client(s,i)->generation;
         p.value=(buttons&MOUSE_LEFT?DESK_POINTER_LEFT:0)|(pressed?DESK_POINTER_PRESS:0);
+        if(!buttons && s->scene.apps && s->scene.focus==i && !session_client(s,i)->parent_window &&
+           desktop_window_at(&s->scene,i)->application==DESK_APP_FILES &&
+           (abs(x-s->drop.start_x)>=6 || abs(y-s->drop.start_y)>=6)) {
+            int target=drop_target(s,x,y);
+            if(target>=0) {
+                if(!++s->drop.serial)++s->drop.serial;
+                s->drop.source=session_client(s,i)->identity;s->drop.target=session_client(s,target)->identity;
+                s->drop.x=x;s->drop.y=y;s->drop.since=srv_ticks();p.serial=s->drop.serial;
+            }
+        }
         queue_input(s,i,p); break;
     }
     if (!(buttons&MOUSE_LEFT)) s->pointer_pid=0;
@@ -5029,6 +5093,11 @@ int main(int argc,char **argv) {
                     p.input_serial=1000+(++coexist_keys);queue_input(&s,s.scene.focus,p);
                 }
                 continue;
+            }
+            if(s.pointer_pid && s.scene.focus>=0 && pointer_owned(&s,s.scene.focus) &&
+               desktop_window_at(&s.scene,s.scene.focus)->application==DESK_APP_FILES &&
+               ((key.flags&SRV_KEY_CANCEL) || ((key.flags&SRV_KEY_DOWN_EVENT) && key.usage==SRV_KEY_ESCAPE))) {
+                pointer_cancel(&s);continue;
             }
             if((resize>=0 || drag>=0) && ((key.flags&SRV_KEY_CANCEL) ||
                 ((key.flags&SRV_KEY_DOWN_EVENT) && key.usage==SRV_KEY_ESCAPE))) {

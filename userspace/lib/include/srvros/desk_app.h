@@ -53,6 +53,7 @@ int desk_app_title(struct desk_app *app,const char *title);
 int desk_app_cancel_close(struct desk_app *app);
 int desk_app_launch(struct desk_app *app,unsigned application,const char *path);
 int desk_app_launch_bundle(struct desk_app *app,const char *path);
+int desk_app_drop_document(struct desk_app *app,const char *path,unsigned serial);
 int desk_app_open_document(struct desk_app *app,const char *path,int choose_handler);
 int desk_app_preferences(struct desk_app *app,const struct desk_preferences *preferences,unsigned mask);
 int desk_app_text_size(struct desk_app *app,unsigned size);

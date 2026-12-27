@@ -5,12 +5,23 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
-**December 26 integration.** Merge main through `936265a67` into
-`device/macbookair7-2/sleep-wake` with Apps `07efad7b`, UI `7ddcbd3e`
-and Ports `f50e279e`. Preserve workspace-only sleep and ordinary Home
-USB discovery, SSD access and desktop controls. Recheck host models,
-the Q35 refusal path and the desktop before the next hardware trial.
-Revision 47 remains the latest physical sleep observation.
+**December 26 integration.** Merged main through `7a0b472bf` into
+`device/macbookair7-2/sleep-wake` with Apps `16bacfa4`, UI `7ddcbd3e`
+and Ports `f50e279e`. The S3 entry trial keeps the USB workspace as its
+only disk and skips automatic SSD startup. Ordinary Home retains USB
+discovery and SSD access. After a controller reset the workspace probe
+keeps the original cache sync policy and rejects write access during
+verification.
+
+Host tests passed for the recorded Air firmware tables and PCI layout,
+USB reset and rollback, and two simulated Wi-Fi handoffs with three
+leases. The desktop suite and all 447 boot image tests passed. Q35
+suspended and resumed in the same boot with the generic S3 fixture.
+Both AIRBOOT and direct Limine correctly refused the Air-specific S3
+image on Q35 and saved USB reports. Home opened the lid checklist in
+Text. The SSD edit and collision checks and the Files USB hotplug
+test also passed in QEMU. Revision 47 remains the latest physical
+sleep observation.
 
 **December 23 baseline.** The sleep branch was rebased on main `3f191f990`
 (#687) with Apps `6815962d0`, UI `4c05fc09c` and Ports `9ee416270`.

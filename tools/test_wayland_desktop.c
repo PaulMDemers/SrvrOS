@@ -1,6 +1,7 @@
 /* Linux test double for the native desktop side of the actual Wayland bridge. */
 #include "../userspace/wayland/outputs.h"
 #include <srvros/desk_connection.h>
+#include <srvros/desk_application.h>
 #include <srvros/key_event.h>
 #include <srvros/gfx.h>
 #include <srvros/sys.h>
@@ -38,6 +39,16 @@ int desk_send(uint64_t target, const struct desk_packet *packet) {
         }
     }
     return 0;
+}
+
+/* Linux fixture launches unbundled clients. Document drop delivery is
+ * exercised with the native connection and release bundles in QEMU. */
+int desk_open_document_receive(struct desk_open_document *request, const struct desk_packet *packet) {
+    abort();
+}
+void desk_open_document_finish(struct desk_open_document *request, int accepted) { abort(); }
+void desk_open_document_tick(struct desk_open_document *request, uint64_t server) {
+    if (request->reply_pending) abort();
 }
 
 int desk_app_cancel_close(struct desk_app *window) { return 0; }

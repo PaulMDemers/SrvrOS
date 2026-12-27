@@ -125,7 +125,9 @@ focus and requests a copy from the selected source over a pipe. It accepts
 plain text with a 64 KiB limit. Transfers are nonblocking. Focus changes
 invalidate old offers, input serials and pending transfers. The desktop
 retains completed copies after the client exits. This is a v1 clipboard
-subset with no drag-and-drop, primary selection, rich text or image paste.
+subset. General Wayland drag-and-drop, primary selection, rich text and
+image paste remain unsupported. The desktop provides a separate
+[local file drop](#local-file-drops) for the bundled editors.
 
 ## Desktop image
 
@@ -139,6 +141,7 @@ tools/host-env.sh python3 tools/desktop_toolkit_smoke.py
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --attached
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --live-documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops
 ```
 
 The default `DESKTOP_TOOLKITS=auto` includes both editors when both
@@ -197,6 +200,27 @@ set `OVMF_CODE` and `OVMF_VARS` as described in the
 The test creates a disposable ext4 installation and boots it through UEFI.
 See `build/review/desktop-toolkits/` for each mode's log and the latest
 screenshots.
+
+### Local file drops
+
+Place an editor beside Files. Drag a single supported text file from its
+row to the exposed content of a GTK Editor or Qt Editor window. Release
+to open it in that window. Escape during the drag cancels it. If there
+are unsaved changes, use the usual Save, Discard or Cancel prompt.
+The source stays in place and the default application stays unchanged.
+
+The compositor chooses the target at release. Files returns the captured
+row's absolute path with a single-use release serial. The compositor
+checks the window identity, hit position, focus and handler extension
+before using the existing open-document transport. The private bridge
+queues one fixed-size path on a nonblocking pipe to its own editor.
+An acknowledgement means queued for the editor. The editor validates the
+file and handles unsaved work. No clipboard data is read or replaced.
+
+This targets the two bundled editors only. It does not accept directories,
+multiple items, remote URLs or dragged text selections. The `--drops`
+test uses real pointer input on an attached temporary disk and checks
+the saved bytes after both editors run.
 
 ## Display output
 

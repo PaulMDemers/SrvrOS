@@ -192,6 +192,10 @@ int desk_app_launch_bundle(struct desk_app *a,const char *path) {
     if(path[0]!='/' || !srv_bundle_named(path)) return -1;
     return launch_request(a,0,0,path);
 }
+int desk_app_drop_document(struct desk_app *a,const char *path,unsigned serial) {
+    if(!serial || !path || path[0]!='/')return -1;
+    return launch_request(a,serial,DESK_LAUNCH_DOCUMENT_DROP,path);
+}
 int desk_app_open_document(struct desk_app *a,const char *path,int choose_handler) {
     if(!path || path[0]!='/')return -1;
     return launch_request(a,0,choose_handler?DESK_LAUNCH_DOCUMENT_CHOOSE:DESK_LAUNCH_DOCUMENT_OPEN,path);

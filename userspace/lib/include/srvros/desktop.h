@@ -4,6 +4,9 @@
 /* DESK_LAUNCH.surface tags for profile-aware document requests. */
 #define DESK_LAUNCH_DOCUMENT_OPEN 2u
 #define DESK_LAUNCH_DOCUMENT_CHOOSE 3u
+/* An eligible Files pointer release carries a single-use serial. Return
+ * it in LAUNCH.value on every segment of a document drop. */
+#define DESK_LAUNCH_DOCUMENT_DROP 4u
 struct desk_packet desk_packet_new(uint32_t type);
 int desk_send(uint64_t target, const struct desk_packet *packet);
 /* 1 packet, 0 empty, -1 transport error, 2 discarded unrelated/invalid packet. */
