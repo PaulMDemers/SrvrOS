@@ -3179,7 +3179,7 @@ build/tests/calculator-host$(HOST_EXE): tools/test_calculator.c $(CALCULATOR_SRC
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(filter %.c %.a,$^) -lm -o $@
 
 test-desktop: build/tests/deskfs-host$(HOST_EXE)
-build/tests/deskfs-host$(HOST_EXE): tools/test_deskfs.c userspace/deskfs/deskfs.c shared/include/srvros/desktop_file.h shared/include/srvros/syscall_numbers.h
+build/tests/deskfs-host$(HOST_EXE): tools/test_deskfs.c userspace/deskfs/deskfs.c userspace/deskfs/content.h userspace/lib/include/srvros/document_rules.h shared/include/srvros/desktop_file.h shared/include/srvros/syscall_numbers.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include $< -Wl,--gc-sections -o $@
 

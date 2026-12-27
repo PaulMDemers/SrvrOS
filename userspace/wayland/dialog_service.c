@@ -19,6 +19,8 @@ enum { FILTER_BUTTON = DESK_PICKER_LIST + 1, MARK_BUTTON };
 static struct {
     int fd, replying, announce;
     int legacy, marked, checking;
+    int identified, truncated;
+    struct desk_file_type types[DESK_FILE_ENTRIES];
     struct srv_document_request request;
     struct srv_document_result reply;
     struct desk_button filter, mark;
@@ -209,12 +211,23 @@ static void checked_target(int done) {
 static void show_listing(void) {
     struct desk_chooser *c = &service.chooser;
     struct srv_document_request *r = &service.request;
+    /* The sorted entries and list items share an index. Cache hints only
+     * for this listing, including unknown results, across filter changes. */
+    if (!service.identified && c->count > 0 && document_needs_content(r)) {
+        service.identified = 1;
+        if (!desk_file_job_start(c->job, DESK_FILE_IDENTIFY, c->picker->directory,
+                                 c->entries, c->count * sizeof(*c->entries), 0, 0)) {
+            desk_picker_loading(c->picker);
+            desk_picker_message(c->picker, "Checking file types…");
+            return;
+        }
+    }
     int visible = 0;
     service.marked = 0;
     memset(service.marks, 0, sizeof(service.marks));
     for (int i = 0; i < c->count; ++i) {
         const struct desk_list_item *item = &c->items[i];
-        if (!document_visible(r, item->label, item->folder)) continue;
+        if (!document_visible(r, item->label, item->folder, service.types[i].mime)) continue;
         service.detail[visible] = item->detail;
         service.visible[visible++] = *item;
     }
@@ -226,7 +239,7 @@ static void show_listing(void) {
     }
     if (r->mode == SRV_DOCUMENT_OPEN_MANY)
         desk_picker_message(c->picker, "Use Space or Mark to toggle files, then Open.");
-    if (c->job->response.truncated)
+    if (service.truncated)
         desk_picker_message(c->picker, "Partial listing. Type a name to select another file.");
     service.announce = 1;
 }
@@ -375,8 +388,26 @@ void dialog_pump(struct desk_app *parent) {
         int done = desk_file_job_poll(&service.job);
         if (done) {
             if (service.chooser.pending) {
-                if (desk_chooser_finish(&service.chooser, service.chooser.pending_id, done) == DESK_CHOOSER_READY)
+                if (desk_chooser_finish(&service.chooser, service.chooser.pending_id, done) == DESK_CHOOSER_READY) {
+                    service.identified = 0;
+                    service.truncated = service.job.response.truncated;
+                    memset(service.types, 0, sizeof(service.types));
                     show_listing();
+                }
+            } else if (service.job.request.operation == DESK_FILE_IDENTIFY) {
+                /* A dead transport cannot check a subsequent selection. */
+                if (service.chooser.active && done < 0) finish(1);
+                else if (service.chooser.active) {
+                    if (!service.job.response.status) {
+                        memcpy(service.types, service.job.incoming, service.job.response.length);
+                        for (int i = 0; i < service.chooser.count; ++i) {
+                            char *mime = service.types[i].mime;
+                            if (mime[sizeof(service.types[i].mime)-1] || strchr(mime, '*') ||
+                                !srv_document_mime_match(mime, NULL)) mime[0] = 0;
+                        }
+                    }
+                    show_listing();
+                }
             } else checked_target(done);
             w->dirty = 1;
         }

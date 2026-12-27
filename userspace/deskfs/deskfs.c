@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
+#include "content.h"
 
 _Static_assert(DESK_FILE_COPY_BYTES==SRV_FILE_DUPLICATE_MAX,"worker/kernel duplicate limit");
 static unsigned char input[DESK_FILE_BYTES];
@@ -88,9 +89,48 @@ static unsigned change_file(const struct desk_file_request *q) {
     }
     return DESK_FILE_OK;
 }
+static int same_document(const struct stat *st, const struct desk_file_entry *entry) {
+    return S_ISREG(st->st_mode) && (uint64_t)st->st_ino == entry->inode &&
+           (uint64_t)st->st_size == entry->size && (uint64_t)st->st_mtime == entry->modified;
+}
+
+static void identify(const struct desk_file_request *q, struct desk_file_response *r) {
+    unsigned attempts = CONTENT_FILES, remaining = CONTENT_BATCH_LIMIT;
+    r->count = q->length / sizeof(struct desk_file_entry);
+    r->length = r->count * sizeof(struct desk_file_type);
+    memset(output, 0, r->length);
+    for (unsigned i = 0; i < r->count && attempts && remaining; ++i) {
+        struct desk_file_entry entry;
+        memcpy(&entry, input + i * sizeof(entry), sizeof(entry));
+        if (entry.directory || entry.reserved || !entry.inode || !entry.size ||
+            entry.size > CONTENT_FILE_LIMIT || entry.size > remaining ||
+            !entry.name[0] || entry.name[0] == '.' || !memchr(entry.name, 0, sizeof(entry.name)) ||
+            strchr(entry.name, '/')) continue;
+        char path[DESK_FILE_PATH];
+        int n = snprintf(path, sizeof(path), "%s%s%s", q->path, !strcmp(q->path, "/") ? "" : "/", entry.name);
+        if (n < 0 || (size_t)n >= sizeof(path)) continue;
+        --attempts;
+        struct stat st;
+        if (lstat(path, &st) || !same_document(&st, &entry)) continue;
+        remaining -= (unsigned)entry.size;
+        int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+        if (fd < 0) continue;
+        unsigned char sample[CONTENT_SAMPLE + 1];
+        size_t want = entry.size < CONTENT_SAMPLE ? (size_t)entry.size : CONTENT_SAMPLE;
+        int valid = !fstat(fd, &st) && same_document(&st, &entry) &&
+                    read(fd, sample, want) == (ssize_t)want;
+        if (close(fd) || !valid) continue;
+        sample[want] = 0;
+        const char *mime = content_type(sample, want, want == entry.size);
+        if (mime && strlen(mime) < sizeof(struct desk_file_type))
+            strcpy((char *)output + i * sizeof(struct desk_file_type), mime);
+    }
+}
+
 static void perform(const struct desk_file_request *q,struct desk_file_response *r) {
     *r=(struct desk_file_response){.magic=DESK_FILE_MAGIC,.id=q->id};
-    if(q->operation==DESK_FILE_READ) r->status=read_file(q->path,output,&r->length);
+    if(q->operation==DESK_FILE_IDENTIFY) identify(q,r);
+    else if(q->operation==DESK_FILE_READ) r->status=read_file(q->path,output,&r->length);
     else if(q->operation==DESK_FILE_WRITE) {
         struct stat st;int exists=stat(q->path,&st)==0;
         if(!exists && errno!=ENOENT) { r->status=DESK_FILE_IO;r->crc=0;return; }

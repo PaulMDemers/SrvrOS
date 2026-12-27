@@ -6,7 +6,7 @@
 #define DESK_FILE_COPY_BYTES (16u*1024u*1024u)
 #define DESK_FILE_PATH 160
 #define DESK_FILE_ENTRIES 256
-enum desk_file_operation { DESK_FILE_READ=1, DESK_FILE_WRITE, DESK_FILE_LIST, DESK_FILE_MKDIR, DESK_FILE_RENAME, DESK_FILE_DELETE, DESK_FILE_COPY, DESK_FILE_STAT };
+enum desk_file_operation { DESK_FILE_READ=1, DESK_FILE_WRITE, DESK_FILE_LIST, DESK_FILE_MKDIR, DESK_FILE_RENAME, DESK_FILE_DELETE, DESK_FILE_COPY, DESK_FILE_STAT, DESK_FILE_IDENTIFY };
 enum desk_file_status { DESK_FILE_OK, DESK_FILE_IO, DESK_FILE_EXISTS, DESK_FILE_CHANGED,
     DESK_FILE_TOO_LARGE, DESK_FILE_INVALID, DESK_FILE_NOT_FOUND, DESK_FILE_BUSY };
 #define DESK_FILE_EXPECT_EXISTING 1u
@@ -22,6 +22,11 @@ struct desk_file_response {
     uint32_t magic,id,status,length,count,crc,truncated,existing_crc;
 };
 struct desk_file_entry { char name[96]; uint64_t size,inode,modified; uint32_t directory,reserved; };
+/* IDENTIFY takes a directory and a batch of listed entries. Return one
+ * content hint per input in the same order. An empty hint means unknown. */
+struct desk_file_type { char mime[32]; };
+_Static_assert(DESK_FILE_ENTRIES * sizeof(struct desk_file_entry) <= DESK_FILE_BYTES,"identify request size");
+_Static_assert(DESK_FILE_ENTRIES * sizeof(struct desk_file_type) <= DESK_FILE_BYTES,"identify response size");
 /* Read-only probe. An expected inode of zero accepts the current path. */
 struct desk_file_probe { uint64_t inode; };
 struct desk_file_info { uint64_t inode,size;int64_t modified;uint32_t kind,permissions; };
@@ -35,8 +40,10 @@ struct desk_file_change {
     char destination[DESK_FILE_PATH];
 };
 static inline int desk_file_payload_valid(unsigned operation,unsigned length,unsigned flags) {
-    if(operation<DESK_FILE_READ || operation>DESK_FILE_STAT || length>DESK_FILE_BYTES) return 0;
+    if(operation<DESK_FILE_READ || operation>DESK_FILE_IDENTIFY || length>DESK_FILE_BYTES) return 0;
     if(operation==DESK_FILE_LIST && flags==DESK_FILE_LIST_PAGE) return !length;
+    if(operation==DESK_FILE_IDENTIFY) return !flags && length && !(length%sizeof(struct desk_file_entry)) &&
+        length<=DESK_FILE_ENTRIES*sizeof(struct desk_file_entry);
     if(operation==DESK_FILE_STAT) return length==sizeof(struct desk_file_probe) && !flags;
     if(operation>=DESK_FILE_RENAME) return length==sizeof(struct desk_file_change) && !flags;
     return (operation==DESK_FILE_WRITE || !length) && flags<=DESK_FILE_EXPECT_EXISTING;

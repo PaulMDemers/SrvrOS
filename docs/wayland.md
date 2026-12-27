@@ -740,12 +740,35 @@ filter. These rules only affect the listing.
   for sets, inclusive ranges and exclusions. A leading caret inside a
   set also negates it. Backslash quotes the next character. Ranges use
   Unicode scalar order. There is no locale folding or normalization.
-* MIME rules compare the last extension with the
-  [SDK table](../userspace/lib/include/srvros/document_rules.h) using
-  ASCII case folding. For example, `image/jpeg` includes `.JPG` and
-  `image/*` includes all listed image types. The picker never opens a file
-  to infer its format. `application/octet-stream` and `*/*` include files
-  with unknown or missing extensions.
+* MIME rules prefer a recognized content type over the filename.
+  For example, a PNG named `photo.txt` matches `image/png` and `image/*`.
+  When detection is inconclusive, the picker compares the last extension
+  with the [SDK table](../userspace/lib/include/srvros/document_rules.h)
+  using ASCII case folding. `application/octet-stream` and `*/*` include
+  all files. A filename pattern in the same group can independently match
+  the name even when the content differs.
+
+When a specific MIME group becomes active, the bridge sends a read-only
+`DESK_FILE_IDENTIFY` batch to the matching `deskfs` worker. The UI stays
+responsive while the worker checks the listing. Escape cancels selection
+and the bridge drains the outstanding response. Switching filters reuses
+type hints until refresh or navigation. Name-only and unrestricted groups
+need no content reads. Deploy the worker and bridge together.
+
+The [detector](../userspace/deskfs/content.h) compares up to 512 bytes
+per file with common image, audio, video, PDF and archive signatures.
+It also recognizes HTML, XML and SVG prefixes and checks for printable
+UTF-8 text. For longer text, the sample must contain at least two spaces,
+tabs or newlines. Generic text keeps more specific text extensions such as
+`.md` or `.json`. Detection is a browsing hint and cannot verify a file's
+integrity or safety.
+
+Opening a file can create a whole-file snapshot on SrvrOS. The worker
+therefore attempts at most 64 candidates in listing order, each at most
+2 MiB, with an 8 MiB cumulative budget based on listed sizes. It skips
+hidden entries, folders, symbolic links and files whose identity, size
+or modification time has changed. Unreadable, skipped or unrecognized
+files keep extension matching. Only type hints return to the bridge.
 
 GTK applications can mix `gtk_file_filter_add_pattern()` and
 `gtk_file_filter_add_mime_type()` in a single GtkFileFilter. Read the
@@ -773,6 +796,19 @@ Choose that directory with the toolkit folder API, then pass it to
 multi-file Open with All (`*`) and Documents (`*.txt`, `*.md`) groups.
 Cycle to Documents, mark both visible rows and accept. Verify the two
 returned paths and the Documents filter through the toolkit getters.
+
+For a content check, give a PNG a `.txt` suffix, give a plain text
+document a `.png` suffix and add an extensionless UTF-8 note. Start
+with All Files, then select `text/*`. Only the note and the renamed
+text document should appear. Switching to `image/png` should reveal
+only the renamed PNG. Use F5 after replacing a file to refresh its hint.
+The worker and transport fixtures can also run independently on Linux.
+
+```sh
+tools/host-env.sh make build/tests/deskfs-host build/tests/file-pool-host
+build/tests/deskfs-host
+build/tests/file-pool-host
+```
 
 The bridge passes the validated desktop home and XDG profile paths to
 the child and retains its private temporary directory. Linux host tests
