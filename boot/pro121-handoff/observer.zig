@@ -406,6 +406,7 @@ pub fn launch(comptime Source: type) !Status {
         progress.show(if (@hasDecl(@import("root"), "terminal_label")) @import("root").terminal_label else "09v  Pre-Limine shared VT-d");
         try @import("root").beforeLimine(bs, release);
         if (!equal(owner.record.cpu, Source.cpu() orelse return error.BadCpu)) return error.Smi;
+        if (@hasDecl(@import("root"), "terminalExit")) try @import("root").terminalExit(bs, release, owner.record.cpu);
         return error.MeasurementOnly;
     }
     @memset(std.mem.asBytes(b), 0);
