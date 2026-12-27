@@ -3,6 +3,35 @@
 Updated 2026-12-26 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 26 physical Text saves
+
+**Both Text saves and connected Home passed.** Release `ea9f5b963a1b246e`
+used `device/macbookair7-2/ssd-write` at `7ae087aaa` (main through
+`11206fad6`) plus the trial changes in `tested.patch` (SHA-256
+`50c2f558b6b832e8e25f034496400fdeef83192d25f3a68edad9ccf2cf10bbb8`).
+The pins were Apps `4ffe2abfd`, UI `7ddcbd3e` and Ports `f50e279e`.
+
+In the [automated Text trial](../testing.md#air72-text-save-trial),
+Files opened a private 35-byte document on the Samsung SM0256G's Ubuntu
+ext4 partition at `/internal`. Text appended `edited` and a newline,
+saved with Ctrl-S and exited. Files reopened the 42-byte result in
+a second Text process, which appended `again` and a newline and saved.
+Both reads and both writes succeeded. All three clients exited cleanly.
+
+Ubuntu verified the exact 48 bytes, the original directory and file
+inodes, one link, owner and group `1000:1000`, mode `0600` and no other
+directory entries. The guest file ID stayed stable across both processes.
+SrvrOS verified all 44 page writes, issued 60 flushes and stopped the SSD
+port with zero read errors. Ubuntu reported zero ext4 errors. The Air
+joined Wi-Fi, acquired a DHCP lease and retired the connection cleanly.
+
+The EFI trace and USB session `session-000663946ad89de8-00` matched.
+Ubuntu returned with no pending one-shot and recovery `ae7b5048c0683033`
+intact. Evidence is under `evidence/ssd-air72/20261226/text/` in the
+Ubuntu workspace. The disposable Q35 collision case refused an extra
+file with zero writes and flushes. Ordinary Home still mounts the SSD
+read-only. Power-loss recovery remains untested on this SSD.
+
 ## December 26 physical permission trial
 
 **SSD and Files passed.** Release `a15d1fb6b0e4021f` used `34f5b08de`

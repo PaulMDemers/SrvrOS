@@ -23,7 +23,7 @@ LENGTH = 488028160
 FS_UUID = "72827282-7282-4282-8282-728272827282"
 
 
-def fixture(tmp, *, reference=False, data=False, trial_marker=None, conflict=False, files_token=None, permissions=False):
+def fixture(tmp, *, reference=False, data=False, trial_marker=None, conflict=False, files_token=None, permissions=False, text=False):
     disk = tmp / "air.raw"
     tree = tmp / "tree"
     docs = tree / "usr/share/doc"
@@ -62,8 +62,9 @@ def fixture(tmp, *, reference=False, data=False, trial_marker=None, conflict=Fal
     if files_token:
         trial = home / f"srvros-files-{files_token}"
         trial.mkdir(mode=0o700)
-        source = trial / "source.txt"
-        source.write_text(f"SrvrOS Files trial {files_token}\n")
+        source = trial / ("text.txt" if text else "source.txt")
+        app = "Text" if text else "Files"
+        source.write_text(f"SrvrOS {app} trial {files_token}\n")
         source.chmod(0o600)
         if permissions:
             executable = trial / "z-mode.txt"

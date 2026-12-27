@@ -3128,8 +3128,8 @@ struct ssd_trial {
     unsigned step;
     int closing, done, general, files, places, write;
     char folder[80],payload[64],script[64];
-    uint64_t original,executable,duplicate;
-    unsigned uid,gid;
+    uint64_t original,executable,duplicate,text_pid;
+    unsigned uid,gid,text_pass;
 };
 
 /* This rehearsal only supplies input to the normal Files client. Wait for
@@ -3212,12 +3212,24 @@ static int ssd_trial_prepare(struct ssd_trial *trial) {
     errno=0;
     while((entry=readdir(dir))) {
         if(!strcmp(entry->d_name,".") || !strcmp(entry->d_name,".."))continue;
-        int flag=!strcmp(entry->d_name,"source.txt")?1:!strcmp(entry->d_name,"z-mode.txt")?2:0;
+        int flag=!strcmp(entry->d_name,"source.txt")?1:!strcmp(entry->d_name,"z-mode.txt")?2:
+                 !strcmp(entry->d_name,"text.txt")?4:0;
         if(!flag || (found&flag)) {found=0;break;}
         found|=flag;
     }
     int bad=errno;
-    if(closedir(dir) || bad || !(found&1))return -1;
+    if(closedir(dir) || bad)return -1;
+    if(found==4) {
+        struct stat st;
+        if(lstat(trial->folder,&st) || !S_ISDIR(st.st_mode) || (st.st_mode&07777)!=0700 ||
+           !st.st_uid || !st.st_gid || geteuid() || getegid())return -1;
+        trial->uid=st.st_uid;
+        trial->gid=st.st_gid;
+        trial->text_pass=1;
+        snprintf(trial->payload,sizeof(trial->payload),"SrvrOS Text trial %s\n",token);
+        return ssd_trial_file(trial,"text.txt",trial->payload,trial->uid,trial->gid,0600,&trial->original);
+    }
+    if(found!=1 && found!=3)return -1;
     if(found==1)return ssd_trial_matches(trial,"source.txt")?0:-1;
     char source[128];
     struct stat st;
@@ -3273,7 +3285,7 @@ static int ssd_trial_input(struct session *s,struct ssd_trial *trial) {
         return 0;
     }
     if(c->parent_window)return 0;
-    const char *label=trial->step==1?"New folder…":trial->step==2?"Duplicate…":
+    const char *label=trial->step==1?"New folder…":trial->step==2 && !trial->text_pass?"Duplicate…":
                       trial->step==4?"Rename…":"Open selected item";
     for(unsigned j=0;j<menus->count;j++) {
         const struct desk_menu_item *item=&menus->items[j];
@@ -3290,6 +3302,83 @@ static int ssd_trial_input(struct session *s,struct ssd_trial *trial) {
         else global_menu_action(s,item->id);
         trial->step++;
         return 0;
+    }
+    return 0;
+}
+
+/* Feed the ordinary Text client only when Files opened the expected document.
+ * The clean/dirty title transitions acknowledge load, editing and completion
+ * of Save. Never dismiss an unexpected dialog or write the file here. */
+static int ssd_trial_text(struct session *s,struct ssd_trial *trial,uint64_t now) {
+    if(trial->closing) {
+        if(child_index(s,trial->text_pid)>=0)return 0;
+        if(s->child_reaped!=1)return -1;
+        trial->closing=0;
+        trial->step=1;
+        trial->text_pass=2;
+        return 0;
+    }
+    if(trial->step<=2)return ssd_trial_input(s,trial);
+    if(trial->step==6) {
+        /* Leave the result visible and allow the saved Wi-Fi join to finish. */
+        if(now-trial->visible>=15000000u) {
+            trial->done=1;
+            global_menu_action(s,GLOBAL_EXIT);
+        }
+        return 0;
+    }
+    int i=s->scene.focus;
+    if(i<0)return 0;
+    const struct desktop_window *w=desktop_window_at(&s->scene,i);
+    struct client *c=session_client(s,i);
+    if(w->application!=DESK_APP_TEXT || !w->pixels || c->awaiting || c->input_count)return 0;
+    if(c->parent_window || c->closing || c->close_requested)return -1;
+    const struct desk_menu_item *save=NULL;
+    for(unsigned j=0;j<c->menus.count;j++)
+        if(!strcmp(c->menus.items[j].label,"Save"))save=&c->menus.items[j];
+    if(!save || (save->flags&DESK_MENU_DISABLED))return 0;
+    if(trial->step==3) {
+        if(strcmp(w->title,"Text — text.txt"))return 0;
+        char path[128];
+        snprintf(path,sizeof(path),"%s/text.txt",trial->folder);
+        int opened=0;
+        for(int j=0;j<session_capacity(s);j++) {
+            struct client *source=session_client(s,j);
+            if(source->pid==trial->pid && !source->parent_window && !strcmp(source->launch_path,path))opened=1;
+        }
+        if(!opened || !c->pid || c->pid==trial->text_pid ||
+           ssd_trial_file(trial,"text.txt",trial->payload,trial->uid,trial->gid,0600,&trial->original))return -1;
+        trial->text_pid=c->pid;
+        desk_log("desktop-ssd: Text edit=%u pid=%llu path=%s\n",trial->text_pass,(unsigned long long)c->pid,path);
+        const char *word=trial->text_pass==1?"edited":"again";
+        ssd_trial_key(s,SRV_KEY_END,SRV_KEY_CTRL,0);
+        for(const char *p=word;*p;p++)ssd_trial_key(s,4+*p-'a',0,*p);
+        ssd_trial_key(s,SRV_KEY_ENTER,0,0);
+        strcat(trial->payload,word);
+        strcat(trial->payload,"\n");
+        trial->step++;
+    } else if(c->pid!=trial->text_pid)return -1;
+    else if(trial->step==4) {
+        if(strcmp(w->title,"Text — text.txt *"))return 0;
+        desk_log("desktop-ssd: Text Save=%u\n",trial->text_pass);
+        /* Editing can republish the menu after the dirty title. Ctrl-S
+         * follows the edits in the input queue without a stale menu ID. */
+        ssd_trial_key(s,0x16,SRV_KEY_CTRL,0);
+        trial->step++;
+    } else {
+        if(strcmp(w->title,"Text — text.txt"))return 0;
+        if(ssd_trial_file(trial,"text.txt",trial->payload,trial->uid,trial->gid,0600,&trial->original))return -1;
+        desk_log("desktop-ssd: Text verified=%u\n",trial->text_pass);
+        if(trial->text_pass==1) {
+            request_close(s,i);
+            trial->closing=1;
+            strcpy(s->scene.notice,"SSD trial   First save verified. Reopening in Text for the second edit.");
+        } else {
+            trial->visible=now;
+            trial->step++;
+            strcpy(s->scene.notice,"SSD trial   Both Text saves verified. Returning to Ubuntu automatically.");
+        }
+        desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
     }
     return 0;
 }
@@ -3317,7 +3406,8 @@ static int ssd_trial_tick(struct session *s,struct ssd_trial *trial,uint64_t now
                 return -1;
             }
             if(spawn_app_request(s,DESK_APP_FILES,trial->folder,""))return -1;
-            strcpy(s->scene.notice,"SSD trial   Files will duplicate, rename and open a document. Leave USB connected.");
+            strcpy(s->scene.notice,trial->text_pass?"SSD trial   Text will edit, save and reopen a test file. Leave USB connected.":
+                   "SSD trial   Files will duplicate, rename and open a document. Leave USB connected.");
             trial->step=1;
             return 0;
         }
@@ -3327,6 +3417,7 @@ static int ssd_trial_tick(struct session *s,struct ssd_trial *trial,uint64_t now
         return 0;
     }
     if(trial->files) {
+        if(trial->text_pass)return ssd_trial_text(s,trial,now);
         if(trial->write && trial->step<=6)return ssd_trial_input(s,trial);
         /* Only Files may launch Text. Begin the idle period after the
          * document window publishes its first surface. */
@@ -6369,7 +6460,7 @@ int main(int argc,char **argv) {
     }
     desk_log("deskd: %s frames=%llu fb_bytes=%llu\n",failed?"FAIL":"exited",
         (unsigned long long)frames,(unsigned long long)bytes);
-    if(ssd_auto && (!ssd.done || !s.exiting || s.child_errors || s.child_reaped!=(ssd.files?2u:3u)))failed=1;
+    if(ssd_auto && (!ssd.done || !s.exiting || s.child_errors || s.child_reaped!=(ssd.files && !ssd.text_pass?2u:3u)))failed=1;
     if(ssd_auto && ssd.write && ssd.executable && !failed) {
         mode_t previous=umask(0077);
         if(ssd_trial_copies(&ssd))failed=1;

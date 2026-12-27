@@ -1474,6 +1474,31 @@ again after reboot. Linux disk letters can change. Keep the combined
 Home result separate from the storage evidence. A clean desktop exit
 can precede completion of the Wi-Fi scan.
 
+### Air7,2 Text save trial
+
+Use the same Home write stage as the Files trial, with a new release
+and token. Run the exact EFI rehearsal and
+`python3 tools/air72_ssd_home_smoke.py --release RELEASE --text`.
+This also runs a disposable collision case that must make no writes.
+For this variant the new private directory must contain **only**
+`text.txt`, owned by the same non-root user and group as the directory,
+with one link, mode `0600` and contents `SrvrOS Text trial TOKEN`
+followed by one LF. Record both inodes before reboot. The directory
+must be mode `0700`. Never use a personal document.
+
+Files opens the document twice. On the first open, Text appends
+`edited` and LF and invokes Save with Ctrl-S. After readback the desktop closes
+Text and waits for it to exit. A second Text process must open the
+42-byte saved document, append `again` and LF, and save the result.
+Require two successful Text reads, two successful writes,
+`desktop-ssd: Text verified=2`, three clean child exits including Files,
+the storage and recovery checks above, and the exact 48 bytes from
+Ubuntu with the same inode, owner, group and permissions. Check the
+SrvrOS file ID across both Text processes and the ext4 inode across
+Ubuntu boots separately. The two systems assign different identifiers.
+Report Wi-Fi completion separately. The [physical trial](machines/macbookair7-2-current.md#december-26-physical-text-saves)
+covers clean shutdown only.
+
 ### Air7,2 Home browsing
 
 Run `make smoke-air72-ssd-home` with `OVMF_CODE`, exFAT utilities and

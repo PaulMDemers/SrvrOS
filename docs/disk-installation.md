@@ -110,8 +110,11 @@ the reference Air. A [desktop trial](machines/macbookair7-2-current.md#december-
 verified Duplicate, Rename and Open in Files and the resulting contents
 after reboot. A [physical permission trial](machines/macbookair7-2-current.md#december-26-physical-permission-trial)
 verified a private `0600` duplicate, masked creation, explicit ownership
-preservation and overwrite on the same SSD. Editing and saving from Text
-and power-loss recovery remain untested on this SSD.
+preservation and overwrite on the same SSD. In a [physical Text trial](machines/macbookair7-2-current.md#december-26-physical-text-saves),
+Text edited and saved a private Ubuntu document twice, closing and
+reopening it between saves. Ubuntu verified the final bytes and unchanged
+inode, owner, group and permissions. Power-loss recovery remains untested
+on this SSD.
 
 On writable ext4, Files Duplicate, Copy To and ordinary `cp` create
 a new inode owned by the calling UID and GID. The caller’s creation

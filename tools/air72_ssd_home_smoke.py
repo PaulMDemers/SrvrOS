@@ -18,7 +18,42 @@ from hardware_boot_smoke import wait_for
 from test_intel_gt_early_q35 import workspace
 
 
-def trial(root, disk, browse, *, data=False, token=None, conflict=False, permissions=False):
+def check_text_receipt(record, token, uid, gid):
+    """Require two real editor lifetimes and both completed file jobs."""
+    path = f"/internal/home/paul/srvros-files-{token}/text.txt"
+    steps = re.findall(rb"desktop-ssd: Files input step=(\d+) action=([^\n]+?) menu=", record)
+    if steps != [(b"1", b"Home"), (b"2", b"Open selected item")] * 2:
+        raise RuntimeError(f"Unexpected Files input: {steps}")
+    log = record.decode(errors="replace").replace("\r", "")
+    edits = re.findall(r"^desktop-ssd: Text edit=(\d+) pid=(\d+) path=(.+)$", log, re.M)
+    if ([(n, name) for n, _, name in edits] != [("1", path), ("2", path)] or
+            len({pid for _, pid, _ in edits if int(pid)}) != 2):
+        raise RuntimeError(f"Expected two separate Text launches from Files: {edits}")
+    opened = "desktools: file-result role=text op=1 status=0 bytes="
+    saved = "desktools: file-result role=text op=2 status=0 bytes=0"
+    # SrvrOS exposes a VFS identifier. Check it across both Text processes.
+    # The on-disk ext4 inode is checked separately before and after the VM.
+    first = re.search(r"^desktop-ssd: checked text\.txt .*? inode=([1-9]\d*) bytes=35$", log, re.M)
+    if not first:
+        raise RuntimeError("Missing initial Text identity")
+    inode = first[1]
+    checked = f"desktop-ssd: checked text.txt uid={uid} gid={gid} mode=0600 inode={inode} bytes="
+    if log.count("file-result role=text ") != 4 or log.count("desktop-ssd: checked text.txt ") != 5:
+        raise RuntimeError("Unexpected Text job or readback count")
+    expected = [checked + "35"]
+    for n, before, after in [(1, 35, 42), (2, 42, 48)]:
+        expected += ["desktop-ssd: Files input step=2 action=Open selected item ",
+                     opened + str(before), checked + str(before), f"desktop-ssd: Text edit={n} ",
+                     f"desktop-ssd: Text Save={n}", saved, checked + str(after),
+                     f"desktop-ssd: Text verified={n}", "desktools: exited role=text failure=0"]
+    expected += ["desktop-ssd: result=PASS reaped=3 errors=0", "air72-ssd: stopped"]
+    for step in expected:
+        _, found, log = log.partition(step)
+        if not found:
+            raise RuntimeError(f"Missing or out-of-order Text step: {step}")
+
+
+def trial(root, disk, browse, *, data=False, token=None, conflict=False, permissions=False, text=False):
     release = "7211223344556677"
     config = boot.limine_config(release, boot.AIR_HOME + "v22-desktop-72ab1234")
     recipe = next(line.split("cmdline: ", 1)[1] for line in config.splitlines() if "cmdline: " in line)
@@ -38,20 +73,25 @@ def trial(root, disk, browse, *, data=False, token=None, conflict=False, permiss
     case = "data" if data else "browse" if browse else "refuse"
     if token:
         case = "collision" if conflict else "files"
+        if text:
+            case = "text-collision" if conflict else "text"
     write = token and not conflict
     review = BUILD / "review"
     review.mkdir(exist_ok=True)
     log = review / f"air72-ssd-home-{case}.log"
     log.unlink(missing_ok=True)
-    if write:
+    if write or text:
         folder = f"/home/paul/srvros-files-{token}"
         ubuntu = root / "ubuntu"
         partition(disk, ubuntu)
-        set_fields(disk, ubuntu, f"{folder}/source.txt", uid=1001, gid=1002)
+        name = "text.txt" if text else "source.txt"
+        if text:
+            set_fields(disk, ubuntu, folder, uid=1001, gid=1002)
+        set_fields(disk, ubuntu, f"{folder}/{name}", uid=1001, gid=1002)
         if permissions:
             set_fields(disk, ubuntu, f"{folder}/z-mode.txt", uid=1001, gid=1002)
             executable = check_attributes(ubuntu, f"{folder}/z-mode.txt", 1001, 1002, 0o751)
-        original = check_attributes(ubuntu, f"{folder}/source.txt", 1001, 1002, 0o600)
+        original = check_attributes(ubuntu, f"{folder}/{name}", 1001, 1002, 0o600)
     before = protected(disk) if write else digest(disk)
     cmd = ["qemu-system-x86_64", "-M", "q35", "-m", "2048", "-cdrom", iso,
            "-drive", f"if=pflash,format=raw,readonly=on,file={os.environ['OVMF_CODE']}",
@@ -94,8 +134,14 @@ def trial(root, disk, browse, *, data=False, token=None, conflict=False, permiss
             raise RuntimeError("Write outside Ubuntu partition")
         partition(disk, ubuntu)
         subprocess.run(["e2fsck", "-fn", ubuntu], check=True)
-        if check_attributes(ubuntu, f"{folder}/source.txt", 1001, 1002, 0o600) != original:
+        if check_attributes(ubuntu, f"{folder}/{name}", 1001, 1002, 0o600) != original:
             raise RuntimeError("Source inode changed")
+    if write and text:
+        expected = f"SrvrOS Text trial {token}\nedited\nagain\n".encode()
+        output = subprocess.check_output(["debugfs", "-R", f"cat {folder}/text.txt", ubuntu])
+        if output != expected:
+            raise RuntimeError("Unexpected Text document on disk")
+    elif write:
         duplicate = check_attributes(ubuntu, f"{folder}/verified.txt", 0, 0, 0o600)
         if permissions:
             ids = {original, duplicate}
@@ -131,6 +177,9 @@ def trial(root, disk, browse, *, data=False, token=None, conflict=False, permiss
         markers = [release.encode(), b"air72-ssd: mounted /internal type=ext4 mode=rw", b"air72-ssd: stopped"]
         if conflict:
             markers += [b"desktop-ssd: Files fixture refused", b"desktop-ssd: result=FAIL"]
+        elif text:
+            check_text_receipt(record, token, 1001, 1002)
+            markers += [b"desktop-home: returned complete=yes", b"desktools: exited role=files failure=0"]
         else:
             if permissions:
                 markers += [b"desktop-ssd: permissions=PASS"]
@@ -164,6 +213,8 @@ def trial(root, disk, browse, *, data=False, token=None, conflict=False, permiss
         if marker not in record:
             raise RuntimeError(f"Missing {marker!r} in {case} USB log")
     status = "verified independent inodes, owners and 0600 modes, clean ext4" if write else "unchanged SSD, zero writes and flushes"
+    if write and text:
+        status = "two Text saves, reopened, verified bytes and preserved inode, owner and 0600 mode, clean ext4"
     print(f"PASS Home {case}, {status}, clean USB log", flush=True)
 
 
@@ -171,9 +222,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--files-write", action="store_true")
     parser.add_argument("--release")
-    parser.add_argument("--permissions", action="store_true")
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--permissions", action="store_true")
+    options.add_argument("--text", action="store_true", help="edit and save twice in Text, reopening through Files")
     args = parser.parse_args()
-    if args.files_write or args.release or args.permissions:
+    if args.files_write or args.release or args.permissions or args.text:
         token = "7211223344556677"
         if args.release:
             if not boot.RELEASE_RE.fullmatch(args.release):
@@ -187,8 +240,10 @@ if __name__ == "__main__":
         for conflict in (False, True):
             with tempfile.TemporaryDirectory(prefix="air72-files-") as folder:
                 tmp = Path(folder)
-                ssd = fixture(tmp, data=True, files_token=token, conflict=conflict, permissions=args.permissions)
-                trial(tmp, ssd, True, data=True, token=token, conflict=conflict, permissions=args.permissions)
+                ssd = fixture(tmp, data=True, files_token=token, conflict=conflict,
+                              permissions=args.permissions, text=args.text)
+                trial(tmp, ssd, True, data=True, token=token, conflict=conflict,
+                      permissions=args.permissions, text=args.text)
         raise SystemExit
     with tempfile.TemporaryDirectory(prefix="air72-home-") as folder:
         tmp = Path(folder)
