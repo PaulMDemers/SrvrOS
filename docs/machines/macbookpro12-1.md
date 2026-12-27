@@ -9321,3 +9321,31 @@ selector. Compare both walks and exercise the report with synthetic
 tables and the existing VM controls. Prepare a pre-Limine attended
 photo stop only. Preserve loader policy, recovery and all device
 restrictions. No remapper reads, page-table edits or post-exit grant.
+
+### CPU alias trial prepared · 2026-12-26
+
+Device branch `device/macbookpro12-1/home-acceptance` source
+`b04e03a3d`, staged release `661700fe5f1b3bae`. Local evidence and
+checkpoint in `efi-alias-5e1628f1a`. No install or reboot performed.
+
+* Host and decoder covered 768 synthetic combinations each. The first
+  zero-address fixture accidentally retained another path. The walker
+  refused it. Removing those stale test entries gave the expected
+  result. Extra-alias refusal, permission drift, address zero and
+  15 invalid photo transcriptions passed. The separate KVM exit
+  regression again rejected full-map continuity on 40 changes.
+* Exact staged EFI refused foreign hardware as expected. The VM
+  reported the live OVMF identity mapping and separately showed both
+  records and their checksum using a synthetic high-half alternate
+  in the MODEL profile. Invalid memory map and missing observer tests
+  held for a photo. One-shot clearance and manual restart passed.
+* Dry run verified standard `67797f99737744c2`, recovery
+  `f9cbab44a38847a8`, Ubuntu loaders, prior CPU mapping receipt, PCI
+  inventory and workspace `8ADF-57E0`. Temporary installation tests
+  verified rollback after both injected write failures. The launcher
+  rechecks the 32 MiB reserve before replacing the prior diagnostic.
+* Photograph the entire ALIAS block including CRC or any refusal and
+  manually restart. Check the release, both mapping rows and cache
+  results against the photo with the local decoder. The VM address
+  is synthetic. No native alternate address is known yet. No VT-d
+  access, device changes or post-exit authority.
