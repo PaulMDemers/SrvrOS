@@ -34,7 +34,7 @@ struct life_launch {
     uint64_t elapsed,queued_us,begin_us,end_us;
 };
 struct life_catalog {
-    unsigned state;
+    unsigned state, toolkit_mask;
     struct srv_profile_session profile;
     struct srv_bundle_catalog result;
 };
@@ -274,6 +274,7 @@ static void life_work(struct lifecycle_worker *w) {
         life_publish(&j->state,LIFE_DONE);
     }
     if(life_state(&w->catalog.state)==LIFE_QUEUED) {
+        w->catalog.toolkit_mask=toolkit_catalog();
         w->catalog.result=(struct srv_bundle_catalog){0};
         if(srv_profile_has_store(&w->catalog.profile)) srv_bundle_catalog_profile(w->catalog.profile.home,&w->catalog.result);
         life_publish(&w->catalog.state,LIFE_DONE);

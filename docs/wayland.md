@@ -1,8 +1,9 @@
 # Running Wayland clients on the native desktop
 
 This experimental bridge runs one software-rendered Wayland client per
-SrvrOS application bundle. Each client can create multiple xdg-shell windows. The normal desktop and ISO
-build have no new dependencies. The bridge is a development target for
+SrvrOS application bundle. Each client can create multiple xdg-shell windows. The standard desktop can
+include the [GTK and Qt editors](#desktop-image) when the ports are built.
+The bridge is a development target for
 trusted clients. The guest tests cover the C demo, Weston and static
 Qt Widgets applications. The Linux host runs the Qt applications against
 a test desktop. A separate QtCore test runs without opening a window.
@@ -125,6 +126,57 @@ plain text with a 64 KiB limit. Transfers are nonblocking. Focus changes
 invalidate old offers, input serials and pending transfers. The desktop
 retains completed copies after the client exits. This is a v1 clipboard
 subset with no drag-and-drop, primary selection, rich text or image paste.
+
+## Desktop image
+
+Build the [GTK 3 port](#native-gdk-and-gtk-3-on-wayland) and the
+[Qt Widgets clients](#native-qt-widgets-window) in the same checkout first.
+Then run the following to require both editors and test the release ISO.
+
+```sh
+tools/host-env.sh make -j3 DESKTOP_TOOLKITS=1 all
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --attached
+```
+
+The default `DESKTOP_TOOLKITS=auto` includes both editors when both
+ports and the Wayland bridge dependencies are staged. A fresh checkout
+still builds the base desktop without downloading toolkit sources. Set
+`DESKTOP_TOOLKITS=0` to build the base image even with the ports present.
+The selection affects the standard exFAT volume in the live ISO and the
+ext4 installation payload. Compact device images and self-hosting builds
+keep their own bundle lists. The Hello programs remain test fixtures.
+
+At the `srv>` prompt run `run /fat/bin/deskd --apps` if the desktop
+is not already active. Press Super+Space and search for **GTK Editor**
+or **Qt Editor**.
+The desktop checks the system bundles in its background catalog worker.
+The two entries use the existing private Wayland bridge and keep the
+built-in Text editor as the default document handler. They take no
+profile installation slots. Their bundle roots are `/fat/apps/GtkEditor.app`
+and `/fat/apps/QtEditor.app`. They use the existing file choosers for
+opening documents.
+
+The first toolkit ISO boot entry and the diskless QEMU launch targets
+set `srvros.ram-fallback=on`. When there is no AHCI or VirtIO system
+disk, the kernel mounts a writable 128 MiB RAM copy of the embedded
+system volume. The original image stays immutable. Files on that copy
+disappear at reboot. An attached disk retains precedence. A failed disk
+mount, explicit read-only trial or failed RAM allocation does not enable
+the fallback. On read-only media the bridge cannot create a private
+runtime directory, so the editors need a writable system volume.
+
+The [launcher test](../tools/desktop_toolkit_smoke.py) boots the standard
+ISO without an attached data disk. It opens each editor from the palette,
+opens and dismisses Find, and checks both the bridge and client exits.
+With `--attached` it repeats the test on a disposable AHCI copy and checks
+the mount source. To test an installed system, build `make install-image`,
+set `OVMF_CODE` and `OVMF_VARS` as described in the
+[installation guide](disk-installation.md#fresh-ext4-installation), then run
+`tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --installed`.
+The test creates a disposable ext4 installation and boots it through UEFI.
+See `build/review/desktop-toolkits/` for each mode's log and the latest
+screenshots.
 
 ## Display output
 
@@ -417,7 +469,7 @@ Wayland cases. Evidence is under `build/review/wayland/`.
 To keep a fresh demo disk, add `--save-demo build/gtk3/preview` with
 a new destination. Launch the sample there with
 `run /fat/bin/deskd --bundle /fat/apps/HelloGtk.app`.
-The normal desktop image remains unchanged. This build targets software
+The test disk is separate from the desktop image. This build targets software
 rendering. It does not provide GL drivers, a general GTK installation,
 desktop settings services or an AT-SPI bus.
 
@@ -529,7 +581,7 @@ presses Return. Ctrl+A and Backspace clear the field before a click on
 on the guest serial console. The test checks both greetings, clean exits
 and repaints in the title, heading and field. The frames are saved under
 `build/review/wayland/qt-{widgets,typed,clicked}.png`. The standard
-image does not contain Qt.
+image can include Qt Editor while Hello Qt stays on the test disk.
 
 To keep a preview, append `--save-demo build/wayland/output-preview` to the
 last command using a new output directory. Use the graphical QEMU command

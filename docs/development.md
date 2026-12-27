@@ -96,6 +96,10 @@ installation does not expose `python3`.
 
 ## Developing applications in SrvrOS
 
+With the native GTK 3 and Qt Widgets ports staged, the standard desktop
+includes both editors. See [desktop image selection](wayland.md#desktop-image)
+for build options and the diskless launcher test.
+
 Use the [native C developer disk](native-cc.md) to compile and link a desktop
 application, assemble its bundle and launch it from Terminal in QEMU.
 The developer disk also includes sources to rebuild TinyCC and the C

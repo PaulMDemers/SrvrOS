@@ -166,7 +166,7 @@ def main():
                         pids.append(registered[-1][0]);clipboard_document(index)
                     shot("sixteen-clipboard-clients")
                     launch("Calculator",3)
-                    shortcut("meta_l-spc");wait(b"launcher opened items=28");shortcut("esc")
+                    shortcut("meta_l-spc");wait(b"launcher opened windows=16 ");shortcut("esc")
                     assert len(re.findall(rb"deskd: opened pid=",output))==16
                     assert b"resources reason=launch-capacity clients=16 children=16 clipboard_peers=16" in output
                     shortcut("alt-shift-tab");shortcut("meta_l-w");wait(b"deskd: retired pid="+pids[-1])
@@ -194,7 +194,7 @@ def main():
                     launch("System",4)
                     # Reopening the launcher is an ordered event fence. Refusal must
                     # leave exactly sixteen windows, with no seventeenth process registered.
-                    shortcut("meta_l-spc");wait(b"launcher opened items=28");shot("capacity-refused");shortcut("esc")
+                    shortcut("meta_l-spc");wait(b"launcher opened windows=16 ");shot("capacity-refused");shortcut("esc")
                     assert len(re.findall(rb"deskd: opened pid=",output))==16
                     # Free the last slot and prove the previously refused app opens.
                     shortcut("meta_l-w");wait(b"deskd: retired pid="+pids[-1])
@@ -203,7 +203,7 @@ def main():
                     assert registered and registered[-1][1]==b"15"
                     shortcut("meta_l-alt-left");wait(b"arranged pid="+registered[-1][0]);shot("reused-slot")
                     # Focus the existing Text window; do not consume another slot.
-                    shortcut("meta_l-spc");wait(b"launcher opened items=28");type_text("Text Untitled");qmp.key("ret");wait(b"launcher window=")
+                    shortcut("meta_l-spc");wait(b"launcher opened windows=16 ");type_text("Text Untitled");qmp.key("ret");wait(b"launcher window=")
                     type_text("Sixteen windows remain responsive.")
                     shortcut("ctrl-l");type_text("/fat/capacity-proof.txt");shortcut("ctrl-s");wait(b"picker ready mode=2");qmp.key("ret");wait(b"file-result role=text op=2 status=0")
                     shortcut("meta_l-shift-3");wait(b"deskd: screenshot saved status=0 path=",80);shot("capacity-capture")

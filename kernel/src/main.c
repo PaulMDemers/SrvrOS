@@ -776,7 +776,7 @@ static void partition_name(char *out, uint64_t out_size, const char *base, uint6
     out[pos] = '\0';
 }
 
-static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only) {
+static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only, bool ram_fallback) {
     bool copy_ram = diagnostic_ram || live_ram;
     struct block_device *disk = (copy_ram || boot_image_only) ? NULL : block_find("ahci0");
     if (!disk && !copy_ram && !boot_image_only) disk=block_find("virtio0");
@@ -812,7 +812,10 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_ima
     }
 
     console_printf("exfat: fallback image size=%u bytes\n", size);
-    if (copy_ram) {
+    /* Desktop applications need a writable temporary directory. Only
+     * allow a volatile fallback on diskless boots, never after a failed
+     * disk mount or during a read-only storage trial. */
+    if (copy_ram || (ram_fallback && !disk && !boot_image_only)) {
         struct block_device *ram = block_register_ram_copy(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
         if (diagnostic_ram) {
             console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n", ram ? "ready" : "FAILED", size);
@@ -4174,7 +4177,8 @@ void kmain(void) {
         /* The USB metadata was saved without a writable system disk.
          * Keep /fat in the reserved boot inode range during this trial. */
         mount_exfat_volume(ram_boot && cmdline_has_token(cmdline,"srvros.capture=posix"),
-            ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse);
+            ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse,
+            !ram_boot && cmdline_has_token(cmdline,"srvros.ram-fallback=on"));
     }
 #ifdef SRVROS_SELFHOST
     if (cmdline_has_token(cmdline,"srvros.storage=ram") &&

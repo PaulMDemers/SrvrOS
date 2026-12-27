@@ -299,6 +299,7 @@ struct session {
     struct desk_menu_item *menu_build;
     struct desk_palette_item *palette_build;
     struct srv_bundle_catalog bundle_catalog;
+    unsigned toolkit_mask;
     char document_path[SRV_BUNDLE_PATH];
     struct document_choices document_options;
     struct child_record **child_records;
@@ -1048,6 +1049,7 @@ static void lifecycle_poll(struct session *s) {
     if(!s->worker)return;
     if(life_state(&s->worker->catalog.state)==LIFE_DONE) {
         s->bundle_catalog=s->worker->catalog.result;
+        s->toolkit_mask=s->worker->catalog.toolkit_mask;
         life_publish(&s->worker->catalog.state,LIFE_IDLE);
         if(s->scene.launcher_open)launcher_catalog(s);
     }
@@ -1799,9 +1801,9 @@ static uint64_t bundle_launcher_id(const char *key) {
 }
 static void launcher_catalog(struct session *s) {
     if(s->switching || *s->document_path)return;
-    struct desk_palette_item inline_items[DESKD_WINDOWS+DESK_APP_COUNT+SRV_BUNDLE_PROFILE_MAX]={0};
+    struct desk_palette_item inline_items[DESKD_WINDOWS+LAUNCHER_APP_SLOTS]={0};
     struct desk_palette_item *items=s->palette_build?s->palette_build:inline_items;unsigned count=0;
-    memset(items,0,(session_capacity(s)+DESK_APP_COUNT+SRV_BUNDLE_PROFILE_MAX)*sizeof(*items));
+    memset(items,0,(session_capacity(s)+LAUNCHER_APP_SLOTS)*sizeof(*items));
     int inline_order[DESKD_WINDOWS];int *order=s->scene.order?s->scene.order:inline_order;desktop_stack(&s->scene,order);
     for(int n=session_capacity(s)-1;n>=0;n--) {
         int i=order[n];uint64_t pid=session_client(s,i)->pid;
@@ -1814,6 +1816,13 @@ static void launcher_catalog(struct session *s) {
     for(unsigned app=1;app<=DESK_APP_COUNT;app++) {
         if(s->launcher_application && app!=s->launcher_application)continue;
         struct desk_palette_item *item=&items[count++];item->id=app;strcpy(item->label,desk_application_info(app)->title);strcpy(item->detail,"New app");
+    }
+    if(!s->launcher_application)for(unsigned i=0;i<TOOLKIT_COUNT;i++) {
+        if(!(s->toolkit_mask & (1u<<i)))continue;
+        struct desk_palette_item *item=&items[count++];
+        item->id=bundle_launcher_id(toolkit_apps[i].id);
+        strcpy(item->label,toolkit_apps[i].name);
+        strcpy(item->detail,"New app");
     }
     if(!s->launcher_application)for(unsigned i=0;i<s->bundle_catalog.count;i++) {
         uint64_t id=bundle_launcher_id(s->bundle_catalog.items[i].id);
@@ -1844,7 +1853,7 @@ static void launcher_configure(struct session *s) {
 static void launcher_open_for(struct session *s,int windows_only) {
     if((s->exiting && !windows_only) || s->scene.launcher_open) return;
     s->launcher_application=0;
-    if(!windows_only && s->worker && srv_profile_has_store(&s->profile) && life_state(&s->worker->catalog.state)==LIFE_IDLE) {
+    if(!windows_only && s->worker && life_state(&s->worker->catalog.state)==LIFE_IDLE) {
         s->worker->catalog.profile=s->profile;
         life_queue(s->worker,&s->worker->catalog.state,LIFE_QUEUED);
     }
@@ -1852,7 +1861,12 @@ static void launcher_open_for(struct session *s,int windows_only) {
     launcher_catalog(s);struct desk_palette *p=&s->scene.launcher;
     desk_palette_open(p,"Open application or window",p->items,p->count);
     launcher_configure(s);
-    if(s->trace) desk_log("deskd: launcher opened items=%u\n",p->count);
+    if(s->trace) {
+        unsigned windows=0;
+        for(unsigned i=0;i<p->count;i++)
+            if(p->items[i].id>DESK_APP_COUNT && p->items[i].id<BUNDLE_LAUNCHER_BASE)windows++;
+        desk_log("deskd: launcher opened windows=%u items=%u\n",windows,p->count);
+    }
 }
 static void launcher_open(struct session *s) {launcher_open_for(s,0);}
 static void dock_windows(struct session *s,unsigned app) {
@@ -1966,6 +1980,11 @@ static void launcher_result(struct session *s,struct desk_palette_result result)
     if(*s->document_path) {document_choice(s,result.id);return;}
     launcher_close(s);
     if(result.id>=BUNDLE_LAUNCHER_BASE) {
+        for(unsigned i=0;i<TOOLKIT_COUNT;i++)
+            if((s->toolkit_mask & (1u<<i)) && bundle_launcher_id(toolkit_apps[i].id)==result.id) {
+                spawn_app_request(s,0,"",toolkit_apps[i].root);
+                return;
+            }
         for(unsigned i=0;i<s->bundle_catalog.count;i++)if(bundle_launcher_id(s->bundle_catalog.items[i].id)==result.id) {
             spawn_app_request(s,0,"",s->bundle_catalog.items[i].id);break;
         }

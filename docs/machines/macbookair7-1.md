@@ -3,6 +3,26 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Toolkit editors on the standard desktop
+
+2026-12-26. OS base `11206fad6`, ports `f50e279`, SrvrApps `4ffe2abfd`
+and SrvrUI `7ddcbd3e6`. Added both editors to the [desktop image](../wayland.md#desktop-image)
+and the launcher's background catalog. The first diskless Q35 run
+found a read-only system volume. With the toolkit ISO's volatile
+fallback, both editors opened from Super+Space, displayed Find and
+closed cleanly on a 512 MiB diskless guest. The attached AHCI run
+selected the disk. A disposable UEFI installation also passed with
+the ext4 system partition on `ahci0p2`.
+
+Verified the 14-app base and 16-app toolkit images, including all 94
+staged editor files. Larger ext4 payloads use a 160 MiB volume to
+retain free space after the journal and reserved blocks. The desktop
+host suite, QEMU runner tests, installer unit tests and `e2fsck` passed.
+The shared bundle builder also passed `wayland_smoke.py --gtk-editor --editor`
+with the same kernel and exact saved-file checks for both clients.
+Evidence is in `build/review/desktop-toolkits/`. No physical boot,
+device-specific image or DisplayPort changes.
+
 ## GTK 3 text editor
 
 2026-12-26. OS base `45b12d762`, ports `f50e279`, SrvrApps `4ffe2abfd`
