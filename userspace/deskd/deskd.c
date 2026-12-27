@@ -14,6 +14,7 @@
 #include <srvros/desk_image_job.h>
 #include <srvros/desktop_wallpaper.h>
 #include <srvros/desktop_apps.h>
+#include <srvros/desktop_drop.h>
 #include "scene.h"
 #include <srvros/brightness_keys.h>
 #include "presentation.h"
@@ -235,7 +236,7 @@ struct client {
 };
 struct window_record { struct client client;struct desktop_window window;struct pixel_cache cache[2]; };
 struct window_chunk { struct window_chunk *next;size_t bytes;struct window_record records[]; };
-struct child_record { char extensions[sizeof(((struct desk_packet *)0)->text)];uint64_t pid,last_window,reply_since;unsigned mode,reply_blocked,cooperative_close;struct desk_packet reply;int application; };
+struct child_record { unsigned editor;char extensions[sizeof(((struct desk_packet *)0)->text)];uint64_t pid,last_window,reply_since;unsigned mode,reply_blocked,cooperative_close;struct desk_packet reply;int application; };
 struct child_chunk { struct child_chunk *next;size_t bytes;struct child_record records[]; };
 struct display_window_backup { uint64_t identity;struct desk_rect frame,restore;int maximized; };
 struct display_runtime {
@@ -300,10 +301,13 @@ struct session {
     struct desk_palette_item *palette_build;
     struct srv_bundle_catalog bundle_catalog;
     unsigned toolkit_mask;
+    unsigned child_editor[DESKD_WINDOWS];
     char child_extensions[DESKD_WINDOWS][sizeof(((struct desk_packet *)0)->text)];
     struct {
         int start_x,start_y,x,y;
         uint32_t serial;
+        unsigned count,remaining;
+        char paths[DESK_DROP_MAX][SRV_BUNDLE_PATH];
         uint64_t source,target,since;
     } drop;
     char document_path[SRV_BUNDLE_PATH];
@@ -376,6 +380,7 @@ static int children_capacity(const struct session *s) { return s->child_capacity
 #define session_child_mode(s,i) ((i)<DESKD_WINDOWS?&(s)->child_mode[(i)]:&(s)->child_records[(i)]->mode)
 #define session_child_reply_blocked(s,i) ((i)<DESKD_WINDOWS?&(s)->child_reply_blocked[(i)]:&(s)->child_records[(i)]->reply_blocked)
 #define session_child_reply(s,i) ((i)<DESKD_WINDOWS?&(s)->child_reply[(i)]:&(s)->child_records[(i)]->reply)
+#define session_child_editor(s,i) ((i)<DESKD_WINDOWS?&(s)->child_editor[(i)]:&(s)->child_records[(i)]->editor)
 #define session_child_extensions(s,i) ((i)<DESKD_WINDOWS?(s)->child_extensions[(i)]:(s)->child_records[(i)]->extensions)
 #define session_child_apps(s,i) ((i)<DESKD_WINDOWS?&(s)->child_apps[(i)]:&(s)->child_records[(i)]->application)
 #define session_child_cooperative(s,i) ((i)<DESKD_WINDOWS?&(s)->child_cooperative_close[(i)]:&(s)->child_records[(i)]->cooperative_close)
@@ -1079,6 +1084,9 @@ static void lifecycle_poll(struct session *s) {
             *session_children(s,j->child_slot)=(uint64_t)j->pid;
             if(s->session_child && s->exiting)*session_child_cooperative(s,j->child_slot)=1;
             strcpy(session_child_extensions(s,j->child_slot),j->extensions);
+            *session_child_editor(s,j->child_slot)=0;
+            for(unsigned t=0;t<TOOLKIT_COUNT;t++)if(!strcmp(j->bundle,toolkit_apps[t].root))
+                *session_child_editor(s,j->child_slot)=t+1;
             *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;if(!s->light_trial) s->scene.notice[0]=0;
         } else if(j->document_fallback && j->pid==SRV_ERR_INVAL && !s->exiting) {
             char path[SRV_BUNDLE_PATH];strcpy(path,j->path);
@@ -3151,8 +3159,13 @@ static int drop_target(struct session *s,int x,int y) {
     return slot>=0 && *session_child_extensions(s,slot)?i:-1;
 }
 static void receive_file_drop(struct session *s,int source,unsigned serial,const char *path) {
-    if(!serial || s->drop.serial!=serial || s->drop.source!=session_client(s,source)->identity)return;
+    unsigned remaining=serial>>DESK_DROP_SHIFT;
+    if(!s->drop.source || s->drop.serial!=(serial&DESK_DROP_SERIAL) ||
+       s->drop.source!=session_client(s,source)->identity)return;
     s->drop.source=0;
+    if((s->drop.count && s->drop.remaining!=remaining+1) ||
+       s->drop.count+remaining>=DESK_DROP_MAX)return;
+    for(unsigned n=0;n<s->drop.count;n++)if(!strcmp(path,s->drop.paths[n]))return;
     if((uint64_t)srv_ticks()-s->drop.since>100 || s->scene.focus!=source)return;
     int i=drop_target(s,s->drop.x,s->drop.y);
     if(i<0 || session_client(s,i)->identity!=s->drop.target)return;
@@ -3161,7 +3174,21 @@ static void receive_file_drop(struct session *s,int source,unsigned serial,const
     if(srv_bundle_document_extension(path,ext)) {
         snprintf(word,sizeof(word)," %s ",ext);
         if(strstr(session_child_extensions(s,slot),word)) {
-            if(!deliver_document(s,i,path))document_notice(s,"The editor is busy. Try again.");
+            strcpy(s->drop.paths[s->drop.count++],path);
+            if(remaining) {
+                s->drop.remaining=remaining;
+                s->drop.source=session_client(s,source)->identity;
+                return;
+            }
+            unsigned editor=*session_child_editor(s,slot);
+            if(s->drop.count>1 && (!editor || editor>TOOLKIT_COUNT))return;
+            if(!deliver_document(s,i,s->drop.paths[0])) {
+                document_notice(s,"The editor is busy. Try again.");return;
+            }
+            for(unsigned n=1;n<s->drop.count;n++)
+                if(spawn_app_request(s,0,s->drop.paths[n],toolkit_apps[editor-1].root)) {
+                    document_notice(s,"Could not launch all the selected files.");break;
+                }
             return;
         }
     }
@@ -3200,7 +3227,8 @@ static void pointer_at(struct session *s,int x,int y,unsigned buttons,int presse
            (abs(x-s->drop.start_x)>=6 || abs(y-s->drop.start_y)>=6)) {
             int target=drop_target(s,x,y);
             if(target>=0) {
-                if(!++s->drop.serial)++s->drop.serial;
+                if(++s->drop.serial>DESK_DROP_SERIAL)s->drop.serial=1;
+                s->drop.count=s->drop.remaining=0;
                 s->drop.source=session_client(s,i)->identity;s->drop.target=session_client(s,target)->identity;
                 s->drop.x=x;s->drop.y=y;s->drop.since=srv_ticks();p.serial=s->drop.serial;
             }

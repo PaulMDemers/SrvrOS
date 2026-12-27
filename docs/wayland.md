@@ -109,8 +109,9 @@ disposing of the canvas.
 
 Menus use xdg_positioner and xdg_popup v1. The bridge anchors and clips
 a chain of popups within its native parent. Pointer coordinates follow the
-topmost hit surface, and a button drag keeps its original target. An
-outside press dismisses a grabbed popup and consumes the matching release.
+topmost hit surface. A button press keeps its original target until
+release or the start of a data-device drag. An outside press dismisses
+a grabbed popup and consumes the matching release.
 
 The bridge copies a surface's [input region](../userspace/wayland/input_region.h)
 when requested and applies it on the next commit. Up to 64 rectangle
@@ -124,10 +125,30 @@ focused-window clipboard protocol. The bridge offers a fresh snapshot on
 focus and requests a copy from the selected source over a pipe. It accepts
 plain text with a 64 KiB limit. Transfers are nonblocking. Focus changes
 invalidate old offers, input serials and pending transfers. The desktop
-retains completed copies after the client exits. This is a v1 clipboard
-subset. General Wayland drag-and-drop, primary selection, rich text and
-image paste remain unsupported. The desktop provides a separate
-[local file drop](#local-file-drops) for the bundled editors.
+retains completed copies after the client exits. Primary selection, rich
+text and image paste remain unsupported.
+
+### Wayland drag offers
+
+The private seat advertises `wl_data_device_manager` up to version 3.
+A drag must match the originating surface and the active pointer press.
+The [drag handler](../userspace/wayland/drag.c) sends separate offers as
+the pointer enters and leaves surfaces. It forwards the destination's
+file descriptor to the source for the requested MIME type. The offer
+can carry UTF-8 text, a multi-item `text/uri-list` or other formats
+understood by the client. Up to 32 distinct MIME names of 127 bytes
+each are retained. The bridge does not parse or fetch dropped URLs.
+
+Version 3 negotiates copy. Requests for move alone are declined.
+Escape, loss of focus and source retirement cancel a pending drag.
+Clipboard offers have a separate lifetime. The native pointer remains
+visible and the bridge retires drag-icon buffers without painting them.
+
+Each bundled process still has its own private Wayland server. These
+offers stay within that client. For Files to editor delivery across
+processes, see [local file drops](#local-file-drops). The socket fixture
+in `tools/test_wayland_clipboard.c` runs with versions 1 and 3 as part
+of the Linux bridge smoke tests.
 
 ## Desktop image
 
@@ -142,6 +163,7 @@ tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --attached
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --live-documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drag-data
 ```
 
 The default `DESKTOP_TOOLKITS=auto` includes both editors when both
@@ -209,18 +231,29 @@ to open it in that window. Escape during the drag cancels it. If there
 are unsaved changes, use the usual Save, Discard or Cancel prompt.
 The source stays in place and the default application stays unchanged.
 
-The compositor chooses the target at release. Files returns the captured
-row's absolute path with a single-use release serial. The compositor
-checks the window identity, hit position, focus and handler extension
-before using the existing open-document transport. The private bridge
-queues one fixed-size path on a nonblocking pipe to its own editor.
-An acknowledgement means queued for the editor. The editor validates the
-file and handles unsaved work. No clipboard data is read or replaced.
+For a group, focus the list and use **Ctrl+Space** on each file to
+mark up to four on the current page. The Kind column shows **Marked**.
+Drag any marked row. That file goes to the window under the pointer.
+Each other marked file opens in a new window of the same editor, in
+list order. Drag an unmarked file to open it alone. Escape clears the
+marks outside a drag. Refresh, navigation and sorting clear them too.
+Other commands still act on the current row only.
 
-This targets the two bundled editors only. It does not accept directories,
-multiple items, remote URLs or dragged text selections. The `--drops`
-test uses real pointer input on an attached temporary disk and checks
-the saved bytes after both editors run.
+The desktop validates the release serial, destination identity, focus
+and all extensions before opening anything. Unsupported types reject the
+group. The editor checks readability and UTF-8 after delivery, so an
+individual read or launch can still fail. The private bridge forwards
+the first absolute path through a nonblocking pipe to its editor.
+The operation leaves the clipboard unchanged.
+
+### Selected text
+
+Select text in an editor and drag it to another position in the same
+document to copy it. GTK uses its Wayland data device. The reduced
+native Qt build disables `QDrag` and uses an editor-local mouse gesture.
+Cross-process selection drags are not yet available. The `--drops` test
+checks replacement prompts and file saves. The `--drag-data` test
+exercises marked rows and selected text with real guest mouse input.
 
 ## Display output
 

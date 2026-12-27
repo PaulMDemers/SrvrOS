@@ -16,7 +16,9 @@ static struct tool t;
 static unsigned started,launched,clipboard_id,cancels;
 static unsigned bundle_launches,document_requests,drop_requests;
 int desk_app_drop_document(struct desk_app *app,const char *path,unsigned serial) {
-    assert(app==&t.window && serial==42 && !strcmp(path,"/fat/notes.txt"));
+    assert(app==&t.window && (serial&DESK_DROP_SERIAL)==42);
+    assert(!strcmp(path,drop_requests==2?"/fat/Alpha":"/fat/notes.txt"));
+    assert((serial>>DESK_DROP_SHIFT)==(drop_requests==1));
     drop_requests++;return 0;
 }
 int desk_app_launch_bundle(struct desk_app *app,const char *path) {
@@ -448,6 +450,13 @@ int main(int argc,char **argv) {
     t.job.busy=1;tool_files_drop(&t,42);t.job.busy=0;assert(!drop_requests);
     tool_files_drop(&t,42);assert(drop_requests==1);
     t.table.body.pressed=-1;tool_files_drop(&t,42);assert(drop_requests==1);
+    choose(12);tool_files_mark(&t,0);assert(t.mark_count==0);
+    choose(8);tool_files_mark(&t,0);choose(5);tool_files_mark(&t,0);
+    assert(t.mark_count==2 && !strcmp(t.table_rows[t.table.body.selected].cells[1],"Marked"));
+    t.table.body.pressed=t.table.body.selected;
+    tool_files_drop(&t,42);assert(drop_requests==3);
+    tool_files_mark(&t,1);assert(!t.mark_count);
+    t.table.body.pressed=-1;
     strcpy(t.window.configure.text," txt md ");
     activate(TOOL_OPEN_WITH);assert(t.modal==4 && t.dialog.count==3);
     assert(t.dialog.choices[2].id==FILES_MORE_APPS);

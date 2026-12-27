@@ -3,6 +3,22 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## General Wayland drag and drop
+
+2026-12-26. OS base `7a0b472bf`, Apps `3077f72a7`, UI `7ddcbd3e6` and
+ports `f50e279` with the companion OS changes. The toolkit ISO, Files,
+desktop session and connection tests passed. Linux bridge tests covered
+Wayland data devices at versions 1 and 3. Rebuilt the Qt editor against
+the staged native archives.
+
+The 512 MiB Q35 [drag test](../wayland.md#selected-text) copied `café`
+in GTK and Qt, opened two marked files in separate Qt windows and
+checked both saved files on a temporary AHCI disk, including CRLF.
+Loading the second editor exposed a frame timeout. The connection now
+checks for the matching release before failing an overdue frame.
+Evidence is in `build/review/desktop-toolkits/drag-data.log` and the
+selection and additional-document screenshots. No physical trial.
+
 ## Files to editor drag and drop
 
 2026-12-26. Base OS `936265a67`, Apps `16bacfa48` with companion Files

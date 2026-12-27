@@ -220,7 +220,16 @@ static void connection_windows(void) {
     for(int n=0;n<3;n++)desk_connection_poll(&c,&target,&event);
     receive(DESK_OPEN_REPLY,0);incoming.window=6;assert(connection_receive(&c,&target,&event)==1);
     connection_configure(&c,&a);
-    assert(desk_app_present(&a)==1);b.dirty=1;assert(desk_app_present(&b)==1);
+    assert(desk_app_present(&a)==1);
+    ticks+=625;c.cursor=&a;
+    struct desk_connection stale=c;
+    receive(DESK_RELEASE,a.pending_generation);incoming.window=a.window;
+    incoming.surface=a.surface;incoming.serial=a.pending-1;
+    assert(desk_connection_poll(&stale,&target,&event)<0 && stale.failed && a.pending);
+    receive(DESK_RELEASE,a.pending_generation);incoming.window=a.window;
+    incoming.surface=a.surface;incoming.serial=a.pending;
+    assert(desk_connection_poll(&c,&target,&event)==2 && !a.pending && !c.failed);
+    a.dirty=1;assert(desk_app_present(&a)==1);b.dirty=1;assert(desk_app_present(&b)==1);
     alive=0;assert(desk_connection_poll(&c,&target,&event)<0 && c.disconnected && !a.pending && !b.pending);
     assert(!desk_window_dispose(&a) && !desk_window_dispose(&b) && !c.windows);alive=1;
     desk_connection_init(&c);assert(!desk_window_open(&c,&a,"Timeout",400,300));

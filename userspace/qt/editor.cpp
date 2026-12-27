@@ -9,6 +9,9 @@
 #include <QtCore/QSaveFile>
 #include <QtCore/QTimer>
 #include <QtGui/QCloseEvent>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QKeyEvent>
+#include <QtGui/QTextCursor>
 #include <QtGui/QTextDocument>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QInputDialog>
@@ -20,12 +23,88 @@
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QStatusBar>
 
+#if !QT_CONFIG(draganddrop)
+// The reduced native Qt build has no QDrag. Keep a local text copy gesture
+// in the editor until the platform plugin can initiate Wayland drags.
+class EditorText final : public QPlainTextEdit {
+public:
+    using QPlainTextEdit::QPlainTextEdit;
+private:
+    QPoint origin;
+    bool pending = false, dragging = false;
+    int revision = 0;
+
+    void cancelDrag()
+    {
+        pending = dragging = false;
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        cancelDrag();
+        const auto selected = textCursor();
+        origin = event->position().toPoint();
+        const int pos = cursorForPosition(origin).position();
+        if (event->button() == Qt::LeftButton && !event->modifiers() &&
+            pos >= selected.selectionStart() && pos < selected.selectionEnd()) {
+            pending = true;
+            revision = document()->revision();
+            event->accept();
+            return;
+        }
+        QPlainTextEdit::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (!pending) return QPlainTextEdit::mouseMoveEvent(event);
+        dragging |= (event->position().toPoint() - origin).manhattanLength() >= QApplication::startDragDistance();
+        event->accept();
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (!pending || event->button() != Qt::LeftButton) return QPlainTextEdit::mouseReleaseEvent(event);
+        const QPoint point = event->position().toPoint();
+        const bool copy = dragging;
+        cancelDrag();
+        event->accept();
+        if (!viewport()->rect().contains(point) || document()->revision() != revision) return;
+        QTextCursor target = cursorForPosition(point);
+        if (copy) {
+            const auto selected = textCursor();
+            if (!selected.hasSelection() || (target.position() >= selected.selectionStart() &&
+                                              target.position() <= selected.selectionEnd())) return;
+            target.insertText(selected.selectedText());
+        }
+        setTextCursor(target);
+    }
+
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (pending) {
+            cancelDrag();
+            if (event->key() == Qt::Key_Escape) { event->accept(); return; }
+        }
+        QPlainTextEdit::keyPressEvent(event);
+    }
+
+    void focusOutEvent(QFocusEvent *event) override
+    {
+        cancelDrag();
+        QPlainTextEdit::focusOutEvent(event);
+    }
+};
+#else
+using EditorText = QPlainTextEdit;
+#endif
+
 class Editor final : public QMainWindow {
 #ifdef __SRVROS__
     editor_drop drop{};
 #endif
     static constexpr int maxBytes = 1024 * 1024;
-    QPlainTextEdit *text = new QPlainTextEdit(this);
+    QPlainTextEdit *text = new EditorText(this);
     QLabel *position = new QLabel(this);
     QString path, search;
     bool crlf = false, bom = false;
