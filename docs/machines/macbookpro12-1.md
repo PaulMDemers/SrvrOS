@@ -9119,3 +9119,41 @@ then check the policy provider and its exit selector twice. No calls
 through either new interface, no table reads or changes, no storage
 operations or grants. Verify refusal and photo hold in disposable
 Q35 before offering a one-shot launch. Preserve Home and recovery.
+
+### Attended PCI exit policy trial prepared · 2026-12-26
+
+Source `a9eb400e6` on `device/macbookpro12-1/home-acceptance`, release
+`be25b1f1502e46d2`. The [observation procedure](macbookpro12-1-early-ownership.md#pre-limine-pci-policy-observation)
+checks two provider images, the SSD's PCI I/O dispatch and two
+samples of the exit selector before starting Limine. No request to
+Map, Unmap, change translation or invoke an Apple policy method.
+The inherited storage engine, USB timing, Wi-Fi fence and existing
+GPU restrictions remain unchanged.
+
+* All 14 host checks passed. A separate private replay also matched
+  both archived Apple driver tables after relocation, including
+  the SSD dispatch offsets. The receipt audit reproduced exactly.
+* Under Q35/KVM the exact image rejected foreign PCI hardware and
+  held for a photo. Default boot worked after manual restart. A
+  missing observer also held. The unchanged kernel tested separately
+  reached its expected halt. With the installed Ubuntu shim and GRUB
+  in a disposable guest, the exact refusal and both OVMF controls
+  held and cleared the selection. The stable synthetic control showed
+  bits 0. A change in bit 2 produced PolicyDrift despite unchanged low
+  bits. Neither control measured Apple hardware.
+* Local slot replacement and restoration passed, including both
+  injected write failures and rejection of an extra file. Preflight
+  verified Home `67797f99737744c2`, recovery `f9cbab44a38847a8`, the
+  previous descriptor slot, all 594 files on `8adf57e0` and the PCI
+  inventory. Projected EFI reserve 32.38 MiB. The same unprivileged
+  GRUB disk warnings as the previous trial accompanied an empty
+  next entry, independently checked in the environment file.
+
+Private stage and evidence in `efi-policy-f453e1d0b`. No installation
+or pending selection at preparation. The trial always stops for a
+full-screen photo and manual restart. On return verify the launch
+receipt, installed payload, Ubuntu, recovery, selection clearance and
+USB, then correlate the photo with the full release. No kernel log
+expected. Live identity, selector and actual exit behavior remain
+unconfirmed. Even a matching photo cannot establish execution of
+the callback or DMA completion. No ownership grant.
