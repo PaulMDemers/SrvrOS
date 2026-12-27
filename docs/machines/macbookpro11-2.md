@@ -1,14 +1,114 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-19. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-27. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
-Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
-Wi-Fi passed their release checks through the same hub.**
+Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
+WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
+Edimax, Realtek and Netgear USB Wi-Fi passed their release checks through
+the same hub.**
 
 The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Standard Home update on main · 27 December 2026
+
+[PR #783](https://github.com/PaulMDemers/SrvrOS/pull/783) brings the
+controller and Home selection to `ba9d76d80` with Apps `3077f72a7`,
+UI `7ddcbd3e6` and Ports `78ccd539c`. The experimental diagnostics
+remain separate.
+
+A fresh checkout at `6d6ba4b7e` reused the existing driver and produced
+the same compiled profile key as the tested device build. Ordinary
+`make` built the generic ISO and the private Home kernel. Desktop
+staging and Retina qualification selected the same private release
+`d43e2c59673ce497`. Both VM boots passed, including file and screenshot
+persistence and clean unmount with the workspace attached. The host
+checks passed for Pro11,2 and the four Air profiles, along with 445
+staging and 75 trial tests. Physical radio evidence remains on installed
+release `29a9e1c833a69ad5` below.
+
+### Standard Home with built-in Wi-Fi · 27 December 2026
+
+Local commit `6e08b19a4` on `91b45e3c0`, main `d2db8a691` reviewed.
+On this configured Mac, `make`, `make pro112-home`, ordinary desktop
+staging and Retina qualification now select the saved Wi-Fi build.
+The [local driver and wrapping key](../ubuntu-device-agent-setup.md)
+survive a clean build. The generic ISO stays separate.
+
+With the old radio build outputs set aside, ordinary `make` rebuilt the
+kernel byte for byte against native release `29a9e1c833a69ad5`. The EFI
+loader and all 153 initramfs entries matched. The boot configurations
+differed only by release ID. Standard staging and qualification produced
+the same release `cde3eae7f011fbe5`. Both VM checks passed with the USB
+workspace present and missing. The installed image and recovery
+`b9104e58fb899f42` remain unchanged. The two native boots below cover
+the physical radio.
+
+### Saved Wi-Fi in Unified Home · 27 December 2026
+
+Local commit `c26648e29` on `0b567bc6a`, main `d2db8a691` reviewed.
+The [private build](../ubuntu-device-agent-setup.md) enables the existing
+BCM4360 profile store with a Pro-specific wrapping key and USB file.
+Choose **Save & join** once. Later boots try the saved network before
+opening Settings. **Connect** still supports one-time use.
+
+**Installed and verified on this Mac** with private release
+`29a9e1c833a69ad5`. The operator confirmed both boots. The first
+session (`session-00066397ee134595-00`) saved one profile. The next
+(`session-00066397f1cca6b5-00`) joined automatically with one saved
+profile and no further save. Both used the built-in BCM4360, completed
+WPA2 and DHCP, received three of three gateway replies, and shut down
+cleanly. Neither reported a profile error or connection loss.
+
+Both sessions matched the same pre-boot record. Separate archive replays
+verified all eight logs. The USB profile was 544 bytes with no temporary
+file left over. All 556 prior workspace files were unchanged. The installed
+image and recovery `b9104e58fb899f42` matched their private archives.
+Keep the USB workspace attached on future boots. Forget and link-loss
+recovery have been tested in the controller model.
+
+### Built-in Wi-Fi in Unified Home · 27 December 2026
+
+**Working session-only release `aa304d442c7d9aeb` from `4b75087e6`.** The
+operator confirmed Wi-Fi worked. Session `session-00066397c3c442d3-00`
+used the built-in BCM4360 at 02:00.0. The normal Retina path completed
+both graphics checks and displayed 982 frames. Settings offered 13
+networks. The manual WPA2 join completed on channel 6, all 36 protected
+receive frames validated, DHCP configured the interface and the gateway
+answered three of three pings. This checks the local network only.
+
+The connection remained active until Home exited. The controller stopped,
+cleared its lease, removed the keys and retired. The desktop exited cleanly
+and the USB workspace synced and unmounted. All four archived logs matched
+on replay, all 552 prior workspace files were unchanged, and the installed
+current and recovery payloads matched the external archive. Keep this
+private image archived. Passwords last one session in that release.
+
+Local commit `6b9a608b3` on `31728aff6`, main `51c7b2c33` reviewed.
+The [experimental Home build](../ubuntu-device-agent-setup.md) matches
+02:00.0 and STA 106b:0134 rev 2420. It opens Settings, accepts a session
+password and tests the gateway after DHCP. This build uses the polling
+Haswell driver with its own DMA pool, separate from the supervised RX
+model. Hardware recovery from a stalled device remains unproven.
+
+Release `854fd522c9e551c4` passed both VM boots, then returned to
+Ubuntu before desktop or radio startup on this Mac. Matched session
+`session-0006639782b15dfe-00` recorded 61 page tables and 75,536 µs
+before allocation, past the 75,000 µs limit. No target reads or writes.
+Input and the USB workspace were ready. Recovery `b9104e58fb899f42`
+and the 548 prior workspace files were verified on return.
+
+Local follow-up `4b75087e6` moves the private kernel's 64 process
+records to direct-mapped RAM. The kernel's mapped span drops from
+45 to 32 two-MiB regions. A clean first-pass timeout before publication
+can use the boot framebuffer for Settings. The graphics deadlines and
+flip admission are unchanged. The STA reports bus 2 and leaves the
+D11 interrupt mask unchanged during polled startup. The timeout model,
+manual WPA2 join, DHCP, disconnect and reconnect tests passed.
+Release `aa304d442c7d9aeb` also passed both VM boots with 88 desktop
+frames in the workspace case. The VM has no BCM4360.
 
 ### Automatic battery monitoring
 
@@ -103,7 +203,9 @@ failure stops the worker without attempting another command.
 ### Standard offline Unified Home
 
 On MacBookPro11,2 with board `Mac-3CBD00234E554E41`, ordinary desktop
-staging selects the [tested offline Unified Home recipe](#offline-unified-home-on-the-internal-display).
+staging selects [Home with saved Wi-Fi](#current-handoff) when the private
+driver package is configured. Other installations of this board use the
+[tested offline recipe](#offline-unified-home-on-the-internal-display).
 Build with the pinned Apps, UI and Ports checkouts. Use the compact UUID
 of the prepared USB workspace. The following commands build and stage
 only. They do not install, arm a boot or change the Ubuntu default.

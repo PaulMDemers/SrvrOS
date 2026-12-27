@@ -183,6 +183,40 @@ static void broker112_report(void) {
         (uint64_t)broker112.exited,(uint64_t)broker112.status,(uint64_t)broker112.clean,(uint64_t)broker112.stale,(uint64_t)broker112.stage_free,(uint64_t)broker112.freed);
 #endif
 }
+#ifdef SRVROS_PRO112_WIFI
+#include "bcm4360_sta.h"
+#include "pro112_wifi_display.h"
+static bool wifi_fb112;
+#endif
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
+/* Open the first user address space only after the radio controller
+ * has mapped its BARs. Drain the desktop before it retires the mapping. */
+static bool b112_launch_desktop(void) {
+    uint64_t token=process_lifetime_create();
+    bool drained=false;
+    struct process_lifetime_status tree={0};
+    broker112.exited=token && process_lifetime_run(token,"/fat/bin/deskd",
+#ifdef SRVROS_PRO112_INTERACTIVE
+#ifdef SRVROS_PRO112_WIFI
+        wifi_fb112 ? "--home-wifi --internal --scale=2" :
+#endif
+        home112_hold ? "--home-apps --scale=2" : "--apps --scale=2",
+#else
+        "--pro112-apps --scale=2",
+#endif
+        &broker112.status);
+    if (token && process_lifetime_revoke(token)) {
+        uint64_t start=timer_monotonic_us();
+        do {
+            if (!process_lifetime_drain(token) || !process_lifetime_status(token,&tree)) break;
+            if (!tree.members) { drained=process_lifetime_release(token); break; }
+            scheduler_yield();
+        } while (timer_monotonic_us()-start<2000000);
+    }
+    console_printf("pro112-tree: peak=%u remaining=%u retired=%u\n",tree.peak,tree.members,(uint64_t)drained);
+    return drained;
+}
+#endif
 static void broker112_run(void) {
     uint32_t a,b,c,d;
     __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
@@ -215,25 +249,11 @@ static void broker112_run(void) {
     if (broker112.excluded) {
         __asm__ volatile("sti":::"memory");
 #if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
-        uint64_t token=process_lifetime_create();
-        bool drained=false;
-        struct process_lifetime_status tree={0};
-        broker112.exited=token && process_lifetime_run(token,"/fat/bin/deskd",
-#ifdef SRVROS_PRO112_INTERACTIVE
-            home112_hold ? "--home-apps --scale=2" : "--apps --scale=2",
+#ifdef SRVROS_PRO112_WIFI
+        bool drained=unified112 && !broker112.vm ? pro112_wifi_run(b112_launch_desktop) : b112_launch_desktop();
 #else
-            "--pro112-apps --scale=2",
+        bool drained=b112_launch_desktop();
 #endif
-            &broker112.status);
-        if (token && process_lifetime_revoke(token)) {
-            uint64_t start=timer_monotonic_us();
-            do {
-                if (!process_lifetime_drain(token) || !process_lifetime_status(token,&tree)) break;
-                if (!tree.members) { drained=process_lifetime_release(token); break; }
-                scheduler_yield();
-            } while (timer_monotonic_us()-start<2000000);
-        }
-        console_printf("pro112-tree: peak=%u remaining=%u retired=%u\n",tree.peak,tree.members,(uint64_t)drained);
         if (!drained) { __asm__ volatile("cli":::"memory"); return; }
 #else
 #ifdef SRVROS_PRO112_FORCED
@@ -379,7 +399,11 @@ static void live112_run(void) {
     console_printf("pro112-live-input: ready=%u\n",(uint64_t)input);
     if (!input || !qualified112) return;
 #ifdef SRVROS_PRO112_INTERACTIVE
+#ifdef SRVROS_PRO112_WIFI
+    if (unified112) console_write("Built-in Wi-Fi reconnects automatically. For a new network choose Save & join in Settings, type the password and press Enter. Look for Ping OK. Leave USB attached. Return to console to finish.\n");
+#else
     if (unified112) console_write("Unified Home. Test brightness, volume and Settings. Keep USB attached. Return to console to finish.\n");
+#endif
     else if (home112_hold)
         console_write("USB Home. Save a NEW note in Text, reopen it, then Return to console. Leave USB attached. Power off if halted.\n");
     else console_write("RAM desktop. Drag Text. Open Help with Command-Space, scroll and resize. Return to console to restore and reboot. Power off if halted.\n");

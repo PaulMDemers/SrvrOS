@@ -232,7 +232,11 @@ void osl_delay(unsigned us) {
         timeout(DELAY_FAILED,us);
     }
 }
+#ifdef SRVROS_PRO112_WIFI
+unsigned osl_pci_bus(void *os) { (void)os;return 2; }
+#else
 unsigned osl_pci_bus(void *os) { (void)os;return 3; }
+#endif
 unsigned osl_pci_slot(void *os) { (void)os;return 0; }
 unsigned osl_pci_read_config(void *os,unsigned off,unsigned n) {
     (void)os;
@@ -834,10 +838,14 @@ void osl_os_close_image(void *image) {}
 bool sta_matches(uint16_t vendor,uint16_t device) {
     return vendor==0x14e4 && device==0x43a0 && wlc_chipmatch(vendor,device);
 }
-static bool matched_air(const struct sta_revision *r) {
+static bool matched_board(const struct sta_revision *r) {
     return r->vendor==0x14e4 && r->device==0x43a0 && r->chip==0x4360 && r->bus==PCI &&
         r->chiprev==3 && r->core==42 && r->phy==11 && r->phyrev==1 && r->radio==0x42069000 &&
+#ifdef SRVROS_PRO112_WIFI
+        r->board_vendor==0x106b && r->board==0x134 && r->boardrev==0x2420 && !r->analog && !r->nvram;
+#else
         r->board==0x117 && r->boardrev==0x2205;
+#endif
 }
 
 /* The first producer wrap proposes a power-of-two ring size. Accept it
@@ -1797,7 +1805,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         step(3,"Checking board and radio revisions");
         void *iface=wlc_wlcif_get_by_index(core,0);
         out->queried=iface && !wlc_ioctl(core,GET_REVINFO,&out->rev,sizeof(out->rev),iface);
-        if(prepare && out->queried && !out->error && !out->refused && matched_air(&out->rev))
+        if(prepare && out->queried && !out->error && !out->refused && matched_board(&out->rev))
             prepare_radio(&unit,core,iface);
         step(13,"Detaching the driver");
         out->pending=wlc_detach(core);
@@ -1810,7 +1818,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     data_buffer=returned_data=NULL;
     session_os=NULL;held_buffer=NULL;bus=NULL;result=NULL;
     return out->ring_count==out->ring_frees && out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
-        !out->active && !out->packets && !out->error && !out->down_pending && matched_air(&out->rev) &&
+        !out->active && !out->packets && !out->error && !out->down_pending && matched_board(&out->rev) &&
         (!prepare || !ops->master || out->received) &&
         (!prepare || (out->up && out->powered && out->ring_valid && out->map_count==out->unmaps));
 }
