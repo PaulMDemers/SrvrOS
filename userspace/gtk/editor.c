@@ -27,6 +27,54 @@ typedef struct {
 #endif
 } Editor;
 
+#ifdef SRVROS_GTK_BUNDLE
+/* GDK Wayland queues a DELETE request but retires the drag selection
+ * synchronously on dnd-finished. Track the actual source range so a late
+ * request cannot delete whatever the user selects next. */
+typedef struct {
+    GtkTextBuffer *buffer;
+    GtkTextMark *first, *last;
+    char *text;
+} DragRange;
+
+static void free_drag_range(gpointer data) {
+    DragRange *range = data;
+    gtk_text_buffer_delete_mark(range->buffer, range->first);
+    gtk_text_buffer_delete_mark(range->buffer, range->last);
+    g_object_unref(range->buffer);
+    g_free(range->text);
+    g_free(range);
+}
+
+static void finish_drag(GdkDragContext *context, DragRange *range) {
+    if (gdk_drag_context_get_selected_action(context) != GDK_ACTION_MOVE) return;
+    GtkTextIter a, b;
+    gtk_text_buffer_get_iter_at_mark(range->buffer, &a, range->first);
+    gtk_text_buffer_get_iter_at_mark(range->buffer, &b, range->last);
+    if (gtk_text_iter_compare(&a, &b) >= 0) return;
+    g_autofree char *current = gtk_text_buffer_get_text(range->buffer, &a, &b, TRUE);
+    if (!strcmp(current, range->text))
+        gtk_text_buffer_delete_interactive(range->buffer, &a, &b, TRUE);
+}
+
+static void begin_drag(GtkWidget *widget, GdkDragContext *context, Editor *e) {
+    GtkTextIter a, b;
+    if (!gtk_text_buffer_get_selection_bounds(e->buffer, &a, &b)) return;
+    DragRange *range = g_new0(DragRange, 1);
+    range->buffer = g_object_ref(e->buffer);
+    range->first = gtk_text_buffer_create_mark(e->buffer, NULL, &a, FALSE);
+    range->last = gtk_text_buffer_create_mark(e->buffer, NULL, &b, TRUE);
+    range->text = gtk_text_buffer_get_text(e->buffer, &a, &b, TRUE);
+    g_object_set_data_full(G_OBJECT(context), "editor-drag", range, free_drag_range);
+    g_signal_connect(context, "dnd-finished", G_CALLBACK(finish_drag), range);
+}
+
+static void drag_delete(GtkWidget *widget, GdkDragContext *context, gpointer data) {
+    if (g_object_get_data(G_OBJECT(context), "editor-drag"))
+        g_signal_stop_emission_by_name(widget, "drag-data-delete");
+}
+#endif
+
 static char *contents(Editor *e) {
     GtkTextIter start, end;
     gtk_text_buffer_get_bounds(e->buffer, &start, &end);
@@ -307,6 +355,10 @@ int main(int argc, char **argv) {
     gtk_text_view_set_top_margin(e.view, 12);
     gtk_text_view_set_bottom_margin(e.view, 12);
     e.buffer = gtk_text_view_get_buffer(e.view);
+#ifdef SRVROS_GTK_BUNDLE
+    g_signal_connect(e.view, "drag-begin", G_CALLBACK(begin_drag), &e);
+    g_signal_connect(e.view, "drag-data-delete", G_CALLBACK(drag_delete), NULL);
+#endif
     e.status = GTK_LABEL(gtk_label_new(NULL));
     gtk_widget_set_margin_end(GTK_WIDGET(e.status), 12);
     gtk_widget_set_margin_top(GTK_WIDGET(e.status), 5);

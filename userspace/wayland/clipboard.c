@@ -232,6 +232,8 @@ static void get_device(Client *c, Resource *r, uint32_t id, Resource *seat) {
     refresh();
 }
 
+struct wl_resource *clipboard_device(void) { return clip.device; }
+
 void clipboard_bind(Client *c, void *data, uint32_t version, uint32_t id) {
     static const struct wl_data_device_manager_interface impl = {
         .create_data_source = create_source, .get_data_device = get_device

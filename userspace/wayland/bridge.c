@@ -515,6 +515,7 @@ static void keyboard_focus(struct view *v) {
         if (host.keyboard && host.keys.focused)
             wl_keyboard_send_leave(host.keyboard, wl_display_next_serial(host.display), host.focus->surface);
         keyboard_reset(&host.keys);
+        drag_modifier(0);
         host.swallow = 0;
         host.focus = v;
         clipboard_focus(v ? &v->app : NULL);
@@ -582,6 +583,7 @@ static void keyboard_input(const struct desk_packet *packet) {
     int changed = depressed != host.keys.depressed || locked != host.keys.locked;
     int modifier = key.usage == 0x39 || (key.usage >= 0xe0 && key.usage <= 0xe7);
     host.keys.depressed = depressed;
+    drag_modifier(!!(key.modifiers & SRV_KEY_SHIFT));
     host.keys.locked = locked;
     /* A modifier transition is followed by its mask. For ordinary keys,
      * resync first if the modifier changed while another app had focus. */
@@ -694,12 +696,20 @@ static void input(struct view *v, const struct desk_packet *p) {
             return;
         }
     }
+    /* A remote offer is already at its release coordinates. Local hover
+     * packets cannot change its destination or perform an early drop. */
+    if (drag_active() && !host.pressed) {
+        if (!down) return;
+        drag_cancel();
+    }
     if (drag_active()) {
         if (p->type != DESK_POINTER) return;
         drag_motion(contains(target, x, y) ? target->surface : NULL, now(),
                     wl_fixed_from_int(x - target->x), wl_fixed_from_int(y - target->y));
         if (!down) {
-            drag_release();
+            if (p->serial && p->surface) {
+                if (!drag_export(&v->app, p)) drag_cancel();
+            } else drag_release();
             pointer_leave();
         }
         return;
@@ -859,6 +869,9 @@ static int desktop(void) {
                 v->reconfigure = 1;
                 configure(v);
             }
+        } else if (p.type == DESK_TEXT_DROP) {
+            if (!p.width || (v->top && !v->child && !v->close_requested && contains(v, p.x, p.y)))
+                drag_packet(window, v->surface, &p);
         } else if (p.type == DESK_POINTER || p.type == DESK_SCROLL || p.type == DESK_CONTEXT) {
             input(v, &p);
         } else if (p.type == DESK_FOCUS) {
@@ -877,6 +890,7 @@ static int desktop(void) {
         } else clipboard_packet(&p);
     }
     desk_open_document_tick(&host.drop, host.connection.server);
+    drag_pump();
     clipboard_pump();
     if (dispose_closed()) return -1;
     FOR_VIEWS(v) {

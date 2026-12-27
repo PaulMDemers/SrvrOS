@@ -999,6 +999,47 @@ static void route_from_files(struct session *s,const char *path) {
         memcpy(p.text,path+offset,n);incoming(s,42,&p);offset+=n;
     }
 }
+static void text_drop_routing(void) {
+    struct session *s=route_fixture();
+    s->scene.focus=1;
+    s->clients[0].pid=s->children[0]=77;s->children[1]=42;
+    s->scene.windows[0].frame.x=620;
+    for(int i=0;i<2;i++) {
+        s->scene.windows[i].application=0;
+        s->child_editor[i]=i+1;
+        strcpy(s->child_extensions[i]," txt ");
+    }
+    struct desk_packet packet=desk_packet_new(DESK_TEXT_DROP);
+    packet.window=2;packet.width=90;packet.value=DESK_DROP_MOVE;
+    memset(packet.text,'a',sizeof(packet.text));
+    s->modifiers=SRV_KEY_SHIFT;
+    struct client *dest=&s->clients[0];
+    for(int attempt=0;attempt<4;attempt++) {
+        pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,200,0,0);
+        assert(s->drop.source==2 && s->drop.target==1 && s->drop.action==DESK_DROP_MOVE);
+        packet.serial=s->drop.serial;packet.height=0;
+        incoming(s,42,&packet);
+        assert(!dest->input_count);
+        packet.height=attempt==0?87:88;
+        if(attempt==1)packet.text[0]=(char)0xff;
+        if(attempt==2)dest->identity++;
+        incoming(s,42,&packet);
+        if(attempt==2)dest->identity--;
+        packet.text[0]='a';
+        if(attempt!=3)assert(!dest->input_count);
+    }
+    assert(dest->input_count==2 && dest->input[1].height==88);
+    assert(dest->input[0].x==79 && dest->input[0].y==96);
+    struct desk_packet ack=desk_packet_new(DESK_TEXT_DROP);
+    ack.value=DESK_DROP_MOVE;ack.serial=packet.serial;ack.window=2;
+    incoming(s,42,&ack);assert(s->drop.source && s->scene.focus==1);
+    ack.window=1;incoming(s,77,&ack);
+    assert(!s->drop.source && s->scene.focus==0);
+    unsigned count=s->clients[1].input_count;
+    incoming(s,77,&ack);assert(count==s->clients[1].input_count);
+    puts("text-drop: PASS validated chunks, destination coordinates, authenticated completion and replay");
+}
+
 static void editor_drop_routing(void) {
     struct session *s=route_fixture();
     s->scene.focus=1;
@@ -2059,6 +2100,7 @@ int main(int argc,char **argv) {
     dynamic_registry();
     document_routing_failures();
     editor_drop_routing();
+    text_drop_routing();
     wallpaper_removal_order();
     wifi_input_edges();
     sound_menu_controls();

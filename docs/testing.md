@@ -319,6 +319,7 @@ test and writes Q35 receipts under `build/browser-glib-prereq/`.
 | [ATK notifications and PNG export on native Wayland](wayland.md#native-atk-and-gdkpixbuf) after the ATK and GdkPixbuf port build | `tools/host-env.sh python3 tools/wayland_smoke.py --gtk-deps --extend --kernel build/kernel/srvros.elf` | `wayland` |
 | [Native GDK and GTK 3 on Wayland](wayland.md#native-gdk-and-gtk-3-on-wayland) after the GTK port build | `tools/host-env.sh python3 tools/wayland_smoke.py --gtk --kernel build/kernel/srvros.elf` | `wayland` |
 | [Multiple files and dragged text](wayland.md#selected-text) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drag-data` | `desktop-toolkits` |
+| [Copy and move text between two processes](wayland.md#selected-text) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer` | `desktop-toolkits` |
 | [Files to running GTK and Qt editors](wayland.md#local-file-drops) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops` | `desktop-toolkits` |
 | [Files and toolkit editor associations](wayland.md#desktop-image) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents` and repeat with `--live-documents` | `desktop-toolkits` |
 | [Standard desktop with GTK and Qt editors](wayland.md#desktop-image) after `make DESKTOP_TOOLKITS=1 all` | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py` | `desktop-toolkits` |

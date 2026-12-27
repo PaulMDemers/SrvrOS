@@ -3,6 +3,28 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Cross-application selections
+
+2026-12-27. OS `cdd4ded7d`, Apps `3077f72a7`, UI `7ddcbd3e6`,
+ports `78ccd53` with the companion OS changes. The GUI, Files,
+lifecycle wait, desktop session and Linux Wayland socket tests passed.
+The Linux GTK and Qt bridge checks passed. Linux Qt received UTF-8
+through an offer and sent the same bytes back via QDrag.
+
+The 512 MiB Q35 [selection transfer](../wayland.md#selected-text)
+test passed on the toolkit ISO. Two independent GTK processes copied
+then moved `café` using separate Wayland seats. The disposable AHCI
+disk contained both inserts and one source deletion with CRLF intact.
+GTK tracks the original range because its queued deletion can outlive
+the drag selection. See `build/review/desktop-toolkits/text-transfer.log`
+and `build/review/qt-widgets/transfer.log`.
+
+The clean `--build drag-probe` compiled the native Qt drag, Widgets,
+Wayland plugin and editor objects with QDrag enabled. The guest still
+uses the earlier Qt archives. The new Qt port requires a full static
+library build and mixed GTK/Qt guest validation.
+No physical staging.
+
 ## General Wayland drag and drop
 
 2026-12-26. OS base `7a0b472bf`, Apps `3077f72a7`, UI `7ddcbd3e6` and

@@ -23,6 +23,8 @@ static struct wl_surface *origin, *destination;
 static struct wl_data_offer *entered;
 static unsigned enter_serial, drops, leaves, motions, finished, performed, action;
 static int cancelled_drags;
+static unsigned supported = 1, routed;
+static struct desk_packet route[4];
 static const char *mime, *payload;
 
 int drag_claim_icon(struct wl_resource *surface) { return 0; }
@@ -50,6 +52,11 @@ struct desk_packet desk_packet_new(uint32_t type) {
 }
 
 int desk_send(uint64_t target, const struct desk_packet *packet) {
+    if (packet->type == DESK_TEXT_DROP) {
+        assert(target == 1 && routed < 4);
+        route[routed++] = *packet;
+        return 0;
+    }
     if (target == peer.pid) clipboard_packet(packet);
     else desk_clipboard_request(&store, &peer, 1, packet, clock_us / 10000);
     return 0;
@@ -82,7 +89,7 @@ static void global(void *d, struct wl_registry *r, uint32_t id, const char *name
 static void offer_type(void *d, struct wl_data_offer *o, const char *type) {
     if (mime) assert(!strcmp(type, mime));
 }
-static void offer_actions(void *d, struct wl_data_offer *o, uint32_t mask) { assert(mask == 1); }
+static void offer_actions(void *d, struct wl_data_offer *o, uint32_t mask) { assert(mask == supported); }
 static void offer_action(void *d, struct wl_data_offer *o, uint32_t chosen) { action = chosen; }
 static void offered(void *d, struct wl_data_device *dev, struct wl_data_offer *offer) {
     static const struct wl_data_offer_listener listener = {
@@ -98,7 +105,7 @@ static void enter(void *d, struct wl_data_device *dev, uint32_t serial, struct w
 }
 static void leave(void *d, struct wl_data_device *dev) { ++leaves; }
 static void motion(void *d, struct wl_data_device *dev, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
-    assert(x == 12 && y == 13);
+    assert((x == 12 && y == 13) || (x == wl_fixed_from_int(7) && y == wl_fixed_from_int(9)));
     ++motions;
 }
 static void drop(void *d, struct wl_data_device *dev) { ++drops; }
@@ -113,7 +120,7 @@ static void target(void *d, struct wl_data_source *src, const char *type) {
 static void cancel_drop(void *d, struct wl_data_source *src) { ++cancelled_drags; }
 static void complete(void *d, struct wl_data_source *src) { ++finished; }
 static void performed_drop(void *d, struct wl_data_source *src) { ++performed; }
-static void chosen(void *d, struct wl_data_source *src, uint32_t mask) { assert(mask == 1 || mask == 0); }
+static void chosen(void *d, struct wl_data_source *src, uint32_t mask) { assert(mask == 1 || mask == 2 || mask == 0); }
 
 static void selected(void *d, struct wl_data_device *dev, struct wl_data_offer *offer) {
     selection = offer;
@@ -163,7 +170,7 @@ static struct wl_data_source *start(uint32_t serial) {
     struct wl_data_source *src = wl_data_device_manager_create_data_source(manager);
     wl_data_source_add_listener(src, &listener, NULL);
     wl_data_source_offer(src, mime);
-    if (protocol >= 3) wl_data_source_set_actions(src, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    if (protocol >= 3) wl_data_source_set_actions(src, supported);
     wl_data_device_start_drag(device, src, origin, NULL, serial);
     events();
     return src;
@@ -212,6 +219,100 @@ static void transfer(const char *type, const char *data) {
     wl_data_source_destroy(src);
     requests();
     entered = NULL;
+}
+
+static void test_relay(void) {
+    struct desk_packet release = {.serial = 501, .surface = DESK_DROP_MOVE};
+    unsigned completed = finished, canceled = cancelled_drags;
+    mime = "text/plain;charset=utf-8";
+    payload = "A long UTF-8 text selection that spans more than one desktop packet. "
+              "A second sentence with café and 日本語.";
+    supported = 3;
+    drag_grab(surfaces[0], 101, 0, 0);
+    struct wl_data_source *src = start(101);
+    wl_data_offer_accept(entered, enter_serial, mime);
+    wl_data_offer_set_actions(entered, 3, 2);
+    events();
+    assert(action == DESK_DROP_COPY);
+    drag_modifier(1);
+    events();
+    assert(action == DESK_DROP_MOVE);
+    assert(drag_export(&window, &release));
+    events();
+    drag_pump();
+    drag_pump();
+    assert(routed == 2 && route[0].width == strlen(payload) && route[1].height == sizeof(route[0].text));
+    assert(!memcmp(route[0].text, payload, sizeof(route[0].text)));
+    assert(!memcmp(route[1].text, payload + route[1].height, strlen(payload) - route[1].height));
+    struct desk_packet ack = {.serial = 500, .window = 1, .value = DESK_DROP_MOVE};
+    drag_packet(&window, surfaces[0], &ack);
+    assert(finished == completed);
+    ack.serial++;
+    drag_packet(&window, surfaces[0], &ack);
+    events();
+    assert(finished == completed + 1 && cancelled_drags == canceled);
+    wl_data_offer_destroy(entered);
+    wl_data_source_destroy(src);
+    requests();
+
+    /* Play the packets into the other surface as an independent seat. */
+    mime = NULL;
+    supported = DESK_DROP_MOVE;
+    for (unsigned i = 0; i < 2; ++i) {
+        route[i].x = 7; route[i].y = 9;
+        drag_packet(&window, surfaces[1], &route[i]);
+        assert(drag_active() == (i == 1));
+    }
+    events();
+    wl_data_offer_accept(entered, enter_serial, "text/plain");
+    wl_data_offer_set_actions(entered, 3, 2);
+    events();
+    drag_pump();
+    events();
+    assert(action == DESK_DROP_MOVE && !drag_active());
+    char bytes[256];
+    int fd = receive(entered, "text/plain");
+    assert(read(fd, bytes, sizeof(bytes)) == (ssize_t)strlen(payload));
+    assert(!memcmp(bytes, payload, strlen(payload)));
+    close(fd);
+    wl_data_offer_finish(entered);
+    wl_data_offer_destroy(entered);
+    requests();
+    assert(routed == 3 && route[2].serial == 501 && route[2].value == DESK_DROP_MOVE && !route[2].width);
+
+    /* A target that finishes without fetching the selection cannot
+     * authorize removal of the original. */
+    for (unsigned i = 0; i < 2; ++i) {
+        route[i].serial = 503;
+        drag_packet(&window, surfaces[1], &route[i]);
+    }
+    events();
+    wl_data_offer_accept(entered, enter_serial, "text/plain");
+    wl_data_offer_set_actions(entered, 3, 2);
+    events();
+    drag_pump();
+    events();
+    wl_data_offer_finish(entered);
+    wl_data_offer_destroy(entered);
+    requests();
+    assert(routed == 4 && route[3].serial == 503 && !route[3].value);
+
+    /* Missing acknowledgement must never complete a move. */
+    mime = "text/plain";
+    drag_grab(surfaces[0], 102, 0, 0);
+    src = start(102);
+    release.serial++;
+    assert(drag_export(&window, &release));
+    events();
+    clock_us += 6000000;
+    drag_pump();
+    events();
+    assert(cancelled_drags == canceled + 1 && finished == completed + 1);
+    wl_data_offer_destroy(entered);
+    wl_data_source_destroy(src);
+    requests();
+    drag_modifier(0);
+    supported = 1;
 }
 
 static void test_drag(void) {
@@ -265,6 +366,8 @@ static void test_drag(void) {
     drag_release();
     events();
     assert(!drag_active() && drops == 3 && store.version == 2);
+    if (protocol >= 3) test_relay();
+    assert(store.version == 2);
     wl_proxy_destroy((struct wl_proxy *)origin);
     wl_proxy_destroy((struct wl_proxy *)destination);
     wl_compositor_destroy(compositor);
