@@ -10,6 +10,44 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### D11 to PCIe DMA address evidence · 26 December 2026
+
+Start at `e1a5d9465` on #681 with main `7bc67a9c2` reviewed. Matched
+branch UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. What
+independent evidence ties the D11 address pair to the DMA address
+on PCIe? Check the Pro receive transport against driver sources and
+available Mac evidence. Keep model predictions separate from device
+observations. Stop on ambiguous address bits or missing evidence.
+No native DMA, live register writes, installation or reboot.
+
+At `dc97db1e7` the [address checks](macbookpro11-2-bcm4360-reset-trial.md#d11-client-addresses-and-predicted-pcie-requests)
+predict the full low word as the PCIe IOVA for high word 0x80000000
+with zero address extension. The archived EROM assigns the upper
+half of the backplane to PCIe Gen2 port 1. D11 IOST 0x1008 reports
+DMA64. The Linux and FreeBSD driver conventions agree with the
+unmodified STA object at five simulated pool placements.
+
+The hosted VT-d walker previously ignored bits above 47 and could
+alias a raw D11 address to the low page. It now rejects that input.
+Simulated receives resolve the descriptor page and packet slots
+through the 02:00.0 context. All 16 combinations of ring and packet
+bits 31:30 resolved only to the expected pages with the correct
+permissions. The test changes no kernel or native boot policy.
+
+Both archived inputs passed all 349 cases each. The private host
+harness and 148 public receive tests passed normally and with ASan
+and UBSan. The EROM and D11 clock tests, eight archive sessions,
+2,889 rejected mutations, 357 Pro Python checks, private query,
+kernel build and related PCI, DMA, IRQ, Air and Pro regressions passed.
+
+**Next question.** Can an independent observation of a descriptor
+read and packet write be paired with this Pro's D11 registers and
+nonidentity DMA mappings? Ubuntu currently has no driver bound to
+the D11 child. Neither the archived fenced boots nor the hosted tests
+measure emitted PCIe addresses. Keep native DMA blocked. The firmware
+handoff, remapper ownership and PHY, PLL and PCI configuration questions
+remain open. No installation, reboot or physical DMA trial occurred.
+
 ### STA supervised receive and teardown · 26 December 2026
 
 Start at `b67fd1ec8` on #681 with main `7bc67a9c2` reviewed. Matched

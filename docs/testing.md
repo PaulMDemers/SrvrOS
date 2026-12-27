@@ -465,12 +465,35 @@ make test-pro112-sta-start-local BCM4360_DIR="$external_dir" \
     PRO112_CLOCK_SESSION="$clock_session" PRO112_STA_TRACE="$reply_trace"
 ```
 
-Each invocation starts 345 fresh processes. For each of two modeled D11
+To check the [D11 and PCIe address evidence](machines/macbookpro11-2-bcm4360-reset-trial.md#d11-client-addresses-and-predicted-pcie-requests)
+without the private object, run
+
+```sh
+make test-pro112-erom test-pro112-d11clock test-pro112-rx
+python3 -B tools/pro112_d11_dma.py "$erom_session" "$clock_session"
+build/tests/pro112-rx d11-address
+```
+
+The Python check uses two fenced archives and requires the full PCIe
+Gen2 port 1 extent and D11 DMA64 bit. The public C case uses generated
+page tables to test all 16 combinations of bits 31 and 30 in the ring
+and packet addresses. The hosted receive device must read the ring
+through the predicted address and write each sample through its
+descriptor with the required permissions. Raw tagged addresses cannot
+alias a lower VT-d leaf. These checks supply no live DMA observation.
+
+Each private invocation starts 349 fresh processes. For each of two modeled D11
 clock responses, check a held request, withheld idle evidence, a duplicate
 mapping in the last descriptor and a lost interrupt route. Interrupt
 each of 33 PCI and 47 queue operations separately. Every process must
 retain the interrupted session, reject reuse and leave bus mastering
 off. A valid GSI 18 peer must still complete an interrupt.
+
+Four additional runs move the simulated OSL pool to 0x41000000,
+0x81000000, 0xc1000000 and 0xffef0000. Require the vendor's RX and
+four TX bases and all 256 receive descriptors to match the assigned
+addresses, with no address-extension bits. Each transcript has its
+own digest. Stop at the first producer without mapping these pools.
 
 Nine additional cases use the [extended host model](machines/macbookpro11-2-bcm4360-reset-trial.md#checking-the-vendor-initialization-and-up-returns).
 Require both vendor returns, a zero up result and three successful

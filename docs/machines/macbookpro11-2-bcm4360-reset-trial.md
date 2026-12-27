@@ -3910,6 +3910,79 @@ translation, an independent CPU deadline or safe native reset. The
 earlier PLL, PHY, PCI mask and firmware ownership questions remain
 open. No boot path was enabled.
 
+### D11 client addresses and predicted PCIe requests
+
+26 December 2026. For the tested 32-bit DMA profile the predicted
+PCIe address is the complete low word. The D11 high word must be
+0x80000000 and the address-extension field must be zero. This is a
+prediction about the **device address before VT-d translation**.
+Only the remapping tables select the host physical page.
+
+**Independent Pro observations.** The [archive check](../../tools/pro112_d11_dma.py)
+revalidated the two EROM passes in session `0006631406834d34-00`
+and the separate D11 wrapper samples in `00066329f3017f70-00`.
+The PCIe Gen2 component (0x83c, revision 1) describes a slave region
+on port 1 starting at 2^63 with size 2^63. No other decoded region
+intersects that upper half. The default responder's last range ends
+exactly at the start of this window. Both D11 revision 42 wrapper
+samples returned IOST 0x1008 at +0x500 with reset asserted. This
+identifies the target core and DMA64 capability. The EROM range alone
+cannot determine which address bits reach the host.
+
+**Driver comparison.** Linux [BCMA](https://github.com/torvalds/linux/blob/v6.12/drivers/bcma/core.c#L131-L147)
+uses [IOST bit 12](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_regs.h#L32-L36)
+to select the PCI client's [DMA64 translation](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma.h#L461-L464).
+The [brcmsmac offsets](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/broadcom/brcm80211/brcmsmac/dma.c#L561-L576)
+apply to both [packet descriptors](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/broadcom/brcm80211/brcmsmac/dma.c#L661-L682)
+and [ring bases](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/broadcom/brcm80211/brcmsmac/dma.c#L725-L738).
+FreeBSD's [Gen2 WLAN table](https://github.com/freebsd/freebsd-src/blob/releng/14.3/sys/dev/bhnd/bhndb/bhndb_pci_hwdata.c#L629-L635)
+and [Gen2 constants](https://github.com/freebsd/freebsd-src/blob/releng/14.3/sys/dev/bhnd/cores/pcie2/bhnd_pcie2_reg.h#L26-L30)
+place the client base at 0x8000000000000000 with selector mask
+0xc000000000000000. The [host model](../../tools/pro112_d11_address.h)
+checks that selector before subtracting the base. It rejects any
+remaining upper bits, extension bits 17:16, zero lengths or spans
+crossing 4 GiB. It makes no prediction for other modes.
+
+| Hosted operation | D11 high | D11 low | Predicted PCIe byte range | Device permission |
+| --- | --- | --- | --- | --- |
+| Fetch RX descriptors | 0x80000000 | 0x01019000 | 0x01019000–0x01019fff | Read |
+| Write slot 0 | 0x80000000 | 0x04000000 | 0x04000000–0x040007ff | Write |
+| Write slot 255 | 0x80000000 | 0x0407f800 | 0x0407f800–0x0407ffff | Write |
+
+**Checks against other interpretations.** The pinned vendor object
+produced this high word at five simulated pool placements. The RX
+base moved from 0x01019000 to 0x41019000, 0x81019000, 0xc1019000
+and 0xfff09000. Each run preserved both top bits of the low word
+in the five queue bases and 256 original packet addresses. These
+moves stop before DMA. The supervised run uses a separate descriptor
+page and replaces the original packet addresses with private slots.
+
+The old test walker used only the four page indexes. It could silently
+discard bit 63 and make a literal D11 address appear to work. The
+[updated fixture](../../tools/test_pro112_rx.c) rejects addresses at or
+above 2^48 before indexing, checks the requester context and walks the
+predicted IOVA. It follows the ring and each slot through the generated
+tables instead of supplying a physical pointer to the simulated device.
+A separate matrix varies ring and packet bits 31:30 independently and
+checks that alternative aliases remain unmapped. Read/write reversal,
+page crossing and access after revocation must fail.
+
+**Physical evidence still required.** Ubuntu exposed only 02:00.0 in
+its DMA-FQ group on dmar1, with both DMA masks at 32 bits. The PCI
+device was bound to `bcma-pci-bridge` and the D11 child had no bound
+driver. Those observations supply no transaction address. The
+[Air7,1 record](macbookair7-1.md#built-in-bcm4360-initialization-reception-and-shutdown)
+reports real beacon reception on the same chip and D11 revisions
+with a different Apple board. It cannot establish this Pro's DMA route.
+
+To verify the prediction on this unit, correlate one live mapping
+epoch with independently observed PCIe requests from 02:00.0. Match
+the D11 ring pair and a descriptor pair to the descriptor read and
+packet write addresses, directions and extents. Use separate pages
+and distinguish the IOVAs from their physical backing. A logged DMA
+allocation, table construction, or completion counter alone cannot
+supply that evidence. No Pro firmware, DMA or boot gate changes here.
+
 ### Independent DMA containment
 
 25 December 2026. The [Pro RX adapter](../../kernel/diagnostics/pro112_rx.c)
