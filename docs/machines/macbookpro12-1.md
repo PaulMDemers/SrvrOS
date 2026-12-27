@@ -9456,3 +9456,14 @@ The next missing measurement is the actual Pro pair at firmware
 return. A physical diagnostic must omit all synthetic table changes,
 record only mapping evidence before loader policy, preserve recovery,
 and retain a visible failure result. Keep post-exit VT-d access blocked.
+
+### Attended CPU mapping check at EFI return · scope · 2026-12-27
+
+From `e93cdd701` on the Pro branch with main at `cdd4ded7d`,
+test whether both CPU paths match at successful ExitBootServices.
+Limit edits to the Pro EFI observer, isolated test tooling and notes.
+Use the pinned Limine exit sequence in a terminal diagnostic, omit
+normal boot and policy code, preserve native device gates, avoid
+all remapper accesses and leave the original tables untouched.
+Display a photo record and hold for manual power off. Keep Ubuntu,
+current Home and recovery intact. Rehearse before operator launch.
