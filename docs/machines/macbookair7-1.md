@@ -3,6 +3,27 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Wayland resize and frame damage
+
+2026-12-27. OS base `465612c3d`, ports `af230d9`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. The Qt port changes unlink the Wayland backing file
+before resizing it. Recompiled the affected Qt Wayland unit, rebuilt the
+static archive and relinked the greeting and editor clients. In an isolated
+512 MiB Q35 run the Qt editor's first full-size buffer arrived 7.46 s after
+F11 and the new canvas was visible at 15.56 s. With early unlink the
+corresponding observations were 0.41 s and 0.89 s. These are host wall
+times including input and screenshot polling, not hardware measurements.
+
+The [combined guest run](../wayland.md#window-controls) with `--qt` added
+passed after the damage changes. GTK took 1.10 s and Qt took 0.85 s to
+show the full canvas. The test compared the entire 480×320 client before,
+during and after a 12×8 update. The demo's initial resize screenshot can
+still show the padded previous frame while the compositor catches up.
+Host checks passed for 1× and 2× cache updates, invalid bounds, failed copy
+isolation, desktop session, scene, overdraw, GUI, desk-app, Linux GTK and
+Qt bridges and documentation. Verified both clients and bridges in the
+desktop exFAT image. No physical staging.
+
 ## Wayland desktop integration
 
 2026-12-27. OS base `d2db8a691`, ports `78ccd53`, Apps `3077f72a7`,

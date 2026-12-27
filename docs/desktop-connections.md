@@ -41,6 +41,21 @@ the current generation and the captured press serial. Cursor changes use
 `DESK_WINDOW_CURSOR` in `width` and the native shape in `value`. See the
 [Wayland bridge](wayland.md#window-controls) for the client behavior.
 
+Applications with a persistent canvas may use `desk_app_present_rect`
+for one changed logical rectangle. The caller keeps all pixels current
+and includes every change since the last successful submission. The library
+uploads the scaled rectangle with full canvas stride and sends a tagged
+`desk_commit_rect` in `DESK_COMMIT.text`. Full dimensions, generation,
+input serial and seal/release ownership are unchanged. A first frame,
+new generation, invalid bounds or a retry after cache pressure uses a full
+upload. A receiver that ignores the hint can still copy the entire surface.
+
+The compositor validates the hint against the current front and copies
+the rectangle to a spare before patching the front. A failed copy leaves
+the old image intact. Successful patches damage the corresponding region
+of the desktop in logical coordinates. Existing scene damage, clipping
+and output scaling still apply.
+
 Window IDs increase for the process lifetime, including refused requests. A new
 window never reuses an old ID, even if its application record or compositor slot
 is reused. Kernel-authenticated PID and window ID form the routing identity.

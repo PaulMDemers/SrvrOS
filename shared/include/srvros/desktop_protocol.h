@@ -45,6 +45,13 @@ enum desk_pointer_shape {
     DESK_SHAPE_COPY, DESK_SHAPE_MOVE, DESK_SHAPE_FORBIDDEN, DESK_SHAPE_DRAG
 };
 #define DESK_WINDOW_MODES (DESK_WINDOW_MAXIMIZED | DESK_WINDOW_FULLSCREEN | DESK_WINDOW_MINIMIZE)
+/* Optional DESK_COMMIT.text payload. The sealed surface always contains
+ * a complete frame. Coordinates are logical and relative to the body.
+ * Unknown or invalid hints require a full copy, as does a new generation. */
+#define DESK_COMMIT_RECT_V1 0x314d4144u
+struct desk_commit_rect {
+    uint32_t tag, x, y, width, height;
+};
 struct desk_output_view {
     int32_t x, y, width, height, canvas_width, canvas_height;
 };
@@ -120,7 +127,8 @@ _Static_assert(sizeof(struct desk_packet) == 168, "desktop wire layout");
  * Acceptance owns a copied intent, not successful file I/O. No duplicate launch
  * after an unacknowledged timeout; report uncertainty and let the user retry.
  * OPEN_MODAL is valid only with OPEN_CONNECTION. OPEN.generation names a live
- * non-dialog parent in that process. One dialog per parent; nesting is refused.
+ * parent in that process. One dialog per parent. State-aware windows
+ * support a second dialog level.
  * Other OPEN generations must be zero. A modal child redirects parent activation
  * and input, while sibling documents and other apps remain usable.
  * OPEN.value=DESK_OPEN_CONNECTION opts into acknowledged window lifetime.

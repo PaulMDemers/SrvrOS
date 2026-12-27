@@ -60,7 +60,7 @@ def graphics_flags(prefix, option):
     return package_flags(prefix, option, packages)
 
 
-def compile_guests(tmp, qt=False, graphics=None, gtk=False, gtk_editor=False):
+def compile_guests(tmp, qt=False, graphics=None, gtk=False, gtk_editor=False, windows=False):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
     fonts = ROOT / 'build/fonts'
@@ -68,7 +68,7 @@ def compile_guests(tmp, qt=False, graphics=None, gtk=False, gtk_editor=False):
         compile_gtk(tmp)
     if gtk_editor:
         compile_gtk(tmp, True)
-    trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt or gtk or gtk_editor else []
+    trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt or gtk or gtk_editor or windows else []
     compile_bridge(tmp, BUILD, trace)
     for name, src, side in [('demo', 'userspace/wayland/demo.c', 'client'),
                             ('wlkeys', 'tools/test_wayland_keyboard.c', None),
@@ -277,7 +277,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
         tmp = Path(work)
-        compile_guests(tmp, args.qt or args.editor, graphics, args.gtk, args.gtk_editor)
+        compile_guests(tmp, args.qt or args.editor, graphics, args.gtk, args.gtk_editor, args.windows)
         disk(tmp, args.qt, args.editor, graphics, args.gtk, args.gtk_editor)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
@@ -356,12 +356,14 @@ def main():
                     shot(name + '-tmp')
 
                 def check_fullscreen(name):
+                    began = time.monotonic()
                     key('f11')
                     wait(b'wayland-test: configured 1280x800 fullscreen=1')
                     # deskd can publish a padded snapshot while the client
                     # reallocates the old 480x320 backing store. A configure
                     # alone does not prove the editor painted the new size.
                     wait(b'wayland-test: fullscreen buffer 1280x800')
+                    received = time.monotonic()
                     frame = name + '-fullscreen'
                     deadline = time.monotonic() + 25
                     while True:
@@ -369,6 +371,9 @@ def main():
                         with Image.open(OUT / f'{frame}.ppm') as image:
                             if all(min(image.getpixel(point)) > 200 for point in
                                    ((1200, 120), (640, 680), (1200, 710))):
+                                visible = time.monotonic()
+                                print(f'{name} fullscreen buffer after {received-began:.3f}s, '
+                                      f'visible after {visible-began:.3f}s', flush=True)
                                 image.save(OUT / f'{frame}.png')
                                 break
                         if time.monotonic() >= deadline:
@@ -532,6 +537,21 @@ def main():
                 check_image('day', (245, 141, 101), (39, 135, 154))
                 check_text('day', args.pango)
                 if args.windows:
+                    # Native content starts at (33, 108). Check every pixel
+                    # of the client, including the unaffected background.
+                    with Image.open(OUT / 'day.ppm') as initial:
+                        original = initial.crop((33, 108, 513, 428))
+                    for name in ('marked', 'cleared'):
+                        key('p')
+                        wait(b'wayland-test: damage 80,60 12x8')
+                        wait(b'wldemo: frame 480x320 night=0 released=1')
+                        shot('damage-' + name)
+                        expected = original.copy()
+                        if name == 'marked':
+                            expected.paste((239, 45, 180), (80, 60, 92, 68))
+                        with Image.open(OUT / f'damage-{name}.ppm') as frame:
+                            if frame.crop((33, 108, 513, 428)).tobytes() != expected.tobytes():
+                                raise RuntimeError(f'Incorrect partial frame when {name}')
                     key('s')
                     shot('layer-desync')
                     with Image.open(OUT / 'layer-desync.ppm') as frame:
@@ -624,10 +644,20 @@ def main():
                 shortcut('n', 0, 0, 1)
                 key('meta_l-alt-down')
                 wait(b'wldemo: frame 1262x623 night=1 released=1')
-                shot('resized')
+                # A callback means the bridge submitted the frame. The
+                # compositor may still be displaying the padded old image
+                # while allocating a spare cache for the new geometry.
+                deadline = time.monotonic() + 5
+                while True:
+                    shot('resized')
+                    try:
+                        check_image('resized', (18, 32, 61), (22, 66, 88), 4)
+                        break
+                    except RuntimeError:
+                        if time.monotonic() >= deadline:
+                            raise
                 if graphics:
                     check_cairo('resized')
-                check_image('resized', (18, 32, 61), (22, 66, 88), 4)
                 check_text('resized', args.pango)
                 if args.gtk_deps:
                     key('ctrl-s')

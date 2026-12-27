@@ -333,8 +333,18 @@ int desk_send(uint64_t target,const struct desk_packet *p) {
     }
     assert(sends<128);sent_windows[sends]=p->window;sent_serials[sends]=p->serial;sent_values[sends]=p->value;sent[sends++]=p->type; return 0;
 }
+static unsigned patch_scale,patch_value;
 int gui_surface_copy(uint64_t id,uint64_t x,uint64_t y,uint64_t w,uint64_t h,uint32_t *p,uint64_t stride) {
-    assert(id==7 && !x && !y && stride==w);
+    assert(id==7 && stride==w);
+    if(patch_scale) {
+        assert(x==3*patch_scale && y==4*patch_scale && w==5*patch_scale && h==6*patch_scale);
+        for(uint64_t i=0;i<w*h;i++) {
+            p[i]=patch_value;
+            if(copy_failure && i==w*h/2)return -1;
+        }
+        return 0;
+    }
+    assert(!x && !y);
     for (uint64_t i=0;i<w*h/2;i++) p[i]=0x123456;
     if (copy_failure) return -1;
     for (uint64_t i=w*h/2;i<w*h;i++) p[i]=0x123456;
@@ -756,6 +766,48 @@ static void output_view_tests(void) {
     assert(view_count==2 && delivered_view.x==701 && s.clients[0].generation==1);
     forget(&s,0);
 }
+static void commit_damage_tests(void) {
+    for(unsigned scale=1;scale<=2;scale++) {
+        struct session s={.scene={.focus=-1},.children={42},.scale=scale};
+        assert(srv_profile_session_init(&s.profile,DESK_RAM_HOME,NULL));
+        alive=1;queue_full=copy_failure=sends=0;send_allow=-1;
+        desk_damage_init(&s.damage,1280,800);
+        struct desk_packet p=desk_packet_new(DESK_OPEN);p.width=400;p.height=280;
+        incoming(&s,42,&p);service(&s);
+        struct desktop_window *w=&s.scene.windows[0];
+        struct desk_rect body=desktop_body(w->frame);
+        p=desk_packet_new(DESK_COMMIT);p.generation=1;p.surface=7;p.value=scale;
+        p.width=400;p.height=280;
+        struct desk_commit_rect r={DESK_COMMIT_RECT_V1,3,4,5,6};
+        for(unsigned pass=0;pass<4;pass++) {
+            /* First frame and overflow both force complete copies. */
+            if(pass==1)r.width=UINT32_MAX;
+            else r.width=5;
+            memcpy(p.text,&r,sizeof(r));
+            const uint32_t *before=w->pixels;
+            patch_scale=pass>=2?scale:0;
+            patch_value=pass==2?0xabcdef:0x101010;
+            copy_failure=pass==3;p.serial++;s.damage.count=0;
+            incoming(&s,42,&p);
+            if(pass<2)assert(w->pixels && w->pixels!=before);
+            else {
+                assert(w->pixels==before);
+                if(pass==2) {
+                    struct desk_rect clip=s.damage.rects[0];
+                    assert(s.damage.count==1 && clip.x==body.x+3 && clip.y==body.y+4 && clip.w==5 && clip.h==6);
+                } else assert(s.clients[0].closing);
+                for(unsigned y=0;y<280*scale;y++)for(unsigned x=0;x<400*scale;x++) {
+                    int changed=x>=3*scale && x<8*scale && y>=4*scale && y<10*scale;
+                    assert(before[y*400*scale+x]==(changed?0xabcdef:0x123456));
+                }
+            }
+            service(&s);
+        }
+        patch_scale=copy_failure=0;forget(&s,0);cache_free(&s);
+    }
+    puts("desktop-damage: PASS bounds, scaled cache patches and failed copy isolation");
+}
+
 static void nested_window_tests(void) {
     struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
     alive=1;queue_full=0;send_allow=-1;sends=0;
@@ -2164,7 +2216,7 @@ int main(int argc,char **argv) {
     retired_cache_reuse();
     clipboard_client_retirement();
     delayed_control_delivery();
-    output_view_tests();window_state_tests();nested_window_tests();
+    output_view_tests();window_state_tests();nested_window_tests();commit_damage_tests();
     toolkit_launcher();
     connection_lifetime();
     shutdown_dialog_lifetime();

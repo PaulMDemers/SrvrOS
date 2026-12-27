@@ -44,6 +44,9 @@ int desk_app_wait_io(struct desk_app *app,struct srv_gui_wait *request);
 /* 1 caller may draw into canvas; 0 waiting/clean, -1 failure. */
 int desk_app_canvas(struct desk_app *app,struct desk_canvas *canvas);
 int desk_app_present(struct desk_app *app);
+/* A logical rectangle changed since the previous published frame. Keep
+ * the whole canvas current for initial publication, retries and resizing. */
+int desk_app_present_rect(struct desk_app *app,struct desk_rect damage);
 /* Transfer an exact desk_pixels_alloc(width,height) mapping to a fresh window
  * before CONFIGURE. Success owns it through normal resize/disposal; refusal
  * leaves ownership with the caller. Matching first geometry avoids allocation.

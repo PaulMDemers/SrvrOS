@@ -76,6 +76,7 @@ Enter to repaint the scene with the new title. Backspace deletes a character, Ct
 Escape cancels editing. Outside the editor, Escape closes the application.
 M toggles maximize, F toggles fullscreen and I minimizes the window.
 Press R and drag inside the window to resize from its bottom right corner.
+P toggles a 12×8 pixel marker to test partial updates.
 S cycles the sample child through drawing, clipping, restacking and removal.
 With the pointer inside, T requests a text cursor. Press Ctrl+Alt+Esc to end the
 desktop session. At the next prompt run
@@ -107,7 +108,10 @@ The bridge snapshots committed XRGB8888 or premultiplied ARGB8888 pixels
 before releasing the shared buffer. For unchanged, unscaled, unrotated
 buffers it copies the bounding rectangle of pending surface damage.
 First frames, mapping changes and missing damage use a full snapshot.
-Native composition and publication still use full frames. Popups blend
+For a single layer matching the desktop canvas, the bridge accumulates
+changes through publication and clips composition, surface upload, desktop
+cache updates and scene damage to that rectangle. Multiple layers, geometry
+changes and retries use full frames. Popups blend
 over their parent. Top-level alpha is flattened against black.
 The last snapshot is clipped or padded during resize. A frame callback
 indicates native submission. It provides no scanout timestamp. On shutdown
@@ -146,7 +150,11 @@ parent commits, clipped stacking above and below the parent, fullscreen from max
 restoring both states, minimize and reactivation, and a bottom-right
 resize. In the editors use **View → Full Screen** or **F11** to enter
 and leave fullscreen. The guest test checks both transitions and samples
-the painted canvas outside the original window. It also browses from
+the painted canvas outside the original window. It reports elapsed host
+time from F11 to the first full-size buffer and to a visible repaint.
+Screen capture polling adds up to a sampling interval to the latter.
+The test also compares every pixel of the demo before and after adding
+and removing a small marker. In the editors it browses from
 `/fat/tmp` to `/fat` and back before saving and reopening each document.
 
 ### Menus and clipboard

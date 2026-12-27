@@ -15,6 +15,7 @@ static uint64_t ticks=1,next_surface=10,source=42;
 static int liveness_checks,alive=1,queued,full,created,destroyed,blits,sends,waits,wait_result,pixel_failure,surface_failure;
 static unsigned pixel_allocs,pixel_frees;
 static uint64_t surface_w,surface_h,blit_w,blit_h;
+static const uint32_t *partial_pixels;
 static uint32_t freed_w,freed_h;
 static int refuse_canvas=1;static void *taken_canvas;static size_t taken_bytes;
 static int take_canvas(void *context,void *address,size_t length) {
@@ -49,7 +50,10 @@ int gui_surface_create(uint64_t w,uint64_t h,uint64_t flags,uint64_t *id) {
 }
 int gui_surface_destroy(uint64_t id) { assert(id>=10);destroyed++;return 0; }
 int gui_surface_blit(uint64_t id,uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *p,uint64_t stride) {
-    assert(id>=10 && x==0 && y==0 && w==stride && h>=240 && p);blit_w=w;blit_h=h;blits++;return 0;
+    assert(id>=10 && p);
+    if(partial_pixels)assert(x==6 && y==8 && w==10 && h==12 && stride==800 && p==partial_pixels);
+    else assert(x==0 && y==0 && w==stride && h>=240);
+    blit_w=w;blit_h=h;blits++;return 0;
 }
 static void receive(unsigned type,uint64_t generation) {
     incoming=desk_packet_new(type);incoming.generation=generation;queued=1;
@@ -106,7 +110,19 @@ static void density_surfaces(void) {
     assert(a.scale==2 && a.width==400 && a.height==300 && a.surface!=old);
     assert(surface_w==800 && surface_h==600 && freed_w==400 && freed_h==300);
     assert(desk_app_canvas(&a,&canvas)==1 && canvas.width==400 && canvas.height==300);
-    assert(desk_app_present(&a)==1 && last_sent.value==2 && last_sent.width==400 && last_sent.height==300);
+    struct desk_rect damage={3,4,5,6};
+    assert(desk_app_present_rect(&a,damage)==1 && last_sent.value==2 && last_sent.width==400 && last_sent.height==300);
+    assert(blit_w==800 && blit_h==600);
+    receive(DESK_RELEASE,2);incoming.surface=a.surface;incoming.serial=a.pending;assert(desk_app_poll(&a,&event)==2);
+    a.dirty=1;partial_pixels=a.pixels+8*800+6;
+    full=1;assert(!desk_app_present_rect(&a,damage) && a.dirty && !a.pending);
+    full=0;assert(desk_app_present_rect(&a,damage)==1 && !a.dirty);
+    partial_pixels=NULL;
+    struct desk_commit_rect r;memcpy(&r,last_sent.text,sizeof(r));
+    assert(r.tag==DESK_COMMIT_RECT_V1 && r.x==3 && r.y==4 && r.width==5 && r.height==6);
+    receive(DESK_RELEASE,2);incoming.surface=a.surface;incoming.serial=a.pending;incoming.value=DESK_RELEASE_RETRY;
+    assert(desk_app_poll(&a,&event)==2 && a.dirty);
+    ticks+=5;assert(desk_app_canvas(&a,&canvas)==1 && desk_app_present_rect(&a,damage)==1);
     assert(blit_w==800 && blit_h==600);
     receive(DESK_RELEASE,2);incoming.surface=a.surface;incoming.serial=a.pending;assert(desk_app_poll(&a,&event)==2);
     pixels=a.pixels;old=a.surface;
