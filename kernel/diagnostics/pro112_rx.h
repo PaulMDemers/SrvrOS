@@ -79,6 +79,7 @@ bool pro112_watch_start(struct pro112_supervisor *,struct watch_target,uint64_t 
 struct pro112_rx *pro112_rx_session_begin(const struct sta_bus *,struct sta_result *);
 bool pro112_rx_session_check(struct pro112_rx *);
 bool pro112_rx_radio_valid(const struct pro112_rx *);
+bool pro112_rx_stopped(struct pro112_rx *);
 bool pro112_rx_staged(struct pro112_rx *);
 bool pro112_rx_session_end(struct pro112_rx *,bool detached);
 bool pro112_rx_admit(const struct sta_bus *);

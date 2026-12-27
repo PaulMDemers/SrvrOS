@@ -88,6 +88,19 @@ static void queue_requests(unsigned first,unsigned end) {
     }
 }
 void wlc_reset(void *core) {
+    if(stopping) {
+        assert(core==&fixture_core && result->step==12 && rx_session->retired);
+        volatile uint32_t *d=rx_session->regs;
+        for(unsigned i=0;i<4;i++) {
+            volatile uint32_t *tx=d+0x200/4+i*16;
+            osl_writel(2,tx);
+            osl_writel(0,tx);
+            if(i!=3 || !FAULT("down-tx"))tx[4]&=0xffff;
+        }
+        if(FAULT("down-producer"))osl_writel(result->requested,d+0x224/4);
+        osl_writel(0,d+0x220/4);
+        return;
+    }
     assert(core==&fixture_core && result->step==8);
     queue_requests(0,RESET_OPS);
 }
@@ -140,9 +153,15 @@ int wlc_up(void *core) {
 unsigned wlc_down(void *core) {
     assert(core==&fixture_core);
     fixture_visit(12);
+    assert(!wl_reset(fixture_wl));
     for(unsigned i=0;i<POSTED;i++) {
+        if(i==POSTED-1 && FAULT("down-missing"))break;
+        if(i==POSTED-1 && FAULT("down-rx"))rx_session->regs[0x230/4]^=16;
+        if(i==POSTED-1 && FAULT("down-remap"))
+            osl_dma_map(fixture_os,NULL,2048,2,fixture_packet[i],NULL);
+        if(!i && FAULT("down-order"))osl_dma_unmap(fixture_os,fixture_ring[0][6],2048,2);
         osl_dma_unmap(fixture_os,fixture_ring[0][4*i+2],2048,2);
-        osl_pktfree(fixture_os,fixture_packet[i],false);
+        if(i!=POSTED-1 || !FAULT("down-packet"))osl_pktfree(fixture_os,fixture_packet[i],false);
     }
     return FAULT("down-pending");
 }

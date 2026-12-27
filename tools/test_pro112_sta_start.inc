@@ -1,5 +1,5 @@
 /* Optional private Linux process. Run the pinned STA implementation only
- * through the final pre-DMA gate. The PCI image, register banks, clock
+ * through supervised receive and detach. The PCI image, register banks, clock
  * and DMA addresses below are entirely local. No payload leaves the model. */
 #include <srvros/sha256.h>
 #ifdef NDEBUG
@@ -9,7 +9,15 @@
 enum { NORMAL, NO_IDLE, BAD_DESCRIPTOR, LOST_ROUTE, FINISH_UP, OWNER_NOT_READY,
        MISSING_PLL, INIT_CLOCK, INIT_TX, UP_CLOCK, UP_ROUTE, UP_SWAP, DENY_PHY,
        FINAL_GATE, DENY_RADIO, RADIO_CLOCK, DENY_CHANNEL, CHANNEL_ROUTE,
-       CHANNEL_MAC, LISTEN_SWAP, LISTEN_TX, FINAL_CLOCK };
+       CHANNEL_MAC, LISTEN_SWAP, LISTEN_TX, FINAL_CLOCK,
+       DMA_BATCH, DMA_EMPTY, DMA_EXPIRE, TX_STUCK, DOWN_ROUTE, DETACH_ROUTE, RX_STUCK, RX_PAST };
+enum { RECLAIM_AT=109, DOWN_OPS=148, TEARDOWN_OPS=151 };
+extern const char *fixture_stage;
+void fixture_visit(unsigned);
+static bool (*batch_listen)(void);
+static bool (*batch_delay)(uint64_t);
+static struct sha256_state teardown;
+static unsigned shutdown_ops;
 static unsigned radio_reads;
 static bool listening;
 static unsigned init_end,pll_reads;
@@ -24,6 +32,7 @@ static uint64_t vendor_now(void) {
     return elapsed;
 }
 static bool vendor_delay(uint64_t us) {
+    if(result->step==21 && result->published)return batch_delay(us);
     if(us>3000000-elapsed)return false;
     elapsed+=us;
     return true;
@@ -33,6 +42,7 @@ static bool vendor_listen(void) {
     assert(result->step==20 && rx_session->startup==PRO112_CHANNEL && pro112_rx_radio_valid(rx_session));
     assert(result->ring_valid && result->ring_heads==15 && result->tx_idle==15);
     assert(!rx_session->attempted && rx_session->regs[MAC_CTL]==0x40020403);
+    if(fault>=DMA_BATCH)assert(batch_listen());
     listening=true;
     if(fault==LISTEN_SWAP) {
         uint32_t *ring=(void *)(bus->pool+(result->initial_base-bus->physical));
@@ -42,16 +52,16 @@ static bool vendor_listen(void) {
     return true;
 }
 
-/* End the local process before post_receive can ask for a DMA grant.
- * Undo only the modeled filter change, still under the original lease. */
-static _Noreturn void replay_ready(void) {
+/* Only the supervised continuation can leave the pre-DMA gate. */
+static void replay_ready(void) {
     volatile uint32_t *d=rx_session->regs;
-    assert(fault==FINAL_GATE && listening && result->step==21 && result->rx_gate==4);
+    assert((fault==FINAL_GATE || fault>=DMA_BATCH) && listening && result->step==21 && result->rx_gate==4);
     assert(rx_session->startup==PRO112_RECEIVE && !rx_session->attempted && !result->attempted);
     assert(result->mac_before==0x40020403 && result->mac_listen==0x40120403);
     assert(d[MAC_CTL]==result->mac_listen && d[0x1e0/4]==0x20000 && d[0x224/4]==0x9000);
     assert(result->held==1 && result->verified==POSTED && pro112_rx_staged(rx_session));
     check_session();
+    if(fault>=DMA_BATCH)return;
     assert(restore_filter(d) && result->filter_restored && d[MAC_CTL]==0x40020403);
     check_session();
     stopped=true;
@@ -141,9 +151,60 @@ static uint8_t *indirect(uint8_t *p,unsigned off,unsigned n,bool write,unsigned 
     return p;
 }
 
+/* After retirement STA accesses the same queue registers the owner
+ * stopped. Model the TX disabled status independently of the control
+ * writes. In particular an idle engine need not acknowledge disable. */
+static bool teardown_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value) {
+    struct sta_result *r=result;
+    unsigned k=++shutdown_ops;
+    assert(fault>=DMA_BATCH && fault!=DMA_EXPIRE && rx_session->retired && rx_session->watch_closed);
+    assert(r->published && r->stopped && r->fenced && r->filter_restored && !r->refused);
+    assert(!pci && window==0x18001000 && wrapper_window==0x18101000 && !rx_session->master);
+    assert((n==2 || n==4) && off<=sizeof fixed_regs-n && !(off&(n-1)));
+    /* Withhold the last TX acknowledgement for the entire vendor poll. */
+    bool stuck=fault==TX_STUCK && k>=68;
+    unsigned op=stuck?(k<=1068?68:k-1000):k;
+    assert(op<=TEARDOWN_OPS && r->step==(op<=DOWN_OPS?12u:13u));
+    assert(r->active==(op<=RECLAIM_AT?POSTED:0) && r->active+r->unmaps==POSTED);
+    assert(r->ring_frees==4 && r->detach_started==(op>DOWN_OPS));
+    if(k==interrupt_at) { interrupted=true;return false; }
+    uint8_t *p=(off<8192?banks[1]:fixed_regs)+off;
+    if(off>=0x200 && off<0x380) {
+        assert(n==4);
+        p=(uint8_t *)bus->regs+off;
+        if(op>=53 && op<=68) {
+            unsigned i=(op-53)/4,phase=(op-53)%4;
+            assert(off==0x200+i*64+(phase%2)*16 && write==!(phase%2));
+            if(write) {
+                assert(*value==(phase?0u:2u));
+                if(phase && !(i==3 && fault==TX_STUCK))rx_session->regs[off/4+4]&=0xffff;
+            }
+        } else {
+            assert(op==69 || op==70 || op==RECLAIM_AT);
+            assert(write==(op==69) && off==(write?0x220u:0x230u));
+            if(write)assert(!*value);
+        }
+    } else {
+        assert((op<53 || op>70) && op!=RECLAIM_AT);
+        p=indirect(p,off,n,write,*value);
+    }
+    if(write)memcpy(p,value,n);
+    else memcpy(value,p,n);
+    if(op>DOWN_OPS) {
+        const struct request *last=script+length-3+op-DOWN_OPS-1;
+        assert(!write && last->phase==13 && !last->pci && last->off==off && last->width==n);
+    }
+    const uint32_t event[]={r->step,off,n,write,*value,r->active,r->ring_frees,elapsed};
+    sha256_append(&teardown,(const uint8_t *)event,sizeof event);
+    if((fault==DOWN_ROUTE && op==RECLAIM_AT) || (fault==DETACH_ROUTE && op==TEARDOWN_OPS))
+        fixture_lose_route();
+    return true;
+}
+
 static bool startup_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value) {
     assert(cursor==CLOCK_EVENTS-3 && selectors==SELECTORS && query_complete(&probes));
     assert(result->attached && result->queried && pro112_rx_revision(&result->rev));
+    if(result->step==12 || result->step==13)return teardown_access(pci,off,n,write,value);
     assert(!result->refused && !result->published && !rx_session->attempted);
     /* Check the suffix separately so the wlc_up receipt stays exact. */
     if(result->step==10) {
@@ -171,7 +232,7 @@ static bool startup_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned
         assert(fault>=FINISH_UP && core==1 && result->active==POSTED);
         if(pci || queue)return false;
     }
-    if((pci || queue) && ++critical==interrupt_at) {
+    if((pci || queue) && ++critical==interrupt_at && fault<DMA_BATCH) {
         interrupted=true;
         return false;
     }
@@ -267,6 +328,12 @@ static void vendor_progress(unsigned id,const char *name) {
         assert(result->init_returned && !init_end && rx_session->startup==PRO112_INIT_RETURN);
         init_end=requests;
     }
+    if(id==12 || id==13) {
+        assert(fault>=DMA_BATCH && result->fenced && result->filter_restored && rx_session->retired);
+        assert(shutdown_ops==(id==12?0:DOWN_OPS) && result->active==(id==12?POSTED:0));
+        if(id==13)assert(result->down_returned && !result->down_pending && !packets);
+        fixture_visit(id);
+    }
     if(id==10) {
         assert(result->up && result->up_returned && rx_session->startup==PRO112_UP_RETURN);
         if(fault>=FINAL_GATE)return;
@@ -288,9 +355,53 @@ static bool return_watch(int (*fn)(void *),void *ctx,int *rc,struct sta_result *
     return true;
 }
 
+static void print_digest(struct sha256_state *state) {
+    uint8_t digest[32];
+    sha256_finish(state,digest);
+    for(unsigned i=0;i<sizeof digest;i++)printf("%02x",digest[i]);
+    puts("");
+}
+
+static bool vendor_finish(struct pro112_rx *owner,struct sta_result *r,bool ok) {
+    assert(requests==30226 && init_end==30163 && critical==80 && queue_ops==START_OPS);
+    assert(!phy_pending && radio_reads==2 && listening && r->up && r->held==1 && r->rx_gate==4);
+    assert(r->published && r->mastered && r->rx_tail==0x101a000 && r->map_count==POSTED);
+    assert(!r->tx_maps && !r->refilled && !r->timed_out && r->ring_count==10);
+    bool empty=fault==DMA_EMPTY;
+    bool clean=(fault==DMA_BATCH || empty) && !interrupt_at;
+    assert(ok==(clean && !empty) && owner->detached==clean && interrupted==!!interrupt_at);
+    if(fault==DMA_EXPIRE || fault==RX_STUCK || fault==RX_PAST) {
+        assert(!shutdown_ops && !r->fenced && r->stopped==(fault==RX_PAST) && !owner->retired);
+        assert(!r->down_returned && !r->detach_started && !r->unmaps && r->active==POSTED);
+    } else {
+        assert(r->fenced && r->stopped && r->filter_restored && owner->retired);
+        assert(r->completed==(empty?0u:8u) && r->checked_frames==r->completed && r->received==!empty);
+        assert(r->stopped_reader==0x9000+r->completed*16);
+    }
+    if(clean) {
+        assert(shutdown_ops==TEARDOWN_OPS && r->reset_calls==2 && r->init_calls==1);
+        assert(!r->refused && r->down_returned && r->detach_returned && !r->pending && !r->down_pending);
+        assert(r->unmaps==POSTED && !r->active && r->ring_frees==10 && !r->allocated && !r->packets && !r->timers);
+    } else {
+        if(interrupt_at)assert(shutdown_ops==interrupt_at && r->refused==BAD_REG);
+        else assert(r->refused==BAD_QUEUE);
+        if(fault==TX_STUCK)assert(shutdown_ops==RECLAIM_AT+1000);
+        if(fault==DOWN_ROUTE)assert(shutdown_ops==RECLAIM_AT);
+        if(fault==DETACH_ROUTE)assert(shutdown_ops==TEARDOWN_OPS);
+        bool reclaimed=fault!=TX_STUCK && shutdown_ops>RECLAIM_AT;
+        assert(!r->detach_returned && r->detach_started==(reclaimed && shutdown_ops>DOWN_OPS));
+        assert(r->active==(reclaimed?0:POSTED) && r->active+r->unmaps==POSTED && r->ring_frees==4);
+    }
+    print_digest(&transcript);
+    if(clean)print_digest(&teardown);
+    return fault!=DOWN_ROUTE && fault!=DETACH_ROUTE;
+}
+
 bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
     assert(scanf("%u%u%u",&ready,&fault,&interrupt_at)==3);
-    assert(ready<=1 && fault<=FINAL_CLOCK && interrupt_at<=80 && !(fault && interrupt_at));
+    assert(ready<=1 && fault<=RX_PAST);
+    if(fault==DMA_BATCH)assert(interrupt_at<=TEARDOWN_OPS);
+    else assert(interrupt_at<=80 && !(fault && interrupt_at));
     fixture_trace_init("recorded");
     assert(length==CLOCK_EVENTS && !cut);
     if(fault>=FINISH_UP) {
@@ -301,13 +412,24 @@ bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
         ops->watch=return_watch;
     }
     ((volatile uint32_t *)ops->regs)[0x1e0/4]=ready && fault!=OWNER_NOT_READY?0x20002:2;
+    if(fault>=DMA_BATCH) {
+        if(fault==DMA_EMPTY)fixture_stage="empty";
+        if(fault==DMA_EXPIRE)fixture_stage="expire";
+        if(fault==RX_STUCK)fixture_stage="rx-stuck";
+        if(fault==RX_PAST)fixture_stage="rx-past";
+        batch_delay=ops->delay;
+        batch_listen=ops->before_listen;
+        sha256_start(&teardown);
+    }
     ops->now=vendor_now;
     ops->delay=vendor_delay;
     ops->before_listen=vendor_listen;
     /* Separate owner model input. Do not copy the vendor shadow. */
     if(fault>=FINAL_GATE)((volatile uint32_t *)ops->regs)[MAC_CTL]=0x40020403;
     sha256_start(&transcript);
-    assert(!sta_prepare(ops,r) && !r->unmaps && !r->tx_maps);
+    bool ok=sta_prepare(ops,r);
+    if(fault>=DMA_BATCH)return vendor_finish(ops->batch->ctx,r,ok);
+    assert(!ok && !r->unmaps && !r->tx_maps);
     if(fault<FINAL_GATE)assert(!r->powered && !radio_reads);
     assert(r->ring_count==10 && r->ring_frees==4 && cursor==length-3);
     if(interrupt_at) {
@@ -361,9 +483,6 @@ bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
         if(fault==FINISH_UP)assert(stopped && r->up && r->step==10 && !r->refused);
         else assert(!stopped && !r->up && r->refused==BAD_QUEUE);
     }
-    uint8_t digest[32];
-    sha256_finish(&transcript,digest);
-    for(unsigned i=0;i<sizeof digest;i++)printf("%02x",digest[i]);
-    puts("");
+    print_digest(&transcript);
     return fault!=LOST_ROUTE && fault!=UP_ROUTE && fault!=CHANNEL_ROUTE;
 }

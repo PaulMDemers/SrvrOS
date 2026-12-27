@@ -34,6 +34,12 @@ UP = {
 RETURNS = (UP, HELD[1], None, INIT, INIT, UP, UP, UP, None) + (UP,) * 9
 
 
+# Hash the shutdown and detach requests separately from startup. The
+# synthetic reader position differs for eight and zero completions.
+BATCH = "1cca420099c9a446c98aeb29e4f7aa2e8e44d5b4d1ffccb647e09cff2aee2da3"
+EMPTY = "f0bc30882497a7b6b3edf2f0902075fecff05d7182f9ae2d0fabec7ddf864e6a"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("program", "erom", "clock", "trace"):
@@ -43,10 +49,12 @@ def main():
     (count, rows), = archive(args.trace, words)
     command = [args.program.resolve(), "live-watch-sta-vendor"]
 
-    def run(ready, fault=0, cut=0, expected=None):
+    def run(ready, fault=0, cut=0, expected=None, shutdown=None):
         header = f"{ready} {fault} {cut}\n{count} 0\n".encode("ascii")
         trial = subprocess.run(command, input=header + rows, stdout=subprocess.PIPE, timeout=10)
         receipts = {f"{digest}\n".encode("ascii") for digest in expected} if expected else {b""}
+        if shutdown:
+            receipts = {receipt + f"{shutdown}\n".encode("ascii") for receipt in receipts}
         if trial.returncode or trial.stdout not in receipts:
             raise SystemExit(f"STA startup mismatch, ready={ready} fault={fault} cut={cut}")
 
@@ -57,8 +65,12 @@ def main():
             run(ready, cut=cut)
     for fault, expected in enumerate(RETURNS, 4):
         run(1, fault, expected=expected)
-    print("PASS vendor STA through radio and channel queries to the receive gate, 256 RX mappings held, "
-          "clock and queue checks, 160 PCI/queue interruptions, no publication")
+    for fault, shutdown in enumerate((BATCH, EMPTY) + (None,) * 6, 22):
+        run(1, fault, expected=UP, shutdown=shutdown)
+    for cut in range(1, 152):
+        run(1, 22, cut, expected=UP)
+    print("PASS vendor STA supervised RX and detach, 256 mappings reclaimed, "
+          "160 startup and 151 teardown interruptions, host memory only")
 
 
 if __name__ == "__main__":

@@ -8350,6 +8350,10 @@ PRO112_RX_CASES := live-watch-sta-ok live-watch-sta-revision live-watch-sta-atta
                    live-watch-sta-mistune live-watch-sta-default live-watch-sta-unlisted live-watch-sta-dfs \
                    live-watch-sta-gate-mac live-watch-sta-gate-clock live-watch-sta-gate-channel live-watch-sta-gate-swap \
                    live-watch-sta-grant-radio live-watch-sta-publish-mac live-watch-sta-bands-error live-watch-sta-no-channels \
+                   live-watch-sta-down-tx live-watch-sta-down-rx live-watch-sta-down-producer \
+                   live-watch-sta-down-missing live-watch-sta-down-order live-watch-sta-down-remap \
+                   live-watch-sta-down-packet live-watch-sta-rx-stuck live-watch-sta-rx-past \
+                   live-watch-sta-rx-rewind live-watch-sta-rx-partial \
                    live-watch-sta-up-secondary live-watch-sta-up-extra-tx \
                    live-watch-sta-repeat-producer live-watch-sta-early-unmap live-watch-sta-grant-clock live-watch-sta-publish-clock \
                    live-watch-sta-no-clock live-watch-sta-dead-clock live-watch-sta-init-clock live-watch-sta-init-tx \

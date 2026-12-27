@@ -209,7 +209,7 @@ struct sta_result {
 #elif defined(SRVROS_PRO112_RX)
     int radio_error,channel_error;
     unsigned requested_channel,target_channel,scan_channel;
-    bool init_returned,up_returned,detach_started,detach_returned;
+    bool init_returned,up_returned,down_returned,detach_started,detach_returned;
 #endif
     struct sta_revision rev;
 };

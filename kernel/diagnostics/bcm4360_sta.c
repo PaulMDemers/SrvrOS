@@ -235,14 +235,14 @@ void osl_mfree(void *os,void *ptr,unsigned n) {
 }
 unsigned osl_malloced(void *os) { (void)os;return result->allocated; }
 /* Once held, only the controlled shutdown may dismantle the queue. */
-static inline void check_dma_change(void) {
+static inline void check_new_dma(void) {
 #ifdef SRVROS_PRO112_RX
-    if(rx_session && result->held && result->step!=12 && result->step!=13)
+    if(rx_session && result->held)
         rx_refuse(BAD_QUEUE,0x224);
 #endif
 }
 void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total,unsigned long *pa) {
-    check_dma_change();
+    check_new_dma();
 #ifdef SRVROS_PRO112_OWNER
     owner_stop(BAD_MAP,n);
 #endif
@@ -261,7 +261,13 @@ void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total
     return p;
 }
 void osl_dma_free_consistent(void *os,void *va,unsigned n,unsigned long pa) {
-    check_dma_change();
+#ifdef SRVROS_PRO112_RX
+    if(result->held) {
+        check_session();
+        if(!result->down_returned || result->active || !result->detach_started ||
+           result->step!=13)rx_refuse(BAD_FREE,n);
+    }
+#endif
     if(servicing) { refuse(BAD_QUEUE,n);return; }
     for(unsigned i=0;i<MAX_RINGS;i++) {
         if(rings[i].pa==pa && rings[i].length==n &&
@@ -301,7 +307,7 @@ static bool model_revision(const struct sta_revision *r);
 #endif
 static bool replay_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value);
 #ifdef PRO112_PRIVATE_START
-static _Noreturn void replay_ready(void);
+static void replay_ready(void);
 #endif
 #endif
 static inline bool rx_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value) {
@@ -395,7 +401,15 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write,unsigned value) {
     /* Track even partial writes to a secondary RX bank throughout attach
      * and radio startup. A bank touched by STA cannot count as a hole. */
     unsigned offset=result->last_reg;
-    if(write && window==0x18001000 && offset>=0x200 && offset<0x380)check_dma_change();
+#ifdef SRVROS_PRO112_RX
+    if(write && result->held && window==0x18001000 && offset>=0x200 && offset<0x380) {
+        /* Only suspend or disable the four TX engines and disable RX0.
+         * Never accept another producer or a new ring during shutdown. */
+        bool tx=offset<0x300 && !(offset&63) && (value==2 || !value);
+        if(!stopping || result->step!=12 || !rx_session->retired || n!=4 ||
+           (!tx && (offset!=0x220 || value)))rx_refuse(BAD_QUEUE,offset);
+    }
+#endif
     if(write && sta_rx_enabled(bus) && !result->attempted && window==0x18001000 &&
        offset>=0x260 && offset<0x380 &&
        (offset&63)>=32 && (offset&63)<56)
@@ -576,7 +590,7 @@ static bool data_bar_window(const struct sta_link *l) {
 /* No DMA address may point outside a live packet's own data area. The
  * direction and exact size must come back on unmap before packet release. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
-    check_dma_change();
+    check_new_dma();
 #ifdef SRVROS_PRO112_OWNER
     owner_stop(BAD_MAP,n);
 #endif
@@ -654,7 +668,14 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     return pa;
 }
 void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
-    check_dma_change();
+#ifdef SRVROS_PRO112_RX
+    if(result->held) {
+        if(!stopping || result->step!=12)rx_refuse(BAD_QUEUE,0x224);
+        if(result->unmaps>=POSTED || result->active!=POSTED-result->unmaps ||
+           pa!=posted_rx[result->unmaps] || n!=2048 || dir!=2)rx_refuse(BAD_MAP,result->unmaps);
+        if(!pro112_rx_stopped(rx_session))rx_refuse(BAD_QUEUE,0x220);
+    }
+#endif
     bool tx=dir==1 && bus->hold;
     if(tx && bus->link) {
         if(!held_count() || (!result->fenced && (!servicing || !holding() ||
@@ -954,6 +975,13 @@ void wl_intrsrestore(void *wl,unsigned mask) {
 unsigned wl_reset(void *wl) {
     if(!controller || servicing) { refuse(UNEXPECTED_IO,9);return 1; }
     unsigned mask=wl_intrsoff(wl);
+#ifdef SRVROS_PRO112_RX
+    /* wlc_down calls back into wl_reset. Keep the shutdown phase. */
+    if(stopping) {
+        check_session();
+        if(result->step!=12 || !rx_session->retired)rx_refuse(BAD_QUEUE,0x220);
+    } else
+#endif
     step(8,"Resetting the wireless core");
     result->reset_calls++;
     wlc_reset(controller);
@@ -2069,11 +2097,22 @@ static void prepare_radio(void *wl,void *core,void *iface) {
         if(sta_rx_enabled(bus) && connect_turn(NULL))receive_batch(iface);
     }
     step(12,"Stopping the radio");
+#ifdef SRVROS_PRO112_RX
+    if(result->held && (!rx_session->retired || !result->fenced || !result->stopped ||
+       !result->filter_restored))rx_refuse(BAD_QUEUE,0x220);
+#endif
     wl_intrsoff(wl);
 #ifdef SRVROS_PRO112_RX
     check_session();
 #endif
     wl_down(wl);
+#ifdef SRVROS_PRO112_RX
+    result->down_returned=true;
+    check_session();
+    if(result->held && (result->refused || result->active || packets ||
+       result->unmaps!=POSTED || result->map_count!=POSTED || !pro112_rx_stopped(rx_session)))
+        rx_refuse(BAD_QUEUE,0x220);
+#endif
     controller=NULL;
 }
 static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepare) {

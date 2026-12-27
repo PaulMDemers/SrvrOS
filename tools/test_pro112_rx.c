@@ -156,8 +156,10 @@ static bool start(void *ctx) {
         if (i!=4) assert(!arena[i]);
         assert(!arena[512+i]); /* No remappable MSI. */
     }
-    assert(leaf(BASE)==(maps[0].mapping.physical|1));
-    assert(!leaf(BASE-4096) && !leaf(BASE+4096) && !leaf(DATA-4096) && !leaf(DATA+128*4096));
+    unsigned base=rx.base;
+    assert(base==(CASE("live-watch-sta-vendor")?0x1019000:BASE));
+    assert(leaf(base)==(maps[0].mapping.physical|1));
+    assert(!leaf(base-4096) && !leaf(base+4096) && !leaf(DATA-4096) && !leaf(DATA+128*4096));
     for (unsigned i=0;i<128;i++) assert(leaf(DATA+4096*i)==((maps[1].mapping.physical+4096*i)|2));
     uint32_t *ring=pmm_phys_to_virt(maps[0].mapping.physical);
     for (unsigned i=0;i<256;i++) {

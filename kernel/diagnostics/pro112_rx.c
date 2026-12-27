@@ -189,13 +189,22 @@ static bool start(void *ctx) {
             vtd_queue_block_ready(&s->ticket,&s->job,&s->io,&s->block)) &&
         guard(p,SOURCE) && grant_ready(p) && recovery_ready(p) && change_master(p,true);
 }
+/* A reader can advance after the last sampled completion, but it
+ * cannot rewind, split a descriptor or pass the single posted batch. */
+static bool reader_stopped(const struct pro112_rx *p) {
+    const struct sta_result *r=p->result;
+    unsigned reader=p->regs[0x230/4];
+    unsigned bytes=(reader-r->initial_index)&0xffff;
+    return r->stopped && reader==r->stopped_reader && !(reader&0xf0000000) &&
+        !(bytes&15) && bytes/16>=r->completed && bytes/16<=PACKETS &&
+        !p->regs[0x220/4] && !(p->regs[0x234/4]&0xf0000000);
+}
 static bool drain(void *ctx) {
     struct pro112_rx *p=ctx;
     /* Revoke the grant even if the reader did not acknowledge stop.
      * Never convert a posted count or a Command readback into a return. */
-    if (!change_master(p,false) || !p->posted || !p->result->stopped ||
-        (p->regs[0x220/4]&1) || (p->regs[0x230/4]&0xf0000000) ||
-        !p->platform.drain(p->platform.ctx) || !guard(p,SOURCE)) return false;
+    if (!change_master(p,false) || !p->posted || !reader_stopped(p) ||
+        !p->platform.drain(p->platform.ctx) || !guard(p,SOURCE) || !reader_stopped(p)) return false;
     return dma_complete(&p->domain,p->data_ticket) && dma_complete(&p->domain,p->ring_ticket);
 }
 
@@ -389,6 +398,28 @@ bool pro112_rx_session_check(struct pro112_rx *p) {
     return guard(p,SOURCE);
 }
 
+/* A vendor reset can exhaust its TX polls and still return success.
+ * Verify stop independently, under the outer lease after DMA retirement. */
+bool pro112_rx_stopped(struct pro112_rx *p) {
+    if (!p || !p->retired || !p->posted || !pro112_rx_session_check(p)) return false;
+    const struct sta_result *r=p->result;
+    volatile uint32_t *rx=p->regs+0x220/4;
+    if (!r->fenced || !r->filter_restored || !reader_stopped(p) ||
+        rx[1]!=r->rx_tail || rx[2]!=p->base || rx[3]!=HIGH) return false;
+    for (unsigned i=0;i<4;i++) {
+        volatile uint32_t *tx=p->regs+0x200/4+i*16;
+        uint32_t base=p->tx_base[i],index=base&0xffff;
+        if (tx[0] || tx[1]!=index || tx[2]!=base || tx[3]!=HIGH ||
+            tx[4]!=index || (tx[5]&0xf0000000)) return false;
+    }
+    for (unsigned i=1;i<6;i++) {
+        if (i>=4 && (p->regs[0x200/4+i*16]&1)) return false;
+        for (unsigned j=0;j<6;j++)
+            if (rx[i*16+j]!=r->aux[i-1][j]) return false;
+    }
+    return pro112_rx_session_check(p);
+}
+
 bool pro112_rx_session_end(struct pro112_rx *p,bool detached) {
     if (!p || !p->session || p->detached) return false;
     const struct sta_result *r=p->result;
@@ -397,7 +428,8 @@ bool pro112_rx_session_end(struct pro112_rx *p,bool detached) {
         r->refused || r->active || r->allocated || r->packets || r->timers ||
         r->ring_count!=r->ring_frees || r->map_count!=r->unmaps ||
         p->attempted!=r->attempted || p->attempted!=p->retired ||
-        (p->attempted && (!r->stopped || !r->fenced || !r->filter_restored)) ||
+        (p->attempted && (!r->down_returned || r->unmaps!=PACKETS || r->tx_maps ||
+                          !r->stopped || !r->fenced || !r->filter_restored)) ||
         !pro112_rx_session_check(p)) return retain(p);
     p->detached=true;
     return true;
