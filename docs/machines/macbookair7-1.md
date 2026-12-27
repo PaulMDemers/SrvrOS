@@ -3,6 +3,19 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Advanced file selection
+
+2026-12-27. OS base `b73879500`, ports `f396cdf`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. Rebuilt the SDK, affected GTK and Qt units, static clients
+and desktop bundles. Both patch sets applied without fuzz. Temporary GTK
+and Qt probe clients in a disposable 512 MiB Q35 guest chose `/fat/choices`,
+switched from All to Documents, marked `b.md` and `c.txt`, and verified
+both paths and the filter through the toolkit APIs. The initial GTK
+trial warned about missing icons and volume information. Keeping filters
+on GtkFileChooserNative removed both warnings on retest. The standard
+editors passed focused Open, Save As, clipboard and cancellation tests.
+No physical staging.
+
 ## Toolkit file choosers
 
 2026-12-27. OS base `7b5eb295d`, ports base `95b16b6`, Apps `3077f72a7`,

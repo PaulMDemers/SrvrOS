@@ -710,7 +710,7 @@ Rebuild the [GTK 3](../ports/srvros/gtk3/PORT.md) and
 and relink static clients. The editors now use toolkit calls. Applications
 do not need to read the descriptor or call the SDK directly.
 
-* GTK 3 routes single local Open and Save requests from
+* GTK 3 routes local Open, Save and Select Folder requests from
   `GtkFileChooserNative` and unshown `GtkFileChooserDialog` instances
   passed to `gtk_dialog_run()`. Retrieve the result with
   `gtk_file_chooser_get_filename()` after an affirmative response.
@@ -718,9 +718,42 @@ do not need to read the descriptor or call the SDK directly.
   `getOpenFileName()` and `getSaveFileName()`. The editor passes
   `DontConfirmOverwrite` because it confirms replacement itself.
 
-The shared picker supports one document at a time. Requests for folders,
-multiple files, specialized filters or toolkit-specific controls may use
-the toolkit's own UI. Those fallback paths are outside the guest checks.
+Use `gtk_file_chooser_set_select_multiple()` with Open and retrieve
+`gtk_file_chooser_get_filenames()`, or call `QFileDialog::getOpenFileNames()`.
+Press Space on a file or click Mark to toggle it. Open returns up to 16
+marked files in listing order after the worker checks every path. With
+no marks, Open returns the single chosen file. Changing the directory or
+filter and refreshing the list clear marks. For a single existing folder,
+use `GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER` or
+`QFileDialog::getExistingDirectory()`. Enter the desired folder and
+activate **Choose folder** to return the displayed directory.
+
+The numbered filter button cycles through up to eight named groups.
+Each group accepts up to six case-sensitive basename patterns. A star
+matches any sequence and a question mark matches one UTF-8 character.
+Patterns control the listing. Folders stay visible and a typed path
+can still select a file outside the active pattern. GTK pattern filters
+and Qt name filters report the selected group back to the caller. MIME
+rules, bracket expressions and larger sets use toolkit fallbacks.
+
+The [extended SDK](../userspace/lib/include/srvros/document_selection.h)
+uses version 2 of the private protocol. Initialize a zeroed request with
+`version = 2`, a mode, an optional starting path and optional named
+filters. Use `srv_document_pattern()` to append each pattern and check
+its return value. Labels hold up to 55 bytes and patterns up to 63 bytes.
+`srv_document_select()` returns the path count, zero on cancellation or
+a negative value on error. Only success replaces the result. The bridge
+continues to handle version 1 clients.
+
+On Linux, `tools/host-env.sh make test-document-dialog` exercises both
+wire versions over a socket pair, including invalid replies and cancellation.
+It also runs with `make test-file-picker`. To repeat the advanced guest
+scenario, use a folder containing `a.png`, `b.md`, `c.txt` and `d.bin`.
+Choose that directory with the toolkit folder API, then pass it to
+multi-file Open with All (`*`) and Documents (`*.txt`, `*.md`) groups.
+Cycle to Documents, mark both visible rows and accept. Verify the two
+returned paths and the Documents filter through the toolkit getters.
+
 The bridge passes the validated desktop home and XDG profile paths to
 the child and retains its private temporary directory. Linux host tests
 continue to exercise their toolkit-local dialogs.
