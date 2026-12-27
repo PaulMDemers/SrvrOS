@@ -1,6 +1,7 @@
 /* Drive a real Wayland socket, including fd passing, and deskd's clipboard
  * packet state machine. Advance the clock explicitly for stalled clients. */
 #include <assert.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -137,7 +138,7 @@ static struct wl_data_source *choose(uint32_t serial, int text) {
     static const struct wl_data_source_listener listener = {.send = send_data, .cancelled = cancelled};
     struct wl_data_source *src = wl_data_device_manager_create_data_source(manager);
     wl_data_source_add_listener(src, &listener, NULL);
-    wl_data_source_offer(src, "image/png");
+    wl_data_source_offer(src, "application/x-unsupported");
     if (text) {
         wl_data_source_offer(src, "text/plain");
         wl_data_source_offer(src, "text/plain;charset=utf-8");
@@ -373,6 +374,61 @@ static void test_drag(void) {
     wl_compositor_destroy(compositor);
 }
 
+static const char png[] = "\x89PNG\r\n\032\n\0\0\0\rIHDR";
+static const struct { const char *name, *data; unsigned length; } examples[] = {
+    {"text/plain", "abc", 3}, {"text/html", "<b>abc</b>", 10},
+    {"text/rtf", "{\\rtf1}", 7}, {"text/uri-list", "file:///a\r\n", 11},
+    {"image/png", png, sizeof(png)-1}, {"image/jpeg", "\xff\xd8\xff\0", 4}
+};
+static unsigned sent_formats;
+static void send_format(void *d, struct wl_data_source *src, const char *type, int fd) {
+    for (unsigned i=0; i<sizeof(examples)/sizeof(*examples); ++i) {
+        if (strcmp(type, examples[i].name)) continue;
+        assert(write(fd, examples[i].data, examples[i].length) == examples[i].length);
+        close(fd);
+        ++sent_formats;
+        return;
+    }
+    abort();
+}
+
+static void rich_selection(int image_only) {
+    static const struct wl_data_source_listener listener = {.send=send_format, .cancelled=cancelled};
+    struct wl_data_source *src = wl_data_device_manager_create_data_source(manager);
+    wl_data_source_add_listener(src, &listener, NULL);
+    unsigned count = sizeof(examples)/sizeof(*examples);
+    for (unsigned i=count; i--;)
+        if (!image_only || !strcmp(examples[i].name,"image/png")) wl_data_source_offer(src, examples[i].name);
+    clipboard_input(900);
+    wl_data_device_set_selection(device, src, 900);
+    uint64_t old = store.version;
+    sent_formats = 0;
+    for (unsigned i=0; i<(image_only?1:count); ++i) {
+        events();
+        assert(store.version==old && sent_formats==i+1);
+        requests(); /* Consume the bytes before polling for EOF. */
+    }
+    requests();
+    requests();
+    assert(store.version==old+1 && store.length==(image_only?0:3));
+    wl_data_source_destroy(src);
+    clipboard_focus(NULL);
+    events();
+    clipboard_focus(&window);
+    events();
+    assert(selection);
+    for (unsigned i=0; i<count; ++i) {
+        int fd = receive(selection,examples[i].name);
+        char bytes[64];
+        ssize_t n = read(fd,bytes,sizeof(bytes));
+        assert(n==(image_only && strcmp(examples[i].name,"image/png") ? 0 : examples[i].length));
+        assert(!memcmp(bytes,examples[i].data,n));
+        close(fd);
+    }
+    wl_data_offer_destroy(selection);
+    requests();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) protocol = 1;
     static const struct wl_registry_listener registry_events = {.global = global};
@@ -471,6 +527,9 @@ int main(int argc, char **argv) {
     close(fd);
     wl_data_offer_destroy(selection);
     test_drag();
+    mime = NULL;
+    rich_selection(0);
+    rich_selection(1);
     wl_data_device_destroy(device);
     wl_data_device_manager_destroy(manager);
     wl_seat_destroy(seat);

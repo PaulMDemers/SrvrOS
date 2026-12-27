@@ -29,7 +29,7 @@ int main(void) {
         seen[code] = 1;
         count++;
     }
-    CHECK(count == 85 && evdev_code[SRV_KEY_ESCAPE] == 1 && evdev_code[0x04] == 30);
+    CHECK(count == 101 && evdev_code[SRV_KEY_ESCAPE] == 1 && evdev_code[0x04] == 30);
     CHECK(symbol(xkb, SRV_KEY_LEFT) == XKB_KEY_Left && symbol(xkb, SRV_KEY_F12) == XKB_KEY_F12);
     CHECK(symbol(xkb, 0x1e) == XKB_KEY_1 && symbol(xkb, 0x34) == XKB_KEY_apostrophe);
     const char *mods[] = {XKB_MOD_NAME_CTRL, XKB_MOD_NAME_SHIFT, XKB_MOD_NAME_ALT, XKB_MOD_NAME_LOGO};
@@ -48,6 +48,21 @@ int main(void) {
             CHECK(symbol(xkb, 0x34) == (shift ? XKB_KEY_quotedbl : XKB_KEY_apostrophe));
         }
     }
+    struct keyboard_state layout = {.focused=1};
+    struct srv_key_event toggle = {.usage=0x2c, .modifiers=SRV_KEY_CTRL|SRV_KEY_SHIFT, .flags=SRV_KEY_DOWN_EVENT};
+    CHECK(!keyboard_transition(&layout,&toggle) && layout.extended);
+    CHECK(!keyboard_transition(&layout,&toggle) && layout.extended);
+    toggle.flags=0; toggle.modifiers=0;
+    CHECK(!keyboard_transition(&layout,&toggle) && layout.extended && !layout.switching);
+    CHECK(keyboard_mask(&layout,SRV_KEY_ALT)==(128|8));
+    xkb_state_update_mask(xkb,keyboard_mask(&layout,0x40),0,0,0,0,layout.extended);
+    CHECK(symbol(xkb,0x08)==XKB_KEY_eacute && symbol(xkb,0x22)==XKB_KEY_EuroSign);
+    CHECK(symbol(xkb,0x34)==XKB_KEY_dead_acute && symbol(xkb,0x65)==XKB_KEY_Multi_key);
+    CHECK(symbol(xkb,0x59)==XKB_KEY_KP_1 && symbol(xkb,0x54)==XKB_KEY_KP_Divide);
+    xkb_state_update_mask(xkb,129,0,0,0,0,1);
+    CHECK(symbol(xkb,0x11)==XKB_KEY_Ntilde && symbol(xkb,0x08)==XKB_KEY_Eacute);
+    keyboard_reset(&layout);
+    CHECK(layout.extended && keyboard_mask(&layout,0x40)==128);
     xkb_state_unref(xkb);
     xkb_keymap_unref(map);
     xkb_context_unref(ctx);

@@ -3,6 +3,25 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Toolkit interoperability
+
+2026-12-27. OS base `e535e6341`, ports base `da2ed04`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. The private Wayland bridges and deskd transfer an atomic
+selection with a plain-text prefix for older peers. Separate Linux GTK
+and Qt clients typed é and exchanged UTF-8, HTML, URI and PNG in both
+directions. The native `--clipboard` probes in one Q35 desktop returned
+the same four types from Qt to GTK after starting with a GTK copy.
+Qt relayed the PNG bytes and GTK checked the decoded pixel.
+
+The combined 512 MiB Q35 run passed `--windows --gtk-deps --gtk-editor
+--calculator --editor`. It verified the 101-key XKB map, window behavior,
+GIF decoding, two PNG exports, both editor workflows and the Qt Base
+Calculator example, including 9 + 7. Rebuilt the desktop worker, SDK and
+bridge, linked the new Qt clients against the staged Widgets archives
+and compiled the expanded Qt PNG, list, tree and table units separately.
+Full media-profile linking, a live 16-to-20 text-size switch in Settings
+and physical acceptance are still open.
+
 ## Content-based MIME detection
 
 2026-12-27. OS base `e272ff217`, ports `da2ed04`, Apps `3077f72a7`, UI

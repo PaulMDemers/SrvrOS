@@ -5,7 +5,6 @@
 #define DRAG_TYPES 32
 #define DRAG_MIME 128
 struct source {
-    const char *type; /* preferred clipboard encoding */
     int used, has_actions;
     uint32_t actions, count;
     char mime[DRAG_TYPES][DRAG_MIME];

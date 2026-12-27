@@ -18,6 +18,8 @@ PANGO = ROOT / 'build/pango/prefix'
 GTK_DEPS = ROOT / 'build/atk-gdkpixbuf/prefix'
 GTK = ROOT / 'build/gtk3/prefix'
 QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
+QT_CALCULATOR = QT_CLIENT.with_name('srvros_calculator.elf')
+QT_CLIPBOARD = QT_CLIENT.with_name('srvros_clipboard.elf')
 QT_EDITOR = QT_CLIENT.with_name('srvros_editor.elf')
 EDITOR_DOCUMENTS = ['txt', 'md', 'log', 'csv', 'json', 'ini', 'conf', 'xml']
 
@@ -36,17 +38,19 @@ def package_flags(prefix, option, packages):
         env=env, text=True, timeout=15))
 
 
-def compile_gtk(tmp, editor=False, output=BUILD):
+def compile_gtk(tmp, editor=False, output=BUILD, clipboard=False):
     cc = ROOT / 'ports/srvros/webkit/cc'
     packages = ['gtk+-wayland-3.0', 'fontconfig']
     flags = package_flags(GTK, '--cflags', packages)
     objects = []
-    for unit in (('editor', 'dialogs', 'document') if editor else ('hello',)):
+    units = ('editor', 'dialogs', 'document') if editor else ('hello',)
+    for unit in (('clipboard',) if clipboard else units):
+        source = ROOT / 'tools/test_clipboard_gtk.c' if clipboard else ROOT / f'userspace/gtk/{unit}.c'
         obj = tmp / f'gtk-{unit}.o'
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', '-DSRVROS_GTK_BUNDLE',
-                        *flags, '-c', ROOT / f'userspace/gtk/{unit}.c', '-o', obj], check=True)
+                        *flags, '-c', source, '-o', obj], check=True)
         objects.append(obj)
-    binary = 'gtk-editor' if editor else 'gtk'
+    binary = 'gtk-clipboard' if clipboard else 'gtk-editor' if editor else 'gtk'
     subprocess.run([cc, *objects, *package_flags(GTK, '--libs', packages), '-o', output / binary], check=True)
 
 
@@ -72,7 +76,8 @@ def bundle(tmp, name, program, graphics=None, binaries=BUILD):
     binary.parent.mkdir(parents=True)
     binary.write_bytes(runtime_elf((binaries / 'bridge').read_bytes()))
     binary.with_name('client').write_bytes(runtime_elf((binaries / program).read_bytes()))
-    if program in ('demo', 'gtk', 'gtk-editor', QT_CLIENT, QT_EDITOR):
+    qt = program in (QT_CLIENT, QT_EDITOR, QT_CALCULATOR, QT_CLIPBOARD)
+    if qt or program in ('demo', 'gtk', 'gtk-editor', 'gtk-clipboard'):
         resources = app / 'Contents/resources'
         resources.mkdir()
         for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
@@ -86,16 +91,22 @@ def bundle(tmp, name, program, graphics=None, binaries=BUILD):
             shutil.copytree(GTK / 'share/glib-2.0/schemas', resources / 'schemas')
         if graphics:
             shutil.copytree(graphics / 'share/licenses', resources / 'licenses')
-        if program in (QT_CLIENT, QT_EDITOR):
+        if qt:
             licenses, = (ROOT / 'build/qt/native').glob('qtbase-everywhere-src-*/LICENSES')
             shutil.copytree(licenses, resources / 'licenses/qtbase')
+            png_notice = licenses.parent / 'src/3rdparty/libpng/LICENSE'
+            shutil.copyfile(png_notice, resources / 'licenses/libpng.txt')
+            if program == QT_CALCULATOR:
+                notice = (licenses / 'BSD-3-Clause.txt').read_text().replace(
+                    '<year> <owner>', '2016 The Qt Company Ltd')
+                (resources / 'licenses/calculator.txt').write_text(notice)
         for notice in (BUILD / 'lib').glob('LICENSE-*'):
             shutil.copyfile(notice, resources / notice.name)
-    title = {'GtkEditor': 'GTK Editor', 'QtEditor': 'Qt Editor'}.get(name, name)
+    title = {'GtkEditor': 'GTK Editor', 'QtEditor': 'Qt Editor', 'QtCalculator': 'Qt Calculator'}.get(name, name)
     (app / 'Contents/manifest.json').write_text(json.dumps({
         'format': 1, 'id': f'srvros.{name.lower()}', 'name': title, 'version': '1.0.0',
         'entry': 'bin/bridge', 'platform': 'x86_64-srvros', 'sdk': 1,
-        'documents': EDITOR_DOCUMENTS if program in ('gtk-editor', QT_EDITOR) else []
+        'documents': EDITOR_DOCUMENTS if program in ('gtk-editor', QT_EDITOR, 'gtk-clipboard', QT_CLIPBOARD) else []
     }))
     return f'--bundle={app}'
 

@@ -14,6 +14,7 @@
 #define DESK_MAX_WIDTH 1440
 #define DESK_MAX_HEIGHT 900
 #define DESK_CLIPBOARD_BYTES 65536
+#define DESK_CLIPBOARD_FORMATS 4u
 #define DESK_MAX_WINDOWS 16 /* Inline compatibility storage, not dynamic admission. */
 #define DESK_REGISTRY_BYTES (8ull*1024*1024)
 /* Current admission budgets; distinct pools, not promises of available RAM. */
@@ -190,6 +191,9 @@ _Static_assert(sizeof(struct desk_packet) == 168, "desktop wire layout");
  * clipboard. GET carries serial=request. ACK value=0 success, 1 failure.
  * Only a focused window may begin copy/paste. No data is exposed on partial
  * paste, and a clipboard revision change cancels an in-flight paste.
+ * A GET with value bit DESK_CLIPBOARD_FORMATS accepts a multi-format
+ * snapshot. Its SET and DATA chunks all carry this bit in addition to
+ * the final bit. Unflagged GETs return only the plain-text prefix.
  * MENU_SET publishes one desk_menu_item per packet: serial=revision,
  * generation=item index, width=total items (0..32), value=final (0/1).
  * Index zero starts a replacement; the old snapshot remains until the entire

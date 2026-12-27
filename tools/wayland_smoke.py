@@ -16,7 +16,7 @@ from desktop_foundation_smoke import QMP
 from displayd_frame_smoke import choose_port, connect_serial, stop_process
 from displayd_resolution_smoke import build_iso
 from exfat_test_image import ExfatFixture
-from wayland_bundles import (BUILD, CAIRO, GTK, GTK_DEPS, PANGO, QT_CLIENT, QT_EDITOR,
+from wayland_bundles import (BUILD, CAIRO, GTK, GTK_DEPS, PANGO, QT_CLIENT, QT_EDITOR, QT_CALCULATOR, QT_CLIPBOARD,
                              bundle, compile_bridge, compile_gtk, package_flags)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +26,15 @@ def check_retirements(output, expected=3):
     # client messages interrupting a retirement line. Keep the required
     # deskd text, exact PID and ordering checks even for split records.
     message = rb'(?:wayland: child reaped status=0|(?:app-timing|app-phase-sched|text-runtime): [^\r\n]{1,512})\r?\n'
-    records = re.sub(rb'(deskd: retir[^\r\n]{0,24}?)(?:' + message + rb'){1,8}', rb'\1', output)
+    # If retirement itself interrupted an app-phase-sched field, require
+    # both parts of that field and the same PID in the timing message.
+    burst = rb'(?:' + message + rb'){0,7}app-phase-sched: pid='
+    configure = rb'\r?\n(?:wayland-test: configured \d+x\d+ fullscreen=[01]\r?\n)?'
+    records = re.sub(rb'deskd: retired pid=' + burst + rb'(\d+) role=2 [^\r\n]{1,512} [a-z_]+\1'
+                     + configure + rb'(?==\d+ )', rb'deskd: retired pid=\1\n', output)
+    records = re.sub(rb'deskd: retir' + burst + rb'ed pid=(\d+)' + configure
+                     + rb'(?=\1 role=2 window=\d+ stage=)', rb'deskd: retired pid=\1\n', records)
+    records = re.sub(rb'(deskd: retir[^\r\n]{0,24}?)(?:' + message + rb'){1,8}', rb'\1', records)
     records = re.sub(rb'deskdwayland: child reaped status=0\r?\n(?=: retired pid=)', b'deskd', records)
     retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
     exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
@@ -43,6 +51,8 @@ def check_window_lifetimes(output):
     timing = rb'(?:app-timing|app-phase-sched): pid=\d+ role=2 [^\r\n]{1,512}'
     launches = re.sub(rb'(launch: app=\d+ pid=\d*)(?:' + timing + rb'\r?\n){1,8}'
                       + timing + rb'?(?=\d+ exec_us=\d+ async=yes)', rb'\1', output)
+    launches = re.sub(rb'(launch: app=\d+ pid=\d+ exec_us=\d+ async=)(?:'
+                      + timing + rb'\r?\n){1,8}(?=yes\r?\n)', rb'\1', launches)
     launched = re.findall(rb'launch: app=\d+ pid=(\d+) exec_us=\d+ async=yes', launches)
     opened = re.findall(rb'deskd: opened pid=(\d+) window=0 ', output)
     adopted = re.findall(rb'app-timing: pid=(\d+) role=2 window=1 stage=canvas-adopt edge=end', output)
@@ -119,6 +129,8 @@ def check_image(name, sky, lake, scale=1):
 
 
 def check_scene_support(output, volume):
+    if b'wldemo: GIF pixel verified' not in output:
+        raise RuntimeError('Missing built-in GIF pixel check')
     # Text takes focus between the two exports. Check ATK observer events
     # in order, independently of the Wayland keyboard and frame logs.
     for marker in (b'image 480x320', b'focused=1',
@@ -224,7 +236,7 @@ def check_qt_frame(name):
         return title.tobytes(), heading.tobytes(), text.tobytes()
 
 
-def disk(tmp, qt=False, editor=False, graphics=None, gtk=False, gtk_editor=False):
+def disk(tmp, qt=False, editor=False, graphics=None, gtk=False, gtk_editor=False, calculator=False, clipboard=False):
     programs = ['deskd', 'deskclient', 'deskfs', 'desktools', 'deskfind-worker', 'srvapp', 'sh']
     # Static toolkit clients and their resources need the larger desktop image.
     extras = []
@@ -234,6 +246,13 @@ def disk(tmp, qt=False, editor=False, graphics=None, gtk=False, gtk_editor=False
         extras.append(bundle(tmp, 'GtkEditor', 'gtk-editor', GTK))
     if qt:
         extras.append(bundle(tmp, 'HelloQt', QT_CLIENT))
+    if clipboard:
+        # Use the catalog's recognized bundle roles only on this disposable disk.
+        compile_gtk(tmp, clipboard=True)
+        extras.append(bundle(tmp, 'GtkEditor', 'gtk-clipboard', GTK))
+        extras.append(bundle(tmp, 'QtEditor', QT_CLIPBOARD))
+    if calculator:
+        extras.append(bundle(tmp, 'QtCalculator', QT_CALCULATOR))
     if editor:
         extras.append(bundle(tmp, 'QtEditor', QT_EDITOR))
     subprocess.run([sys.executable, ROOT / 'tools/mk_exfat_image.py', tmp / 'disk.exfat',
@@ -255,6 +274,8 @@ def main():
     parser.add_argument('--pango', action='store_true', help='use native Pango layout with Cairo')
     parser.add_argument('--cairo', action='store_true', help='draw Alpine Lake with native Cairo and Pixman')
     parser.add_argument('--qt', action='store_true', help='also exercise the static Qt Widgets client')
+    parser.add_argument('--clipboard', action='store_true', help='exchange rich selections between native toolkit probes')
+    parser.add_argument('--calculator', action='store_true', help='exercise the upstream Qt Calculator example')
     parser.add_argument('--editor', action='store_true', help='exercise the static Qt text editor')
     parser.add_argument('--kernel', type=Path, help='stage this kernel in the disposable ISO')
     parser.add_argument('--windows', action='store_true', help='exercise client window requests on the default display')
@@ -269,8 +290,14 @@ def main():
     if args.extend and not os.environ.get('SRVROS_WAYLAND_DBUS'):
         os.execvp('dbus-run-session', ['dbus-run-session', '--', 'env', 'SRVROS_WAYLAND_DBUS=1',
                                        sys.executable, *sys.argv])
-    if (args.gtk or args.gtk_editor) and not (GTK / 'lib/libgtk-3.a').is_file():
+    if (args.gtk or args.gtk_editor or args.clipboard) and not (GTK / 'lib/libgtk-3.a').is_file():
         parser.error('first run ports/srvros/gtk3/configure.py')
+    if args.clipboard and (args.gtk_editor or args.editor or args.save_demo):
+        parser.error('--clipboard uses test clients in the editor slots and cannot save an editor image')
+    if args.clipboard and not QT_CLIPBOARD.is_file():
+        parser.error('build the srvros_clipboard target first')
+    if args.calculator and not QT_CALCULATOR.is_file():
+        parser.error('build the srvros_calculator target first')
     if (args.qt and not QT_CLIENT.is_file()) or (args.editor and not QT_EDITOR.is_file()):
         parser.error('first run ports/srvros/qtbase/configure.py --build widgets')
     if args.save_demo and args.save_demo.exists():
@@ -278,8 +305,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
         tmp = Path(work)
-        compile_guests(tmp, args.qt or args.editor, graphics, args.gtk, args.gtk_editor, args.windows)
-        disk(tmp, args.qt, args.editor, graphics, args.gtk, args.gtk_editor)
+        compile_guests(tmp, args.qt or args.editor or args.calculator or args.clipboard, graphics, args.gtk, args.gtk_editor, args.windows)
+        disk(tmp, args.qt, args.editor, graphics, args.gtk, args.gtk_editor, args.calculator, args.clipboard)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
         iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
@@ -516,9 +543,73 @@ def main():
                         with Image.open(OUT / f'gtk-{name}.ppm') as frame:
                             frame.save(OUT / f'gtk-{name}.png')
 
+                if args.clipboard:
+                    start = len(output)
+                    serial.sendall(b'run /fat/bin/deskd --apps-trace\n')
+                    wait(b'desktools: starting role=text', 60)
+                    wait(b'deskd: commit')
+
+                    def start_probe(toolkit):
+                        key('meta_l-spc')
+                        wait(b'launcher opened')
+                        for char in toolkit.lower() + ' editor':
+                            key('spc' if char == ' ' else char)
+                        key('ret')
+                        wait(b'desktop-bundle: launched', 30)
+                        wait(f'wayland-test: title=[{toolkit} clipboard]'.encode(), 75)
+                        wait(b'wayland-test: clipboard read', 40)
+                        time.sleep(.6)
+
+                    start_probe('GTK')
+                    key('c')
+                    wait(b'wayland-test: clipboard wrote 5 bytes')
+                    start_probe('Qt')
+                    key('p')
+                    wait(b'Qt received all formats')
+                    key('c')
+                    wait(b'wayland-test: clipboard wrote 5 bytes')
+                    key('meta_l-w')
+                    # GTK can regain focus before the Qt bridge reaps its child.
+                    wait(b'wayland-test: clipboard read 5 bytes')
+                    key('p')
+                    wait(b'GTK received all formats')
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    exit_desktop()
+                    if output[start:].count(b'wayland: child reaped status=0') != 2:
+                        raise RuntimeError('Missing clean clipboard client exits')
+
+                if args.calculator:
+                    start = len(output)
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/QtCalculator.app\n')
+                    wait(b'wayland-test: title=[Calculator]', 45)
+                    wait(b'deskd: opened pid=', 30)
+                    wait(b'wayland-test: clipboard read 0 bytes')
+                    def display(name):
+                        shot(name)
+                        with Image.open(OUT / f'{name}.ppm') as image:
+                            image.save(OUT / f'{name}.png')
+                            return image.crop((336, 110, 507, 153)).tobytes()
+                    zero = display('calculator-zero')
+                    key('1')
+                    key('6')
+                    expected = display('calculator-16')
+                    key('esc')
+                    if expected == zero or display('calculator-clear') != zero:
+                        raise RuntimeError('Calculator did not enter and clear a number')
+                    for code in ('9', 'shift-equal', '7', 'ret'):
+                        key(code)
+                    if display('calculator-sum') != expected:
+                        raise RuntimeError('Calculator did not render 9 + 7 as 16')
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    exit_desktop()
+                    check_retirements(output[start:], expected=1)
+
                 desktop_start = len(output)
                 serial.sendall(b'run /fat/bin/wlkeys\n')
-                wait(b'wlkeys: PASS 85 keys, modifiers and focus reset')
+                wait(b'wlkeys: PASS 101 keys, modifiers and focus reset')
                 wait(b'exited status=0')
                 wait(b'srv> ')
                 serial.sendall(b'run /fat/bin/wlbridge /fat/bin/wlbad\n')

@@ -261,6 +261,22 @@ public:
         updateTitle();
         text->setFocus();
 #ifdef __SRVROS__
+        const int sizes = editor_channel_fd(EDITOR_SIZE_ENV);
+        if (sizes >= 0) {
+            auto *watch = new QSocketNotifier(sizes, QSocketNotifier::Read, this);
+            connect(watch, &QSocketNotifier::activated, this, [this, watch, sizes] {
+                int size = editor_text_size(sizes);
+                if (size < 0) watch->setEnabled(false);
+                if (size <= 0 || size == text->font().pixelSize()) return;
+                QFont font = QApplication::font();
+                font.setPixelSize(size);
+                QApplication::setFont(font);
+                QFont mono = text->font();
+                mono.setPixelSize(size);
+                text->setFont(mono);
+                text->setTabStopDistance(text->fontMetrics().horizontalAdvance(' ') * 4);
+            });
+        }
         const int fd = editor_drop_fd();
         if (fd >= 0) {
             auto *watch = new QSocketNotifier(fd, QSocketNotifier::Read, this);

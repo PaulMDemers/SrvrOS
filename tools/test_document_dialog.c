@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <sys/socket.h>
 #include "../userspace/wayland/document_filter.h"
+#include "../userspace/wayland/document_drop.h"
 #include <srvros/io_limits.h>
 
 static int exchange(int pair[2], struct srv_document_request *request,
@@ -129,6 +130,15 @@ static void advanced(int pair[2]) {
 /* Queue one reply in advance so the synchronous client can be exercised
  * without a compositor, another thread or any document I/O. */
 int main(void) {
+    int sizes[2];
+    assert(!pipe(sizes));
+    unsigned char burst[] = {16, 20};
+    assert(write(sizes[1], burst, 2) == 2 && editor_text_size(sizes[0]) == 20);
+    assert(write(sizes[1], burst, 1) == 1 && editor_text_size(sizes[0]) == 16);
+    assert(write(sizes[1], "x", 1) == 1 && editor_text_size(sizes[0]) < 0);
+    close(sizes[1]);
+    assert(editor_text_size(sizes[0]) < 0);
+    close(sizes[0]);
     char path[SRV_DOCUMENT_PATH] = "unchanged", descriptor[32];
     unsetenv(SRV_DOCUMENT_DIALOG_ENV);
     assert(srv_document_dialog(SRV_DOCUMENT_OPEN, NULL, path) == -1);

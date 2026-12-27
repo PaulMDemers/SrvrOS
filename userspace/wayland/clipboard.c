@@ -16,14 +16,30 @@
 
 typedef struct wl_resource Resource;
 typedef struct wl_client Client;
-static const char *const types[] = {"text/plain;charset=utf-8", "text/plain"};
-static const char upper_utf8[] = "text/plain;charset=UTF-8";
+/* Advertise only representations actually copied. Charset aliases share
+ * one slot. Prefer explicit UTF-8 when a source also offers plain text. */
+static const struct { const char *name; unsigned slot; } formats[] = {
+    {"text/plain;charset=utf-8", DESK_CLIP_TEXT},
+    {"text/plain;charset=UTF-8", DESK_CLIP_TEXT},
+    {"text/plain", DESK_CLIP_TEXT},
+    {"text/html", DESK_CLIP_HTML},
+    {"text/rtf", DESK_CLIP_RTF},
+    {"text/uri-list", DESK_CLIP_URI},
+    {"image/png", DESK_CLIP_PNG},
+    {"image/jpeg", DESK_CLIP_JPEG},
+};
+#define FORMAT_COUNT (sizeof(formats)/sizeof(formats[0]))
+
 static struct {
     struct desk_clipboard_client native;
     struct desk_app *focus;
     Resource *device, *source, *offer;
     uint32_t serials[8], next;
-    unsigned char bytes[DESK_CLIPBOARD_BYTES + 1];
+    unsigned char bytes[DESK_CLIP_WIRE + 1];
+    struct desk_clip_formats sizes;
+    const char *requested[DESK_CLIP_COUNT];
+    unsigned slot;
+    size_t start, limit;
     int fd, reading;
     size_t offset;
     int64_t deadline;
@@ -61,7 +77,7 @@ static void refresh(void) {
     if (!clip.focus || !clip.device) return;
     clip.native.window = clip.focus->window;
     clip.native.buffer = clip.bytes;
-    desk_clipboard_paste(&clip.native, clip.focus->server, tick());
+    desk_clipboard_paste_formats(&clip.native, clip.focus->server, tick());
 }
 
 void clipboard_focus(struct desk_app *window) {
@@ -88,12 +104,18 @@ static void destroy(Client *c, Resource *r) { wl_resource_destroy(r); }
 static void accept(Client *c, Resource *r, uint32_t serial, const char *type) {}
 
 static void receive(Client *c, Resource *r, const char *type, int fd) {
-    if (r != clip.offer || !clip.focus || clip.fd >= 0 ||
-        (strcmp(type, types[0]) && strcmp(type, types[1]))) {
-        close(fd);
-        return;
+    if (r == clip.offer && clip.focus && clip.fd < 0) {
+        for (unsigned i = 0; i < FORMAT_COUNT; ++i) {
+            unsigned slot = formats[i].slot;
+            if (!clip.sizes.size[slot] || strcmp(type, formats[i].name)) continue;
+            clip.start = 0;
+            for (unsigned j = 0; j < slot; ++j) clip.start += clip.sizes.size[j];
+            clip.limit = clip.sizes.size[slot];
+            if (!start_pipe(fd, 0)) clipboard_pump();
+            return;
+        }
     }
-    if (!start_pipe(fd, 0)) clipboard_pump();
+    close(fd);
 }
 
 static void drop_offer(Resource *r) {
@@ -121,8 +143,14 @@ void clipboard_packet(const struct desk_packet *p) {
         if (!paste) refresh();
         return;
     }
+    if (paste) {
+        clip.sizes = (struct desk_clip_formats){0};
+        if (clip.native.formats) {
+            if (desk_clip_unpack(&clip.sizes, clip.bytes, clip.native.length)) return;
+        } else clip.sizes.size[DESK_CLIP_TEXT] = clip.native.length;
+    }
 #ifdef SRVROS_WAYLAND_TEST_TITLES
-    desk_log("wayland-test: clipboard %s %u bytes\n", paste ? "read" : "wrote", clip.native.length);
+    desk_log("wayland-test: clipboard %s %u bytes\n", paste ? "read" : "wrote", clip.sizes.size[DESK_CLIP_TEXT]);
 #endif
     if (!paste) return;
     if (clip.native.length) {
@@ -131,14 +159,36 @@ void clipboard_packet(const struct desk_packet *p) {
         if (!clip.offer) { wl_client_post_no_memory(c); return; }
         wl_resource_set_implementation(clip.offer, &impl, NULL, drop_offer);
         wl_data_device_send_data_offer(clip.device, clip.offer);
-        wl_data_offer_send_offer(clip.offer, types[0]);
-        wl_data_offer_send_offer(clip.offer, types[1]);
+        for (unsigned i = 0; i < FORMAT_COUNT; ++i)
+            if (clip.sizes.size[formats[i].slot])
+                wl_data_offer_send_offer(clip.offer, formats[i].name);
     }
     wl_data_device_send_selection(clip.device, clip.offer);
 }
 
-static void copy(size_t size) {
-    desk_clipboard_copy(&clip.native, clip.focus->server, clip.bytes, size, tick());
+static void failed_copy(void) {
+    reset_selection();
+    refresh();
+}
+
+/* Request one fd at a time. Do not publish until every selected
+ * representation has reached EOF. The first extra byte detects overflow. */
+static void next_format(void) {
+    while (clip.slot < DESK_CLIP_COUNT && !clip.requested[clip.slot]) ++clip.slot;
+    if (clip.slot == DESK_CLIP_COUNT) {
+        if (clip.start == clip.sizes.size[DESK_CLIP_TEXT]) {
+            if (desk_clipboard_copy(&clip.native, clip.focus->server, clip.bytes, clip.start, tick()))
+                failed_copy();
+        } else if (desk_clipboard_copy_formats(&clip.native, clip.focus->server, &clip.sizes, tick()))
+            failed_copy();
+        return;
+    }
+    int fds[2];
+    if (!clip.source || pipe2(fds, O_CLOEXEC)) { failed_copy(); return; }
+    clip.limit = clip.slot == DESK_CLIP_TEXT ? DESK_CLIPBOARD_BYTES : DESK_CLIP_PAYLOAD - clip.start;
+    if (start_pipe(fds[0], 1)) failed_copy();
+    else wl_data_source_send_send(clip.source, clip.requested[clip.slot], fds[1]);
+    close(fds[1]);
 }
 
 int clipboard_pending(void) { return clip.fd >= 0 || clip.native.mode; }
@@ -147,23 +197,24 @@ void clipboard_pump(void) {
     if (desk_clipboard_tick(&clip.native, tick()) < 0) reset_selection();
     if (clip.fd < 0) return;
     if (srv_monotonic_us() >= clip.deadline) {
-        if (clip.reading) { reset_selection(); refresh(); }
+        if (clip.reading) failed_copy();
         else stop_pipe();
         return;
     }
-    unsigned char *data = clip.bytes + clip.offset;
-    ssize_t n = clip.reading ? read(clip.fd, data, sizeof(clip.bytes) - clip.offset)
-                             : write(clip.fd, data, clip.native.length - clip.offset);
+    unsigned char *data = clip.bytes + clip.start + clip.offset;
+    ssize_t n = clip.reading ? read(clip.fd, data, clip.limit + 1 - clip.offset)
+                             : write(clip.fd, data, clip.limit - clip.offset);
     if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
     if (n > 0) clip.offset += n;
     if (!clip.reading) {
-        if (n <= 0 || clip.offset == clip.native.length) stop_pipe();
-    } else if (n < 0 || clip.offset > DESK_CLIPBOARD_BYTES) {
-        reset_selection();
-        refresh();
+        if (n <= 0 || clip.offset == clip.limit) stop_pipe();
+    } else if (n < 0 || clip.offset > clip.limit) {
+        failed_copy();
     } else if (!n) {
         stop_pipe();
-        copy(clip.offset);
+        clip.sizes.size[clip.slot++] = clip.offset;
+        clip.start += clip.offset;
+        next_format();
     }
 }
 
@@ -174,9 +225,6 @@ static void offer(Client *c, Resource *r, const char *type) {
         if (!strcmp(s->mime[i], type)) return;
     if (s->count == DRAG_TYPES) return;
     strcpy(s->mime[s->count++], type);
-    if (!strcmp(type, types[0])) s->type = types[0];
-    else if (!strcmp(type, upper_utf8)) s->type = upper_utf8;
-    else if (!s->type && !strcmp(type, types[1])) s->type = types[1];
 }
 
 static void drop_source(Resource *r) {
@@ -202,19 +250,30 @@ static void select_source(Client *c, Resource *r, Resource *source, uint32_t ser
         wl_resource_post_error(r, WL_DATA_DEVICE_ERROR_USED_SOURCE, "source already used or reserved for drag");
         return;
     }
-    if (!clipboard_recent_input(serial) || (s && !s->type)) {
-        if (source && source != clip.source) wl_data_source_send_cancelled(source);
+    const char *requested[DESK_CLIP_COUNT] = {0};
+    int supported = 0;
+    if (s) {
+        for (unsigned i = 0; i < FORMAT_COUNT; ++i) {
+            if (requested[formats[i].slot]) continue;
+            for (unsigned j = 0; j < s->count; ++j) {
+                if (strcmp(s->mime[j], formats[i].name)) continue;
+                requested[formats[i].slot] = formats[i].name;
+                supported = 1;
+                break;
+            }
+        }
+    }
+    if (!clipboard_recent_input(serial) || (s && !supported)) {
+        if (source) wl_data_source_send_cancelled(source);
         return;
     }
     reset_selection();
-    if (!s) { copy(0); return; }
     clip.source = source;
-    s->used = 1;
-    int fds[2];
-    if (pipe2(fds, O_CLOEXEC)) { reset_selection(); return; }
-    if (start_pipe(fds[0], 1)) reset_selection();
-    else wl_data_source_send_send(source, s->type, fds[1]);
-    close(fds[1]);
+    if (s) s->used = 1;
+    clip.sizes = (struct desk_clip_formats){0};
+    memcpy(clip.requested, requested, sizeof(requested));
+    clip.slot = clip.start = 0;
+    next_format();
 }
 
 static void drop_device(Resource *r) {
