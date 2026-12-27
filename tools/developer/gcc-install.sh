@@ -8,7 +8,7 @@ chmod +x sdk/bin/gas
 chmod +x sdk/bin/gld
 sdk/bin/gas --version
 sdk/bin/gld --version
-stage2/gcc -DSRVRPORTS -DSRVROS_GCC14 -DSRVROS_GNU_CXX -o gcc.new port/driver.c
+stage2/gcc -DSRVRPORTS -DSRVROS_GCC14 -DSRVROS_GNU_CXX -DSRVROS_DESKTOP -o gcc.new port/driver.c
 ./gcc.new --version
 cp gcc.new stage2/g++
 chmod +x stage2/g++

@@ -1,7 +1,12 @@
 set -e
 cd /build/sdk/bootstrap
 cc=/build/sdk/bootstrap/workcc
-$cc -r -o ../lib/crt.o crt0.S lib/setjmp.S lib/signal_info_trampoline.S
+# ld records the assembly object name as an ELF FILE symbol in the
+# installed startup object. Keep per-process temporary names out of it.
+$cc -c -o crt0.o crt0.S
+$cc -c -o setjmp.o lib/setjmp.S
+$cc -c -o signal_info_trampoline.o lib/signal_info_trampoline.S
+$cc -r -o ../lib/crt.o crt0.o setjmp.o signal_info_trampoline.o
 $cc -r -o crt.o ../lib/crt.o tinycc/va_list.c tinycc/libtcc1.c
 cd ../lib
 make

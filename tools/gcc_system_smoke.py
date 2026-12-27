@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Rebuild the UEFI live system twice with a persistent native GNU SDK."""
 import argparse
+import filecmp
 import hashlib
 from pathlib import Path
 import shutil
@@ -136,6 +137,10 @@ def main():
         commits = pins()
         for number in range(3):
             image = generation(args, image, disk, base / ('boot%d' % number), commits, number)
+        for name in ('srvros.img', 'selector.efi'):
+            if not filecmp.cmp(base / 'boot0' / name, base / 'boot1' / name, shallow=False):
+                raise RuntimeError('offline rebuild differs: ' + name)
+        print('Byte-identical UEFI images and developer selectors', flush=True)
 
 
 if __name__ == '__main__':
