@@ -485,7 +485,7 @@ permutations and checks every byte of the packet backing after
 revocation. The sibling slot on each selected page must stay untouched.
 These checks supply no live DMA observation.
 
-Each private invocation starts 395 fresh processes. For each of two modeled D11
+Each private invocation starts 451 fresh processes. For each of two modeled D11
 clock responses, check a held request, withheld idle evidence, a duplicate
 mapping in the last descriptor and a lost interrupt route. Interrupt
 each of 33 PCI and 47 queue operations separately. Every process must
@@ -568,6 +568,34 @@ misdirected writes must fail the transport checks. The exchange case
 uses known synthetic payloads to reject two swapped packets during
 CPU synchronization. Each successful vendor replay must match the
 original shutdown digest for its completion count.
+
+Prefix any of the four layouts with `ring-` to move the descriptor
+page from simulated physical address `0x100000` to `0x201000`. Keep
+the ring IOVA, packet IOVAs and packet backing fixed. The 56 relocated
+cases bring the public suite to 257 cases. Each private replay runs
+the same 56 cases as part of its 451 processes.
+
+* Repeat the five clean shutdown profiles and four write faults on
+  each layout. All descriptor reads must use the new page. The exchange
+  reads descriptors 1 and 0 first. The late write uses the ninth fetch
+  during stop. Require the same shutdown digests or refusals as before.
+* Inject a stale translation for the first, eighth or ninth fetch,
+  then for all 256 fetches in a separate run. A single redirected write
+  leaves a missing packet and a stray write. With a full ring, the host
+  detects the permutation from the synthetic packet identities.
+* In `rx-stale-same`, the two descriptor pages are byte-identical.
+  Only the host's observation of the eighth fetch address exposes the
+  stale read. This test cannot establish native stale-read detection.
+
+To repeat individual relocated cases, run
+
+```sh
+build/tests/pro112-rx ring-lower-live-watch-sta-rx-wrong-half
+build/tests/pro112-rx ring-upper-live-watch-sta-rx-wrong-page
+build/tests/pro112-rx ring-moved-lower-live-watch-sta-rx-wrong-late
+build/tests/pro112-rx ring-moved-upper-live-watch-sta-rx-exchange
+build/tests/pro112-rx ring-lower-live-watch-sta-rx-stale-same
+```
 
 The portable suite also supplies failed, incomplete and inconsistent
 query replies. The default-channel case omits 161 from the list and

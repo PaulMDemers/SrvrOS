@@ -24,6 +24,8 @@ static struct pro112_rx rx;
 static struct sta_result result;
 static unsigned mapped,starts,drains,unmaps;
 static const char *test;
+const char *fixture_stage;
+#define STAGE(name) (!strcmp(fixture_stage,name))
 static unsigned peer_calls,peer_completions;
 static uint64_t peer_token;
 static bool live;
@@ -137,7 +139,9 @@ static bool sync_mapping(void *ctx,const struct dma_mapping *m,bool device) {
     assert(m->physical==maps[m->direction==DMA_FROM_DEVICE].mapping.physical);
     if (placed && m->direction==DMA_FROM_DEVICE) {
         observe_backing(m,device);
-        if (wrong_tags) return false;
+        /* Only the host can see packet identities and the physical fetch
+         * source. Let the transport reject ordinary missing/stray writes. */
+        if (wrong_tags || (matched && stale_fetches)) return false;
     }
     if (!device && m->direction==DMA_FROM_DEVICE) {
         if (CASE("live-watch-sta-rx-sync")) {
@@ -170,11 +174,13 @@ static uint64_t leaf(unsigned long long address) {
 }
 /* Simulate the two transactions using device-visible addresses only.
  * Each descriptor page and packet slot must fit a single 4 KiB leaf. */
-static void *device_range(uint64_t iova,unsigned bytes,unsigned permission) {
+static void *translated_range(uint64_t entry,uint64_t iova,unsigned bytes,unsigned permission) {
     unsigned offset=iova&4095;
-    uint64_t entry=leaf(iova);
     if (!bytes || bytes>4096-offset || (entry&4095)!=permission) return NULL;
     return (uint8_t *)pmm_phys_to_virt(entry&~4095ull)+offset;
+}
+static void *device_range(uint64_t iova,unsigned bytes,unsigned permission) {
+    return translated_range(leaf(iova),iova,bytes,permission);
 }
 static const uint32_t *device_ring(void) {
     volatile uint32_t *q=regs+0x220/4;
@@ -281,8 +287,25 @@ static void address_matrix(void) {
         placement_pair(ring,data,packets);
     }
 }
+/* Model a retained read translation across reuse of the same ring IOVA.
+ * Both images are unpublished. Revoke the scratch image before building
+ * the current one, without changing the broker's two live mappings. */
+static void cache_old_translation(void) {
+    struct vtd_range prior[2]={maps[0],maps[1]};
+    prior[0].mapping.physical=OLD_RING;
+    struct vtd_layout previous=layout;
+    previous.ranges=prior;
+    assert(vtd_legacy_build(&previous));
+    cached_leaf=leaf(rx.base);
+    assert(cached_leaf==(OLD_RING|1) && device_ring()==pmm_phys_to_virt(OLD_RING));
+    for (unsigned i=0;i<128;i++)
+        assert(leaf(DATA+4096*i)==((maps[1].mapping.physical+4096*i)|2));
+    assert(vtd_legacy_revoked(&previous,0x200) && !device_ring() && !leaf(rx.base));
+    check_old_backing();
+}
 static bool start(void *ctx) {
     assert(ctx==&layout && !starts++ && mapped==2 && (read_card(4)&0xffff)==0x402);
+    if (relocated) cache_old_translation();
     assert(vtd_legacy_build(&layout));
     for (unsigned i=0;i<512;i++) {
         if (i!=4) assert(!arena[i]);
@@ -296,6 +319,10 @@ static bool start(void *ctx) {
     check_address_model();
     const uint32_t *ring=device_ring();
     assert(ring && ring==pmm_phys_to_virt(maps[0].mapping.physical));
+    if (relocated) {
+        assert(leaf(base)==(NEW_RING|1) && !leaf(OLD_RING) && !leaf(NEW_RING));
+        assert((!memcmp(ring,previous_ring,sizeof previous_ring))==STAGE("rx-stale-same"));
+    }
     const uint8_t *data=pmm_phys_to_virt(maps[1].mapping.physical);
     for (unsigned i=0;i<256;i++) {
         unsigned index=descriptor_at(i);
@@ -334,6 +361,8 @@ static bool detach(void *ctx) { return ctx==&layout && unmaps==2; }
 
 static void config(void) {
     memory_setup();
+    /* Force the next DMA frame above both possible packet backings. */
+    if (relocated) assert(pmm_alloc_frames((NEW_RING-OLD_RING)/4096)==OLD_RING);
     volatile uint32_t *card=pci_ecam_config32(2,0,0,0),*port=pci_ecam_config32(0,28,2,0);
     card[0]=0x43a014e4; card[1]=0x08100402; card[2]=0x02800003;
     card[0x10/4]=0xa0600004;card[0x18/4]=0xa0400004;card[0x70/4]=0x18101000;

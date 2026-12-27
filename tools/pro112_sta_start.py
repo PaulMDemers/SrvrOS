@@ -93,11 +93,16 @@ def main():
     # Reuse the original startup and teardown hashes. Packet placement
     # must not change the driver's register requests or reclamation order.
     for placement in ("lower-", "upper-", "moved-lower-", "moved-upper-"):
-        for fault, shutdown in zip((22, 23, 34, 35, 36), (BATCH, EMPTY, *LATE), strict=True):
-            run(1, fault, expected=UP, shutdown=shutdown, placement=placement)
-        for fault in range(44, 48):
-            run(1, fault, expected=UP, placement=placement)
-    print("PASS four placements, 20 unchanged shutdowns and 16 refused misdirected writes")
+        for layout in (placement, "ring-"+placement):
+            for fault, shutdown in zip((22, 23, 34, 35, 36), (BATCH, EMPTY, *LATE), strict=True):
+                run(1, fault, expected=UP, shutdown=shutdown, placement=layout)
+            for fault in range(44, 48):
+                run(1, fault, expected=UP, placement=layout)
+        for fault in range(48, 53):
+            run(1, fault, expected=UP, placement="ring-"+placement)
+    print("PASS relocated descriptor page, 20 unchanged shutdowns, 16 refused misdirected writes "
+          "and 20 refused stale reads")
+    print("PASS original descriptor page, 20 unchanged shutdowns and 16 refused misdirected writes")
     print("PASS three late completion profiles and seven rejected buffer changes")
     print("PASS D11 DMA64 window and four OSL relocations, predicted IOVAs only")
     print("PASS vendor STA supervised RX and detach, 256 mappings reclaimed, "

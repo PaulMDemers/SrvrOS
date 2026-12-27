@@ -8387,7 +8387,10 @@ PRO112_RX_CASES := d11-address live-watch-sta-ok live-watch-sta-revision live-wa
                    changed-bridge changed-board lost-lease table-drift wrong-context wrong-domain queue-busy \
                    stop-drift stop-trip stale-claim stale-domain
 PRO112_RX_PLACEMENTS := lower upper moved-lower moved-upper
-PRO112_RX_CASES += $(foreach placement,$(PRO112_RX_PLACEMENTS),$(addprefix $(placement)-live-watch-sta-,ok empty rx-late rx-late-only rx-full rx-wrong-half rx-wrong-page rx-wrong-late rx-exchange))
+PRO112_RX_PLACEMENT_CASES := ok empty rx-late rx-late-only rx-full rx-wrong-half rx-wrong-page rx-wrong-late rx-exchange
+PRO112_RX_RING_CASES := $(PRO112_RX_PLACEMENT_CASES) rx-stale-first rx-stale-mixed rx-stale-late rx-stale-full rx-stale-same
+PRO112_RX_CASES += $(foreach placement,$(PRO112_RX_PLACEMENTS),$(addprefix $(placement)-live-watch-sta-,$(PRO112_RX_PLACEMENT_CASES)))
+PRO112_RX_CASES += $(foreach placement,$(PRO112_RX_PLACEMENTS),$(addprefix ring-$(placement)-live-watch-sta-,$(PRO112_RX_RING_CASES)))
 PRO112_RX_SRC := tools/test_pro112_rx.c tools/test_pro112_rx_sta.c kernel/src/irq_handlers.c kernel/src/device_watch.c kernel/diagnostics/pro112_rx.c kernel/src/dma.c $(VTD_LEGACY)
 build/pro112-rx/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready Makefile
 	@mkdir -p $(@D)

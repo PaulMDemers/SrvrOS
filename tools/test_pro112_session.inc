@@ -1,10 +1,8 @@
 /* Hosted Pro STA lifetime, with the same PCI, GSI and DMA providers
  * used by the direct queue tests. One fresh process per attempt. */
-const char *fixture_stage;
 struct sta_revision fixture_board;
 static unsigned visits,stops,waited,stop_polls;
 static uint8_t ram[2097152];
-#define STAGE(name) (!strcmp(fixture_stage,name))
 #define VISIT(id) (1u<<(id))
 
 static void serve_peer(void) {
@@ -54,11 +52,35 @@ static bool fixture_listen(void) {
     if (STAGE("drift")) lines[0x35]=1u<<24;
     return true;
 }
+/* Choose a translation only for the descriptor read. Packet writes
+ * always use the fetched address and the current write-only leaves. */
+static const uint32_t *fetch_descriptor(unsigned index) {
+    volatile uint32_t *q=regs+0x220/4;
+    uint64_t base=predicted_iova(q[0],q[2],q[3],4096);
+    assert(base==rx.base && index<256);
+    uint64_t iova=base+16*index;
+    if (!relocated) return device_range(iova,16,1);
+    uint64_t entry=leaf(iova);
+    /* The exchange reads descriptors 1, 0, 2, ... from the current page. */
+    unsigned expected=STAGE("rx-exchange") && fetches<2 ? 1-fetches : fetches;
+    assert(entry==(NEW_RING|1) && index==expected);
+    ++fetches;
+    if (STAGE("rx-stale-full") || (index==0 && STAGE("rx-stale-first")) ||
+        (index==7 && (STAGE("rx-stale-mixed") || STAGE("rx-stale-same"))) ||
+        (index==8 && STAGE("rx-stale-late"))) entry=cached_leaf;
+    const uint32_t *desc=translated_range(entry,iova,16,1);
+    if (desc!=pmm_phys_to_virt(NEW_RING+16*index)) {
+        assert(desc==pmm_phys_to_virt(OLD_RING+16*index));
+        last_stale=index;
+        stale_fetches++;
+    }
+    return desc;
+}
 static void write_packet(unsigned index) {
-    const uint32_t *ring=device_ring();
-    assert(ring && index<256 && !heap[addresses[index]-0x1000000]);
+    assert(index<256 && !heap[addresses[index]-0x1000000]);
     unsigned target=STAGE("rx-exchange") && index<2 ? 1-index : index;
-    const uint32_t *desc=ring+4*target;
+    const uint32_t *desc=fetch_descriptor(target);
+    assert(desc);
     uint8_t *slot=device_slot(desc);
     if ((index==7 && (STAGE("rx-wrong-half") || STAGE("rx-wrong-page"))) ||
         (index==8 && STAGE("rx-wrong-late"))) {
@@ -78,8 +100,13 @@ static void write_packet(unsigned index) {
     if (index==7 && STAGE("rx-length")) slot[1]=8;
     if (index==7 && STAGE("rx-overrun")) slot[48]^=1;
 }
+static bool stale_read_fault(void) {
+    return STAGE("rx-stale-first") || STAGE("rx-stale-mixed") || STAGE("rx-stale-late") ||
+        STAGE("rx-stale-full") || STAGE("rx-stale-same");
+}
 static bool invalid_changes(void) {
-    return STAGE("rx-exchange") || STAGE("rx-wrong-half") || STAGE("rx-wrong-page") || STAGE("rx-wrong-late") ||
+    return stale_read_fault() ||
+        STAGE("rx-exchange") || STAGE("rx-wrong-half") || STAGE("rx-wrong-page") || STAGE("rx-wrong-late") ||
         STAGE("rx-poll-rewind") || STAGE("rx-header-only") || STAGE("rx-length") || STAGE("rx-overrun") ||
         STAGE("rx-missing") || STAGE("rx-neighbor") || STAGE("rx-stray") ||
         STAGE("rx-late-missing") || STAGE("rx-descriptor") || STAGE("rx-sync") ||
@@ -89,14 +116,24 @@ static void check_changes(void) {
     unsigned late=STAGE("rx-full")?248:STAGE("rx-late") || STAGE("rx-late-only");
     unsigned sampled=STAGE("empty") || STAGE("rx-late-only")?0:8;
     assert(rx.retired && rx.changes.verified && rx.changes.sampled==sampled);
+    if (relocated) assert(fetches==sampled+late && !stale_fetches);
     if (placed) assert(observed && matched && samples_checked);
     assert(rx.changes.late==late && rx.changes.changed_bytes==(placed?differences:9*(sampled+late)));
     assert(result.completed==sampled && result.checked_frames==sampled && result.received==!!sampled);
 }
 static void check_rejection(void) {
     if (placed) {
-        assert(observed && !matched && !samples_checked && differences);
-        assert(wrong_tags==(STAGE("rx-exchange")?2u:0u));
+        assert(observed && matched==STAGE("rx-stale-same") && !samples_checked && differences);
+        assert(wrong_tags==(STAGE("rx-stale-full")?256u:STAGE("rx-exchange")?2u:0u));
+    }
+    if (stale_read_fault()) {
+        assert(relocated);
+        assert(fetches==(STAGE("rx-stale-full")?256u:STAGE("rx-stale-late")?9u:8u));
+        assert(stale_fetches==(STAGE("rx-stale-full")?256u:1u));
+        assert(last_stale==(STAGE("rx-stale-full")?255u:STAGE("rx-stale-late")?8u:
+                            STAGE("rx-stale-first")?0u:7u));
+    } else if (relocated) {
+        assert(!stale_fetches && fetches==(STAGE("rx-wrong-late")?9u:8u));
     }
     assert(result.refused && !result.fenced && !result.received && !result.checked_frames);
     assert(!result.down_returned && !result.detach_started && result.active==256 && !result.unmaps);
@@ -115,8 +152,10 @@ static bool fixture_delay(uint64_t us) {
         if (STAGE("rx-rewind")) regs[0x230/4]-=16;
         if (STAGE("rx-poll-rewind")) regs[0x230/4]+=16;
         if (STAGE("rx-partial")) regs[0x230/4]++;
-        if (STAGE("rx-late") || STAGE("rx-full") || STAGE("rx-late-only") || STAGE("rx-late-missing") || STAGE("rx-wrong-late")) {
-            unsigned end=STAGE("rx-full")?256:result.completed+1;
+        bool full=STAGE("rx-full") || STAGE("rx-stale-full");
+        if (full || STAGE("rx-late") || STAGE("rx-late-only") || STAGE("rx-late-missing") ||
+            STAGE("rx-wrong-late") || STAGE("rx-stale-late")) {
+            unsigned end=full?256:result.completed+1;
             if (!STAGE("rx-late-missing"))
                 for (unsigned i=result.completed;i<end;i++) write_packet(i);
             regs[0x230/4]=result.initial_index+end*16;

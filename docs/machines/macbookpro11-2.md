@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Descriptor relocation through shutdown · 26 December 2026
+
+Start at `00c3a83a5` on #681 with main `11206fad6` reviewed. Matched
+UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the host move
+only the physical descriptor page, hold packet memory and device
+addresses fixed and detect stale reads during receive and stop?
+Stop on lost ownership or a misplaced write. Keep native permissions
+and the physical device unchanged in Ubuntu.
+
+Reviewed main `a61d27c99` for overlap. The [host tests](../testing.md#pro-sta-startup-through-the-first-receive-producer)
+passed all 257 public cases and 451 private cases on each of the clock
+and resource traces. Across four relocated layouts, 20 clean shutdowns
+kept their original digests. All 16 write faults used the new descriptor
+page throughout receive and stop. The fixture rejected those batches
+and the 20 stale-read cases, retaining all 129 pinned pages.
+
+With identical descriptor pages, only the simulated fetch address
+revealed a stale read. Native DMA and shutdown remain unverified.
+
 ### Independent placement through shutdown · 26 December 2026
 
 Start at `36ae47fad` on #681 with main `11206fad6` reviewed. Matched
