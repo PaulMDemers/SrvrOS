@@ -12,8 +12,15 @@
 #include <unistd.h>
 #include <srvros/app_bundle.h>
 #include <srvros/desk_connection.h>
+#include <srvros/desktop_pointer.h>
 #include <srvros/desk_application.h>
 #include "document_drop.h"
+#ifdef __SRVROS__
+#include "dialog_service.h"
+#else
+/* Linux fixtures run the toolkit-local dialog implementations. */
+static int dialog_owns_parent(const struct desk_app *parent) { (void)parent; return 0; }
+#endif
 #include <srvros/desk_log.h>
 #include "outputs.h"
 #include "runtime.h"
@@ -38,11 +45,16 @@ struct view {
     struct view *parent, *child, *root;
     Resource *sub, *cached_frame;
     struct view *sub_parent, *stack[MAX_SURFACES], *pending_stack[MAX_SURFACES];
-    int count, pending_count, next_x, next_y, desync, cached, cache_alpha, cached_input;
+    struct view *latched_stack[MAX_SURFACES];
+    int count, pending_count, latched_count, local_x, local_y, next_x, next_y, latched_x, latched_y;
+    int desync, cached, cache_alpha, cached_input, cached_mapping;
     struct input_shape cache_input;
     struct buffer_state cache_state;
     uint32_t *cache, cache_w, cache_h;
     int drag_icon, cursor;
+    int attach_x, attach_y, offset_x, offset_y;
+    uint32_t *bitmap, bitmap_w, bitmap_h, upload_offset;
+    uint64_t revision, sent_revision, upload_revision, upload_generation, upload_serial;
     int opened, queued, configured, reconfigure, unmap, dismissed, grab;
     int x, y, alpha;
     int64_t close_requested;
@@ -64,6 +76,8 @@ static struct {
     struct outputs outputs;
     struct runtime runtime;
     struct view views[MAX_SURFACES], *focus, *hover;
+    struct view *cursor, *icon;
+    uint64_t image_serial;
     Resource *pointer, *keyboard;
     struct keyboard_state keys;
     struct wl_listener disconnected;
@@ -146,6 +160,7 @@ static void repaint_all(struct view *v) {
 }
 
 #include "subsurface.h"
+#include "pointer_image.h"
 
 static void dismiss(struct view *v) {
     if (v->child) dismiss(v->child);
@@ -158,10 +173,20 @@ static void dismiss(struct view *v) {
     }
 }
 
-static void unmap(struct view *v) {
+static void unmap(struct view *v, int destroying) {
+    if (host.icon == v) host.icon = NULL;
+    if (host.cursor == v) host.cursor = NULL;
+    free(v->bitmap);
+    v->bitmap = NULL;
     if (v->sub) sub_detach(v);
-    FOR_VIEWS(w) if (w->sub_parent == v) sub_detach(w);
-    v->count = v->pending_count = 0;
+    if (destroying) {
+        FOR_VIEWS(w) if (w->sub_parent == v) sub_detach(w);
+        v->count = v->pending_count = v->latched_count = 0;
+    } else {
+        struct view *hidden[MAX_SURFACES];
+        int count = 0;
+        collect_layers(v, hidden, &count, 0);
+    }
     drag_forget(v->surface);
     if (v->child) {
         dismiss(v->child);
@@ -188,7 +213,7 @@ static void unmap(struct view *v) {
 
 static void destroy(Client *c, Resource *r) {
     struct view *v = lookup(r);
-    if (v && (r == v->top || r == v->popup || r == v->surface)) unmap(v);
+    if (v && (r == v->top || r == v->popup || r == v->surface)) unmap(v, 1);
     if (r == host.keyboard) keyboard_focus(NULL);
     if (r == host.pointer) pointer_leave();
     wl_resource_destroy(r);
@@ -198,9 +223,9 @@ static void destroy(Client *c, Resource *r) {
 
 static void attach(Client *c, Resource *r, Resource *buffer, int32_t x, int32_t y) {
     struct view *v = lookup(r);
-    /* Drag icons use buffer offsets for their hotspot. The desktop keeps
-     * its own cursor and can retire the icon without drawing that offset. */
-    if (((x || y) && !v->drag_icon) || (buffer && !wl_shm_buffer_get(buffer))) {
+    v->attach_x = x;
+    v->attach_y = y;
+    if (((x || y) && (v->xdg || v->sub)) || (buffer && !wl_shm_buffer_get(buffer))) {
         wl_client_post_implementation_error(c, "expected an unshifted shm buffer");
         return;
     }
@@ -288,13 +313,7 @@ static void commit(Client *c, Resource *r) {
     v->damage = (struct buffer_damage){0};
     if (v->sub && v->sub_parent) { sub_commit(c, v); return; }
     if (!v->xdg) {
-        /* GTK commits an auxiliary surface as well as the drag icon.
-         * Non-shell surfaces (including cursors) have no native window.
-         * Retire their buffers without mapping or hit-testing them. */
-        if (v->attachment) {
-            wl_buffer_send_release(v->attachment);
-            detach(&v->destroyed, NULL);
-        }
+        image_commit(c, v);
         if (v->frame) {
             wl_callback_send_done(v->frame, now());
             wl_resource_destroy(v->frame);
@@ -305,13 +324,13 @@ static void commit(Client *c, Resource *r) {
         v->input = v->next_input;
         v->input_changed = 0;
     }
-    if (v->unmap) { unmap(v); return; }
+    if (v->unmap) { sub_parent_commit(v); unmap(v, 0); return; }
     if (v->dismissed) return;
     if ((!v->top && !v->popup) || (!v->configured && v->attachment)) {
         wl_client_post_implementation_error(c, "expected configured xdg surface");
         return;
     }
-    if (v->top) sub_parent_commit(v);
+    sub_parent_commit(v);
     if (v->top && (!v->opened || v->app.closing)) v->queued = 1;
     if (v->popup && !v->configured && !v->serial) {
         v->serial = wl_display_next_serial(host.display);
@@ -578,20 +597,33 @@ static void role(Client *c, Resource *r, uint32_t id, Resource *s) {
 }
 
 int drag_claim_icon(Resource *surface) {
+    if (!surface) { host.icon = NULL; return 1; }
     struct view *v = lookup(surface);
     if (!v || v->sub || v->xdg || v->cursor || v->surface != surface) return 0;
+    if (v->drag_icon) v->offset_x = v->offset_y = 0;
     v->drag_icon = 1;
+    host.icon = v;
     return 1;
 }
 
 static void cursor(Client *c, Resource *r, uint32_t serial, Resource *s, int32_t x, int32_t y) {
-    if (!s) return;
+    if (!host.hover || serial != host.enter_serial) return;
+    if (!s) {
+        host.cursor = NULL;
+        host.hover->root->pointer_shape = DESK_SHAPE_HIDDEN;
+        return;
+    }
     struct view *v = lookup(s);
     if (!v || v->sub || v->xdg || v->drag_icon) {
         wl_resource_post_error(r, WL_POINTER_ERROR_ROLE, "cursor already has a role");
         return;
     }
     v->cursor = 1;
+    v->offset_x = image_offset(-(int64_t)x);
+    v->offset_y = image_offset(-(int64_t)y);
+    v->revision = ++host.image_serial;
+    host.cursor = v;
+    host.hover->root->pointer_shape = DESK_SHAPE_ARROW;
 }
 
 static void pointer(Client *c, Resource *r, uint32_t id) {
@@ -724,24 +756,10 @@ static void set_shape(Client *c, Resource *r, uint32_t serial, uint32_t shape) {
             native = edges[shape - WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE];
         }
     }
+    host.cursor = NULL;
     host.hover->root->pointer_shape = native;
 }
 
-static void send_cursor(struct view *v) {
-    if (!v->app.generation || v->app.closing) return;
-    unsigned shape = host.pressed && host.hover && host.hover->root == v && drag_active()
-        ? DESK_SHAPE_DRAG : v->pointer_shape;
-    if (shape == v->sent_shape && (!shape || v->shape_generation == v->app.generation)) return;
-    struct desk_packet p = desk_packet_new(DESK_WINDOW_REQUEST);
-    p.window = v->app.window;
-    p.generation = v->app.generation;
-    p.width = DESK_WINDOW_CURSOR;
-    p.value = shape;
-    if (!desk_send(v->app.server, &p)) {
-        v->sent_shape = shape;
-        v->shape_generation = p.generation;
-    }
-}
 
 static void shape_pointer(Client *c, Resource *r, uint32_t id, Resource *device) {
     static const struct wp_cursor_shape_device_v1_interface impl = {
@@ -796,6 +814,7 @@ static void pointer_leave(void) {
     host.pressed = 0;
     wl_pointer_send_leave(host.pointer, wl_display_next_serial(host.display), host.hover->surface);
     host.hover->root->pointer_shape = DESK_SHAPE_ARROW;
+    host.cursor = host.icon = NULL;
     host.hover = NULL;
 }
 
@@ -831,13 +850,13 @@ static void input(struct view *v, const struct desk_packet *p) {
     struct view *target = v;
     if (host.pressed && !drag_active()) target = host.hover;
     else {
-        for (int i = 0; i < v->count; i++) {
-            struct view *w = v->stack[i];
-            if (w->image && contains(w, x, y)) target = w;
-        }
-        for (struct view *w = v->child; w && !w->dismissed; w = w->child)
-            if (w->image && contains(w, x, y)) target = w;
-        struct view *popup = (target->sub ? v : target)->child;
+        struct view *layers[MAX_SURFACES];
+        int count = surface_layers(v, layers);
+        for (int i = 0; i < count; i++)
+            if (contains(layers[i], x, y)) target = layers[i];
+        struct view *owner = target;
+        while (owner->sub_parent) owner = owner->sub_parent;
+        struct view *popup = owner->child;
         if (!drag_active() && (down || p->type == DESK_CONTEXT) && popup &&
             popup->grab && !popup->dismissed) {
             host.swallow = down;
@@ -919,11 +938,8 @@ static int present(struct view *v) {
     if (ready <= 0) return ready;
     unsigned scale = desk_canvas_scale(&canvas);
     struct view *layers[MAX_SURFACES];
-    int count = 0;
-    if (v->count) {
-        for (int i = 0; i < v->count; i++) layers[count++] = v->stack[i];
-    } else layers[count++] = v;
-    for (struct view *w = v->child; w && !w->dismissed; w = w->child) layers[count++] = w;
+    int count = surface_layers(v, layers);
+    if (!count) return 0;
     struct buffer_damage clip = {0, 0, canvas.width, canvas.height};
     if (count == 1 && v->app.serial && v->app.pending_generation == v->app.generation &&
         !v->app.retry_after && v->repaint.right && v->repaint.right <= (unsigned)canvas.width &&
@@ -989,7 +1005,7 @@ static int open_next(void) {
             if (!v->parent->opened || parent->opening) continue;
             int busy = 0;
             FOR_VIEWS(w) if (w->opened && w->app.parent_window == parent->window) busy = 1;
-            if (busy) continue;
+            if (busy || dialog_owns_parent(parent)) continue;
             if (desk_window_open_dialog(&host.connection, &v->app, parent, name, 420, 240)) return -1;
         } else if (desk_window_open(&host.connection, &v->app, name, 480, 320)) return -1;
         v->app.open_request.value |= DESK_OPEN_OUTPUT_VIEW | DESK_OPEN_WINDOW_STATE;
@@ -1003,6 +1019,9 @@ static int open_next(void) {
 }
 
 static int dispose_closed(void) {
+#ifdef __SRVROS__
+    if (dialog_dispose()) return -1;
+#endif
     /* A closed parent can still have closed children awaiting disposal.
      * Connection list order is independent of the Wayland surface slots. */
     int progress;
@@ -1012,7 +1031,7 @@ static int dispose_closed(void) {
             if (!v->opened || !v->app.closed) continue;
             int busy = 0;
             FOR_VIEWS(w) if (w->opened && w->app.parent_window == v->app.window) busy = 1;
-            if (busy) continue;
+            if (busy || dialog_owns_parent(&v->app)) continue;
             if (desk_window_dispose(&v->app)) return -1;
             v->opened = 0;
             progress = 1;
@@ -1036,6 +1055,9 @@ static int desktop(void) {
         if (!event) break;
         if (event != 1) continue;
         if (!window) return -1;
+#ifdef __SRVROS__
+        if (dialog_event(window, &p)) continue;
+#endif
         struct view *v = wl_container_of(window, v, app);
         if (p.type == DESK_WINDOW_FAILED || (p.type == DESK_OPEN_REPLY && p.value != DESK_OPEN_OK)) {
             /* A refused dialog must not take its parent document down. */
@@ -1049,6 +1071,7 @@ static int desktop(void) {
                 char record[SRV_BUNDLE_PATH] = {0};
                 strcpy(record, host.drop.path);
                 int accepted = host.drop_fd >= 0 && !window->parent_window && !v->child &&
+                    !dialog_owns_parent(window) &&
                     !v->close_requested && write(host.drop_fd, record, sizeof(record)) == sizeof(record);
                 desk_open_document_finish(&host.drop, accepted);
             }
@@ -1073,7 +1096,8 @@ static int desktop(void) {
                 window->configure.serial = p.value;
             }
         } else if (p.type == DESK_TEXT_DROP) {
-            if (!p.width || (v->top && !v->child && !v->close_requested && contains(v, p.x, p.y)))
+            if (!p.width || (v->top && !v->child && !dialog_owns_parent(window) &&
+                             !v->close_requested && contains(v, p.x, p.y)))
                 drag_packet(window, v->surface, &p);
         } else if (p.type == DESK_POINTER || p.type == DESK_SCROLL || p.type == DESK_CONTEXT) {
             input(v, &p);
@@ -1096,6 +1120,9 @@ static int desktop(void) {
     drag_pump();
     clipboard_pump();
     if (dispose_closed()) return -1;
+#ifdef __SRVROS__
+    dialog_pump(host.focus ? &host.focus->app : NULL);
+#endif
     FOR_VIEWS(v) {
         if (!v->opened) continue;
         /* xdg-shell has no cancel reply. If the window remains mapped
@@ -1132,7 +1159,18 @@ static int start_client(const char *path, char *document) {
         }
         snprintf(drop_env, sizeof(drop_env), EDITOR_DROP_ENV "=%d", drop[0]);
     }
-    char *env[] = {socket_env, tmp, runtime, root ? bundle : NULL, drop[0] >= 0 ? drop_env : NULL, NULL};
+    char *env[7] = {socket_env, tmp, runtime};
+    int count = 3;
+    if (root) env[count++] = bundle;
+    if (drop[0] >= 0) env[count++] = drop_env;
+#ifdef __SRVROS__
+    int dialog_fd = -1;
+    char dialog_env[48];
+    if (!dialog_channel(&dialog_fd)) {
+        snprintf(dialog_env, sizeof(dialog_env), SRV_DOCUMENT_DIALOG_ENV "=%d", dialog_fd);
+        env[count++] = dialog_env;
+    }
+#endif
     char *argv[] = {(char *)path, document, NULL};
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
@@ -1143,6 +1181,9 @@ static int start_client(const char *path, char *document) {
         posix_spawn_file_actions_destroy(&actions);
     }
     close(pair[1]);
+#ifdef __SRVROS__
+    if (dialog_fd >= 0) close(dialog_fd);
+#endif
     if (drop[0] >= 0) close(drop[0]);
     host.drop_fd = drop[1];
     if (err) {
@@ -1177,11 +1218,12 @@ static int dispatch_timeout(void) {
      * when idle. Keep short retries for transfers, output and teardown. */
     if (!host.done && host.connection.windows && !drag_pending() && !clipboard_pending() &&
         !host.drop.reply_pending) {
-        FOR_VIEWS(v) if (v->close_requested || v->changed || v->resize_edge) return 10;
+        FOR_VIEWS(v) if (v->upload_serial || v->close_requested || v->changed || v->resize_edge) return 10;
         struct srv_gui_wait request = {
             .count = 1, .deadline_us = srv_monotonic_us() + 100000,
             .fds = {{.fd = host.socket_fd, .events = POLLIN}}
         };
+        if (!dialog_interest(&request)) return 10;
         if (desk_connection_wait_io(&host.connection, &request) >= 0) {
 #ifdef SRVROS_WAYLAND_TEST_TITLES
             static int reported;
@@ -1279,6 +1321,9 @@ int main(int argc, char **argv) {
     int result = host.display ? run(client, document) : -1;
     if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
     if (host.drop_fd >= 0) close(host.drop_fd);
+#ifdef __SRVROS__
+    dialog_shutdown();
+#endif
     if (host.display) {
         wl_display_destroy_clients(host.display);
         outputs_finish(&host.outputs);
@@ -1288,7 +1333,7 @@ int main(int argc, char **argv) {
         desk_log("wayland: retirement failed\n");
         result = -1;
     }
-    FOR_VIEWS(v) { free(v->image); free(v->cache); }
+    FOR_VIEWS(v) { free(v->image); free(v->cache); free(v->bitmap); }
     if (reap_child()) result = -1;
     if (runtime_remove(&host.runtime)) {
         desk_log("wayland: private runtime cleanup failed\n");

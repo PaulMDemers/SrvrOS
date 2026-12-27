@@ -27,7 +27,7 @@ static unsigned supported = 1, routed;
 static struct desk_packet route[4];
 static const char *mime, *payload;
 
-int drag_claim_icon(struct wl_resource *surface) { return 0; }
+int drag_claim_icon(struct wl_resource *surface) { return !surface; }
 
 static void make_surface(struct wl_client *c, struct wl_resource *r, uint32_t id) {
     assert(surface_count < 2);

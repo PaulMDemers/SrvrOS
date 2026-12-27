@@ -4,7 +4,7 @@ This experimental bridge runs one software-rendered Wayland client per
 SrvrOS application bundle. Each client can create multiple xdg-shell windows. The standard desktop can
 include the [GTK and Qt editors](#desktop-image) when the ports are built.
 The bridge is a development target for
-trusted clients. The guest tests cover the C demo, Weston and static
+trusted clients. The guest tests cover the C demo, Weston, GTK 3 and static
 Qt Widgets applications. The Linux host runs the Qt applications against
 a test desktop. A separate QtCore test runs without opening a window.
 
@@ -78,7 +78,8 @@ M toggles maximize, F toggles fullscreen and I minimizes the window.
 Press R and drag inside the window to resize from its bottom right corner.
 P toggles a 12×8 pixel marker to test partial updates.
 S cycles the sample child through drawing, clipping, restacking and removal.
-With the pointer inside, T requests a text cursor. Press Ctrl+Alt+Esc to end the
+With the pointer inside, T requests a text cursor and B selects a bitmap.
+Press G and then drag inside the window to exercise a local drag icon. Press Ctrl+Alt+Esc to end the
 desktop session. At the next prompt run
 `run /fat/bin/deskd --bundle /fat/apps/Weston.app` for the upstream sample.
 
@@ -129,15 +130,22 @@ mode is retained. Minimized windows return via Alt+Tab. Interactive
 resize requires a current pointer press on that window and a matching
 native capture. Native bounds and memory limits still apply.
 
-The [subcompositor](../userspace/wayland/subsurface.h) supports direct
-children of a toplevel, synchronized and desynchronized buffers, clipped
-placement and ordering above or below the parent and siblings. Positions
-and stacking latch on parent commit. Nested subsurface trees remain outside
-this profile. Cursor shape requests use the latest pointer enter serial.
+The [subcompositor](../userspace/wayland/subsurface.h) supports nested
+children of toplevels and popups within the twelve surface slots. Create
+parents first. Positions are relative to each parent. The native canvas
+clips the tree, so a child can extend outside its immediate parent. Drawing
+and input follow the same stacking order. Changes to position and stacking
+latch with the parent commit. A synchronized ancestor also holds updates
+from desynchronized descendants.
+
+Cursor shape and bitmap requests require the latest pointer enter serial.
 Text, link, crosshair, copy, move, unavailable and edge resize shapes map
-to native cursors. The desktop shows copy or move during an active drag.
-Unsupported shapes fall back to the desktop arrow. Custom bitmap cursors
-and drag icons are not drawn.
+to native cursors. The [bridge](../userspace/wayland/pointer_image.h)
+snapshots shared memory images before releasing them. The desktop accepts
+premultiplied ARGB cursor and drag images up to 64×64 logical pixels, with
+offsets limited to 64 pixels per axis. Larger images fall back to native
+shapes. A null pointer surface hides the cursor until another selection
+or pointer leave.
 
 Run the following after building the toolkit desktop image.
 
@@ -195,8 +203,9 @@ each are retained. The bridge does not parse or fetch dropped URLs.
 Version 3 defaults to copy. Shift requests a move when the source
 and destination both support it. Older protocol versions use copy.
 Escape, loss of focus and source retirement cancel a pending drag.
-Clipboard offers have a separate lifetime. The native pointer remains
-visible and the bridge retires drag-icon buffers without painting them.
+Clipboard offers have a separate lifetime. While the source holds native
+capture, its drag icon moves with the pointer beneath the copy or move
+indicator. Release or cancellation removes the icon.
 
 Each bundled process has a private Wayland server. The desktop relays
 [plain text](#selected-text) between editor processes. Other MIME types
@@ -639,10 +648,7 @@ Boot the saved ISO with its matching exFAT disk and enter
 a wrapping GtkTextView, File, Edit, View and Search menus, and modal GTK dialogs.
 
 * Ctrl+N, Ctrl+O, Ctrl+S and Ctrl+Shift+S start, open, save and save as.
-  The [compact chooser](../userspace/gtk/dialogs.c) fits the 420×240
-  child window. It lists non-hidden entries starting in `/fat/tmp` or
-  the current file's folder. Double-click a folder, use Up or type a
-  name or path under `/fat`. Enter accepts the name and Escape cancels.
+  Open and Save As use the [native desktop dialogs](#desktop-document-dialogs).
 * Ctrl+X, Ctrl+C, Ctrl+V and Ctrl+A use GTK's plain-text actions and
   the desktop clipboard (64 KiB). Ctrl+Z and Ctrl+Shift+Z step through
   up to 32 edits or 4 MiB of snapshots per direction.
@@ -661,6 +667,44 @@ pastes, clicks Save in the File menu, replaces and reopens the file,
 and checks the saved bytes on disk. It also checks undo, redo, cutting a
 search result, cancelling a destructive action and closing all windows.
 Frames and serial output are under `build/review/wayland/`.
+
+## Desktop document dialogs
+
+Both bundled editors use the same SrvrUI file picker as native desktop
+apps. It starts in the current document's folder or `/fat/tmp`. Double-click
+a folder to enter it, press Alt+Up to go up a level or Ctrl+L to edit the
+folder. F5 reloads the listing. In Open, Tab moves from the list to Name.
+Enter a filename or path under `/fat` and press Enter. Escape cancels.
+Save As selects the current basename for replacement. Cut, copy and paste
+use the desktop clipboard and accept single-line text.
+
+Native Wayland clients can include the [SDK header](../userspace/lib/include/srvros/document_dialog.h)
+and call the same dialog from their UI thread while their window has focus.
+
+```c
+char selected[SRV_DOCUMENT_PATH];
+int result = srv_document_dialog(SRV_DOCUMENT_OPEN, current_path, selected);
+```
+
+Pass `NULL` for an untitled document or use `SRV_DOCUMENT_SAVE_AS` to
+choose a destination. A return value of 1 supplies a path, 0 means the
+user canceled and -1 indicates failure. Only a successful selection
+changes the output buffer. The caller handles unsaved edits, overwrite
+confirmation, file contents and atomic replacement.
+
+The [bridge](../userspace/wayland/dialog_service.c) attaches a modal to
+the focused desktop window. Each client inherits a private sequenced
+socket in `SRVROS_DIALOG_FD`. One synchronous call can be outstanding per
+bridge. The bridge continues dispatching GUI events while `deskfs` lists
+folders and checks targets. It drains any canceled operation and retires
+the modal before replying. The chooser limits paths to 159 bytes and the
+Name field to 95 bytes. It hides dot entries and reports partial listings
+when the worker reaches its limits. The volume restriction is a browsing
+policy. Normal filesystem permissions still apply.
+
+This API is opt-in. Unmodified calls to GtkFileChooser and QFileDialog
+do not automatically enter it. The Linux fixtures retain toolkit-local
+dialogs on Linux.
 
 ## Qt Widgets bring-up
 
@@ -746,11 +790,8 @@ uses SrvrOS as the name.
 
 The [editor](../userspace/qt/editor.cpp) uses QPlainTextEdit with File,
 Edit and View menus. It supports Ctrl+N/O/S, Save As, undo and redo, cut, copy,
-paste, select all, Ctrl+F and F3. Open and Save As use a folder list,
-Up button and editable name. Both editors share the [directory listing
-and location rules](../userspace/wayland/document_picker.h) and use
-their own toolkit widgets. Double-click a folder to browse it or enter
-an absolute path under `/fat`. These dialogs are specific to the editors.
+paste, select all, Ctrl+F and F3. Open and Save As use the
+[shared desktop picker](#desktop-document-dialogs).
 Use `/fat/tmp/doc` on the disposable disk. The editor accepts UTF-8 files
 up to 1 MiB without NUL bytes and uses QSaveFile for replacement. Closing,
 opening or starting a new document prompts for unsaved changes.
@@ -758,7 +799,9 @@ opening or starting a new document prompts for unsaved changes.
 Use `--editor` to add `QtEditor.app` to the test image. The guest test
 copies two lines, opens Find in a separate native window, returns focus,
 pastes the desktop snapshot and opens a popup menu. It saves through the
-Save As dialog, replaces the file, then reopens it and copies the text.
+Save As dialog, copies the selected name, cancels a second Save As and
+replaces the original file. Open rejects a missing file before the test
+pastes the copied name, reopens the document and copies its contents.
 It checks the file on disk after shutdown. With the saved preview, launch `run /fat/bin/deskd --bundle /fat/apps/QtEditor.app`.
 
 ## Limits

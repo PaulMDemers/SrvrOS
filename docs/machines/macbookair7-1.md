@@ -3,6 +3,34 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Shared document dialogs
+
+2026-12-27. OS base `4e1651f5b`, ports `95b16b6`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. Both editors use the native desktop picker through a private
+Wayland bridge channel. The Linux GTK and Qt bridge tests and SDK socket
+fixture passed. Rebuilt the SDK, Qt editor, GTK editor and bridge. The
+disposable 512 MiB Q35 run with `--windows --qt --editor --gtk-editor`
+passed folder navigation, mouse selection, absolute paths, Save As
+cancellation, clipboard transfer between dialogs, retry after a missing
+Open target, byte checks and window retirement. Text teardown split the
+demo's keyboard message in an earlier run. The completed run checked the
+focus count on shortcuts before and after Text (2 then 3).
+No physical staging.
+
+## Wayland surface trees and pointer images
+
+2026-12-27. OS base `214e6c7ac`, ports `af230d9`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. The Linux GTK and Qt bridges and the desktop host tests
+passed, including packet ordering, bitmap replacement, retirement and
+clipped redraw. A disposable 512 MiB Q35 run with `--windows --qt --editor
+--gtk-editor` exercised the three-level subsurface example, a leaf entry
+at local (3, 4), the custom hotspot, icon movement and removal on release.
+GTK and Qt fullscreen repaints were visible at 1.03 s and 0.83 s.
+The focused guest also checks that removing the final child restores
+partial publication. A captured serial interruption between the compositor
+name and its retirement record passed replay with exact PID matching.
+No physical staging.
+
 ## Wayland resize and frame damage
 
 2026-12-27. OS base `465612c3d`, ports `af230d9`, Apps `3077f72a7`,

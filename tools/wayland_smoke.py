@@ -27,6 +27,7 @@ def check_retirements(output, expected=3):
     # deskd text, exact PID and ordering checks even for split records.
     message = rb'(?:wayland: child reaped status=0|(?:app-timing|app-phase-sched|text-runtime): [^\r\n]{1,512})\r?\n'
     records = re.sub(rb'(deskd: retir[^\r\n]{0,24}?)(?:' + message + rb'){1,8}', rb'\1', output)
+    records = re.sub(rb'deskdwayland: child reaped status=0\r?\n(?=: retired pid=)', b'deskd', records)
     retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
     exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
     if len(exits) != expected or len(set(exits)) != expected or retired != exits:
@@ -347,12 +348,12 @@ def main():
                     time.sleep(.3)
 
                 def browse_folders(name):
-                    # The same dialog must remain open when accepting a folder.
-                    for code in ('dot', 'dot', 'ret'):
-                        key(code)
+                    key('alt-up')
+                    wait(b'wayland-test: native picker mode=2 path=/fat\r')
                     shot(name + '-root')
-                    for code in ('t', 'm', 'p', 'ret'):
+                    for code in ('ctrl-l', 'slash', 'f', 'a', 't', 'slash', 't', 'm', 'p', 'ret'):
                         key(code)
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
                     shot(name + '-tmp')
 
                 def check_fullscreen(name):
@@ -442,9 +443,8 @@ def main():
                     qmp.mouse(31, 81)
                     qmp.mouse(0, 0, 1)
                     qmp.mouse(0, 0, 0)
-                    wait(b'wayland-test: title=[Save As]', 8)
                     wait(b'parent=1')
-                    wait(b'wayland-test: clipboard read 6 bytes')
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
                     shot('gtk-save')
                     if args.windows:
                         browse_folders('gtk-picker')
@@ -462,15 +462,14 @@ def main():
                     key('ctrl-n')
                     wait(b'wayland-test: title=[Untitled ')
                     key('ctrl-o')
-                    wait(b'wayland-test: title=[Open]', 8)
                     wait(b'parent=1')
-                    wait(b'wayland-test: clipboard read 6 bytes')
+                    wait(b'wayland-test: native picker mode=1 path=/fat/tmp')
                     shot('gtk-open')
-                    # Select the saved note in the first row, then click Open.
-                    qmp.mouse(10, 12)
+                    # The private runtime folder sorts ahead of note.
+                    qmp.mouse(12, 76)
                     qmp.mouse(0, 0, 1)
                     qmp.mouse(0, 0, 0)
-                    qmp.mouse(325, 149)
+                    qmp.mouse(350, 201)
                     qmp.mouse(0, 0, 1)
                     qmp.mouse(0, 0, 0)
                     wait(b'wayland-test: title=[note ', 8)
@@ -552,18 +551,43 @@ def main():
                         with Image.open(OUT / f'damage-{name}.ppm') as frame:
                             if frame.crop((33, 108, 513, 428)).tobytes() != expected.tobytes():
                                 raise RuntimeError(f'Incorrect partial frame when {name}')
+
+                    def wait_pixel(name, point, color, visible=True):
+                        deadline = time.monotonic() + 4
+                        while True:
+                            shot(name)
+                            with Image.open(OUT / f'{name}.ppm') as image:
+                                if (image.getpixel(point) == color) == visible:
+                                    return
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError(f'Unexpected pixel in {name}')
+
                     key('s')
-                    shot('layer-desync')
+                    wait_pixel('layer-desync', (42, 112), (239, 45, 180))
                     with Image.open(OUT / 'layer-desync.ppm') as frame:
-                        if frame.getpixel((42, 112)) != (239, 45, 180):
-                            raise RuntimeError('Child failed to paint before parent commit')
+                        if frame.getpixel((42, 115)) == (50, 235, 133):
+                            raise RuntimeError('Desynchronized leaf escaped synchronized parent')
                     for name in ('above', 'below', 'removed'):
                         key('s')
                         wait(b'wldemo: frame 480x320 night=0 released=1')
-                        shot('layer-' + name)
+                        wait_pixel('layer-' + name, (42, 128), (239, 45, 180), name == 'above')
                         with Image.open(OUT / f'layer-{name}.ppm') as frame:
                             if (frame.getpixel((42, 128)) == (239, 45, 180)) != (name == 'above'):
                                 raise RuntimeError(f'Unexpected child stacking at {name}')
+                            for point, color in [((51, 126), (34, 170, 242)),
+                                                 ((67, 132), (50, 235, 133))]:
+                                if (frame.getpixel(point) == color) != (name == 'above'):
+                                    raise RuntimeError(f'Unexpected descendant stacking at {name}')
+                        if name == 'above':
+                            qmp.mouse(60 - 24, 132 - 56)
+                            wait(b'wldemo: leaf enter 3,4')
+                            qmp.mouse(24 - 60, 56 - 132)
+                    # Removing the last descendant must restore partial
+                    # publication for the single remaining layer.
+                    for _ in range(2):
+                        key('p')
+                        wait(b'wayland-test: damage 80,60 12x8')
+                        wait(b'wldemo: frame 480x320 night=0 released=1')
                     for command, size, state in [
                             ('m', '1262x623', 'max=1 fullscreen=0'),
                             ('f', '1280x800', 'max=1 fullscreen=1'),
@@ -592,14 +616,19 @@ def main():
                 def shortcut(letter, shift, caps, night):
                     key(('shift-' if shift else '') + letter)
                     upper = shift ^ caps
-                    wait(f'wldemo: scene shortcut uppercase={upper} shift={shift} caps={caps}'.encode())
+                    wait(f'wldemo: scene shortcut uppercase={upper} shift={shift} caps={caps} entries='.encode())
+                    begin = consumed
                     wait(f'night={night} released=1'.encode())
+                    entries = re.match(rb'(\d+)\r?\n', output[begin:consumed])
+                    if not entries:
+                        raise RuntimeError('Missing keyboard entry count')
+                    return int(entries[1])
 
                 shortcut('d', 1, 0, 0)
                 shortcut('n', 0, 0, 1)
                 key('caps_lock')
                 shortcut('d', 0, 1, 0)
-                shortcut('n', 1, 1, 1)
+                before_text = shortcut('n', 1, 1, 1)
                 key('caps_lock')
                 # Exercise the client-side text field, Ctrl+U, Backspace and punctuation.
                 key('ret')
@@ -625,7 +654,6 @@ def main():
                     wait(b'wldemo: GdkPixbuf 2.44.8 verified 480x320 /fat/tmp/lake-1.png')
                     wait(b'wldemo: frame 480x320 night=1 released=1')
                 # Launch native Text from the dock while the Wayland surface is mapped.
-                text_start = len(output)
                 qmp.mouse(0, 0, 1)
                 qmp.mouse(0, 0, 0)
                 wait(b'desktools: starting role=text')
@@ -635,12 +663,11 @@ def main():
                 check_image('together', (18, 32, 61), (22, 66, 88))
                 key('ctrl-q')
                 wait(b'deskd: child-exit')
-                # The client rejects any second enter without a valid leave.
-                # Check the new enter after launching Text. Its startup logs
-                # can interleave with individual bytes of the leave message.
-                if b'wldemo: keyboard enter' not in output[text_start:]:
-                    wait(b'wldemo: keyboard enter')
-                shortcut('d', 0, 0, 0)
+                # Text's worker timings can split either focus message.
+                # The client rejects duplicate enters and keys outside focus.
+                # Require a new enter on the first shortcut after Text exits.
+                if shortcut('d', 0, 0, 0) <= before_text:
+                    raise RuntimeError('Wayland did not regain keyboard focus after Text')
                 shortcut('n', 0, 0, 1)
                 key('meta_l-alt-down')
                 wait(b'wldemo: frame 1262x623 night=1 released=1')
@@ -675,6 +702,16 @@ def main():
                         box = (155, 178, 202, 225)
                         if arrow.crop(box).tobytes() == text.crop(box).tobytes():
                             raise RuntimeError('Changing pointer shape did not repaint the cursor')
+                    key('b')
+                    wait_pixel('cursor-bitmap', (174, 195), (100, 243, 57))
+                    key('g')
+                    qmp.mouse(0, 0, 1)
+                    wait_pixel('icon-start', (198, 217), (228, 112, 35))
+                    qmp.mouse(32, 24)
+                    wait_pixel('icon-moved', (230, 241), (228, 112, 35))
+                    qmp.mouse(0, 0, 0)
+                    wait_pixel('icon-released', (230, 241), (228, 112, 35), False)
+                    qmp.mouse(-32, -24)
                     key('r')
                     qmp.mouse(0, 0, 1)
                     wait(b'resizing=1')
@@ -820,25 +857,32 @@ def main():
                     shot('editor-menu')
                     key('esc')
                     key('ctrl-s')
-                    wait(b'wayland-test: title=[Save As]')
                     wait(b'parent=1')
-                    wait(b'wayland-test: clipboard read 5 bytes')
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
                     if args.windows:
                         browse_folders('qt-picker')
                     path = ('slash', 'f', 'a', 't', 'slash', 't', 'm', 'p', 'slash', 'd', 'o', 'c', 'ret')
                     for code in path:
                         key(code)
-                    # Qt can change the document title before deskd
-                    # retires the dialog. Wait for keyboard focus and its
-                    # clipboard refresh before sending editor shortcuts.
-                    def wait_for_document():
+                    # The clipboard refresh and the client's title change
+                    # can arrive in either order after the native modal closes.
+                    def wait_for_document(clipboard_size):
                         start = consumed
                         wait(b'wayland-test: title=[doc ')
-                        marker = b'wayland-test: clipboard read 5 bytes'
+                        marker = f'wayland-test: clipboard read {clipboard_size} bytes'.encode()
                         if marker not in output[start:consumed]:
                             wait(marker)
 
-                    wait_for_document()
+                    wait_for_document(5)
+                    # Cancel a second Save As with a different name. The
+                    # next regular Save must still replace the original.
+                    key('ctrl-shift-s')
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
+                    # The current basename is preselected in the native field.
+                    key('ctrl-c')
+                    key('z')
+                    key('esc')
+                    wait(b'wayland-test: clipboard read 3 bytes')
                     # Replace the same file, reopen it in a clean document
                     # and verify the resulting selection through deskd.
                     key('x')
@@ -848,12 +892,16 @@ def main():
                     key('ctrl-n')
                     wait(b'wayland-test: title=[Untitled ')
                     key('ctrl-o')
-                    wait(b'wayland-test: title=[Open]')
                     wait(b'parent=1')
-                    wait(b'wayland-test: clipboard read 5 bytes')
-                    for code in path:
+                    wait(b'wayland-test: native picker mode=1 path=/fat/tmp')
+                    # A missing file must leave the picker open for correction.
+                    for code in ('tab', 'z', 'z', 'z', 'ret'):
                         key(code)
-                    wait_for_document()
+                    wait(b'wayland-test: picker kept invalid target open')
+                    # The file name copied during Save As survives cancellation.
+                    for code in ('ctrl-a', 'ctrl-v', 'ret'):
+                        key(code)
+                    wait_for_document(3)
                     key('ctrl-a')
                     key('ctrl-c')
                     wait(b'wayland-test: clipboard wrote 12 bytes')
@@ -863,11 +911,11 @@ def main():
                     wait(b'deskd: child-exit')
                     wait(b'status=0 ')
                     exit_desktop()
-                    # Three modal children share their parent's bridge PID.
+                    # Four modal children share their parent's bridge PID.
                     records = output[start:]
                     exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', records)
                     retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
-                    if len(exits) != 1 or retired != exits * 4:
+                    if len(exits) != 1 or retired != exits * 5:
                         raise RuntimeError('Missing Qt editor retirement')
                     for name in ('editor-find', 'editor-text', 'editor-menu', 'editor-reopened'):
                         with Image.open(OUT / f'{name}.ppm') as frame:

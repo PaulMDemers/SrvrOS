@@ -111,6 +111,20 @@ static void dynamic_damage(void) {
             draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);
             assert(!memcmp(full,tiles,sizeof(full)));
         }
+        uint32_t image[]={0xffff00ee,0x80102040,0,0xff102030,0xff000000,0xff112233};
+        struct desktop_bitmap bitmap={image,-2,-1,3,2};
+        for(int k=0;k<3;k++) {
+            desk_damage_init(&damage,W,H);
+            desk_damage_add(&damage,desktop_cursor_bounds(&s));
+            s.pointer_image=k==2?NULL:&bitmap;
+            s.cursor_shape=k==0?DESK_SHAPE_BITMAP:k==1?DESK_SHAPE_COPY:DESK_SHAPE_HIDDEN;
+            s.cursor_x=k==0?150:1;s.cursor_y=k==0?125:0;
+            desk_damage_add(&damage,desktop_cursor_bounds(&s));
+            draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);
+            if(!k)assert(full[124*S+148]==0xff00ee);
+            assert(!memcmp(full,tiles,sizeof(full)));
+        }
+        s.cursor_shape=0;
         for(unsigned icon=0;icon<DESK_CURSOR_ICON_COUNT;icon++) {
             desk_damage_init(&damage,W,H);
             desk_damage_add(&damage,desktop_cursor_bounds(&s));

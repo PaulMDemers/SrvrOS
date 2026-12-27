@@ -55,10 +55,11 @@ def compile_bridge(tmp, output, trace=()):
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
     objects = []
-    for unit in ('bridge', 'outputs', 'runtime', 'clipboard', 'drag'):
+    for unit in ('bridge', 'outputs', 'runtime', 'clipboard', 'drag', 'dialog_service'):
         obj = tmp / f'{unit}.o'
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
-                        *trace, '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', obj], check=True)
+                        f'-I{ROOT / "userspace/widgets/include"}', *trace,
+                        '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', obj], check=True)
         objects.append(obj)
     subprocess.run([cc, *objects, lib / 'xdg.o', lib / 'libwayland-server.a', lib / 'libffi.a',
                     native / 'desktop_runtime/libdeskruntime.a', native / 'widgets/libdeskwidgets.a',

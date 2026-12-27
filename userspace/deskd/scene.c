@@ -630,6 +630,29 @@ static void draw_stack(struct desk_canvas *c,const struct desktop_scene *s,
     draw_layers(c,s,order,count,occlusion);
 }
 
+static void draw_pointer_image(struct desk_canvas *c,const struct desktop_scene *s) {
+    const struct desktop_bitmap *b=s->pointer_image;
+    if(!b)return;
+    struct desk_rect box={s->cursor_x+b->x,s->cursor_y+b->y,b->width,b->height};
+    struct desk_rect clip=desk_intersect(c->clip,box);
+    unsigned scale=desk_canvas_scale(c);
+    for(int y=clip.y;y<clip.y+clip.h;y++)for(int x=clip.x;x<clip.x+clip.w;x++) {
+        uint32_t src=b->pixels[(y-box.y)*b->width+x-box.x];
+        unsigned alpha=src>>24;
+        if(!alpha)continue;
+        for(unsigned j=0;j<scale;j++)for(unsigned i=0;i<scale;i++) {
+            uint32_t *dest=&c->pixels[(y*scale+j)*c->stride+x*scale+i];
+            uint32_t rgb=0;
+            for(unsigned k=0;k<24;k+=8) {
+                unsigned value=((src>>k)&255)+(((*dest>>k)&255)*(255-alpha)+127)/255;
+                rgb|=(value>255?255:value)<<k;
+            }
+            *dest=rgb;
+            c->pixel_writes++;
+        }
+    }
+}
+
 static void draw_overlays(struct desk_canvas *c,const struct desktop_scene *s) {
     const struct desk_theme *t=scene_theme(s);
     if(s->snap_preview) for(unsigned i=0;i<4;i++) {
@@ -664,7 +687,9 @@ static void draw_overlays(struct desk_canvas *c,const struct desktop_scene *s) {
         if(s->notifications.opened || (!s->launcher_open && !s->calendar_open && s->menu.open<0 && !desk_popup_active(&s->context))) desktop_notice_view_draw(c,&s->notifications,t);
     }
     if(s->apps) desk_popup_draw(c,&s->context,t);
-    desktop_cursor_draw(c,s->cursor_x,s->cursor_y,s->cursor_icon,s->cursor_scale,s->cursor_shape);
+    draw_pointer_image(c,s);
+    if(s->cursor_shape!=DESK_SHAPE_BITMAP && s->cursor_shape!=DESK_SHAPE_HIDDEN)
+        desktop_cursor_draw(c,s->cursor_x,s->cursor_y,s->cursor_icon,s->cursor_scale,s->cursor_shape);
 }
 
 void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
@@ -751,7 +776,17 @@ static struct desk_rect cursor_bounds(int x,int y,unsigned icon,unsigned scale,u
 
 struct desk_rect desktop_cursor_bounds(const struct desktop_scene *s) {
     unsigned scale=s->cursor_scale?s->cursor_scale:DESK_CURSOR_SCALE_MIN;
-    return cursor_bounds(s->cursor_x,s->cursor_y,s->cursor_icon,scale,s->cursor_shape);
+    struct desk_rect r=cursor_bounds(s->cursor_x,s->cursor_y,s->cursor_icon,scale,s->cursor_shape);
+    const struct desktop_bitmap *b=s->pointer_image;
+    if(!b)return r;
+    int x=s->cursor_x+b->x,y=s->cursor_y+b->y;
+    int right=x+(int)b->width,bottom=y+(int)b->height;
+    if(right<r.x+r.w)right=r.x+r.w;
+    if(bottom<r.y+r.h)bottom=r.y+r.h;
+    if(x<r.x)r.x=x;
+    if(y<r.y)r.y=y;
+    r.w=right-r.x;r.h=bottom-r.y;
+    return r;
 }
 
 static void cursor_cell(struct desk_canvas *c,struct desk_rect bounds,unsigned scale,int x,int y,int fill) {
