@@ -262,6 +262,7 @@ static void button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32
 static struct wl_keyboard *keyboard;
 static struct xkb_state *keys;
 static int focused, named_seat;
+static unsigned keyboard_entries;
 
 static void keymap(void *data, struct wl_keyboard *device, uint32_t format, int fd, uint32_t size) {
     if (!named_seat) fail("missing seat name");
@@ -288,6 +289,7 @@ static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial, stru
                            struct wl_array *pressed) {
     if (focused || !keys || s != surface) fail("keyboard enter");
     focused = 1;
+    ++keyboard_entries;
 #ifdef SRVROS_WAYLAND_GTK_DEPS
     scene_focus(focused);
 #endif
@@ -409,10 +411,10 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32
     } else {
         return;
     }
-    fprintf(stderr, "wldemo: scene shortcut uppercase=%d shift=%d caps=%d\n",
+    fprintf(stderr, "wldemo: scene shortcut uppercase=%d shift=%d caps=%d entries=%u\n",
             sym == XKB_KEY_D || sym == XKB_KEY_N,
             xkb_state_mod_name_is_active(keys, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE),
-            xkb_state_mod_name_is_active(keys, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED));
+            xkb_state_mod_name_is_active(keys, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED), keyboard_entries);
     dirty = 1;
 }
 

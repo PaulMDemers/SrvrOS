@@ -15,6 +15,12 @@
 #include <srvros/desktop_pointer.h>
 #include <srvros/desk_application.h>
 #include "document_drop.h"
+#ifdef __SRVROS__
+#include "dialog_service.h"
+#else
+/* Linux fixtures run the toolkit-local dialog implementations. */
+static int dialog_owns_parent(const struct desk_app *parent) { (void)parent; return 0; }
+#endif
 #include <srvros/desk_log.h>
 #include "outputs.h"
 #include "runtime.h"
@@ -999,7 +1005,7 @@ static int open_next(void) {
             if (!v->parent->opened || parent->opening) continue;
             int busy = 0;
             FOR_VIEWS(w) if (w->opened && w->app.parent_window == parent->window) busy = 1;
-            if (busy) continue;
+            if (busy || dialog_owns_parent(parent)) continue;
             if (desk_window_open_dialog(&host.connection, &v->app, parent, name, 420, 240)) return -1;
         } else if (desk_window_open(&host.connection, &v->app, name, 480, 320)) return -1;
         v->app.open_request.value |= DESK_OPEN_OUTPUT_VIEW | DESK_OPEN_WINDOW_STATE;
@@ -1013,6 +1019,9 @@ static int open_next(void) {
 }
 
 static int dispose_closed(void) {
+#ifdef __SRVROS__
+    if (dialog_dispose()) return -1;
+#endif
     /* A closed parent can still have closed children awaiting disposal.
      * Connection list order is independent of the Wayland surface slots. */
     int progress;
@@ -1022,7 +1031,7 @@ static int dispose_closed(void) {
             if (!v->opened || !v->app.closed) continue;
             int busy = 0;
             FOR_VIEWS(w) if (w->opened && w->app.parent_window == v->app.window) busy = 1;
-            if (busy) continue;
+            if (busy || dialog_owns_parent(&v->app)) continue;
             if (desk_window_dispose(&v->app)) return -1;
             v->opened = 0;
             progress = 1;
@@ -1046,6 +1055,9 @@ static int desktop(void) {
         if (!event) break;
         if (event != 1) continue;
         if (!window) return -1;
+#ifdef __SRVROS__
+        if (dialog_event(window, &p)) continue;
+#endif
         struct view *v = wl_container_of(window, v, app);
         if (p.type == DESK_WINDOW_FAILED || (p.type == DESK_OPEN_REPLY && p.value != DESK_OPEN_OK)) {
             /* A refused dialog must not take its parent document down. */
@@ -1059,6 +1071,7 @@ static int desktop(void) {
                 char record[SRV_BUNDLE_PATH] = {0};
                 strcpy(record, host.drop.path);
                 int accepted = host.drop_fd >= 0 && !window->parent_window && !v->child &&
+                    !dialog_owns_parent(window) &&
                     !v->close_requested && write(host.drop_fd, record, sizeof(record)) == sizeof(record);
                 desk_open_document_finish(&host.drop, accepted);
             }
@@ -1083,7 +1096,8 @@ static int desktop(void) {
                 window->configure.serial = p.value;
             }
         } else if (p.type == DESK_TEXT_DROP) {
-            if (!p.width || (v->top && !v->child && !v->close_requested && contains(v, p.x, p.y)))
+            if (!p.width || (v->top && !v->child && !dialog_owns_parent(window) &&
+                             !v->close_requested && contains(v, p.x, p.y)))
                 drag_packet(window, v->surface, &p);
         } else if (p.type == DESK_POINTER || p.type == DESK_SCROLL || p.type == DESK_CONTEXT) {
             input(v, &p);
@@ -1106,6 +1120,9 @@ static int desktop(void) {
     drag_pump();
     clipboard_pump();
     if (dispose_closed()) return -1;
+#ifdef __SRVROS__
+    dialog_pump(host.focus ? &host.focus->app : NULL);
+#endif
     FOR_VIEWS(v) {
         if (!v->opened) continue;
         /* xdg-shell has no cancel reply. If the window remains mapped
@@ -1142,7 +1159,18 @@ static int start_client(const char *path, char *document) {
         }
         snprintf(drop_env, sizeof(drop_env), EDITOR_DROP_ENV "=%d", drop[0]);
     }
-    char *env[] = {socket_env, tmp, runtime, root ? bundle : NULL, drop[0] >= 0 ? drop_env : NULL, NULL};
+    char *env[7] = {socket_env, tmp, runtime};
+    int count = 3;
+    if (root) env[count++] = bundle;
+    if (drop[0] >= 0) env[count++] = drop_env;
+#ifdef __SRVROS__
+    int dialog_fd = -1;
+    char dialog_env[48];
+    if (!dialog_channel(&dialog_fd)) {
+        snprintf(dialog_env, sizeof(dialog_env), SRV_DOCUMENT_DIALOG_ENV "=%d", dialog_fd);
+        env[count++] = dialog_env;
+    }
+#endif
     char *argv[] = {(char *)path, document, NULL};
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
@@ -1153,6 +1181,9 @@ static int start_client(const char *path, char *document) {
         posix_spawn_file_actions_destroy(&actions);
     }
     close(pair[1]);
+#ifdef __SRVROS__
+    if (dialog_fd >= 0) close(dialog_fd);
+#endif
     if (drop[0] >= 0) close(drop[0]);
     host.drop_fd = drop[1];
     if (err) {
@@ -1192,6 +1223,7 @@ static int dispatch_timeout(void) {
             .count = 1, .deadline_us = srv_monotonic_us() + 100000,
             .fds = {{.fd = host.socket_fd, .events = POLLIN}}
         };
+        if (!dialog_interest(&request)) return 10;
         if (desk_connection_wait_io(&host.connection, &request) >= 0) {
 #ifdef SRVROS_WAYLAND_TEST_TITLES
             static int reported;
@@ -1289,6 +1321,9 @@ int main(int argc, char **argv) {
     int result = host.display ? run(client, document) : -1;
     if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
     if (host.drop_fd >= 0) close(host.drop_fd);
+#ifdef __SRVROS__
+    dialog_shutdown();
+#endif
     if (host.display) {
         wl_display_destroy_clients(host.display);
         outputs_finish(&host.outputs);
