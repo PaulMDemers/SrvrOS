@@ -1443,7 +1443,7 @@ static void battery_update(struct session *s,int force) {
         s->battery_latest_ac=ac;
         s->battery_last=value.generation;
     }
-    if(s->air61_light) {
+    if(s->air61_light || s->pro112_home) {
         uint64_t previous=s->runtime.generation;
         desk_runtime_update(&s->runtime,view.fresh?&value:NULL);
         unsigned minutes=s->runtime.minutes;
@@ -5780,7 +5780,7 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
             }
         }
-        if(air61_keys || wifi_ready || (discharge && connected_power)) {
+        if(air61_keys || wifi_ready || pro112_keys || (discharge && connected_power)) {
             /* An SMC refresh can finish between loop entry and battery_update. */
             uint64_t now=loop_now;
             if(s.battery_status.sampled_us>now) now=(uint64_t)srv_monotonic_us();
@@ -5789,7 +5789,14 @@ int main(int argc,char **argv) {
             if(discharge)
                 desk_panel_tick(&panel_trial,battery,power_start,now,last_activity,
                                 stop,home_idle_dim,home_panel_clock);
-            else desk_dim_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim);
+            else {
+                bool was_dim=dim_timer.dimmed;
+                desk_dim_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim);
+                if(pro112_keys && was_dim!=dim_timer.dimmed)
+                    desk_log("pro112-idle: dim=%u at_us=%llu input_us=%llu\n",
+                        (unsigned)dim_timer.dimmed,(unsigned long long)srv_monotonic_us(),
+                        (unsigned long long)last_activity);
+            }
         }
         if(s.account_session && !s.exiting && !s.parked && !s.park_requested &&
            loop_now>=last_activity && loop_now-last_activity>=(uint64_t)s.idle_lock_minutes*60000000) {
@@ -6140,6 +6147,11 @@ int main(int argc,char **argv) {
                 if(ordinary_lid_poll) {
                     if(pro112_keys) {
                         last_activity=heartbeat=(uint64_t)srv_monotonic_us();
+                        /* The panel woke at its selected brightness. Do not
+                         * carry the old idle or discharge window over sleep. */
+                        dim_timer.dimmed=false;
+                        dim_timer.since=dim_timer.retry=0;
+                        s.runtime=(struct desk_runtime){0};
                         ehci_lid_next=heartbeat+250000;
                         if(!s.gateway_pid) {
                             s.gateway_started=s.gateway_passed=false;
@@ -6815,10 +6827,13 @@ int main(int argc,char **argv) {
             (unsigned long long)power_start,(unsigned long long)panel_trial.before[0],
             (unsigned long long)panel_trial.after[0],(unsigned long long)panel_trial.before[1],
             (unsigned long long)panel_trial.after[1],(unsigned)(panel_trial.invalid || panel_trial.lowered));
-    if((air61_keys || wifi_ready) && dim_timer.dims)
+    if(pro112_keys)
+        desk_log("pro112-runtime: samples=%u last_minutes=%u last_mw=%u active=%u\n",
+            s.estimate_samples,s.last_minutes,s.last_mw,(unsigned)(s.runtime.minutes!=0));
+    if((air61_keys || wifi_ready || pro112_keys) && dim_timer.dims)
         desk_log("desktop-battery-dim: dims=%u shortest_us=%llu input_restores=%u\n",
             dim_timer.dims,(unsigned long long)dim_timer.shortest_us,dim_timer.input_restores);
-    if(air61_keys || wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
+    if(air61_keys || wifi_ready || pro112_keys)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
         (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last,
         s.battery_initial_ac,s.battery_latest_ac,s.battery_changes);
     if(coexist)desk_log("desktop-battery: reads=%llu first_gen=%llu last_gen=%llu cached=yes\n",

@@ -1,4 +1,5 @@
 #include <srvros/smc.h>
+#include <srvros/power.h>
 #include <srvros/smc_transport.h>
 #include <srvros/laptop_probe.h>
 #include <srvros/acpi.h>
@@ -41,6 +42,22 @@ enum { PRO112_VALUES = 7, PRO112_SAMPLE_LIMIT = 3 };
 static struct battery_cache trial_power;
 #ifdef SRVROS_PRO112_BATTERY_DESKTOP
 static unsigned source_phase;
+
+/* Bound the diagnostic log. Sample the existing caches only, with
+ * separate timestamps for battery current and package energy. */
+static void discharge112(const struct sbs_snapshot *sample) {
+    static unsigned records;
+    static uint64_t last;
+    if(records>=120 || sample->current_ua>=0 ||
+       (last && sample->completed_us-last<2000000))return;
+    last=sample->completed_us;
+    records++;
+    struct power_snapshot cpu;
+    power_status(&cpu);
+    console_printf("pro112-drain: us=%u ua=%d uv=%u uah=%u soc=%u cpu_us=%u flags=%u energy=%u shift=%u mhz=%u\n",
+        last,sample->current_ua,sample->voltage_uv,sample->remaining_capacity,(uint64_t)sample->relative_soc,
+        cpu.sampled_us,(uint64_t)cpu.flags,cpu.raw.energy,(uint64_t)cpu.energy_shift,cpu.active_mhz);
+}
 static uint64_t fresh_reads,ac_reads,dc_reads;
 static bool monitor112(void) { return info_target && expected_fans==2; }
 #endif
@@ -358,6 +375,9 @@ static void battery_reply(void) {
                (!ok && trial_power.value.rejected<=3);
 #endif
         unlock(irq);
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+        if(ok && pro112_keys && !ac)discharge112(&sample);
+#endif
         if(report)console_printf("pro112-power: n=%u fans=%u ac0=%u present=%u ma=%d mv=%u remaining=%u full=%u soc=%u ac1=%u us=%u ok=%u error=%u\n",
             sample.generation,snapshot.samples,(uint64_t)words[AC_BEGIN],(uint64_t)words[PRESENT],
             (int64_t)(int16_t)words[CURRENT],(uint64_t)words[VOLTAGE],(uint64_t)words[REMAINING],

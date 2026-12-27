@@ -614,6 +614,29 @@ static void pointer_cancel_keeps_keyboard(void) {
     assert(sent_serials[1]==91 && sent_serials[2]==92);
     sends=0;now=1;
 }
+static void pro112_battery_ui(void) {
+    static struct session s;
+    s.pro112_home=true;
+    desk_damage_init(&s.damage,1440,900);
+    battery_mock=(struct srv_battery_status){.size=sizeof(battery_mock),.version=SRV_BATTERY_VERSION,
+        .state=SRV_BATTERY_ACTIVE,.flags=SRV_BATTERY_VALID|SRV_BATTERY_FRESH,
+        .valid=SRV_BATTERY_SOC_VALID|SRV_BATTERY_CURRENT_VALID|SRV_BATTERY_VOLTAGE_VALID|SRV_BATTERY_CAPACITY_VALID,
+        .epoch=1,.soc=75,.voltage_uv=12000000,.current_ua=-1500000,
+        .capacity_unit=SRV_BATTERY_CAPACITY_UAH,.remaining_capacity=5400000,.full_capacity=7200000};
+    for(unsigned i=1;i<=11;i++) {
+        battery_mock.sampled_us=i*1000000ull;
+        battery_mock.generation=i;
+        battery_update(&s,1);
+        if(i==1)assert(!strcmp(s.scene.battery,"75% 18.0 W"));
+    }
+    assert(!strcmp(s.scene.battery,"75% ~3h36m") && s.estimate_samples==1);
+    battery_mock.flags|=SRV_BATTERY_AC_PRESENT;
+    battery_update(&s,1);
+    assert(!strcmp(s.scene.battery,"AC · 75%") && !s.runtime.mw && !s.runtime.minutes);
+    battery_mock=(struct srv_battery_status){0};
+    puts("PASS Pro11,2 battery watts, runtime estimate and AC reset");
+}
+
 static void battery_ui_notifications(void) {
     static struct session s;
     cache_free(&s);memset(&s,0,sizeof(s));assert(srv_profile_session_init(&s.profile,DESK_RAM_HOME,NULL));s.scene.apps=1;s.scene.focus=-1;
@@ -1915,6 +1938,7 @@ int main(int argc,char **argv) {
     assert(loop_max==700000);
     buffer_budget();resize_refusal();overlapping_resize_refusal();resize_hit_stacking();
     idle_admission();
+    pro112_battery_ui();
     battery_ui_notifications();
     pointer_cancel_keeps_keyboard();
     struct session s={.scene={.focus=-1},.children={42}};assert(srv_profile_session_init(&s.profile,DESK_RAM_HOME,NULL));

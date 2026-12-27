@@ -190,13 +190,22 @@ int main(void) {
     struct display_access_token token112={0};
     assert(display_access_acquire(0x112,&token112));
     assert(backlight_pro112_percent(&token112,40)==-1);
+    assert(!backlight_pro112_idle(&token112,true));
     assert(display_access_pin(&token112));
     assert(backlight_percent(50)==-1 && backlight_pro112_percent(&token112,4)==-1);
     assert(backlight_pro112_percent(&token112,55)==55);
     uint32_t selected112=regs[2];
+    unsigned before112=writes;
+    assert(backlight_pro112_idle(&token112,true) && writes==before112+1);
+    assert((regs[2]&65535)==(selected112&65535)/2);
+    assert(backlight_pro112_idle(&token112,true) && writes==before112+1);
+    assert(backlight_pro112_percent(&token112,0)==55 && writes==before112+1);
+    assert(backlight_pro112_idle(&token112,false) && regs[2]==selected112);
+    assert(backlight_pro112_idle(&token112,true)); /* close while dimmed */
     for(unsigned n=0;n<2;n++) {
         assert(!backlight_pro112_sleep(NULL,true) && !backlight_pro112_sleep(&token112,false));
         assert(backlight_pro112_sleep(&token112,true) && regs[2]==(1953u<<16));
+        assert(!backlight_pro112_idle(&token112,false));
         assert(!backlight_pro112_sleep(&token112,true) && backlight_pro112_percent(&token112,60)==-1);
         assert(backlight_pro112_sleep(&token112,false) && regs[2]==selected112);
     }
@@ -205,8 +214,21 @@ int main(void) {
     assert(backlight_pro112_percent(&token112,50)==-1);
     struct backlight_trial pro=backlight_pro112_finish();
     assert(pro.restored && pro.writes==1 && regs[2]==((1953u<<16)|388));
-    ready();regs[1]=0;
+    ready();
+    assert(display_access_acquire(0x112,&token112) && display_access_pin(&token112));
+    assert(backlight_pro112_idle(&token112,true));
+    assert(backlight_pro112_percent(&token112,60)==60);
+    selected112=regs[2];
+    assert(backlight_pro112_idle(&token112,false) && regs[2]==selected112);
+    assert(backlight_pro112_percent(&token112,5)==5 && !backlight_pro112_idle(&token112,true));
+    assert(backlight_pro112_percent(&token112,6)==6 && backlight_pro112_idle(&token112,true));
+    assert((regs[2]&65535)==98);
+    regs[2]++;before112=writes;
+    assert(!backlight_pro112_idle(&token112,false) && writes==before112);
+    assert(display_access_unpin(&token112) && display_access_release(&token112,true));
+    regs[1]=0;
     assert(!backlight_pro112_finish().restored);
+    puts("PASS Pro11,2 battery dim, exact restore, manual override, floor, lid wake and drift");
     ready();unsigned w=writes;
     assert(!backlight_bind((struct backlight_io){regs,read_reg,write_duty}));
     assert(writes==w && backlight_percent(50)==-1);

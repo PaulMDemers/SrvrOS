@@ -4821,6 +4821,8 @@ void kmain(void) {
                  * reset. Reuse this session at exit. Keep periodic USB
                  * writes out of the live display and radio lifetime. */
                 home112_logged=workspace_log_start_pro112_home();
+                /* Existing gated, read-only package energy and CPU0 counters. */
+                power_init();
                 thermal_init();
                 smc_init();
                 audio_init_pro112_home();
