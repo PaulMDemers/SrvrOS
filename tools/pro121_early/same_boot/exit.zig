@@ -13,7 +13,10 @@ fn notify(_: efi.Event, ctx: ?*anyopaque) callconv(efi.cc) void {
 pub fn markExit(bs: *efi.tables.BootServices, child: efi.Handle, root: u64) !efi.Event {
     const image = (try bs.openProtocol(efi.protocol.LoadedImage, child, .{ .get_protocol = .{} })) orelse return error.NoImage;
     const base = @intFromPtr(image.image_base);
-    if (base % 4096 != 0 or image.image_size != 0x4e000) return error.BadLoader;
+    if (base % 4096 != 0) return error.BadLoader;
+    if (@hasDecl(@import("root"), "source_loader")) {
+        if (image.image_size < 0x40000 or image.image_size > 0x60000) return error.BadLoader;
+    } else if (image.image_size != 0x4e000) return error.BadLoader;
     const count: *u64 = @ptrFromInt(root + @import("peer_root").arena_pages * 4096 + 2144);
     count.* = 0;
     var line: [128]u8 = undefined;

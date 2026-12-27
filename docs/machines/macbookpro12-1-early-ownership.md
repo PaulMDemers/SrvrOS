@@ -1664,3 +1664,86 @@ the original loader policy intact. The current unmodified hardware
 trial cannot supply this measurement. A successful observation would
 bound when a persistent change occurred, without identifying an
 individual firmware callback or proving completion of SSD DMA.
+
+### Loader-side return observation in Q35 · 2026-12-26
+
+The [private builder](../../tools/pro121_early/exit_loader/build.py)
+checks the v11.4.1 release archive digest and adds a call to
+[the sampler](../../tools/pro121_early/exit_loader/probe.h) in a fresh
+source tree. The pinned production image stays separate. A clean
+second build with GCC 15 reproduced the diagnostic image SHA-256
+`827709763f86e59e3c1407cd2378a72dc3b4a4833b45c2c49e5a71e54203974c`.
+The digest identifies this build only.
+
+In this image the successful return reaches CLI at RVA `0x106fb`.
+The next two instructions prepare the attempt count and call the
+sampler. That precedes memory map processing and Limine's existing
+remapping policy. The test checks the loaded bytes and the actual
+EFI service pointer. A forced rejection of the first memory map key
+produced a single record with two attempts. The rejected call made
+no measurement.
+
+The single-vCPU TCG fixture reserves four zeroed ACPI NVS pages and
+arms a separate slot in the existing handoff page. The sampler checks
+the final EFI descriptors, notification count, boot token and prior
+record. It uses a temporary copy of the OVMF top-level page table,
+with a single supervisor read-only UC mapping at 1 TiB to Q35's
+`0xfed90000`. The first design refused the occupied slot at 512 GiB
+before reading any registers. The revised slot must be empty too.
+This assumes identity access to the VM's page tables. It does not
+establish the safety of other aliases on physical hardware.
+
+Two matching 15-dword passes check status, version, capabilities
+and both table register values without following either pointer.
+The sampler restores CR3, invalidates the temporary address, checks
+the original root and clears its scratch pages before publishing the
+96-byte [record](../../tools/pro121_early/exit_loader/record.h) with
+the tag last. The kernel validates the record before and after its
+own observation. The checksum detects accidental corruption. It
+provides no protection against an active writer.
+
+**Results.** All seven histories in the preceding table matched the
+independent paused-CPU reading. The default path also worked without
+debugger stops. The EFI, loader and kernel readings distinguish
+changes persisting across the return from those appearing later.
+The disable-and-restore case again required the full trace to detect.
+
+* An absent arm, occupied result or nonzero scratch page prevented
+  diagnostic MMIO reads and left the unexpected contents intact.
+* A mismatched capability with a recomputed EFI checksum exercised
+  restoration after actual guest reads and suppressed publication.
+* A damaged result and a stale token with a recomputed checksum both
+  failed kernel validation. All six refusals skipped kernel sampling.
+* Replay checked ordered register accesses, expected guest commands,
+  table comparisons and emulated DMA controls. The diagnostic added
+  no remapper writes. QTest setup, modeled firmware changes and
+  Limine's normal policy still issue commands inside the VM.
+
+Run sequentially on an x86-64 host with GCC, NASM, QEMU TCG, OVMF
+and Python-enabled GDB. Use fresh build and results directories.
+The layout check rejects unsupported compiler output.
+
+~~~sh
+d=tools/pro121_early/exit_loader
+sb=tools/pro121_early/same_boot
+mkdir -p build
+gh release download v11.4.1 --repo Limine-Bootloader/Limine -p limine-11.4.1.tar.xz -D build
+python3 -IB "$d/build.py" build/limine-11.4.1.tar.xz build/pro121-loader
+make -f Makefile -f "$sb/fixture.mk" pro121-source-loader test-pro121-source-loader
+python3 -IB "$d/trial.py" build/pro121-loader build/pro121-loader-results
+python3 -IB "$d/verify.py" build/pro121-loader build/pro121-loader-results
+python3 -IB "$d/test_replay.py" build/pro121-loader-results
+~~~
+
+**Before any physical trial.** Do not stage this Q35 loader. The
+[Pro EFI observer](../../boot/pro121-handoff/prelimine.zig) checks
+the shared unit at `0xfed91000` through a firmware service that is
+unavailable after exit. First inventory the inherited CPU mappings,
+cache types and available reserved memory without accessing VT-d.
+Qualify continued access across the return, including address aliases
+and the lifetime of every scratch and record page. Bind any new
+observation to the Pro's release, nonce, page, timing and pointer
+digest in the [paired kernel observer](../../kernel/diagnostics/pro121_efi_pair.c).
+Preserve the normal loader policy, known-good recovery and an attended
+failure display. These results identify no physical writer, prove no
+SSD completion boundary and grant no authority to change hardware.

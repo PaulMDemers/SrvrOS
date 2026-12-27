@@ -65,12 +65,14 @@ def wait(tmp, proc, name):
         time.sleep(.02)
 
 
-def capture(tmp, folder, q, root, token, identity, gate, changes):
+def capture(tmp, folder, q, root, token, identity, gate, changes, *, layout=None, inject=None):
     page = root + vm.ARENA_PAGES * vm.PAGE
     debug = folder / "debug"
     (tmp / "addresses").write_text(json.dumps(addresses(debug)))
     if folder.name == "retry":
         (tmp / "retry").touch()
+    if layout:
+        (tmp / "layout").write_text(json.dumps(layout))
     script = Path(__file__).with_name("exit_guest.py").resolve()
     cmd = ["gdb", "-nx", "-batch", "-iex", "set auto-load off", "-iex", "set debuginfod enabled off",
            "-ex", "set architecture i386:x86-64", "-x", str(script)]
@@ -91,7 +93,12 @@ def capture(tmp, folder, q, root, token, identity, gate, changes):
                     and "pro121-kernel" not in debug.read_text(), "Wrong exit or boot")
             status, words = observe(lambda offset: q.command("readl", vm.VTD + offset), identity, root)
             require(proc.poll() is None and q.command("readq", page + 2144) == 1, "Lost stop")
+            restore = inject(q, page) if inject else None
             (tmp / "sample.resume").touch()
+            if restore:
+                wait(tmp, proc, "restore")
+                restore()
+                (tmp / "restore.resume").touch()
             require(proc.wait(timeout=10) == 0, "Debugger failure")
         finally:
             if proc.poll() is None:

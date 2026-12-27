@@ -2,6 +2,9 @@
 #include <limine.h>
 #include <srvros/air_efi_peer.h>
 #include "compare.h"
+#ifdef Q35_LOADER_SAMPLE
+#include "../exit_loader/record.h"
+#endif
 
 extern volatile uint64_t limine_base_revision[];
 extern volatile struct limine_hhdm_request hhdm_request;
@@ -104,6 +107,16 @@ static void run(void)
         say("pro121-kernel refused receipt\n");
         return;
     }
+#ifdef Q35_LOADER_SAMPLE
+    const volatile struct exit_record *result = (const volatile void *)(page + EXIT_SLOT);
+    const struct exit_record middle = *result;
+    if (!exit_valid(&middle, &first) ||
+        *(const volatile uint64_t *)(page + EXIT_MARKER) != 1 ||
+        *(const volatile uint64_t *)(page + EXIT_ARM) != EXIT_COOKIE) {
+        say("pro121-kernel refused receipt\n");
+        return;
+    }
+#endif
     struct sample after;
     if (!measure(&first.before, &after)) {
         say("pro121-kernel refused sample\n");
@@ -114,6 +127,12 @@ static void run(void)
         !same_unit_and_pointers(&first.before, &last.before) || first.before.status != last.before.status ||
         air_efi_peer_find(efi.response->address, hhdm_request.response->offset, memmap_request.response) != p)
         return;
+#ifdef Q35_LOADER_SAMPLE
+    const struct exit_record again = *result;
+    if (!exit_valid(&again, &last) || again.check != middle.check) return;
+    say("pro121-loader gsts="); hex(middle.state.status, 8);
+    say(" attempts="); hex(middle.attempts, 2); put('\n');
+#endif
     say("pro121-kernel policy="); say(policy);
     say(" boot="); hex(boot, 16);
     say(" before="); hex(first.before.status, 8);

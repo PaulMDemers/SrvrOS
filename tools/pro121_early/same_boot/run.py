@@ -38,7 +38,7 @@ def endpoint(q, root, status):
     return identity, tables
 
 
-def exercise(q, root, proc, debug, mode, initial, keep, boot, *, boundary=None):
+def exercise(q, root, proc, debug, mode, initial, keep, boot, *, boundary=None, loader_line="", corrupt=None):
     edu = q.edu(vm.EDU_SLOT)
     page = root + vm.ARENA_PAGES * vm.PAGE
     data = page + vm.SCRATCH_OFFSET
@@ -54,7 +54,7 @@ def exercise(q, root, proc, debug, mode, initial, keep, boot, *, boundary=None):
     identity, tables = endpoint(q, root, initial)
     vm.check_dma(q, edu, data, initial != OFF)
     vm.check_dma(q, edu, vm.AFTER_GRAPHICS, False)
-    fault = mode in ("stale", "damaged", "missing")
+    fault = mode in ("stale", "damaged", "missing", "loader-refused")
     q.command("writeq", page + 144, boot)
     if not fault:
         q.command("writeb", page + 152, 1)
@@ -80,13 +80,15 @@ def exercise(q, root, proc, debug, mode, initial, keep, boot, *, boundary=None):
         q.command("writeq", slot + 32, OFF)
     elif mode == "missing":
         q.command("write", slot, 88, "0x" + "00" * 88)
+    if corrupt:
+        corrupt(q, page)
     if fault:
         q.command("writeb", page + 152, 1)
     guest = vm.wait_for_output(debug, lambda s: stop in s, proc, 30)
     final = initial if keep else OFF
     policy = "keep" if keep else "default"
     expected = ("pro121-kernel refused receipt\n" if fault else
-                f"pro121-kernel policy={policy} boot={boot:016x} before={initial:08x} after={final:08x} "
+                loader_line + f"pro121-kernel policy={policy} boot={boot:016x} before={initial:08x} after={final:08x} "
                 f"xor={initial ^ final:08x} passes=2+2 pointers=same grants=0\n")
     require(guest == prefix + expected + stop and guest.count("pro121-q35-efi") == 1 and
             guest.count("pro121-kernel ready") == 1, "Kernel verdict mismatch")
