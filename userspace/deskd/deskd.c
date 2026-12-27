@@ -307,6 +307,8 @@ struct session {
         int start_x,start_y,x,y;
         uint32_t serial;
         unsigned count,remaining;
+        unsigned action,total,received,delivered;
+        char text[DESK_DROP_TEXT_BYTES];
         char paths[DESK_DROP_MAX][SRV_BUNDLE_PATH];
         uint64_t source,target,since;
     } drop;
@@ -784,6 +786,7 @@ static void focus(struct session *s,int i) {
     }
     int previous=s->scene.focus;
     if (previous!=i) {
+        s->drop.source=0;
         pointer_cancel(s);
         if((s->scene.apps || s->ram_text) && previous>=0 && session_client(s,previous)->pid) {
             struct desk_packet p=desk_packet_new(DESK_FOCUS);p.value=0;queue_input(s,previous,p);
@@ -1126,6 +1129,7 @@ static int route_document(struct session *s,unsigned application,const char *pat
     return 0;
 }
 static void receive_file_drop(struct session *s,int source,unsigned serial,const char *path);
+static void receive_text_drop(struct session *s,int sender,const struct desk_packet *p);
 static void open_builtin_document(struct session *s,unsigned application,const char *path) {
     if(application && !route_document(s,application,path))spawn_app(s,application,path);
 }
@@ -2522,6 +2526,7 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
     }
     if(i==session_capacity(s))return;
     struct client *c=session_client(s,i); struct desktop_window *w=desktop_window_at(&s->scene,i);
+    if(p->type==DESK_TEXT_DROP) {receive_text_drop(s,i,p);return;}
     if(p->type==DESK_DISPLAY) {display_received(s,i,p);return;}
     if(p->type==DESK_RESIZE_REFUSED) {
         if(s->display.trial && c->awaiting && p->generation==c->generation)s->display.abort=1;
@@ -3158,9 +3163,66 @@ static int drop_target(struct session *s,int x,int y) {
     int slot=child_index(s,c->pid);
     return slot>=0 && *session_child_extensions(s,slot)?i:-1;
 }
+static int toolkit_window(struct session *s,int i) {
+    if(i<0 || desktop_window_at(&s->scene,i)->application)return 0;
+    int slot=child_index(s,session_client(s,i)->pid);
+    return slot>=0 && *session_child_editor(s,slot);
+}
+
+/* The release chooses both endpoints. Only the original target can confirm
+ * insertion. A lost acknowledgement must leave the original selection intact. */
+static void receive_text_drop(struct session *s,int sender,const struct desk_packet *p) {
+    int source=s->scene.focus;
+    if(!s->drop.action || !s->drop.source || p->serial!=s->drop.serial ||
+       !window_lifetime_valid(s,source,s->drop.source) ||
+       (uint64_t)srv_ticks()-s->drop.since>500)return;
+    int target=drop_target(s,s->drop.x,s->drop.y);
+    if(!window_lifetime_valid(s,target,s->drop.target))return;
+    if(s->drop.delivered) {
+        if(sender!=target || p->width || p->height)return;
+        struct desk_packet result=desk_packet_new(DESK_TEXT_DROP);
+        result.serial=s->drop.serial;
+        result.value=p->value==s->drop.action?p->value:0;
+        s->drop.source=0;
+        if(s->trace)desk_log("deskd: text-drop completed serial=%u action=%u\n",s->drop.serial,result.value);
+        if(session_client(s,source)->input_count<DESK_INPUT_QUEUE)queue_input(s,source,result);
+        if(result.value)focus(s,target);
+        return;
+    }
+    if(source!=sender)return;
+    s->drop.source=0;
+    if(!p->width || p->width>sizeof(s->drop.text) || p->height>=p->width ||
+       p->height!=s->drop.received || (p->height && p->width!=s->drop.total) ||
+       p->value!=s->drop.action)return;
+    unsigned length=p->width-p->height;
+    if(length>sizeof(p->text))length=sizeof(p->text);
+    s->drop.total=p->width;
+    memcpy(s->drop.text+p->height,p->text,length);
+    s->drop.received+=length;
+    s->drop.source=session_client(s,source)->identity;
+    if(s->drop.received<s->drop.total)return;
+    unsigned packets=(p->width+sizeof(p->text)-1)/sizeof(p->text);
+    struct client *dest=session_client(s,target);
+    if(!desk_text_utf8_valid(s->drop.text,p->width) || dest->input_count+packets>DESK_INPUT_QUEUE) {
+        s->drop.source=0;return;
+    }
+    struct desk_rect frame=desktop_window_at(&s->scene,target)->frame;
+    for(unsigned n=0;n<p->width;n+=sizeof(p->text)) {
+        struct desk_packet out=desk_packet_new(DESK_TEXT_DROP);
+        out.x=s->drop.x-frame.x-1;out.y=s->drop.y-frame.y-44;
+        out.generation=dest->generation;out.serial=s->drop.serial;
+        out.width=p->width;out.height=n;out.value=s->drop.action;
+        length=p->width-n;
+        memcpy(out.text,s->drop.text+n,length<sizeof(out.text)?length:sizeof(out.text));
+        queue_input(s,target,out);
+    }
+    s->drop.delivered=1;
+    if(s->trace)desk_log("deskd: text-drop offered serial=%u action=%u\n",s->drop.serial,s->drop.action);
+    memset(s->drop.text,0,sizeof(s->drop.text));
+}
 static void receive_file_drop(struct session *s,int source,unsigned serial,const char *path) {
     unsigned remaining=serial>>DESK_DROP_SHIFT;
-    if(!s->drop.source || s->drop.serial!=(serial&DESK_DROP_SERIAL) ||
+    if(s->drop.action || !s->drop.source || s->drop.serial!=(serial&DESK_DROP_SERIAL) ||
        s->drop.source!=session_client(s,source)->identity)return;
     s->drop.source=0;
     if((s->drop.count && s->drop.remaining!=remaining+1) ||
@@ -3223,10 +3285,13 @@ static void pointer_at(struct session *s,int x,int y,unsigned buttons,int presse
         p.generation=session_client(s,i)->generation;
         p.value=(buttons&MOUSE_LEFT?DESK_POINTER_LEFT:0)|(pressed?DESK_POINTER_PRESS:0);
         if(!buttons && s->scene.apps && s->scene.focus==i && !session_client(s,i)->parent_window &&
-           desktop_window_at(&s->scene,i)->application==DESK_APP_FILES &&
            (abs(x-s->drop.start_x)>=6 || abs(y-s->drop.start_y)>=6)) {
             int target=drop_target(s,x,y);
-            if(target>=0) {
+            int text=toolkit_window(s,i) && toolkit_window(s,target) && target!=i;
+            if(target>=0 && (text || desktop_window_at(&s->scene,i)->application==DESK_APP_FILES)) {
+                s->drop.action=text?((s->modifiers&SRV_KEY_SHIFT)?DESK_DROP_MOVE:DESK_DROP_COPY):0;
+                s->drop.received=s->drop.total=s->drop.delivered=0;
+                p.surface=s->drop.action;
                 if(++s->drop.serial>DESK_DROP_SERIAL)s->drop.serial=1;
                 s->drop.count=s->drop.remaining=0;
                 s->drop.source=session_client(s,i)->identity;s->drop.target=session_client(s,target)->identity;

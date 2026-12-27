@@ -127,10 +127,10 @@ def exercise_documents(qmp, wait, shortcut, shot, editor, live):
     wait(f'file-result role=text op=1 status=0 bytes={len(ORIGINAL) + 4}\r?\n'.encode())
 
 
-def exercise_drops(qmp, wait, shortcut, shot, editor, data):
+def exercise_drops(qmp, wait, shortcut, shot, editor, mode):
     pointer = [24, 56]
 
-    def drag(start, end, cancel=False, selection=False):
+    def drag(start, end, cancel=False, selection=False, move=False):
         qmp.mouse(start[0] - pointer[0], start[1] - pointer[1])
         dx, dy = end[0] - start[0], end[1] - start[1]
         if selection:
@@ -138,6 +138,8 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, data):
             # site. Allow the guest time to exchange and accept the offer.
             qmp.mouse(18, 0, 1)
             time.sleep(.7)
+            if move:
+                qmp.call('human-monitor-command', {'command-line': 'sendkey shift 3000'})
             qmp.mouse(dx - 18, dy)
             time.sleep(.7)
         else:
@@ -170,8 +172,9 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, data):
         drag((180, 132), (860, 132))
         shot(name + '-drop-ready')
         row, target = (265, 279), (958, 313)
-        if data:
-            if name == 'QtEditor':
+        if mode in ('drag-data', 'text-transfer'):
+            group = name == 'QtEditor' or mode == 'text-transfer'
+            if group:
                 # Mark two files with the keyboard, then drag the first.
                 drag(row, row)
                 shortcut('ctrl-spc')
@@ -180,9 +183,31 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, data):
                 shot('marked-files')
             drag(row, target)
             wait(rb'document-route request=\d+ pid=' + pid + rb' application=0', 12)
-            if name == 'QtEditor':
+            if group:
                 sibling = editor(name)
                 time.sleep(1)
+                if mode == 'text-transfer':
+                    # Each editor owns a different private Wayland socket.
+                    for move in (False, True):
+                        drag(target, target)
+                        wait(rb'deskd: focused pid=' + pid + rb' window=')
+                        shortcut('ctrl-home')
+                        shortcut('shift-end')
+                        shot('transfer-selected')
+                        drag((790, 202), (310, 226), selection=True, move=move)
+                        wait(rb'deskd: text-drop completed serial=\d+ action=' + (b'2' if move else b'1'), 10)
+                        wait(rb'deskd: focused pid=' + sibling + rb' window=')
+                        time.sleep(2 if move else .5)
+                        shortcut('ctrl-s')
+                        shot('transfer-moved' if move else 'transfer-copied')
+                    shortcut('meta_l-w')
+                    wait(rb'deskd: child-exit pid=' + sibling + rb' status=0 ')
+                    drag(target, target)
+                    shortcut('ctrl-s')
+                    time.sleep(1)
+                    shortcut('meta_l-w')
+                    wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
+                    return
                 shortcut('ctrl-end')
                 qmp.key('x')
                 shortcut('ctrl-s')
@@ -268,6 +293,7 @@ def exercise(serial, qmp, output, mode):
             image.save(OUT / f'{name}.png')
 
     wait({'diskless': b'storage: writable RAM system volume',
+          'text-transfer': b'exfat: mounted /fat from ahci0 ',
           'drag-data': b'exfat: mounted /fat from ahci0 ',
           'drops': b'exfat: mounted /fat from ahci0 ',
           'attached': b'exfat: mounted /fat from ahci0 ',
@@ -291,8 +317,8 @@ def exercise(serial, qmp, output, mode):
         wait(rb'deskd: commit pid=' + pid + rb' generation=')
         return pid
 
-    if mode in ('drops', 'drag-data'):
-        exercise_drops(qmp, wait, shortcut, shot, editor, mode == 'drag-data')
+    if mode in ('drops', 'drag-data', 'text-transfer'):
+        exercise_drops(qmp, wait, shortcut, shot, editor, mode)
     elif mode in ('documents', 'live-documents'):
         exercise_documents(qmp, wait, shortcut, shot, editor, mode == 'live-documents')
     else:
@@ -327,6 +353,8 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--attached', dest='mode', action='store_const', const='attached',
                        help='attach a private copy of the standard AHCI disk')
+    modes.add_argument('--text-transfer', dest='mode', action='store_const', const='text-transfer',
+                       help='copy and move a selection between two independent GTK processes')
     modes.add_argument('--drag-data', dest='mode', action='store_const', const='drag-data',
                        help='drag selected text in both editors and open a pair of marked files')
     modes.add_argument('--drops', dest='mode', action='store_const', const='drops',
@@ -367,11 +395,11 @@ def main():
         else:
             cmd.extend(['-M', 'q35', '-m', '512M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
                         '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0'])
-            if args.mode in ('attached', 'documents', 'live-documents', 'drops', 'drag-data'):
+            if args.mode in ('attached', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
                 disk = Path(work) / 'desktop.exfat'
                 shutil.copyfile(ROOT / 'build/srvros.exfat', disk)
-                if args.mode in ('documents', 'live-documents', 'drops', 'drag-data'):
-                    prepare_documents(disk, multiple=args.mode == 'drag-data')
+                if args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
+                    prepare_documents(disk, multiple=args.mode in ('drag-data', 'text-transfer'))
         if disk:
             cmd.extend(['-drive', f'if=none,id=disk,file={disk},format=raw', '-device', 'ich9-ahci,id=ahci',
                         '-device', 'ide-hd,drive=disk,bus=ahci.0'])
@@ -392,7 +420,7 @@ def main():
         finally:
             (OUT / f'{args.mode}.log').write_bytes(output)
             stop_process(process)
-        if args.mode in ('documents', 'live-documents', 'drops', 'drag-data'):
+        if args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
             image = ExfatFixture(disk.read_bytes())
             edits = b'gqrs' if args.mode == 'documents' else b'gq'
             if args.mode == 'drag-data':
@@ -400,9 +428,15 @@ def main():
                 if image.read('assoc/Notes two.md') != b'Second filex':
                     raise RuntimeError('The additional editor did not save the second marked file')
             actual = image.read('assoc/' + DOCUMENT)
-            if actual != ORIGINAL + edits:
-                raise RuntimeError(f'Expected {ORIGINAL + edits!r} in {DOCUMENT}, got {actual[:80]!r}')
-    print(f'Desktop GTK and Qt {args.mode} smoke passed. Evidence in {OUT}')
+            expected = ORIGINAL + edits
+            if args.mode == 'text-transfer':
+                expected = b'\r\nsecond'
+                other = image.read('assoc/Notes two.md')
+                if other != 'Second filecafécafé'.encode():
+                    raise RuntimeError(f'Unexpected destination text {other[:80]!r}')
+            if actual != expected:
+                raise RuntimeError(f'Expected {expected!r} in {DOCUMENT}, got {actual[:80]!r}')
+    print(f'Desktop toolkit {args.mode} smoke passed. Evidence in {OUT}')
 
 
 if __name__ == '__main__':

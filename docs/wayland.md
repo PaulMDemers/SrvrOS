@@ -139,14 +139,16 @@ can carry UTF-8 text, a multi-item `text/uri-list` or other formats
 understood by the client. Up to 32 distinct MIME names of 127 bytes
 each are retained. The bridge does not parse or fetch dropped URLs.
 
-Version 3 negotiates copy. Requests for move alone are declined.
+Version 3 defaults to copy. Shift requests a move when the source
+and destination both support it. Older protocol versions use copy.
 Escape, loss of focus and source retirement cancel a pending drag.
 Clipboard offers have a separate lifetime. The native pointer remains
 visible and the bridge retires drag-icon buffers without painting them.
 
-Each bundled process still has its own private Wayland server. These
-offers stay within that client. For Files to editor delivery across
-processes, see [local file drops](#local-file-drops). The socket fixture
+Each bundled process has a private Wayland server. The desktop relays
+[plain text](#selected-text) between editor processes. Other MIME types
+remain within the client. Files uses [local file drops](#local-file-drops).
+The socket fixture
 in `tools/test_wayland_clipboard.c` runs with versions 1 and 3 as part
 of the Linux bridge smoke tests.
 
@@ -164,6 +166,7 @@ tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --live-documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drag-data
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer
 ```
 
 The default `DESKTOP_TOOLKITS=auto` includes both editors when both
@@ -248,12 +251,24 @@ The operation leaves the clipboard unchanged.
 
 ### Selected text
 
-Select text in an editor and drag it to another position in the same
-document to copy it. GTK uses its Wayland data device. The reduced
-native Qt build disables `QDrag` and uses an editor-local mouse gesture.
-Cross-process selection drags are not yet available. The `--drops` test
-checks replacement prompts and file saves. The `--drag-data` test
-exercises marked rows and selected text with real guest mouse input.
+Select text and drag it to copy. Hold Shift during the drag to request
+a move. For a drop into another bundled editor, the desktop binds the
+release to the originating window and the window under the pointer.
+The bridge reads at most 4 KiB of UTF-8 text and sends ordered chunks.
+The desktop checks the complete selection before offering it to the
+destination. The clipboard and private Wayland sockets remain separate.
+
+The receiver must read the offer and finish the drop. Only a matching
+acknowledgement lets the source finish a move. After five seconds without
+confirmation the source cancels. A lost reply can leave a copy in both
+documents. Unsupported formats and oversized selections are declined.
+
+GTK uses its Wayland data device. Qt needs the drag-enabled static
+libraries from the [Qt port](../ports/srvros/qtbase/PORT.md). An older
+Qt bundle without `QDrag` supports only local text copies. The `--drops`
+test covers replacement prompts and saves. The `--drag-data` test covers
+marked rows and local copies. The `--text-transfer` test checks a copy
+and a move between separate GTK processes and verifies both files.
 
 ## Display output
 
@@ -607,7 +622,8 @@ clicks **Say hello**, checks the changed title and heading pixels, and
 captures the 640×400 repaint. The editor test compares actual clipboard
 and file bytes, scrolls a multiline document, invokes the context menu,
 uses File → Save, reopens the file and exercises Find and close cancellation.
-The [socket test](../tools/test_wayland_clipboard.c) checks focus loss,
+The transfer test inserts UTF-8 through a Wayland offer and drags it back
+through Qt's QDrag. The [socket test](../tools/test_wayland_clipboard.c) checks focus loss,
 stale offers, unsupported MIME types, timeouts and the size boundary.
 See `build/review/qt-widgets/` for frames and wire logs. These tests use
 Linux Qt, libwayland and fonts.

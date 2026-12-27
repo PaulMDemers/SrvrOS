@@ -178,9 +178,12 @@ def check_outputs(trace, log):
                 raise RuntimeError(f'Expected {token} in order, see {log}')
 
 
-def run(work, editor=False):
+def run(work, editor=False, transfer=False):
     log = OUT / ('editor.log' if editor else 'protocol.log')
     env = {'TMPDIR': str(work), 'PATH': os.defpath}
+    if transfer:
+        log = OUT / 'transfer.log'
+        env['TEST_TRANSFER'] = '1'
     if editor:
         env['TEST_EDITOR'] = '1'
     with log.open('wb') as output:
@@ -194,6 +197,12 @@ def run(work, editor=False):
             process.wait()
             raise RuntimeError(f'Qt did not finish, see {log}') from None
     trace = log.read_text(errors='replace')
+    if transfer:
+        required = ('.start_drag(', '.dnd_drop_performed(', '.dnd_finished(',
+                    'qt: text transfer round trip', 'wayland: child reaped status=0')
+        if status or '.error(' in trace or any(marker not in trace for marker in required):
+            raise RuntimeError(f'Qt text transfer failed, see {log}')
+        return
     if editor:
         lines = ''.join(f'\nLine {i}' for i in range(1, 41))
         expected = f'SrvrOS • clipboard{lines}\nqt'.encode()
@@ -260,6 +269,7 @@ def main():
         check_runtime(work)
         run(work)
         run(work, editor=True)
+        run(work, editor=True, transfer=True)
     print(f'Linux Qt Widgets bridge smoke passed. Frames and protocol log in {OUT}')
 
 
