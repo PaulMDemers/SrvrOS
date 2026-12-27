@@ -9467,3 +9467,35 @@ normal boot and policy code, preserve native device gates, avoid
 all remapper accesses and leave the original tables untouched.
 Display a photo record and hold for manual power off. Keep Ubuntu,
 current Home and recovery intact. Rehearse before operator launch.
+
+### Terminal EFI exit trial · ready for operator · 2026-12-27
+
+Release `f1cd35289f44a14b` from `7c11767b3fb3739e95f8ccdd014ebc7ba16a7109`
+on `device/macbookpro12-1/home-acceptance` is staged locally in
+`../hardware-macbookpro12-1/efi-pair-native-e93cdd701`. The
+[terminal procedure](macbookpro12-1-early-ownership.md) stops at
+firmware return before starting the sibling loader. No kernel log
+or automatic reboot is expected.
+
+Host ASan/UBSan checks passed for both paths and refusal cases.
+The first OVMF rehearsal refused an unexpected second GOP. The guest
+uses both handles now, skipping a zero-sized absent backing only in
+the fixture. Both Pro outputs must still match. KVM verified a single
+OVMF alias and wider map drift, the invalid-key failure screen,
+held screenshots, one-shot consumption and the exact native image's
+foreign-device refusal. The missing-image case held too. Manual
+guest restart reached the default entry. No physical acceptance yet.
+
+The launcher dry run verified USB `8adf57e0`, Ubuntu, Home
+`67797f99737744c2`, recovery `f9cbab44a38847a8`, PCI inventory,
+the previous diagnostic archive and 32.25 MiB projected EFI free
+space. GRUB used its partition fallback and returned an empty
+next_entry. Local rollback passed both injected member-write
+failures. Checkpoint saved, no install or selection made.
+
+From that private directory the operator uses
+`sudo python3 -I launch.py --run` in this Ubuntu session. Keep AC and
+USB attached, photograph the entire stop panel including the CRC,
+then power off and restart manually. On return run
+`python3 -IB verify-return.py` and review the photo against the
+checkpoint. Do not infer uninterrupted coverage or grant VT-d access.

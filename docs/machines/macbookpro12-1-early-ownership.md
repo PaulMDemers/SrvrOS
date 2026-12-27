@@ -1906,3 +1906,51 @@ single-byte instruction changes in host RAM. The same record
 checks apply to both guest suites. Neither VM profile reads a
 remapper register. The private table installation, event injection
 and QEMU exit port have no place in a physical observer.
+
+### Terminal EFI exit observer · physical trial preparation · 2026-12-27
+
+The [attended profile](../../boot/pro121-handoff/agent_exit.zig) keeps
+the prior Pro preflight, including loading the sibling EFI image. It
+does **not** start Limine or the kernel. The
+[terminal code](../../boot/pro121-handoff/cpu_terminal.c) makes the
+same ExitBootServices call used in Limine v11.4.1, directly from the
+observer. This isolates firmware return from normal loader setup,
+disk enumeration, display mode selection and remapping policy. A
+measurement here cannot establish the state after a normal Limine
+boot. Firmware's own actions during exit remain outside the observer.
+
+The profile checks the two GOP outputs against the inherited
+2560 × 1600 surface at 0xb0000000 twice. It cancels the EFI watchdog
+for the attended hold. The first walk records an allowlist of CPU
+table addresses using the final EFI descriptors. The other walks
+refuse new tables. The observer checks identity access to those pages
+before exit. It assumes firmware keeps the observer, its stack, map
+and existing table RAM readable on return. No CPU table is edited.
+The two target addresses are data only. The observer never reads
+either VT-d register alias or follows any DMA table pointer.
+
+A pre-exit panel remains visible if the output mapping cannot safely
+be reused. The successful call disables interrupts and samples the
+CPU before further rendering. The result uses only a bounded part of
+the existing writable framebuffer. There are no subsequent firmware
+calls, logging writes or scheduled resets. An EFI error stops without
+retrying. A pre-exit refusal can still use the GRUB photo hold.
+
+* A WAIT panel, GRUB refusal, EXIT FAILED or missing photo supplies
+  no successful post-exit pair.
+* EXIT MATCH requires stable duplicate walks on each side, matching
+  CPU controls, both decoded mappings and the six paging entries
+  with hardware accessed and dirty flags ignored. WHOLE compares
+  the wider walk separately. Counts on the panel are hexadecimal.
+* Transcribe the first eight rows through CRC into a text file. Use
+  the [decoder](../../tools/pro121_early/exit_loader/terminal_report.py)
+  with the expected release and that file. A matching CRC checks for
+  transcription errors. Neither a match nor unchanged SMI counts
+  establish continuous protection, DMA completion or device ownership.
+
+From the repo root, build into a fresh private directory with
+`bash tools/pro121_early/exit_loader/terminal.sh DIRECTORY`.
+Only the native profile is a candidate. The clean and failed guest
+profiles use OVMF's single real alias. The failure case supplies a
+bad memory map key. The [RAM test](../../boot/pro121-handoff/test_cpu_terminal.c)
+uses the Pro pair and injects changes without live CPU operations.
