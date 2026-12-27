@@ -378,10 +378,40 @@ PNG and checks each row. The smoke test reads both files back from exFAT
 and compares them with the corresponding QEMU frames. Find them under
 `build/review/wayland/`. Only the built-in PNG codec is enabled.
 
-The GTK probe now needs host GDK and GTK headers only for the toolkit
-layer of the SDK object. Running the full GTK sample in SrvrOS still
-requires linking native GDK and GTK with Wayland support and packaging
-their resources and theme.
+The GTK probe uses host headers for GDK and GTK with the other SDK
+dependencies supplied by the ATK and GdkPixbuf prefix.
+
+### Native GDK and GTK 3 on Wayland
+
+With the ATK and GdkPixbuf build above, follow the
+[GTK 3 port guide](../ports/srvros/gtk3/PORT.md) for the required host
+generators. Build the static libraries and run the guest test.
+
+```sh
+tools/host-env.sh python3 ports/srvros/gtk3/configure.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --gtk --kernel build/kernel/srvros.elf
+```
+
+The `--gtk` flag builds [Hello GTK](../userspace/gtk/hello.c) with
+the SDK compiler and target `gtk+-wayland-3.0` flags. It packages
+the executable, fonts and licenses as `HelloGtk.app` on the disposable
+image. The bridge passes the connected Wayland socket and a private
+runtime directory. GTK uses Cairo, embedded Adwaita resources, a
+bundle-local font set, in-memory settings and the simple input context.
+The client requires a GDK Wayland display.
+
+The smoke types `gtk` and presses Enter, clears the entry and clicks
+**Say hello**. It checks the Wayland titles and compares the greeting
+before and after both actions. It closes with Super+W and verifies
+client exit and compositor retirement before running the regular
+Wayland cases. Evidence is under `build/review/wayland/`.
+
+To keep a fresh demo disk, add `--save-demo build/gtk3/preview` with
+a new destination. Launch the sample there with
+`run /fat/bin/deskd --bundle /fat/apps/HelloGtk.app`.
+The normal desktop image remains unchanged. This build targets software
+rendering. It does not provide GL drivers, a general GTK installation,
+desktop settings services or an AT-SPI bus.
 
 ## Qt Widgets bring-up
 

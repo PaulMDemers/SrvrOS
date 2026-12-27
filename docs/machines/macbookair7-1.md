@@ -3,6 +3,26 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native GTK 3 Wayland client
+
+2026-12-26. OS base `7bc67a9c2`, ports `f50e279` (tested tree `52b00bd`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Cross-built GTK and GDK 3.24.52
+with Wayland, Cairo and embedded Adwaita resources. The client uses
+the bridge's US keymap before the first compositor keymap arrives.
+A fixed-size fallback cursor pool avoids the unsupported pool remap.
+Bundled GTK schemas eliminated the GIO warnings during key repeat.
+
+Verified seven archives, four patches and 1,051 staged files. Checked
+39 relocated pkg-config entries and linked the sample against the
+relocated SDK. The Linux GTK bridge, SDK header probe and
+`make -j3 test-desktop` passed.
+Q35 `wayland_smoke.py --gtk --gtk-deps --extend --kernel build/kernel/srvros.elf`
+passed typing, Enter, button activation, greeting and title changes,
+window retirement, ATK focus, both PNG comparisons and VirtIO hotplug.
+The disposable demo pair is under `build/gtk3/preview/`. Launch with
+`run /fat/bin/deskd --bundle /fat/apps/HelloGtk.app`. No physical
+boot or DisplayPort changes.
+
 ## Native ATK and GdkPixbuf for GTK
 
 2026-12-26. OS base `a7c42cb01`, ports `880e2a8` (tested tree `0d0706c`), SrvrApps
