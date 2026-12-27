@@ -1240,7 +1240,9 @@ int utimensat(int fd,const char *path,const struct timespec times[2],int flags) 
     uint64_t values[2];if(convert_file_times(times,values)<0) return -1;
     char full[POSIX_PATH_MAX];
     if(__posix_at_path(fd,path,full,sizeof(full))<0) return -1;
-    long result=srv_utime(full,values[0],values[1]);
+    long result=(flags&AT_SYMLINK_NOFOLLOW)
+        ? srv_path_context(SRV_PATH_LUTIME,full,(char *)values,sizeof(values))
+        : srv_utime(full,values[0],values[1]);
     if(result<0) { errno=result < -1 ? (int)-result:ENOENT;return -1; }
     return 0;
 }

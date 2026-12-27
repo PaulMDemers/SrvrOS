@@ -52,6 +52,7 @@ int64_t net_udp_send_checked(uint64_t handle, uint32_t ip, uint16_t port,
  * selects the default TTL. Configured TCP opens apply TTL before sending. */
 int64_t net_ipv4_ttl(uint64_t handle, bool set, uint8_t ttl);
 int64_t net_connect_with_ttl(uint32_t ip, uint16_t port, bool nonblock, uint8_t ttl);
+int64_t net_listen_new(uint16_t port, uint8_t ttl, bool loopback);
 int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback);
 int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl);
 /* Serialized with native UDP descriptor lookup and option updates on CPU0. */

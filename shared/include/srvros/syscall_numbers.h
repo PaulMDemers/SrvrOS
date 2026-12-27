@@ -258,6 +258,7 @@ struct srv_dirent_info { struct srv_dirent entry; uint64_t size,modified; };
 #define SRV_PATH_LSTAT 4     /* Versioned stat output, final link preserved. */
 #define SRV_PATH_SYMLINK 6   /* Input link pathname, third argument target string. */
 #define SRV_PATH_HARDLINK 7  /* Existing name, new name. */
+#define SRV_PATH_LUTIME 9    /* Third argument points to two uint64_t timestamps. */
 #define SRV_PATH_REALPATH 8  /* Canonical absolute path of an existing entry. */
 #define SRV_PATH_READLINK 5  /* Raw target bytes, truncated to capacity. */
 #define SYS_AUDIO 126
@@ -517,6 +518,7 @@ struct srv_pipe_message_layout {
 #define SRV_NET_TTL_SET 2u      /* fd, ttl */
 #define SRV_NET_TTL_CONNECT 3u  /* IPv4 address, port, nonblocking flag, ttl */
 #define SRV_NET_TTL_LISTEN 4u   /* port, ttl */
+#define SRV_NET_TTL_LISTEN_NEW 6u /* independent socket: port, ttl, loopback */
 #define SRV_NET_TTL_LOOPBACK 5u /* listen on 127.0.0.1, port, ttl (0 for default) */
 
 /* SYS_NET_UDP_BROADCAST takes an operation, native UDP fd, and value. */

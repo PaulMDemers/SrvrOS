@@ -716,6 +716,8 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   and exit 0. See the [probe limitations](node-port.md#verification-and-limits).
 - `make -j1 audit-node NODE_APP_FLAGS="--kvm --timeout 120"` records the
   [M62 upstream sample and performance probes](node-audit.md). Use
+  [`--suite platform`](node-platform.md) for the 36 additional upstream files
+  and checks of link timestamps and bind semantics. Use
   [`--suite scheduling`](node-scheduling.md) for CPU contention and TCP
   listener checks, or `--suite parallel`, `--suite limits` or `--suite bench` for individual
   groups. See the audit for the minimal-image exclusions and comparison mode.

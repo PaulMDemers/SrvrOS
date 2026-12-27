@@ -803,6 +803,9 @@ static void loopback_listener(void) {
     uint16_t port;
     assert((int64_t)listener > 0 && !net_sockname(listener, &ip, &port));
     assert(ip == TCP_LOOPBACK && port && net_listen(port) < 0);
+    assert(net_listen_new(port, 0, true) < 0);
+    assert(net_listen_scoped(port, 0, true) == (int64_t)listener);
+    assert(!net_close(listener) && find_listener(listener));
     assert(!alloc_connection(port, 0x0a000202, 50001, local_mac));
     caller = child();
     uint64_t client = net_connect_try(TCP_LOOPBACK, port);

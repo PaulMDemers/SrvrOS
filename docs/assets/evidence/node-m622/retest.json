@@ -1,0 +1,54 @@
+{
+  "revisions": {
+    ".": "c58fa56a1a79963d23f890449feab63fcf6d8d5d",
+    "ports": "97532cd8e1a43f1493128860f37d4dbf4a3f51cb",
+    "ports/upstream/node": "c7d10158bc31036de6783d66beaaaf551e3167aa",
+    "userspace/widgets": "29001462498a32ef3b8a322cc5cc69ca4ab9388c",
+    "userspace/apps": "6815962d0b839689aebf8ca01e4bbee2e1c61b05"
+  },
+  "node_sha256": "b12f4d8193285459924553ca6bb9e535babe3b7554785b9da162166e28d042c5",
+  "iso_sha256": "280cb76b740f0985befe409f0360f03fa1fbc5b1b80aa31c5b550bde4c3230f8",
+  "qemu": "QEMU emulator version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.4)",
+  "kvm": true,
+  "memory_mib": 1024,
+  "vcpus": 1,
+  "timeout_s": 120,
+  "parallel_files": 4065,
+  "fixtures": {
+    "bench.cjs": "f6692a4876e5bd85cba4000fb87d84043dd7f220fcf0c9ac1ff4eb88d0c359c5",
+    "limits.cjs": "da0d571a16ac00f3a2a62bdd8ad5cf880e40e5bc6031e0eca5be928ae2369ccf",
+    "parallel.txt": "34eabf656a464dc203c8092fb132acb0fa086f575d8808ee3a8b03b9b5c64eb5",
+    "platform.cjs": "e8219d3f8c409c069499754d324ed088542993aea00e07d25e37a05c405501b5",
+    "platform.txt": "1a7dd51aca04c7a60bf46d371b5358da19079ee03793baf09ff9830eec5d5320",
+    "scheduling.cjs": "05d9bd68d5b29868a4c3b5bc5c7e091c3bb582b7c1b9a04ad9edb90bd70e49a5"
+  },
+  "cat_sha256": "a641124ad058fb0a2f6530183afe57098b2db164a55a291ea0e59f0d4ef0092f",
+  "selection": [
+    "test-fs-utimes.js",
+    "test-net-bind-twice.js",
+    "test-dgram-bind-default-address.js"
+  ],
+  "results": {
+    "test-fs-utimes.js": {
+      "exit": 0,
+      "wall_ms": 12649.638,
+      "status": "pass"
+    },
+    "test-net-bind-twice.js": {
+      "exit": 0,
+      "wall_ms": 10311.948,
+      "status": "pass"
+    },
+    "test-dgram-bind-default-address.js": {
+      "exit": 0,
+      "wall_ms": 10407.556,
+      "status": "partial",
+      "reason": "1..0 # Skipped: udp6 part of test, because no IPv6 support"
+    }
+  },
+  "totals": {
+    "pass": 2,
+    "partial": 1
+  },
+  "performance": {}
+}

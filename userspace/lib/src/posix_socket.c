@@ -37,6 +37,7 @@ struct posix_socket {
     int type;
     int protocol;
     uint16_t port;
+    uint32_t bind_ip;
     int loopback;
     int listener_fd;
     uint32_t peer_ip;
@@ -729,6 +730,8 @@ int socket(int domain, int type, int protocol) {
             sockets[object].type = base_type;
             sockets[object].protocol = protocol;
             sockets[object].port = 0;
+            sockets[object].bind_ip = INADDR_ANY;
+            sockets[object].loopback = 0;
             sockets[object].listener_fd = (int)udp_fd;
             sockets[object].peer_ip = 0;
             sockets[object].peer_port = 0;
@@ -839,6 +842,7 @@ int bind(int fd, const struct sockaddr *addr, socklen_t addrlen) {
         socket->loopback = ip == INADDR_LOOPBACK;
     }
     socket->port = port;
+    socket->bind_ip = sockaddr_ip_to_srv(in->sin_addr.s_addr);
     return 0;
 }
 
@@ -874,16 +878,10 @@ int listen(int fd, int backlog) {
     socket->connecting = 1;
     int ttl = socket->ipv4_ttl_preference;
     int scoped = socket->loopback;
-    long listener = (ttl || scoped)
-        ? ipv4_ttl_call(scoped ? SRV_NET_TTL_LOOPBACK : SRV_NET_TTL_LISTEN, socket->port, ttl, 0, 0)
-        : srv_net_listen(socket->port);
+    long listener = ipv4_ttl_call(SRV_NET_TTL_LISTEN_NEW, socket->port, ttl, scoped, 0);
     if (!socket_connect_completion_current(fd, generation, -1, listener, socket, object_generation)) return -1;
     socket->connecting = 0;
-    if (listener < 0) {
-        if (ttl || scoped) return ipv4_ttl_result(listener);
-        errno = listener == -1 ? EADDRINUSE : (int)-listener;
-        return -1;
-    }
+    if (listener < 0) return ipv4_ttl_result(listener);
     socket->listener_fd = (int)listener;
     if (socket->fd_flags != 0 && srv_fcntl(socket->listener_fd, SRV_F_SETFL, socket->fd_flags) < 0) {
         (void)srv_close(socket->listener_fd);
@@ -1180,8 +1178,10 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen) {
             }
         } else {
             port = socket->port;
-            if (socket->loopback) ip = INADDR_LOOPBACK;
         }
+        /* The native name reports the outgoing interface. An unconnected
+         * socket retains its bind address, including the wildcard. */
+        if (!socket->connected) ip = socket->bind_ip;
         return fill_sockaddr(ip, port, addr, addrlen);
     }
 

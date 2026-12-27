@@ -3647,11 +3647,13 @@ static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_
     }
 
     int64_t handle, fd;
-    if (op == SRV_NET_TTL_LISTEN || op == SRV_NET_TTL_LOOPBACK) {
-        if (a > UINT16_MAX || (!b && op == SRV_NET_TTL_LISTEN) || b > UINT8_MAX || c || d)
-            return SRV_ERR_INVAL;
+    if (op == SRV_NET_TTL_LISTEN || op == SRV_NET_TTL_LOOPBACK || op == SRV_NET_TTL_LISTEN_NEW) {
+        bool independent = op == SRV_NET_TTL_LISTEN_NEW;
+        if (a > UINT16_MAX || (!b && op == SRV_NET_TTL_LISTEN) || b > UINT8_MAX ||
+            c > (independent ? 1u : 0u) || d) return SRV_ERR_INVAL;
         uint64_t irq = irq_save();
-        handle = net_listen_scoped((uint16_t)a, (uint8_t)b, op == SRV_NET_TTL_LOOPBACK);
+        handle = independent ? net_listen_new((uint16_t)a, (uint8_t)b, c != 0) :
+            net_listen_scoped((uint16_t)a, (uint8_t)b, op == SRV_NET_TTL_LOOPBACK);
         fd = handle < 0 ? (handle == SRV_ERR_NFILE ? handle : SRV_ERR_ADDRINUSE) :
             process_handle_alloc(process, PROCESS_FILE_NET_LISTENER, (uint64_t)handle);
         if (handle >= 0 && fd < 0) net_close((uint64_t)handle);
@@ -4386,6 +4388,21 @@ static int64_t syscall_directory(uint64_t operation,uint64_t fd,void *out,uint64
 
 static int64_t syscall_path_context(uint64_t operation,const char *input,char *out,uint64_t capacity) {
     char path[MAX_PATH_LENGTH],result[MAX_PATH_LENGTH];
+    if(operation==SRV_PATH_LUTIME) {
+        /* Match SYS_UTIME's restriction on isolated processes. */
+        if(process_get_credentials(process_current()).uid) return SRV_ERR_PERM;
+        uint64_t times[2];
+        if(capacity!=sizeof(times)) return SRV_ERR_INVAL;
+        if(!copy_from_user(times,out,sizeof(times))) return SRV_ERR_FAULT;
+        int64_t error=copy_entry_path(input,path,sizeof(path));
+        if(error) return error;
+        const struct vfs_node *link=vfs_link_node(path);
+        /* Avoid process_path_utime's content lookup for a link, including
+         * a dangling one. No target stream should be flushed or updated. */
+        if(link) return vfs_utime(path,times[0],times[1])?0:SRV_ERR_IO;
+        if(fs_stream_busy(path,false)) return SRV_ERR_BUSY;
+        return process_path_utime(path,times[0],times[1]);
+    }
     if(operation==SRV_PATH_SYMLINK) return create_link(input,out);
     if(operation==SRV_PATH_HARDLINK) return create_hardlink(input,out);
     if(operation==SRV_PATH_REALPATH) {

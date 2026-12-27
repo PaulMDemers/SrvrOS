@@ -4287,6 +4287,8 @@ longer-term qualification goals.
 
 The [M62.1 follow-up](node-scheduling.md) covers scheduling, CPU and load
 accounting, simultaneous TCP listeners and the upstream replay.
+The [M62.2 platform audit](node-platform.md) expands the sample to 104
+upstream files and covers symlink timestamps and IPv4 bind semantics.
 
 ## Historical runtime notes
 

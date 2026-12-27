@@ -25,6 +25,21 @@ class NodeAudit(unittest.TestCase):
         self.assertEqual(audit.outcome(None, 'ok 1'), 'timeout')
         self.assertEqual(audit.outcome(0, 'ok 1'), 'pass')
 
+    def test_partial_skip_requires_success_and_is_regression_checked(self):
+        line = '1..0 # Skipped: udp6 part of test, because no IPv6 support'
+        self.assertEqual(audit.outcome(0, line), 'partial')
+        self.assertEqual(audit.outcome(1, line), 'fail')
+        before = {'udp': {'status': 'partial'}}
+        self.assertEqual(audit.regressions(before, {'udp': {'status': 'fail'}}), ['udp'])
+        self.assertFalse(audit.regressions(before, {'udp': {'status': 'pass'}}))
+
+    def test_combined_manifest_preserves_both_groups(self):
+        original = audit.selected_cases('parallel')
+        extra = audit.selected_cases('platform')
+        self.assertTrue(original and extra)
+        self.assertFalse(set(original) & set(extra))
+        self.assertEqual(audit.selected_cases('all'), original + extra)
+
     def test_regressions_include_missing_skipped_and_timed_out_files(self):
         previous = {name: {'status': 'pass'} for name in 'abcd'}
         current = {'a': {'status': 'pass'}, 'b': {'status': 'skip'}, 'c': {'status': 'timeout'}}

@@ -4812,7 +4812,7 @@ int64_t net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, 
     return -1;
 }
 
-int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback) {
+static int64_t listen_tcp(uint16_t port, uint8_t ttl, bool loopback, bool allow_alias) {
     /* An independent listener would outlive the user-controlled connection
      * and prevent probe_worker_table_empty() at disconnect. This policy
      * also holds during the gap between connection generations. */
@@ -4834,7 +4834,7 @@ int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback) {
 
     struct net_listener *existing = find_listener_for_port(port);
     if (existing) {
-        if (existing->owner != owner || existing->loopback != loopback ||
+        if (!allow_alias || existing->owner != owner || existing->loopback != loopback ||
             existing->refs == UINT32_MAX) return -1;
         /* A configured open cannot change an already shared listener. */
         if (ttl && ttl != (existing->ipv4_ttl ? existing->ipv4_ttl : SRV_IPV4_TTL_DEFAULT))
@@ -4861,6 +4861,16 @@ int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback) {
     }
 
     return SRV_ERR_NFILE;
+}
+
+int64_t net_listen_new(uint16_t port, uint8_t ttl, bool loopback) {
+    return listen_tcp(port, ttl, loopback, false);
+}
+
+/* Native callers may reopen their own listener. Independent POSIX sockets
+ * use net_listen_new instead, even if the two callers share a process. */
+int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback) {
+    return listen_tcp(port, ttl, loopback, true);
 }
 
 int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {

@@ -116,6 +116,15 @@ kernel enforces `O_NOFOLLOW` before creation or truncation. Exclusive
 creation returns `EEXIST` even for a dangling final link. See the
 [workspace test](node-port.md#filesystem-links-and-npm-workspaces-m24).
 
+On writable ext2, ext3 and ext4 volumes, `utimensat` with
+`AT_SYMLINK_NOFOLLOW` updates the final link’s timestamps even when its
+target is missing. `SRV_PATH_LUTIME` resolves parent directories and
+preserves the final entry. It retains the root-only timestamp policy.
+The ext driver stores whole seconds and rejects timestamps outside its
+supported range. Link mode, ownership and target bytes are preserved.
+The [Node platform audit](node-platform.md) covers the corresponding
+`fs.lutimes` and `fs.lutimesSync` paths.
+
 ## Private memory
 
 The [process VM](../kernel/src/process.c) tracks virtual reservations
@@ -755,6 +764,16 @@ numbers within `fd_set`. Listening also consumes native descriptors, so
 other open files reduce the number available to one application. The
 pending request queue, established TCP slots and UDP slots have separate
 limits.
+
+The POSIX adapter delays TCP port allocation until `listen`. Independent
+sockets cannot open the same listening port twice even in one process.
+The kernel checks and allocates under the same interrupt guard through
+`SRV_NET_TTL_LISTEN_NEW`. Repeating `listen` on a listening socket and
+duplicating a descriptor still use the original listener. Legacy native
+callers retain same-owner aliases. For unconnected IPv4 sockets,
+`getsockname` combines the requested bind address with the assigned port,
+including wildcard binds to `0.0.0.0`. This does not add interface filtering
+or UDP loopback support.
 
 IPv4 TCP listeners with port zero receive an available port in
 49152–60999 from the same allocator as outbound TCP connections. Selection

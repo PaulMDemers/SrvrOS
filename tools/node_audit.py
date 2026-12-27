@@ -34,14 +34,24 @@ def output(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def cases(root):
+def selected_cases(suite):
+    names = []
+    for group in ('parallel', 'platform'):
+        if suite in (group, 'all'):
+            names.extend((FIXTURES / (group + '.txt')).read_text().split())
+    if len(set(names)) != len(names):
+        raise ValueError('duplicate upstream case in Node audit manifests')
+    return names
+
+
+def cases(root, suite='parallel'):
     tests = SOURCE / 'test'
     target = root / 'test/parallel'
     target.mkdir(parents=True)
     for name in ('common', 'fixtures'):
         shutil.copytree(tests / name, root / 'test' / name, symlinks=True)
     commands = {}
-    for case in (FIXTURES / 'parallel.txt').read_text().split():
+    for case in selected_cases(suite):
         name = 'test-' + case + ('' if case.endswith('.mjs') else '.js')
         path = tests / 'parallel' / name
         shutil.copyfile(path, target / name)
@@ -88,6 +98,10 @@ def outcome(status, log):
         return 'timeout'
     if status or re.search(r'^not ok\b', log, re.M):
         return 'fail'
+    # Node emits a TAP zero plan even when its IPv4 callback still runs.
+    # Keep the partial skip visible and give any subsequent error precedence.
+    if re.search(r'^1\.\.0\s+# Skipped: udp6 part of test,', log, re.M):
+        return 'partial'
     if re.search(r'^1\.\.0\s+# skip', log, re.I | re.M):
         return 'skip'
     return 'pass'
@@ -109,7 +123,8 @@ def summarize(results):
 
 def regressions(baseline, current):
     return sorted(name for name, previous in baseline.items()
-                  if previous['status'] == 'pass' and current.get(name, {}).get('status') != 'pass')
+                  if previous['status'] in ('pass', 'partial') and
+                  current.get(name, {}).get('status') not in ('pass', previous['status']))
 
 
 def main():
@@ -121,13 +136,13 @@ def main():
     parser.add_argument('--qemu', default=os.environ.get('QEMU', 'qemu-system-x86_64'))
     parser.add_argument('--kvm', action='store_true')
     parser.add_argument('--timeout', type=int, default=120)
-    parser.add_argument('--suite', choices=['parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
+    parser.add_argument('--suite', choices=['platform', 'parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
     parser.add_argument('--resume', action='store_true', help='continue a matching interrupted suite after reboot')
-    parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel')
+    parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel or platform')
     parser.add_argument('--compare', type=Path, help='fail on lost passes from an earlier JSON result')
     args = parser.parse_args()
-    if args.case and args.suite != 'parallel':
-        parser.error('--case requires --suite parallel')
+    if args.case and args.suite not in ('platform', 'parallel'):
+        parser.error('--case requires --suite parallel or platform')
     baseline = json.loads(args.compare.read_text())['results'] if args.compare else None
     if args.timeout < 1:
         parser.error('timeout must be positive')
@@ -162,8 +177,11 @@ def main():
         if args.suite in ('limits', 'all'):
             shutil.copyfile(FIXTURES / 'limits.cjs', root / 'limits.cjs')
             commands['limits'] = '/vol/limits.cjs'
-        if args.suite in ('parallel', 'all'):
-            commands.update(cases(root))
+        if args.suite in ('platform', 'parallel', 'all'):
+            if args.suite in ('platform', 'all') and not args.case:
+                shutil.copyfile(FIXTURES / 'platform.cjs', root / 'platform.cjs')
+                commands['platform'] = '/vol/platform.cjs'
+            commands.update(cases(root, args.suite))
             if args.case:
                 missing = set(args.case) - commands.keys()
                 if missing:
@@ -190,6 +208,8 @@ def main():
                     result['status'] = outcome(result['exit'], log)
                     if not name.startswith('test-') and result['status'] == 'pass':
                         result['sample'] = json.loads(next(line[6:] for line in log.splitlines() if line.startswith('AUDIT {')))
+                    if result['status'] in ('partial', 'skip'):
+                        result['reason'] = next(line for line in log.splitlines() if line.startswith('1..0'))
                     report['results'][name] = result
                     temp = checkpoint.with_suffix('.tmp')
                     temp.write_text(json.dumps(report))

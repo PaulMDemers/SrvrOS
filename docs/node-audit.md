@@ -2,6 +2,8 @@
 
 For changes since this baseline, see the [M62.1 replay](node-scheduling.md).
 The failures and limits below describe the original M62 image.
+The [M62.2 audit](node-platform.md) adds a separate 36-file platform group
+to the combined run. Use `--suite parallel` to keep the original selection.
 
 This baseline qualifies the x64 SrvrOS bring-up profile with a selected
 upstream test sample and application checks. Use the per-file results to

@@ -36,6 +36,8 @@ static bool publish_entry(struct entry *e) {
     const struct vfs_metadata dir={.mode=VFS_MODE_IFDIR|(rw?0755:0555),.nlink=2};
 
     if(e->inode->directory) return vfs_register_directory_with_metadata(e->path,rw?&e->inode->metadata:&dir);
+    if(e->inode->link && rw)
+        return vfs_register_symlink_with_metadata(e->path,e->inode->link,e->inode->size,&e->inode->metadata);
     bool ok=e->inode->link?vfs_register_readonly_symlink(e->path,e->inode->link,e->inode->size):
                rw?vfs_register_file_with_metadata(e->path,e->inode->size,e,read_all,release,&e->inode->metadata):
                vfs_register_readonly_file(e->path,e->inode->size,e,read_all,release);
@@ -638,7 +640,11 @@ static bool ext_metadata_changed(const char *path,const struct vfs_metadata *m) 
         struct volume *v=mounts+i;
         if(!can_write(v) || v->active || !under(path,v->path)) continue;
         struct entry *e=lookup(v,path);
-        if(!e || e->inode->protected || e->inode->link || reader_busy(path,false)) break;
+        if(!e || e->inode->protected || reader_busy(path,false)) break;
+        /* Only timestamps can change on a symlink. Preserve the inline
+         * target bytes and never accept an owner or mode change here. */
+        if(e->inode->link && (m->mode!=e->inode->metadata.mode ||
+           m->uid!=e->inode->metadata.uid || m->gid!=e->inode->metadata.gid)) break;
         struct inode *f=e->inode;
         uint8_t *raw=kmalloc(v->isize);
         if(!raw) break;
