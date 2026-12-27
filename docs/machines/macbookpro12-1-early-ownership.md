@@ -1511,8 +1511,8 @@ interface at `0x10860` routes that method via `0xd448` to `0x170c`
 when active. The slot loop sets presence and translation type 2
 for eight functions, the legacy [pass-through encoding](https://github.com/torvalds/linux/blob/master/drivers/iommu/intel/iommu.h).
 The synthetic restricted SSD mapping cannot be assumed for this path.
-Neither the live provider identity nor the actual AHCI request,
-exit branch, effective access or DMA completion was recorded.
+The archive alone leaves the live provider identity, actual AHCI
+request, exit branch, effective access and DMA completion unknown.
 Limine can also change remapping state. The paired GSTS samples
 alone cannot attribute the transition to a writer.
 
@@ -1544,12 +1544,6 @@ reclaimable pages alone. This checks the tested startup interval.
 It cannot establish continuous protection, future reclamation safety
 or the behavior of Apple's callback on hardware.
 
-Next correlate the loaded PCI bus image and installed protocol
-identity with the archived provider, then determine whether a
-read-only observation can distinguish the exit branches. Do not
-invoke provider methods, follow table pointers or infer ownership
-from a type, signature or address match.
-
 #### Pre-Limine PCI policy observation
 
 Run `tools/pro121_early/policy_build.sh` from the repository root for
@@ -1578,3 +1572,27 @@ The observer always stops before the loader runs. A match identifies
 the current dispatch and predicts the branch only if the callback
 runs with the same inputs. It cannot prove callback registration,
 future policy, table lifetime, DMA completion or exclusive ownership.
+
+#### Native PCI policy result (2026-12-26)
+
+Attended release `be25b1f1502e46d2` stopped at the intended point.
+Two observations matched the PCI bus and OS Info v3 images on this
+Pro. The active byte was 1. The installed SSD PCI I/O Map and Unmap
+slots resolved to the same PCI image at offsets `0xb133` and `0xb27b`.
+The two full policy samples agreed. Only the low two bits were
+reported, both zero.
+
+If the driver remains active and the selector stays unchanged, the
+archived exit path requests that DMA translation and interrupt
+remapping be disabled. That fits the earlier paired boot
+`54ffefa42a092837`, where both went from on to off with matching
+table pointers. These were separate boots. The policy trial stopped
+before Limine and did not observe the callback or sample the remapper.
+The earlier boot did not identify the writer. Neither confirms that
+AHCI requested pass-through or that the SSD completed DMA.
+
+The next useful comparison is the shared remapper status immediately
+after successful EFI exit and before the loader's first remapping
+operation. First establish in a VM whether a read-only sample can
+distinguish firmware and loader changes without altering loader policy.
+Do not infer which firmware callback ran from timing alone.

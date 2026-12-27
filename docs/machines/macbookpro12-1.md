@@ -9157,3 +9157,24 @@ USB, then correlate the photo with the full release. No kernel log
 expected. Live identity, selector and actual exit behavior remain
 unconfirmed. Even a matching photo cannot establish execution of
 the callback or DMA completion. No ownership grant.
+
+### PCI provider and selector observed · 2026-12-26
+
+The photo for release `be25b1f1502e46d2` from `a9eb400e6` matched the
+installed observer and reported two consistent samples. The Apple
+PCI provider was active, both SSD PCI I/O methods matched, and OS
+Info v3 reported selector bits 0. This predicts a request to disable
+DMA translation and interrupt remapping if those inputs persist.
+The EFI application returned deliberately and GRUB held for the
+photo. The [observed result](macbookpro12-1-early-ownership.md#native-pci-policy-result-2026-12-26)
+does not identify the writer in the previous paired boot.
+
+Ubuntu returned on a new boot with the one-shot cleared. The launch
+receipt, all four trial files, Ubuntu loaders, Home and recovery
+matched. The first collection found no workspace volume. Ubuntu
+logged repeated descriptor timeouts at hub port `1-2.1`, followed
+by enumeration failure. The photo, transcription and initial failure
+are preserved under `efi-policy-f453e1d0b`. USB comparison pending.
+No Limine or kernel start in this observation, no VT-d table reads
+and no ownership grant. Next test in simulation whether status can
+be sampled after EFI exit before the loader changes remapping.
