@@ -128,8 +128,9 @@ def app_exit(output, bundle):
     # The client can print its startup line between writes by the desktop.
     # Join only that known interruption. Still require the complete bundle
     # launch and match the parent's exit status to the same child PID.
-    log = bytes(output).replace(b"\r\n", b"\n")
-    log = log.replace(b"deskterm: starting\n", b"")
+    # A client write can even land between the CR and LF of the marker.
+    log = re.sub(rb"deskterm: starting\r?\n", b"", bytes(output))
+    log = log.replace(b"\r\n", b"\n")
     marker = b"desktop-bundle: launched id=srvros." + bundle + b" root=/fat/apps/" + bundle.capitalize() + b".app\n"
     start = log.rfind(marker)
     if start < 0:
