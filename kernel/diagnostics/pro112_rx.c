@@ -287,6 +287,21 @@ static uint8_t initial_byte(unsigned slot,unsigned offset) {
     return 1+(slot*131+offset)%255;
 }
 
+/* Translate a logical descriptor index to a slot in the private buffer.
+ * The host experiment spreads each eight reads over eight distinct pages,
+ * then uses their opposite halves. Neither mapping gains any permissions. */
+static unsigned packet_slot(const struct pro112_rx *p,unsigned index) {
+#ifdef SRVROS_DMA_HOST_TEST
+    if (p->placement!=RX_LINEAR) {
+        unsigned stripe=(index%8)*32+index/8;
+        return stripe^(p->placement==RX_LOWER_FIRST?254u:255u);
+    }
+#else
+    (void)p;
+#endif
+    return index;
+}
+
 /* Inspect the private mappings after bus mastering has stopped, the
  * provider has drained, both tickets have returned and both buffers
  * belong to the CPU. Never infer the amount written from the cursor. */
@@ -298,14 +313,16 @@ static bool inspect_batch(const struct pro112_rx *p,const uint32_t *ring,const u
         ((r->rx_after-r->initial_index)&0xffff)!=sampled*16 ||
         (p->session && r->rx_ctl!=RX_CTL)) return false;
     unsigned changed=0;
-    for (unsigned i=0;i<PACKETS;i++,ring+=4,data+=SLOT) {
-        if (ring[0] || ring[1]!=SLOT || ring[2]!=DATA+i*SLOT || ring[3]!=HIGH) return false;
-        unsigned length=data[0]|((unsigned)data[1]<<8);
+    for (unsigned i=0;i<PACKETS;i++,ring+=4) {
+        unsigned slot=packet_slot(p,i);
+        const uint8_t *bytes=data+slot*SLOT;
+        if (ring[0] || ring[1]!=SLOT || ring[2]!=DATA+slot*SLOT || ring[3]!=HIGH) return false;
+        unsigned length=bytes[0]|((unsigned)bytes[1]<<8);
         if (i<final && (!length || length>SLOT-OFFSET)) return false;
         unsigned end=i<final?OFFSET+length:0;
         unsigned payload=0;
         for (unsigned j=0;j<SLOT;j++) {
-            if (data[j]==initial_byte(i,j)) continue;
+            if (bytes[j]==initial_byte(slot,j)) continue;
             if (j>=end) return false;
             if (j>=OFFSET) payload++;
             changed++;
@@ -322,6 +339,10 @@ static bool post(void *ctx,const struct sta_bus *bus,const struct sta_result *r,
     struct pro112_rx *p=ctx;
     if (p->attempted) return false;
     p->attempted=true;
+#ifdef SRVROS_DMA_HOST_TEST
+    if (p->placement!=RX_LINEAR && (!p->session ||
+        (p->placement!=RX_LOWER_FIRST && p->placement!=RX_UPPER_FIRST))) return retain(p);
+#endif
     if (!p->admitted || bus!=p->bus || !r || (p->session && p->result!=r) || !pro112_rx_revision(&r->rev) || !addresses ||
         bus->batch!=&p->batch || !bus->single_batch || bus->master ||
         !bus->regs || (((uintptr_t)bus->regs|(uintptr_t)bus->pool|bus->physical)&3) ||
@@ -350,7 +371,7 @@ static bool post(void *ctx,const struct sta_bus *bus,const struct sta_result *r,
         if (in[0] || in[1]!=SLOT || in[2]!=addresses[i] || in[3]!=HIGH ||
             in[2]<bus->physical || in[2]-bus->physical>bus->capacity-SLOT) return retain(p);
         for (unsigned j=0;j<SLOT;j++) data[i*SLOT+j]=initial_byte(i,j);
-        out[0]=0; out[1]=SLOT; out[2]=DATA+i*SLOT; out[3]=HIGH;
+        out[0]=0; out[1]=SLOT; out[2]=DATA+packet_slot(p,i)*SLOT; out[3]=HIGH;
     }
     const struct dma_cutoff_ops emergency={p->supervisor,block_source,config_owned};
     if ((!p->watch && !dma_cutoff_arm(&p->domain,&p->supervisor->key,p->card,&emergency)) ||
@@ -375,7 +396,7 @@ static bool finish(void *ctx,const struct sta_result *r,uint8_t samples[8][2048]
         !inspect_batch(p,ring,bytes,&changes) || !guard(p,SOURCE) || !reader_stopped(p))
         return retain(p);
     for (unsigned i=0;i<changes.sampled && i<8;i++) {
-        const uint8_t *slot=bytes+i*SLOT;
+        const uint8_t *slot=bytes+packet_slot(p,i)*SLOT;
         unsigned end=OFFSET+slot[0]+((unsigned)slot[1]<<8);
         for (unsigned j=0;j<SLOT;j++) samples[i][j]=j<end?slot[j]:0;
     }

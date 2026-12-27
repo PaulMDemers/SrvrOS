@@ -21,8 +21,13 @@ void fixture_visit(unsigned id) {
     assert(!pro112_rx_release_input(&rx) && !irq_handler_remove(peer_token));
     if (id==2 || id==13) serve_peer();
     if (id==12 && STAGE("late-drift")) lines[0x35]=1u<<24;
-    if (id==12 && rx.attempted)
+    if (id==12 && rx.attempted) {
         assert(rx.retired && rx.watch_closed && result.fenced && unmaps==2);
+        if (placed) {
+            const uint32_t *original=(const void *)(heap+(rx.base-0x1000000));
+            for (unsigned i=0;i<256;i++) assert(original[i*4+2]==addresses[i]);
+        }
+    }
 }
 static bool fixture_write(unsigned offset,unsigned value) { assert(0);return false; }
 static uint64_t fixture_now(void) { return 1+waited*100; }
@@ -52,17 +57,30 @@ static bool fixture_listen(void) {
 static void write_packet(unsigned index) {
     const uint32_t *ring=device_ring();
     assert(ring && index<256 && !heap[addresses[index]-0x1000000]);
-    uint8_t *slot=device_slot(ring+4*index);
+    unsigned target=STAGE("rx-exchange") && index<2 ? 1-index : index;
+    const uint32_t *desc=ring+4*target;
+    uint8_t *slot=device_slot(desc);
+    if ((index==7 && (STAGE("rx-wrong-half") || STAGE("rx-wrong-page"))) ||
+        (index==8 && STAGE("rx-wrong-late"))) {
+        /* Perturb the modeled request only. Leave the submitted ring intact. */
+        uint64_t iova=predicted_iova(desc[1],desc[2],desc[3],SIZE);
+        slot=device_range(iova^(STAGE("rx-wrong-half")?SIZE:4096),SIZE,2);
+    }
     assert(slot && !slot[0] && !slot[1]);
     slot[0]=8;
     if (index==7 && STAGE("rx-header-only")) return;
     /* All-zero payloads still change the seeded backing. */
     memset(slot+40,0,8);
+    if (placed) {
+        slot[40]=index;
+        slot[41]=255-index;
+    }
     if (index==7 && STAGE("rx-length")) slot[1]=8;
     if (index==7 && STAGE("rx-overrun")) slot[48]^=1;
 }
 static bool invalid_changes(void) {
-    return STAGE("rx-poll-rewind") || STAGE("rx-header-only") || STAGE("rx-length") || STAGE("rx-overrun") ||
+    return STAGE("rx-exchange") || STAGE("rx-wrong-half") || STAGE("rx-wrong-page") || STAGE("rx-wrong-late") ||
+        STAGE("rx-poll-rewind") || STAGE("rx-header-only") || STAGE("rx-length") || STAGE("rx-overrun") ||
         STAGE("rx-missing") || STAGE("rx-neighbor") || STAGE("rx-stray") ||
         STAGE("rx-late-missing") || STAGE("rx-descriptor") || STAGE("rx-sync") ||
         STAGE("rx-sync-reader") || STAGE("rx-empty-write") || STAGE("rx-ninth");
@@ -71,10 +89,15 @@ static void check_changes(void) {
     unsigned late=STAGE("rx-full")?248:STAGE("rx-late") || STAGE("rx-late-only");
     unsigned sampled=STAGE("empty") || STAGE("rx-late-only")?0:8;
     assert(rx.retired && rx.changes.verified && rx.changes.sampled==sampled);
-    assert(rx.changes.late==late && rx.changes.changed_bytes==9*(sampled+late));
+    if (placed) assert(observed && matched && samples_checked);
+    assert(rx.changes.late==late && rx.changes.changed_bytes==(placed?differences:9*(sampled+late)));
     assert(result.completed==sampled && result.checked_frames==sampled && result.received==!!sampled);
 }
 static void check_rejection(void) {
+    if (placed) {
+        assert(observed && !matched && !samples_checked && differences);
+        assert(wrong_tags==(STAGE("rx-exchange")?2u:0u));
+    }
     assert(result.refused && !result.fenced && !result.received && !result.checked_frames);
     assert(!result.down_returned && !result.detach_started && result.active==256 && !result.unmaps);
     assert(rx.watch_closed && drains==1 && waits==1 && !rx.master && !rx.retired && !unmaps);
@@ -92,7 +115,7 @@ static bool fixture_delay(uint64_t us) {
         if (STAGE("rx-rewind")) regs[0x230/4]-=16;
         if (STAGE("rx-poll-rewind")) regs[0x230/4]+=16;
         if (STAGE("rx-partial")) regs[0x230/4]++;
-        if (STAGE("rx-late") || STAGE("rx-full") || STAGE("rx-late-only") || STAGE("rx-late-missing")) {
+        if (STAGE("rx-late") || STAGE("rx-full") || STAGE("rx-late-only") || STAGE("rx-late-missing") || STAGE("rx-wrong-late")) {
             unsigned end=STAGE("rx-full")?256:result.completed+1;
             if (!STAGE("rx-late-missing"))
                 for (unsigned i=result.completed;i<end;i++) write_packet(i);
@@ -151,6 +174,7 @@ unsigned fixture_trace_end(const void *,const struct sta_result *);
 void fixture_lose_route(void) { lines[0x35]=1u<<24; }
 
 static void release_session(void) {
+    check_old_backing();
     assert(rx.detached && !result.allocated && !result.packets && !result.active);
     assert(result.ring_count==result.ring_frees && pci_claim_state(&claim)==PCI_CLAIMED);
     lines[0x34]|=REMOTE_IRR;
@@ -166,6 +190,8 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     fixture_board=captured;
 #ifndef PRO112_PRIVATE_START
     fixture_stage=fixture_trace_init(fixture_stage);
+    extern void fixture_progress(unsigned,const char *);
+    ops->progress=fixture_progress;
 #endif
     ops->ram=ram;
     ops->now=fixture_now;

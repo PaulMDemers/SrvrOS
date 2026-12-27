@@ -124,15 +124,21 @@ static bool guard(void *ctx,uint16_t id) {
     if (rx.master && !rx.posted && CASE("live-watch-sta-publish-clock")) regs[0x1e0/4]=0;
     return ctx==&layout && id==0x200;
 }
+#include "test_pro112_placement.inc"
 static bool map(void *ctx,const struct dma_mapping *m) {
     assert(ctx==&layout && mapped<2 && !starts);
     assert(pmm_frames_have_tag(m->physical,m->bytes/4096,PMM_FRAME_DMA_PINNED));
     maps[mapped++]=(struct vtd_range){0x200,*m};
+    if (placed && mapped==1) reserve_old_backing();
     return true;
 }
 static bool sync_mapping(void *ctx,const struct dma_mapping *m,bool device) {
     assert(ctx==&layout && mapped==2 && (device?!starts:drains==1));
     assert(m->physical==maps[m->direction==DMA_FROM_DEVICE].mapping.physical);
+    if (placed && m->direction==DMA_FROM_DEVICE) {
+        observe_backing(m,device);
+        if (wrong_tags) return false;
+    }
     if (!device && m->direction==DMA_FROM_DEVICE) {
         if (CASE("live-watch-sta-rx-sync")) {
             uint8_t *data=pmm_phys_to_virt(m->physical);
@@ -292,9 +298,11 @@ static bool start(void *ctx) {
     assert(ring && ring==pmm_phys_to_virt(maps[0].mapping.physical));
     const uint8_t *data=pmm_phys_to_virt(maps[1].mapping.physical);
     for (unsigned i=0;i<256;i++) {
-        assert(!ring[4*i] && ring[4*i+1]==SIZE && ring[4*i+2]==DATA+SIZE*i &&
-               ring[4*i+3]==0x80000000 && !leaf(addresses[i]));
-        assert(device_slot(ring+4*i)==data+SIZE*i);
+        unsigned index=descriptor_at(i);
+        const uint32_t *desc=ring+4*index;
+        assert(!desc[0] && desc[1]==SIZE && desc[2]==DATA+SIZE*i &&
+               desc[3]==0x80000000 && !leaf(addresses[index]));
+        assert(device_slot(desc)==data+SIZE*i);
     }
     prepare_queue();
     if (CASE("drift-start")) lines[0x34]^=1;
@@ -406,6 +414,7 @@ static void config(void) {
 int main(int argc,char **argv) {
     assert(argc==2);
     test=argv[1];
+    select_placement();
     if (CASE("d11-address")) { address_matrix();return 0; }
     config();
     struct sta_bus ops={.regs=(volatile uint8_t *)regs,.pool=heap,.capacity=sizeof heap,.physical=0x1000000,

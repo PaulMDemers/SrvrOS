@@ -14,7 +14,8 @@ enum { NORMAL, NO_IDLE, BAD_DESCRIPTOR, LOST_ROUTE, FINISH_UP, OWNER_NOT_READY,
        DMA_BATCH, DMA_EMPTY, DMA_EXPIRE, TX_STUCK, DOWN_ROUTE, DETACH_ROUTE, RX_STUCK, RX_PAST,
        /* Inputs 30..33 are the original held-producer relocation cases. */
        RX_LATE=34, RX_FULL, RX_LATE_ONLY, RX_MISSING, RX_HEADER, RX_STRAY,
-       RX_NINTH, RX_LATE_MISSING, RX_DESCRIPTOR, RX_OVERRUN };
+       RX_NINTH, RX_LATE_MISSING, RX_DESCRIPTOR, RX_OVERRUN,
+       RX_WRONG_HALF, RX_WRONG_PAGE, RX_WRONG_LATE, RX_EXCHANGE };
 enum { RECLAIM_AT=109, DOWN_OPS=148, TEARDOWN_OPS=151 };
 extern const char *fixture_stage;
 void fixture_visit(unsigned);
@@ -336,6 +337,7 @@ static void model_phy(void) {
 }
 
 static void vendor_progress(unsigned id,const char *name) {
+    fixture_progress(id,name);
     if(id==278) { /* wl_init has checked the return from wlc_init. */
         assert(result->init_returned && !init_end && rx_session->startup==PRO112_INIT_RETURN);
         init_end=requests;
@@ -422,7 +424,7 @@ bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
         ops->physical=pools[i];
         fault=NORMAL;
     }
-    assert(ready<=1 && fault<=RX_OVERRUN);
+    assert(ready<=1 && fault<=RX_EXCHANGE);
     if(fault==DMA_BATCH)assert(interrupt_at<=TEARDOWN_OPS);
     else assert(interrupt_at<=80 && !(fault && interrupt_at));
     fixture_trace_init("recorded");
@@ -441,8 +443,9 @@ bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
         if(fault==RX_STUCK)fixture_stage="rx-stuck";
         if(fault==RX_PAST)fixture_stage="rx-past";
         static const char *const observation[]={"rx-late","rx-full","rx-late-only","rx-missing",
-            "rx-header-only","rx-stray","rx-ninth","rx-late-missing","rx-descriptor","rx-overrun"};
-        _Static_assert(sizeof observation/sizeof *observation==RX_OVERRUN-RX_LATE+1,"observation cases");
+            "rx-header-only","rx-stray","rx-ninth","rx-late-missing","rx-descriptor","rx-overrun",
+            "rx-wrong-half","rx-wrong-page","rx-wrong-late","rx-exchange"};
+        _Static_assert(sizeof observation/sizeof *observation==RX_EXCHANGE-RX_LATE+1,"observation cases");
         if(fault>=RX_LATE)fixture_stage=observation[fault-RX_LATE];
         batch_delay=ops->delay;
         batch_listen=ops->before_listen;

@@ -63,16 +63,17 @@ def main():
     args = parser.parse_args()
     words = verified_dma_inputs(args.erom, args.clock)
     (count, rows), = archive(args.trace, words)
-    command = [args.program.resolve(), "live-watch-sta-vendor"]
+    program = args.program.resolve()
 
-    def run(ready, fault=0, cut=0, expected=None, shutdown=None):
+    def run(ready, fault=0, cut=0, expected=None, shutdown=None, placement=""):
+        command = [program, placement+"live-watch-sta-vendor"]
         header = f"{ready} {fault} {cut}\n{count} 0\n".encode("ascii")
         trial = subprocess.run(command, input=header + rows, stdout=subprocess.PIPE, timeout=10)
         receipts = {f"{digest}\n".encode("ascii") for digest in expected} if expected else {b""}
         if shutdown:
             receipts = {receipt + f"{shutdown}\n".encode("ascii") for receipt in receipts}
         if trial.returncode or trial.stdout not in receipts:
-            raise SystemExit(f"STA startup mismatch, ready={ready} fault={fault} cut={cut}")
+            raise SystemExit(f"STA startup mismatch, placement={placement} ready={ready} fault={fault} cut={cut}")
 
     for ready in HELD:
         for fault in range(4):
@@ -89,6 +90,14 @@ def main():
         run(1, fault, expected={digest})
     for fault, shutdown in enumerate(LATE + (None,) * 7, 34):
         run(1, fault, expected=UP, shutdown=shutdown)
+    # Reuse the original startup and teardown hashes. Packet placement
+    # must not change the driver's register requests or reclamation order.
+    for placement in ("lower-", "upper-", "moved-lower-", "moved-upper-"):
+        for fault, shutdown in zip((22, 23, 34, 35, 36), (BATCH, EMPTY, *LATE), strict=True):
+            run(1, fault, expected=UP, shutdown=shutdown, placement=placement)
+        for fault in range(44, 48):
+            run(1, fault, expected=UP, placement=placement)
+    print("PASS four placements, 20 unchanged shutdowns and 16 refused misdirected writes")
     print("PASS three late completion profiles and seven rejected buffer changes")
     print("PASS D11 DMA64 window and four OSL relocations, predicted IOVAs only")
     print("PASS vendor STA supervised RX and detach, 256 mappings reclaimed, "

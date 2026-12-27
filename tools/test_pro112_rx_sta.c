@@ -24,6 +24,11 @@ bool test_sta_close(uint8_t *first,uint8_t *last,uint8_t *unused) {
     return ok;
 }
 
+extern void fixture_samples(const uint8_t [8][2048]);
+void fixture_progress(unsigned id,const char *name) {
+    if (id==22) fixture_samples(saved_rx);
+}
+
 #include "test_pro112_sta_trace.inc"
 #include "pro112_start_queue.h"
 #ifdef PRO112_PRIVATE_START

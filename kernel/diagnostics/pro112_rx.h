@@ -56,6 +56,10 @@ struct pro112_rx_changes {
 struct pro112_rx {
     struct sta_batch batch;
     struct pro112_rx_changes changes;
+#ifdef SRVROS_DMA_HOST_TEST
+    /* Private packet order only. STA keeps its original descriptor order. */
+    enum { RX_LINEAR, RX_LOWER_FIRST, RX_UPPER_FIRST } placement;
+#endif
     struct pro112_supervisor *supervisor;
     struct pro112_cpu_watch *watch;
     bool watching,watch_closed;
