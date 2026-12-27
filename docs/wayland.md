@@ -137,6 +137,8 @@ Then run the following to require both editors and test the release ISO.
 tools/host-env.sh make -j3 DESKTOP_TOOLKITS=1 all
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --attached
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --live-documents
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents
 ```
 
 The default `DESKTOP_TOOLKITS=auto` includes both editors when both
@@ -154,8 +156,26 @@ The desktop checks the system bundles in its background catalog worker.
 The two entries use the existing private Wayland bridge and keep the
 built-in Text editor as the default document handler. They take no
 profile installation slots. Their bundle roots are `/fat/apps/GtkEditor.app`
-and `/fat/apps/QtEditor.app`. They use the existing file choosers for
-opening documents.
+and `/fat/apps/QtEditor.app`. If the in-tree Qt editor sources change,
+the build uses Ninja to refresh the staged client. Keep the same host
+tools and library path available as for the Qt Widgets build.
+
+In Files select a document and press **Ctrl+Shift+O** for **Open With**.
+The two editors accept `.txt`, `.md`, `.log`, `.csv`, `.json`, `.ini`,
+`.conf` and `.xml`, ignoring extension case. Both open UTF-8 text up to
+1 MiB without NUL bytes. Each choice starts a new editor window with the
+absolute path as one argument. Save writes to that file.
+
+* In a live session without a persistent profile, pick **More apps…**
+  and choose an editor for this opening.
+* In a persistent profile, select the editor directly or choose **Always
+  use** to remember it for that extension. **Use System Default** clears
+  the preference. An unavailable editor falls back to the built-in handler.
+
+Both document tests use disposable copies of the AHCI disk. They check
+that an unrelated extension is excluded and compare the saved bytes after
+editing a UTF-8 file with a space in its name and CRLF line endings.
+The profile test also exercises reopening with Enter and changing defaults.
 
 The first toolkit ISO boot entry and the diskless QEMU launch targets
 set `srvros.ram-fallback=on`. When there is no AHCI or VirtIO system

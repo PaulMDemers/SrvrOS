@@ -3,6 +3,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QSaveFile>
+#include <QtCore/QTimer>
 #include <QtGui/QCloseEvent>
 #include <QtGui/QTextDocument>
 #include <QtWidgets/QApplication>
@@ -82,13 +83,12 @@ class Editor final : public QMainWindow {
         return choice == QMessageBox::Discard || (choice == QMessageBox::Save && save());
     }
 
-    void load(bool fresh)
+    void load(bool fresh, QString name = {})
     {
         if (!mayReplace()) return;
-        QString name;
         QByteArray data;
         if (!fresh) {
-            name = askPath(false);
+            if (name.isEmpty()) name = askPath(false);
             if (name.isEmpty()) return;
             name = QFileInfo(name).absoluteFilePath();
             QFile file(name);
@@ -135,7 +135,7 @@ class Editor final : public QMainWindow {
     }
 
 public:
-    Editor()
+    explicit Editor(const QString &document)
     {
         resize(640, 420);
         setCentralWidget(text);
@@ -171,6 +171,9 @@ public:
         updatePosition();
         updateTitle();
         text->setFocus();
+        // Present the parent before a failed open can create a modal dialog.
+        if (!document.isEmpty())
+            QTimer::singleShot(0, this, [this, document] { load(false, document); });
     }
 };
 
@@ -178,7 +181,7 @@ int main(int argc, char **argv)
 {
     if (!prepareWayland()) return 1;
     QApplication app(argc, argv);
-    Editor window;
+    Editor window(argc == 2 ? QString::fromUtf8(argv[1]) : QString());
     window.show();
     return app.exec();
 }

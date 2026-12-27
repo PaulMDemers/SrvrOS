@@ -3,6 +3,23 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Toolkit document associations
+
+2026-12-26. OS base `a61d27c99`, ports `f50e279`, SrvrApps `07efad7b9`
+with the companion Files changes and SrvrUI `7ddcbd3e6`. The desktop,
+Files, bundle, launch-owner, lifecycle and Wayland host checks passed.
+Built the toolkit ISO and ext4 payload with the updated bridge and
+editors. The Qt client was relinked against the staged native archives.
+
+The Files regression and diskless editor launcher checks passed. Both
+[document tests](../wayland.md#desktop-image) passed in Q35 with
+disposable AHCI disks. A live session opened both editors through
+**More apps…**. A persistent profile switched defaults, reopened through
+Enter and restored Text. Neither chooser offered an editor for `.bin`.
+Both disk checks preserved UTF-8 and CRLF while appending edits to
+`Notes sample.TXT`. See `build/review/desktop-toolkits/` for screenshots
+and mode logs. No physical boot or DisplayPort work.
+
 ## Toolkit editors on the standard desktop
 
 2026-12-26. OS base `11206fad6`, ports `f50e279`, SrvrApps `4ffe2abfd`

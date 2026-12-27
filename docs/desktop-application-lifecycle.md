@@ -69,6 +69,14 @@ handler through **Open With** or a saved extension default. A bundle receives
 the document path at launch. The built-in delivery path below remains the
 fallback and handles explicit Text and Preview choices. [Application bundles](application-bundles.md)
 
+For Files without a profile store, the launch worker collects matching
+system editor extensions from validated manifests. A top-level Files
+CONFIGURE packet carries this hint in `text` as a NUL-terminated list of
+lowercase extensions separated and surrounded by spaces. Empty means no
+extra handlers. Files uses the hint to offer **More apps…**. The desktop
+worker validates the current bundles again for the chooser and at launch.
+No profile preference is written in this session.
+
 An admitted non-dialog Text/Preview window advertises OPEN_DOCUMENT service.
 Only one Text window advertises for each application. A file-opening LAUNCH may
 then be delivered to that existing process instead of spawning another instance.

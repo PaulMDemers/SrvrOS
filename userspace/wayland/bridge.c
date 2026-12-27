@@ -819,7 +819,7 @@ static int desktop(void) {
     return 0;
 }
 
-static int start_client(const char *path) {
+static int start_client(const char *path, char *document) {
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
     char socket_env[40];
@@ -832,7 +832,7 @@ static int start_client(const char *path) {
     snprintf(tmp, sizeof(tmp), "TMPDIR=%s", host.runtime.path);
     snprintf(runtime, sizeof(runtime), "XDG_RUNTIME_DIR=%s", host.runtime.path);
     char *env[] = {socket_env, tmp, runtime, root ? bundle : NULL, NULL};
-    char *argv[] = {(char *)path, NULL};
+    char *argv[] = {(char *)path, document, NULL};
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
     if (!err) {
@@ -861,7 +861,7 @@ static int start_client(const char *path) {
     return 0;
 }
 
-static int run(const char *path) {
+static int run(const char *path, char *document) {
     wl_list_init(&host.outputs.monitors);
     if (outputs_refresh(&host.outputs, host.display, host.scale, 1)) return -1;
     const struct wl_interface *globals[] = {
@@ -873,7 +873,7 @@ static int run(const char *path) {
         if (!wl_global_create(host.display, globals[i], version, (void *)globals[i], bind_global)) return -1;
     }
     if (!wl_global_create(host.display, &wl_data_device_manager_interface, 1, NULL, clipboard_bind)) return -1;
-    if (wl_display_init_shm(host.display) || start_client(path)) return -1;
+    if (wl_display_init_shm(host.display) || start_client(path, document)) return -1;
     signal(SIGPIPE, SIG_IGN);
     struct wl_event_loop *loop = wl_display_get_event_loop(host.display);
     while (!host.done) {
@@ -924,7 +924,12 @@ int main(int argc, char **argv) {
     char path[SRV_BUNDLE_PATH];
     const char *root = getenv(SRV_BUNDLE_ROOT_ENV);
     const char *client = NULL;
+    char *document = NULL;
     if (root) {
+        /* A bundle owns its executable. Only the optional absolute document
+         * path comes from the caller, as a single unmodified argument. */
+        if (argc > 2 || (argc == 2 && argv[1][0] != '/')) return 1;
+        if (argc == 2) document = argv[1];
         int n = snprintf(path, sizeof(path), "%s/Contents/bin/client", root);
         if (n <= 0 || (size_t)n >= sizeof(path)) return 1;
         client = path;
@@ -939,7 +944,7 @@ int main(int argc, char **argv) {
     }
     desk_connection_init(&host.connection);
     host.display = wl_display_create();
-    int result = host.display ? run(client) : -1;
+    int result = host.display ? run(client, document) : -1;
     if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
     if (host.display) {
         wl_display_destroy_clients(host.display);

@@ -129,14 +129,14 @@ static gboolean may_replace(Editor *e) {
     return response == GTK_RESPONSE_REJECT || (response == GTK_RESPONSE_ACCEPT && save(e, FALSE));
 }
 
-static void load(Editor *e, gboolean fresh) {
+static void load(Editor *e, gboolean fresh, const char *document) {
     if (!may_replace(e)) return;
     g_autofree char *path = NULL;
     g_autofree char *text = NULL;
     TextFormat format = {0};
     if (fresh) text = g_strdup("");
     else {
-        path = choose_document(e->window, e->path, FALSE);
+        path = document ? g_strdup(document) : choose_document(e->window, e->path, FALSE);
         if (!path) return;
         g_autoptr(GError) error = NULL;
         text = document_read(path, &format, &error);
@@ -211,7 +211,7 @@ static void activate(GtkMenuItem *item, Editor *e) {
     }
     e->busy = TRUE;
     switch (action) {
-        case NEW: case OPEN: load(e, action == NEW); break;
+        case NEW: case OPEN: load(e, action == NEW, NULL); break;
         case SAVE: case SAVE_AS: save(e, action == SAVE_AS); break;
         case FIND: case NEXT: find(e, action == FIND); break;
         case CUT: g_signal_emit_by_name(e->view, "cut-clipboard"); break;
@@ -302,6 +302,11 @@ int main(int argc, char **argv) {
     g_signal_connect(e.window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
     gtk_widget_show_all(GTK_WIDGET(e.window));
     gtk_widget_grab_focus(GTK_WIDGET(e.view));
+    if (argc == 2) {
+        e.busy = TRUE;
+        load(&e, FALSE, argv[1]);
+        e.busy = FALSE;
+    }
     gtk_main();
     g_queue_clear_full(&e.undo, free_revision);
     g_queue_clear_full(&e.redo, free_revision);
