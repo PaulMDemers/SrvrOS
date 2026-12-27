@@ -12674,6 +12674,13 @@ build/tests/air72-wifi-profiles$(HOST_EXE): $(AIR_PROFILE_TEST_SRC) tools/exfat_
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $(AIR_PROFILE_TEST_SRC) -Wl,--gc-sections -o $@
 build/tests/pro112-live$(HOST_EXE): kernel/diagnostics/pro112_live.inc kernel/diagnostics/pro112_live.h
+.PHONY: test-pro112-sleep
+test-pro112-sleep: build/tests/pro112-sleep$(HOST_EXE) test-backlight test-smc test-pro112-interactive test-pro112-wifi
+	$<
+build/tests/pro112-sleep$(HOST_EXE): tools/test_pro112_sleep.c kernel/diagnostics/pro112_sleep.inc shared/include/srvros/audio_abi.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
+
 .PHONY: test-pro112-interactive
 test-pro112-interactive: build/tests/pro112-interactive$(HOST_EXE) test-pro112-apps
 	$<
@@ -13000,7 +13007,7 @@ build/tests/pro112-wifi$(HOST_EXE): RADIO_FLAGS := -DTEST_PRO112_WIFI
 build/tests/pro112-wifi$(HOST_EXE): kernel/diagnostics/pro112_wifi_display.h
 .PHONY: test-pro112-wifi
 test-pro112-wifi: build/tests/pro112-wifi$(HOST_EXE)
-	@set -e; for t in display-budget profilestore machine bus board bar msi scope shadow pro112-homepassword pro112-homedisconnect pro112-homereconnect pro112-homeprofiles pro112-homeautojoin pro112-homeexpiry pro112-homebeaconloss; do echo "$$t"; $< $$t; done
+	@set -e; for t in display-budget profilestore machine bus board bar msi scope shadow pro112-homepassword pro112-homedisconnect pro112-homereconnect pro112-homeprofiles pro112-homeautojoin pro112-homesleep pro112-homeexpiry pro112-homebeaconloss; do echo "$$t"; $< $$t; done
 
 build/tests/air62-wifi$(HOST_EXE): RADIO_FLAGS := -DTEST_AIR62_WIFI
 build/tests/air62-wifi$(HOST_EXE): kernel/src/air62_wifi.h

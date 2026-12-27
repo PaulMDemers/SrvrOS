@@ -341,6 +341,8 @@ struct session {
     unsigned wifi_flags;
     long gateway_pid;
     bool gateway_started,gateway_passed,retina_wifi,retina_wifi_prompt;
+    bool pro112_home,pro112_ready,wifi_requested;
+    uint64_t wifi_settings_pid;
     uint64_t gateway_notice_until;
     struct srv_battery_status battery_status;
     int battery_result;
@@ -1214,9 +1216,10 @@ static void lifecycle_poll(struct session *s) {
             for(unsigned t=0;t<TOOLKIT_COUNT;t++)if(!strcmp(j->bundle,toolkit_apps[t].root))
                 *session_child_editor(s,j->child_slot)=t+1;
             *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;
-            if(s->retina_wifi && j->application==DESK_APP_SETTINGS && !strcmp(j->path,"--wifi"))
+            if(s->retina_wifi && j->application==DESK_APP_SETTINGS && !strcmp(j->path,"--wifi")) {
+                s->wifi_settings_pid=(uint64_t)j->pid;
                 strcpy(s->scene.notice,"Use Save & join for automatic Wi-Fi. Keep USB attached. SrvrOS > Return to console to exit.");
-            else if(!s->light_trial)s->scene.notice[0]=0;
+            } else if(!s->light_trial)s->scene.notice[0]=0;
         } else if(j->document_fallback && j->pid==SRV_ERR_INVAL && !s->exiting) {
             char path[SRV_BUNDLE_PATH];strcpy(path,j->path);
             unsigned fallback=j->document_fallback;
@@ -1342,17 +1345,43 @@ static void gateway_start(struct session *s,bool quick) {
     desk_log("air61-gateway: started=%u\n",(unsigned)(pid>0));
 }
 
+/* A click during discovery and the initial join prompt share one window. */
+static void pro112_wifi_open(struct session *s) {
+    if(s->wifi_settings_pid && child_index(s,s->wifi_settings_pid)>=0) {
+        for(int i=0;i<session_capacity(s);i++) {
+            struct client *c=session_client(s,i);
+            if(c->pid!=s->wifi_settings_pid || c->closing)continue;
+            damage_window(s,i);
+            desktop_window_at(&s->scene,i)->minimized=0;
+            focus(s,i);
+            return;
+        }
+        return; /* The child may still be creating its window. */
+    }
+    if(s->worker)for(unsigned n=0;n<LIFE_LAUNCH_SLOTS;n++) {
+        struct life_launch *j=&s->worker->launch[n];
+        if(life_state(&j->state)!=LIFE_IDLE && j->application==DESK_APP_SETTINGS &&
+           !strcmp(j->path,"--wifi"))return;
+    }
+    desk_log("pro112-wifi-menu: opening flags=%u\n",s->wifi_flags);
+    spawn_app(s,DESK_APP_SETTINGS,"--wifi");
+}
+
 static void wifi_update(struct session *s) {
     if(!s->scene.apps || s->damage.width<800)return;
     struct srv_wifi_snapshot v;
     int available=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK;
     s->wifi_flags=available?v.flags:0;
+    bool busy=s->wifi_flags&(SRV_WIFI_SCANNING|SRV_WIFI_CONNECTING|SRV_WIFI_DISCONNECTING|SRV_WIFI_REFRESH_PENDING);
     /* Let the controller finish discovery and any saved join before
      * asking for a network. A successful autojoin needs no Settings window. */
     if(s->retina_wifi_prompt && !s->exiting && available && !strcmp(v.adapter,"Broadcom BCM4360") &&
-       (v.flags&SRV_WIFI_PROFILES) && !(v.flags&(SRV_WIFI_SCANNING|SRV_WIFI_CONNECTING))) {
+       (v.flags&SRV_WIFI_PROFILES) && !busy) {
         s->retina_wifi_prompt=false;
-        if(!(v.flags&SRV_WIFI_CONNECTED))spawn_app(s,DESK_APP_SETTINGS,"--wifi");
+        if(!(v.flags&SRV_WIFI_CONNECTED)) {
+            if(s->pro112_home)s->wifi_requested=true;
+            else spawn_app(s,DESK_APP_SETTINGS,"--wifi");
+        }
     }
     if((s->usb_home || s->retina_wifi) && !s->gateway_started && (s->wifi_flags&SRV_WIFI_CONNECTED) &&
        !strcmp(v.adapter,"Broadcom BCM4360"))gateway_start(s,true);
@@ -1367,7 +1396,17 @@ static void wifi_update(struct session *s) {
             desk_log("air61-gateway: exited=1 status=%llu\n",(unsigned long long)status);
         }
     }
-    if(s->gateway_pid)label="Pinging";
+    /* Wait for Text and a fresh status sample. Latch once so a later
+     * disconnect for sleep cannot suppress detection of an early reopen. */
+    if(s->pro112_home && s->retina_wifi && !s->exiting && !busy && !s->gateway_pid) {
+        s->pro112_ready=true;
+        if(s->wifi_requested) {
+            s->wifi_requested=false;
+            pro112_wifi_open(s);
+        }
+    }
+    if(s->wifi_requested)label="Opening…";
+    else if(s->gateway_pid)label="Pinging";
     else if(s->gateway_notice_until && (uint64_t)srv_ticks()<s->gateway_notice_until)
         label=s->gateway_passed?"Ping OK":"Ping failed";
     label=reconnect_update(&s->reconnect,available?&v:NULL,label,s->exiting);
@@ -3220,7 +3259,13 @@ static int dock_activate(struct session *s,unsigned app) {
 static int global_click(struct session *s,int x,int y) {
     if(!s->scene.apps || desktop_fullscreen_at(&s->scene,x,y)) return 0;
     if(s->scene.wifi[0] && desk_widget_contains(desktop_wifi_rect(s->damage.width,s->scene.clock),x,y)) {
-        spawn_app(s,DESK_APP_SETTINGS,"--wifi");return 1;
+        if(s->pro112_home) {
+            if(!s->wifi_requested)desk_log("pro112-wifi-menu: requested flags=%u\n",s->wifi_flags);
+            s->wifi_requested=true;
+            strcpy(s->scene.wifi,"Opening…");
+            desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,44});
+        } else spawn_app(s,DESK_APP_SETTINGS,"--wifi");
+        return 1;
     }
     if(s->scene.sound_visible && desk_widget_contains(desktop_sound_rect(s->damage.width,s->scene.clock),x,y)) {
         sound_open(s,0);return 1;
@@ -4247,6 +4292,8 @@ int main(int argc,char **argv) {
     bool pro_audio=pro121_audio_keys(pro_home_keys,s.scene.sound_visible,
         bar_audio.codec_vendor,bar_audio.codec_subsystem);
     bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
+    s.pro112_home=pro112_keys;
+    if(pro112_keys)ordinary_lid_poll=true;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
     s.air71_range=light_mode==SRV_LIGHT_AIR71_RANGE;
     bool air71_keylight=s.air71_range || light_mode==SRV_LIGHT_AIR71_KEYLIGHT;
@@ -4338,6 +4385,8 @@ int main(int argc,char **argv) {
         }
         if(home_checklist)spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/home62.txt");
     }
+    else if(pro112_keys && !access("/Home-check.txt",R_OK))
+        spawn_app(&s,DESK_APP_TEXT,"/Home-check.txt");
     else if(wifi_radio_failed)
         strcpy(s.scene.notice,"Offline. Edimax startup failed. Shut down and disconnect the adapter for 10 seconds.");
     else if(wifi_discovery_failed)
@@ -6057,7 +6106,7 @@ int main(int argc,char **argv) {
             resume_frame=false;
         }
         bool lid_trial_due=ehci_lid_trial && (!ehci_lid_resumed || regular_lid_trial) && s.scene.focus>=0;
-        if (((ordinary_lid_poll && !s.account_session) || lid_trial_due) && !failed && !quit && !s.exiting &&
+        if (((ordinary_lid_poll && !s.account_session && (!pro112_keys || s.pro112_ready)) || lid_trial_due) && !failed && !quit && !s.exiting &&
             frames && loop_now >= ehci_lid_next) {
             ehci_lid_next = loop_now + 250000;
             if(wifi_lid_trial && !wifi_lid_link_ready) {
@@ -6075,6 +6124,10 @@ int main(int argc,char **argv) {
             long result = srv_syscall0(SYS_PRO81_LID_TRIAL);
             if (result < 0) {
                 if(ehci_lid_trial) {failed=1;quit=1;}
+                if(pro112_keys) {
+                    strcpy(s.scene.notice,"Lid sleep unavailable. Return to console to save the logs.");
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                }
                 ordinary_lid_poll=false;
             } else if (result == 2) {
                 strcpy(s.scene.notice,wifi_lid_trial && !wifi_lid_link_ready?
@@ -6085,6 +6138,17 @@ int main(int argc,char **argv) {
             } else if (result == 1) {
                 lid_cycles++;
                 if(ordinary_lid_poll) {
+                    if(pro112_keys) {
+                        last_activity=heartbeat=(uint64_t)srv_monotonic_us();
+                        ehci_lid_next=heartbeat+250000;
+                        if(!s.gateway_pid) {
+                            s.gateway_started=s.gateway_passed=false;
+                            s.gateway_notice_until=0;
+                        }
+                        snprintf(s.scene.notice,sizeof(s.scene.notice),"Awake after lid sleep %u",lid_cycles);
+                        desk_log("pro112-awake: cycle=%u pid=%ld frames=%llu\n",lid_cycles,(long)getpid(),
+                            (unsigned long long)frames);
+                    }
                     desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
                     continue;
                 }

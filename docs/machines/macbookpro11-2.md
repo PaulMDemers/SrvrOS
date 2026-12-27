@@ -4,6 +4,8 @@ Updated 2026-12-27. **Native desktop, input, screen and keyboard brightness, spe
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
+Two consecutive lid closes suspended Home to idle. Opening the lid resumed
+the same desktop and restored Wi-Fi each time.
 Edimax, Realtek and Netgear USB Wi-Fi passed their release checks through
 the same hub.**
 
@@ -11,6 +13,48 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Lid suspend-to-idle in Unified Home · 27 December 2026
+
+**Verified twice on this Mac.** Release `a523fd40bb1a3003` from
+`f69c90cc7` passed both Retina VM boots and matched the installed image.
+The operator confirmed wake and automatic Wi-Fi reconnection on both
+lid opens. Session `session-000663a3928717f2-00` recorded both cycles
+in desktop PID 1 with no restart or restore failure.
+
+| Cycle | Suspended | CPU halts | Frame at wake | DHCP | Gateway replies |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 11.5 s | 1,150 | 53 | ACK | 3/3 |
+| 2 | 14.7 s | 1,470 | 476 | ACK | 3/3 |
+
+The built-in BCM4360 joined the saved network at startup and after each
+wake. All three leases completed, with no profile writes or link losses.
+The desktop presented 248 further frames after the second wake, 724 in
+total with zero drops. The display retired cleanly, Home synced and
+released the USB mount, and Ubuntu returned. All four logs matched on
+replay. All 577 prior files were unchanged. Recovery `b9104e58fb899f42`
+matched its archive. Keep the earlier `8dba542880f65b1b` archive too.
+
+**Scope.** AC and USB attached. This is suspend-to-idle with a timed
+lid read. Firmware S3 and battery savings remain unverified. The
+keyboard light stayed at zero. The broader checklist still lacks the
+early Wi-Fi menu and hotkey markers. Confirm the early click separately
+before declaring the startup freeze resolved.
+
+Base `c2e1ee9fb`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`.
+The SMC worker verified the one-byte `MSLD` descriptor and open state.
+
+**First physical attempt incomplete.** On release `3ddbae50e642c632`
+(`7bc902254`) opening the Wi-Fi list a few seconds into startup left
+the desktop visible with no input. The lid had never been closed.
+No new session survived. All 577 prior USB files matched the baseline.
+The specific cause remains unconfirmed.
+
+The retry queues early clicks through discovery, autojoin and the
+gateway check. The SMC worker supplies fresh lid samples between
+telemetry transactions. Only the parked loop polls the lid synchronously.
+The initial USB snapshots precede display entry. Use `exit.log` for
+the desktop, lid and reconnect records.
 
 ### Keyboard backlight in Unified Home · 27 December 2026
 

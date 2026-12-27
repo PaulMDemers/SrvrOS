@@ -281,6 +281,47 @@ long srv_wait(uint64_t pid,uint64_t *status,uint64_t flags) {
     }
     *status=waited_status;return !alive?(reaped?-1:(long)pid):0;
 }
+static void pro112_wifi_startup(void) {
+    static struct lifecycle_worker jobs;
+    static struct session s;
+    s.worker=&jobs;s.pro112_home=true;s.scene.apps=1;s.scene.focus=-1;
+    desk_damage_init(&s.damage,1440,900);desk_menu_init(&s.scene.menu);
+    strcpy(s.scene.clock,"12:34");
+    struct desk_rect w=desktop_wifi_rect(1440,s.scene.clock);
+    wifi_mock=(struct srv_wifi_snapshot){.owner=1,.adapter="Broadcom BCM4360",.flags=SRV_WIFI_SCANNING};
+    wifi_update(&s);
+    assert(global_click(&s,w.x+8,17) && global_click(&s,w.x+8,17));
+    assert(s.wifi_requested && !s.launch_requests && !strcmp(s.scene.wifi,"Opening…"));
+    s.retina_wifi=s.retina_wifi_prompt=true;
+    wifi_update(&s);
+    wifi_mock.flags=SRV_WIFI_READY|SRV_WIFI_PROFILES|SRV_WIFI_CONNECTING;
+    wifi_update(&s);
+    assert(!s.launch_requests && !s.pro112_ready && s.retina_wifi_prompt);
+    wifi_mock.flags=SRV_WIFI_READY|SRV_WIFI_PROFILES|SRV_WIFI_CONNECTED;
+    s.gateway_started=true;s.gateway_pid=42;
+    alive=1;
+    wifi_update(&s);
+    assert(!s.launch_requests && !s.pro112_ready && !s.retina_wifi_prompt);
+    alive=0;
+    wifi_update(&s);
+    assert(!s.gateway_pid && s.launch_requests==1 && s.pro112_ready && !s.wifi_requested);
+    assert(jobs.launch[0].application==DESK_APP_SETTINGS && !strcmp(jobs.launch[0].path,"--wifi"));
+    assert(global_click(&s,w.x+8,17));
+    wifi_update(&s);
+    assert(s.launch_requests==1);
+    wifi_mock.flags=SRV_WIFI_DISCONNECTING;
+    wifi_update(&s);
+    assert(s.pro112_ready); /* Keep polling during the lid disconnect. */
+    life_publish(&jobs.launch[0].state,LIFE_IDLE);
+    s.retina_wifi_prompt=true;
+    wifi_mock.flags=SRV_WIFI_READY|SRV_WIFI_PROFILES|SRV_WIFI_FAILED;
+    assert(global_click(&s,w.x+8,17));
+    wifi_update(&s);
+    assert(s.launch_requests==2 && !s.wifi_requested && !s.retina_wifi_prompt);
+    alive=1;
+    wifi_mock=(struct srv_wifi_snapshot){0};
+    puts("PASS Pro11,2 early Wi-Fi click, autojoin, gateway and single Settings launch");
+}
 static void asynchronous_client_termination(void) {
     struct lifecycle_worker w={0};struct session s={.worker=&w};
     alive=1;now=602;kill_delay=250;int before=killed;
@@ -2261,6 +2302,7 @@ int main(int argc,char **argv) {
     text_drop_routing();
     wallpaper_removal_order();
     wifi_input_edges();
+    pro112_wifi_startup();
     sound_menu_controls();
     puts("desktop-session: PASS stale resize release, queue retry, partial-copy isolation, dead/unresponsive/already-reaped client cleanup");
     return 0;

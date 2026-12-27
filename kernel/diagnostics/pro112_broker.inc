@@ -388,9 +388,9 @@ bool live112_client(void) {
 #ifdef SRVROS_PRO112_POINTER
 #include "pro112_pointer.inc"
 #endif
+extern bool xhci_pro112_trial_input_ready(void);
 static void live112_run(void) {
     extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
-    extern bool xhci_pro112_trial_input_ready(void);
     if (!display_profile_is_pro112_board()) {
         broker112_run();
         return;

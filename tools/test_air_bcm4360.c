@@ -34,6 +34,7 @@ static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 static unsigned allocations;
 static bool manual_reconnect,manual_disconnect,manual_case,profile_case,beacon_loss,lease_loss,endurance,cold_join;
 static unsigned extensions,group_acks,wildcards;
+static bool home_sleep;
 static bool empty_confirm,absent_confirm;
 static bool retry_focus,miss_twice;
 static unsigned startup_filters;
@@ -1144,6 +1145,11 @@ static int64_t srv_net_status_info(struct srv_net_status_info *v) {
 bool wpa2_nonce_generate(uint8_t out[32]) {
     if(manual_case) {
         assert(!(cfg[1]&MASTER) && !bus && pool_blank() && home.rejections<=1);
+        if(home_sleep && rejoin.first) {
+            assert(epoch==1 || epoch==2);
+            memcpy(out,epoch==1?lease_idle_sn:lease_again_sn,32);
+            return true;
+        }
         memcpy(out,(manual_reconnect && rejoin.first) || (profile_case && profiles.losses)?lease_idle_sn:hs_sn,32);
         if(!profile_case && !home.rejections)out[0]^=1;
         return true;
@@ -1289,6 +1295,18 @@ bool air_bcm4360_home_turn(void) {
             struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
                 .owner=v.owner,.generation=v.generation,.index=SRV_WIFI_NONE};
             assert(v.flags&SRV_WIFI_PROFILES);
+#ifdef TEST_PRO112_WIFI
+            if(home_sleep && radio_wait112) {
+                assert(!(v.flags&SRV_WIFI_CONNECTED) && (v.flags&SRV_WIFI_DISCONNECTED));
+                assert(!bus && !(cfg[1]&MASTER) && pool_blank() && proof_erased);
+                assert(lease.stopped && lease.cleared && resume112.owner==home.owner);
+                assert(v.generation==epoch+1 && resume112.generation==v.generation);
+                assert(pro112_wifi_waiting(true));
+                simulated_us+=90000000;
+                pro112_wifi_waiting(false);
+                return true;
+            }
+#endif
             if(!home.connect) {
                 assert(!(cfg[1]&MASTER) && !bus && pool_blank());
                 if(!profiles.rescans) {
@@ -1307,6 +1325,17 @@ bool air_bcm4360_home_turn(void) {
                        net.dhcp_configured && net.local_ip && (net.link_flags&SRV_NET_LINK_UP));
                 assert(lease.configured && lease.offer==1 && lease.ack==1);
                 assert(profile_written && (v.row[1].flags&SRV_WIFI_ROW_SAVED));
+#ifdef TEST_PRO112_WIFI
+                if(home_sleep) {
+                    assert(epoch<=3 && profiles.autojoin==epoch && !profiles.losses && !profiles.commits);
+                    if(epoch<3) {
+                        assert(!pro112_wifi_waiting(true));
+                        return true;
+                    }
+                    model_exit=true;
+                    return false;
+                }
+#endif
                 if(cold_join) {
                     assert(epoch==1 && profiles.autojoin==1 && !profiles.commits && !profiles.rescans);
                     assert(!profiles.losses && !profiles.error && !home.rejections);
@@ -3227,7 +3256,10 @@ int main(int argc,char **argv) {
     endurance=IS("homeendurance");
     empty_confirm=IS("homeempty");
     absent_confirm=IS("homeabsent");
-    cold_join=IS("homeautojoin");
+#ifdef TEST_PRO112_WIFI
+    home_sleep=IS("homesleep");
+#endif
+    cold_join=IS("homeautojoin") || home_sleep;
     if(cold_join) {
         /* A previous boot committed a peer. Keep only the simulated media. */
         struct saved_peer saved={.size=AIR_HOME_SSID_SIZE,.channel=AIR_HOME_CHANNEL};
@@ -3617,6 +3649,13 @@ int main(int argc,char **argv) {
                 assert(!passed && retired && !binding.ready && !home.owner && !radio_result.tx_maps);
                 assert(!maps && !(cfg[1]&MASTER) && !provider_live && pool_blank());
                 puts("PASS BCM4360 air61-focus-absent");
+                return 0;
+            }
+            if(home_sleep) {
+                assert(home.closed && home.exited && home.removed && home.exit_connected);
+                assert(rejoin.complete && passed && retired && epoch==3 && !provider_live);
+                assert(pool_blank() && !maps && !(cfg[1]&MASTER) && proof_erased);
+                puts("PASS Pro11,2 two lid disconnects, idle radio, three saved joins and clean exit");
                 return 0;
             }
             if(endurance || cold_join) {

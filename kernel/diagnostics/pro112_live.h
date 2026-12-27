@@ -3,6 +3,10 @@
 #include <stdint.h>
 bool live112_pending(void);
 bool live112_pinned(void);
+#ifdef SRVROS_PRO112_INTERACTIVE
+bool live112_sleep_begin(void);
+bool live112_sleep_end(void);
+#endif
 bool live112_frame(unsigned, const void *, const uint32_t *);
 bool live112_end(const void *,unsigned,bool);
 void live112_checkpoint(void (*)(void *),void *);

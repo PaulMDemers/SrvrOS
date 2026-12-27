@@ -1456,6 +1456,9 @@ static void startup_checkpoint(uint32_t phase,uint64_t flags) {
 #ifdef SRVROS_PRO112_BROKER
 #include "../diagnostics/pro112_broker.inc"
 #endif
+#ifdef SRVROS_PRO112_INTERACTIVE
+static bool home112_logged;
+#endif
 static void retina_desktop_trial(const char *cmdline) {
 #ifdef SRVROS_PRO112_BROKER
     broker112_report();
@@ -1490,7 +1493,9 @@ static void retina_desktop_trial(const char *cmdline) {
         console_write("retina-trial: workspace unavailable; desktop skipped\n");
 #ifdef SRVROS_PRO112_ECAM
     } else if (!(display_profile_is_pro112_board() && !sound_trial ?
-#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
+#ifdef SRVROS_PRO112_INTERACTIVE
+                 (home112_logged || workspace_log_start_extended_capture()) : workspace_log_start())) {
+#elif defined(SRVROS_PRO112_APPS)
                  workspace_log_start_extended_capture() : workspace_log_start())) {
 #elif defined(SRVROS_PRO112_ALIAS)
                  workspace_log_start_large_capture() : workspace_log_start())) {
@@ -2421,7 +2426,23 @@ static int desktop_lid_transition(bool regular, bool *did_wake) {
     return desktop_lid.resumed ? 1 : -1;
 }
 
+#ifdef SRVROS_PRO112_INTERACTIVE
+static void sleep112_halt(void) {
+    __asm__ volatile ("sti; hlt; cli" ::: "memory");
+}
+#include "../diagnostics/pro112_sleep.inc"
+#endif
+
 int s3_desktop_lid_poll(void) {
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (unified112) {
+        uint64_t saved;
+        __asm__ volatile ("pushfq; popq %0; cli" : "=r"(saved) : : "memory");
+        int result=sleep112_poll();
+        if (saved & (1ull<<9)) __asm__ volatile ("sti" ::: "memory");
+        return result;
+    }
+#endif
     bool regular = desktop_lid.regular;
     if (!desktop_lid.enabled || (!regular && desktop_lid.attempted)) return -1;
     uint64_t flags;
@@ -4779,7 +4800,7 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_LIVE
 #ifdef SRVROS_PRO112_INTERACTIVE
     /* The reaper owns another address space. Keep the Home client inside
-     * the existing pre-init lifetime and log only after display teardown. */
+     * the existing pre-init lifetime. Save the final log after teardown. */
     extern bool xhci_pro112_trial_input_ready(void);
     bool full112=cmdline_has_token(cmdline,"srvros.pro112-interactive=full");
     bool home112=pro112_wake_recipe(cmdline) &&
@@ -4796,6 +4817,10 @@ void kmain(void) {
             unified112=full112 && display_profile_is_pro112_board() && qualified112 &&
                 xhci_pro112_trial_input_ready() && workspace_mount_hold_valid(home112_hold);
             if (unified112) {
+                /* Preserve the release and device checks even on a hard
+                 * reset. Reuse this session at exit. Keep periodic USB
+                 * writes out of the live display and radio lifetime. */
+                home112_logged=workspace_log_start_pro112_home();
                 thermal_init();
                 smc_init();
                 audio_init_pro112_home();
@@ -4813,6 +4838,7 @@ void kmain(void) {
             live112_run();
             bool quiet112=true;
             if (unified112) {
+                sleep112_report();
                 struct gui_light_stats keys=gui_light_stop();
                 bool muted=audio_home_finish();
                 bool stopped=smc_quiesce();

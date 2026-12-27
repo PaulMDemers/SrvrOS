@@ -234,5 +234,7 @@ bool air_bcm4360_retired(void);
 #ifdef SRVROS_PRO112_WIFI
 bool pro112_wifi_run(bool (*launch)(void));
 bool pro112_wifi_idle(void);
+bool pro112_wifi_sleep(bool closed);
+bool pro112_wifi_waiting(bool closed);
 #endif
 #endif

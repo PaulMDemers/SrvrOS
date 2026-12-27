@@ -456,6 +456,14 @@ internal display active and the USB workspace attached. Home retains
 read-only battery, CPU and dual-fan monitoring. Allow about 15 seconds
 for the first percentage in the menu bar and System → Sensors.
 
+[Pro11,2 lid sleep](machines/macbookpro11-2.md#lid-suspend-to-idle-in-unified-home--27-december-2026)
+uses suspend-to-idle. Keep the USB drive connected. For a repeat check,
+wait for Ping OK, close the lid, reopen and check the same desktop and
+Wi-Fi. Repeat after reconnection. Use Return to console to save
+`exit.log`. Check both `pro112-s2idle: cycle=` and `pro112-awake:`
+records along with DHCP and gateway replies for each wake. The initial
+boot snapshot precedes the live desktop.
+
 **One-time setup on a matching board.** Run
 `make pro112-home-wifi BCM4360_STA="$local_sta_object"` with the local
 amd64 Broadcom STA object. This verifies the driver and stores it under

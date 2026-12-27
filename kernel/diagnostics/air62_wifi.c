@@ -49,6 +49,11 @@ bool air_bcm4360_home_exited(void) {
 }
 
 #ifdef SRVROS_PRO112_WIFI
+bool pro112_wifi_sleep(bool closed) {
+    /* A failed initial attach can still launch an offline desktop. */
+    if (!bcm_job.started) return pro112_wifi_idle();
+    return pro112_wifi_waiting(closed);
+}
 bool pro112_wifi_run(bool (*launch)(void)) {
     if(!launch || foreground || !display_profile_is_pro112_board())return false;
 #else

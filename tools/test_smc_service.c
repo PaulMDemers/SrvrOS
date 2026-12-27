@@ -228,6 +228,7 @@ int main(void) {
     }
 #ifdef SRVROS_PRO112_BATTERY_DESKTOP
     assert(!pro112_keys && smc_air62_slider(10)==-1); /* Different board. */
+    assert(smc_pro112_lid()==-1 && !smc_pro112_keyboard_sleep(true));
     pro112_board=true;
     for(unsigned pass=0;pass<4;pass++) {
         info_index=info_matches=0;
@@ -273,13 +274,47 @@ int main(void) {
         }
         /* A queued slider move waits for fan 1 and the entire battery sample. */
         assert(stage==PRO112_VALUES && light_commands==4 && light_pending);
+        assert(smc_pro112_lid()==-2);
         uint16_t words[]={1,1,0,12634,6298,6483,75,1};
         battery_sample(words);
         assert(light_pending && trial_power.value.sample.relative_soc==75 && snapshot.samples==8);
         transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
         check_light(85);
         assert(power_trace.light_peak==255 && power_trace.light_slider==2);
-        assert(smc_quiesce() && light_commands==6 && power_trace.light_auto_off==1 && !light_wire[5]);
+        struct smc_io writer=transport.io;
+        transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+        m=(struct model){.length=6,.reply={1,'u','i','8',' ',0x80}};
+        servicing=true;
+        assert(smc_pro112_lid()==-2 && !m.commands);
+        servicing=false;
+        assert(smc_pro112_lid()==-2 && lid112_pending && !m.commands && ready(NULL));
+        assert(smc_pro112_lid()==-2 && !m.commands);
+        step();
+        assert(!lid112_pending && due==fan_deadline && lid112_checked && m.command==0x13 && !memcmp(m.key,"MSLD",4));
+        for (unsigned i=0;i<2;i++) {
+            m=(struct model){.length=1,.reply={1}};
+            assert(smc_pro112_lid()==-2 && lid112_pending && !m.commands);
+            step();
+            assert(smc_pro112_lid()==1 && lid112_reply==-2 && m.commands==1 && m.command==0x10 && !memcmp(m.key,"MSLD",4));
+            transport.io=writer;
+            assert(smc_pro112_keyboard_sleep(true) && !light_wire[5]);
+            transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+            m=(struct model){.length=1};
+            assert(smc_pro112_lid_parked()==0);
+            transport.io=writer;
+            assert(smc_pro112_keyboard_sleep(false) && light_wire[5]==85 && smc_air62_slider(-1)==85);
+            transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+        }
+        m=(struct model){.length=1,.reply={1}};
+        assert(smc_pro112_lid()==-2 && !m.commands);
+        step();
+        clock_us+=510000;
+        assert(smc_pro112_lid()==-2 && lid112_pending); /* discard a stale close */
+        m=(struct model){.length=1,.reply={2}};
+        step();
+        assert(smc_pro112_lid()==-1 && smc_pro112_lid()==-1 && m.commands==1);
+        transport.io=writer;
+        assert(smc_quiesce() && light_commands==10 && power_trace.light_auto_off==1 && !light_wire[5]);
         assert(smc_air62_slider(32)==-1 && !power_trace.light_errors);
     }
     pro112_board=pro112_keys=light_enabled=full_range=false;
