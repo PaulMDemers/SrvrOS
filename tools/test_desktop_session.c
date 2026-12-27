@@ -1035,7 +1035,22 @@ static void editor_drop_routing(void) {
     assert(!s->drop.source && !s->scene.focus);
     s->clients[0].open_request=0;s->scene.focus=1;
     incoming(s,42,&path);assert(!s->clients[0].open_request); /* replay */
-    puts("editor-drop: PASS capture, cancellation, hit testing, stale windows, expiry, extensions and single delivery");
+    static struct lifecycle_worker worker;
+    s->worker=&worker;s->child_editor[0]=2;
+    for(unsigned trial=0;trial<4;trial++) {
+        pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,200,0,0);
+        path.value=s->drop.serial|(1u<<DESK_DROP_SHIFT);
+        strcpy(path.text,"/fat/notes.TXT");incoming(s,42,&path);
+        assert(!s->clients[0].open_request && worker.launch[0].state==LIFE_IDLE);
+        if(trial!=0)path.value=s->drop.serial;
+        if(trial!=1)strcpy(path.text,trial==2?"/fat/other.bin":"/fat/other.txt");
+        incoming(s,42,&path);
+        if(trial!=3)assert(!s->clients[0].open_request && !s->drop.source && worker.launch[0].state==LIFE_IDLE);
+    }
+    assert(s->clients[0].open_request && !strcmp(s->clients[0].open_path,"/fat/notes.TXT"));
+    assert(worker.launch[0].state==LIFE_QUEUED && !strcmp(worker.launch[0].path,"/fat/other.txt"));
+    assert(!strcmp(worker.launch[0].bundle,"/fat/apps/QtEditor.app"));
+    puts("editor-drop: PASS capture, cancellation, targeting, expiry, replay and validated file batches");
 }
 static void document_routing_failures(void) {
     struct session *s=route_fixture();

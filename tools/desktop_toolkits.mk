@@ -45,7 +45,7 @@ endif
 
 $(TOOLKIT_DIR)/editors.valid: tools/desktop_toolkits.mk tools/wayland_bundles.py tools/pack_runtime_elf.py \
     $(wildcard userspace/wayland/*.h userspace/gtk/*.[ch] userspace/lib/assets/fonts/DejaVu*.ttf) \
-    $(addprefix userspace/wayland/,bridge.c clipboard.c runtime.c outputs.c) \
+    $(addprefix userspace/wayland/,bridge.c clipboard.c drag.c runtime.c outputs.c) \
     $(wildcard build/gtk3/prefix/lib/*.a build/gtk3/prefix/lib/pkgconfig/*.pc build/wayland/include/*.h) \
     build/userspace/desktop_runtime/libdeskruntime.a build/userspace/widgets/libdeskwidgets.a $(USER_SYSROOT)/.ready build/tools/srvapp-host$(HOST_EXE) \
     $(if $(TOOLKIT_MISSING),missing-toolkit-ports,$(TOOLKIT_PORTS))

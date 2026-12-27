@@ -308,6 +308,7 @@ int desk_connection_poll(struct desk_connection *c,struct desk_app **target,stru
     *target=0;
     if(c->failed)return -1;
     /* Rotate maintenance even when incoming traffic never empties. */
+    int expired=0;
     struct desk_app *a=c->cursor?c->cursor:c->windows;
     if(a) {
         c->cursor=a->next?a->next:c->windows;
@@ -329,11 +330,17 @@ int desk_connection_poll(struct desk_connection *c,struct desk_app **target,stru
                 }
                 if(r) { *target=a;return r; }
             }
-            if((a->opening || a->closing || a->pending || a->configure.generation>a->generation) &&
-               (uint64_t)srv_ticks()-a->last>500) return connection_failure(c,0);
+            expired=(a->opening || a->closing || a->pending || a->configure.generation>a->generation) &&
+                    (uint64_t)srv_ticks()-a->last>500;
         }
     }
     struct desk_packet p;uint64_t source;int r=desk_receive(&source,&p);
+    /* A second application can stall dispatch while its executable loads.
+     * Honor an already queued frame release, but never let unrelated
+     * traffic or stale serials extend a deadline. */
+    if(expired && !(r==1 && source==c->server && a->pending && p.type==DESK_RELEASE &&
+        p.window==a->window && p.surface==a->surface && p.serial==a->pending &&
+        p.generation==a->pending_generation))return connection_failure(c,0);
     if(r<0)return connection_failure(c,0);
     if(!r && c->server && !desk_process_alive(c->server))return connection_failure(c,1);
     if(r!=1)return r;

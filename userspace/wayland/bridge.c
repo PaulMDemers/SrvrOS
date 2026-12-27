@@ -21,6 +21,7 @@
 #include "cursor-server.h"
 #include "keyboard.h"
 #include "clipboard.h"
+#include "drag.h"
 #include "buffer.h"
 #include "input_region.h"
 
@@ -34,6 +35,7 @@ struct view {
     struct desk_app app;
     struct desk_output_view output;
     struct view *parent, *child, *root;
+    int drag_icon, cursor;
     int opened, queued, configured, reconfigure, unmap, dismissed, grab;
     int x, y, alpha;
     int64_t close_requested;
@@ -135,6 +137,7 @@ static void dismiss(struct view *v) {
 }
 
 static void unmap(struct view *v) {
+    drag_forget(v->surface);
     if (v->child) {
         dismiss(v->child);
         v->child->parent = NULL;
@@ -169,7 +172,9 @@ static void destroy(Client *c, Resource *r) {
 
 static void attach(Client *c, Resource *r, Resource *buffer, int32_t x, int32_t y) {
     struct view *v = lookup(r);
-    if (x || y || (buffer && !wl_shm_buffer_get(buffer))) {
+    /* Drag icons use buffer offsets for their hotspot. The desktop keeps
+     * its own cursor and can retire the icon without drawing that offset. */
+    if (((x || y) && !v->drag_icon) || (buffer && !wl_shm_buffer_get(buffer))) {
         wl_client_post_implementation_error(c, "expected an unshifted shm buffer");
         return;
     }
@@ -247,13 +252,27 @@ static int apply_mapping(struct view *v, uint32_t w, uint32_t h) {
 
 static void commit(Client *c, Resource *r) {
     struct view *v = lookup(r);
+    if (!v->xdg) {
+        /* GTK commits an auxiliary surface as well as the drag icon.
+         * Non-shell surfaces (including cursors) have no native window.
+         * Retire their buffers without mapping or hit-testing them. */
+        if (v->attachment) {
+            wl_buffer_send_release(v->attachment);
+            detach(&v->destroyed, NULL);
+        }
+        if (v->frame) {
+            wl_callback_send_done(v->frame, now());
+            wl_resource_destroy(v->frame);
+        }
+        return;
+    }
     if (v->input_changed) {
         v->input = v->next_input;
         v->input_changed = 0;
     }
     if (v->unmap) { unmap(v); return; }
     if (v->dismissed) return;
-    if (!v->xdg || (!v->top && !v->popup) || (!v->configured && v->attachment)) {
+    if ((!v->top && !v->popup) || (!v->configured && v->attachment)) {
         wl_client_post_implementation_error(c, "expected configured xdg surface");
         return;
     }
@@ -449,15 +468,28 @@ static const struct xdg_surface_interface xdg_impl = {
 
 static void role(Client *c, Resource *r, uint32_t id, Resource *s) {
     struct view *v = lookup(s);
-    if (!v || v->surface != s) {
+    if (!v || v->surface != s || v->drag_icon || v->cursor) {
         wl_client_post_implementation_error(c, "unknown surface");
         return;
     }
     create(c, id, &xdg_surface_interface, &xdg_impl, &v->xdg);
 }
 
+int drag_claim_icon(Resource *surface) {
+    struct view *v = lookup(surface);
+    if (!v || v->xdg || v->cursor || v->surface != surface) return 0;
+    v->drag_icon = 1;
+    return 1;
+}
+
 static void cursor(Client *c, Resource *r, uint32_t serial, Resource *s, int32_t x, int32_t y) {
-    /* Native cursor stays in control. */
+    if (!s) return;
+    struct view *v = lookup(s);
+    if (!v || v->xdg || v->drag_icon) {
+        wl_resource_post_error(r, WL_POINTER_ERROR_ROLE, "cursor already has a role");
+        return;
+    }
+    v->cursor = 1;
 }
 
 static void pointer(Client *c, Resource *r, uint32_t id) {
@@ -530,6 +562,12 @@ static void keyboard_input(const struct desk_packet *packet) {
     memcpy(&key, packet->text, sizeof(key));
     if (!host.keys.focused || key.abi_version != SRV_KEY_EVENT_VERSION ||
         key.struct_size != sizeof(key)) return;
+    if (drag_active() && (key.flags & SRV_KEY_DOWN_EVENT) && key.usage == SRV_KEY_ESCAPE) {
+        drag_cancel();
+        pointer_leave();
+        host.swallow = 1;
+        return;
+    }
     if (key.flags & SRV_KEY_CANCEL) {
         /* Reset held keys and client-side composition after an input gap. */
         struct view *focus = host.focus;
@@ -599,13 +637,16 @@ static void bind_global(Client *c, void *data, uint32_t version, uint32_t id) {
     }
 }
 
-static void button(uint32_t code, int down) {
-    wl_pointer_send_button(host.pointer, input_serial(), now(), code,
+static uint32_t button(uint32_t code, int down) {
+    uint32_t serial = input_serial();
+    wl_pointer_send_button(host.pointer, serial, now(), code,
         down ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+    return serial;
 }
 
 static void pointer_leave(void) {
     if (!host.hover) return;
+    drag_cancel();
     if (host.pressed) button(0x110, 0);
     host.pressed = 0;
     wl_pointer_send_leave(host.pointer, wl_display_next_serial(host.display), host.hover->surface);
@@ -642,16 +683,26 @@ static void input(struct view *v, const struct desk_packet *p) {
         return;
     }
     struct view *target = v;
-    if (host.pressed) target = host.hover;
+    if (host.pressed && !drag_active()) target = host.hover;
     else {
         for (struct view *w = v->child; w && !w->dismissed; w = w->child)
             if (w->image && contains(w, x, y)) target = w;
-        if ((down || p->type == DESK_CONTEXT) && target->child &&
+        if (!drag_active() && (down || p->type == DESK_CONTEXT) && target->child &&
             target->child->grab && !target->child->dismissed) {
             host.swallow = down;
             dismiss(target->child);
             return;
         }
+    }
+    if (drag_active()) {
+        if (p->type != DESK_POINTER) return;
+        drag_motion(contains(target, x, y) ? target->surface : NULL, now(),
+                    wl_fixed_from_int(x - target->x), wl_fixed_from_int(y - target->y));
+        if (!down) {
+            drag_release();
+            pointer_leave();
+        }
+        return;
     }
     if (!host.pressed && !contains(target, x, y)) {
         pointer_leave();
@@ -673,9 +724,11 @@ static void input(struct view *v, const struct desk_packet *p) {
         button(0x111, 1);
         button(0x111, 0);
     } else if (host.pressed != down) {
-        button(0x110, down);
+        uint32_t serial = button(0x110, down);
+        if (down) drag_grab(target->surface, serial, sx, sy);
+        else drag_release();
         host.pressed = down;
-    }
+    } else if (down) drag_motion(target->surface, now(), sx, sy);
 }
 
 /* ARGB8888 uses premultiplied channels. Every pixel in a scaled
@@ -770,7 +823,12 @@ static int desktop(void) {
         struct desk_packet p;
         struct desk_app *window;
         int event = desk_connection_poll(&host.connection, &window, &p);
-        if (event < 0) return -1;
+        if (event < 0) {
+            struct desk_app *a = host.connection.windows;
+            desk_log("wayland: connection failure child=%d opening=%d pending=%llu\n",
+                     host.child, a->opening, (unsigned long long)a->pending);
+            return -1;
+        }
         if (!event) break;
         if (event != 1) continue;
         if (!window) return -1;
@@ -899,7 +957,7 @@ static int run(const char *path, char *document) {
                       globals[i] == &wl_seat_interface ? 2 : 1;
         if (!wl_global_create(host.display, globals[i], version, (void *)globals[i], bind_global)) return -1;
     }
-    if (!wl_global_create(host.display, &wl_data_device_manager_interface, 1, NULL, clipboard_bind)) return -1;
+    if (!wl_global_create(host.display, &wl_data_device_manager_interface, 3, NULL, clipboard_bind)) return -1;
     if (wl_display_init_shm(host.display) || start_client(path, document)) return -1;
     signal(SIGPIPE, SIG_IGN);
     struct wl_event_loop *loop = wl_display_get_event_loop(host.display);

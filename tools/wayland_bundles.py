@@ -55,7 +55,7 @@ def compile_bridge(tmp, output, trace=()):
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
     objects = []
-    for unit in ('bridge', 'outputs', 'runtime', 'clipboard'):
+    for unit in ('bridge', 'outputs', 'runtime', 'clipboard', 'drag'):
         obj = tmp / f'{unit}.o'
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
                         *trace, '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', obj], check=True)
