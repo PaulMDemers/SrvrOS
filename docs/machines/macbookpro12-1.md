@@ -9432,3 +9432,27 @@ the same guest-only pair fixture, a disposable virtual disk and
 the existing log validator. Terminate in the guest before loader
 remapping policy or kernel entry. No hardware or installed boot
 changes. Limit edits to Pro test tooling and notes.
+
+### Paired paths inside diagnostic Limine · VM results · 2026-12-27
+
+The guest from `cb8ce73f823d2d42a8d7d5fe75c3e913608aad6e`
+on the Pro branch ran 19 times. The first command-line replay
+could not import the local builder with isolated Python. Runner
+`aa88eb813` fixed the import and replayed all records. Private
+evidence is in `../hardware-macbookpro12-1/efi-pair-limine-3a5a3a7a4`.
+The guest image SHA-256 was
+`71f2fd032a1513f4f2c119c96f171c9c5ed8503ad88a2574176bc1872a8c9e46`.
+CLI at RVA `0x1171a` led directly to the hook at `0x10fe0`.
+The offline check rejected all 65 single-byte instruction changes.
+
+All 76 decoded walks and 19 verdicts agreed with the standalone
+guest. Both controls matched. The 16 observable changes were
+rejected. Removal and restoration during notification again
+escaped endpoint detection. All 19 refused whole-map continuity,
+restored the guest root and granted no access. No physical changes,
+reboot or pending one-shot. The production loader remains intact.
+
+The next missing measurement is the actual Pro pair at firmware
+return. A physical diagnostic must omit all synthetic table changes,
+record only mapping evidence before loader policy, preserve recovery,
+and retain a visible failure result. Keep post-exit VT-d access blocked.
