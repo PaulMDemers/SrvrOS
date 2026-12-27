@@ -1,15 +1,15 @@
 #pragma once
 #ifdef __SRVROS__
-#include <srvros/document_dialog.h>
-#include <QtWidgets/QWidget>
+#include <QtWidgets/QFileDialog>
 
 namespace {
-QString chooseDocument(QWidget *, const QString &current, bool save)
+QString chooseDocument(QWidget *parent, const QString &current, bool save)
 {
-    char path[SRV_DOCUMENT_PATH];
-    int selected = srv_document_dialog(save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN,
-                                       current.toUtf8().constData(), path);
-    return selected == 1 ? QString::fromUtf8(path) : QString();
+    // The editor confirms replacement after comparing with its current path.
+    const QString initial = current.isEmpty() ? QStringLiteral("/fat/tmp") : current;
+    return save ? QFileDialog::getSaveFileName(parent, {}, initial, {}, nullptr,
+                                                QFileDialog::DontConfirmOverwrite)
+                : QFileDialog::getOpenFileName(parent, {}, initial);
 }
 }
 #else

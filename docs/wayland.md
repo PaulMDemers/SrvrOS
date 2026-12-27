@@ -686,9 +686,10 @@ char selected[SRV_DOCUMENT_PATH];
 int result = srv_document_dialog(SRV_DOCUMENT_OPEN, current_path, selected);
 ```
 
-Pass `NULL` for an untitled document or use `SRV_DOCUMENT_SAVE_AS` to
-choose a destination. A return value of 1 supplies a path, 0 means the
-user canceled and -1 indicates failure. Only a successful selection
+Pass `NULL` for an untitled document or a directory ending in a slash
+to choose the starting folder. Use `SRV_DOCUMENT_SAVE_AS` for a destination.
+A return value of 1 supplies a path, 0 means the user canceled and -1
+indicates failure. Only a successful selection
 changes the output buffer. The caller handles unsaved edits, overwrite
 confirmation, file contents and atomic replacement.
 
@@ -702,9 +703,85 @@ Name field to 95 bytes. It hides dot entries and reports partial listings
 when the worker reaches its limits. The volume restriction is a browsing
 policy. Normal filesystem permissions still apply.
 
-This API is opt-in. Unmodified calls to GtkFileChooser and QFileDialog
-do not automatically enter it. The Linux fixtures retain toolkit-local
-dialogs on Linux.
+### Standard toolkit entry points
+
+Rebuild the [GTK 3](../ports/srvros/gtk3/PORT.md) and
+[Qt Widgets](../ports/srvros/qtbase/PORT.md) ports with the matched SDK
+and relink static clients. The editors now use toolkit calls. Applications
+do not need to read the descriptor or call the SDK directly.
+
+* GTK 3 routes local Open, Save and Select Folder requests from
+  `GtkFileChooserNative` and unshown `GtkFileChooserDialog` instances
+  passed to `gtk_dialog_run()`. Retrieve the result with
+  `gtk_file_chooser_get_filename()` after an affirmative response.
+* Qt uses a `QPlatformFileDialogHelper` for `QFileDialog`, including
+  `getOpenFileName()` and `getSaveFileName()`. The editor passes
+  `DontConfirmOverwrite` because it confirms replacement itself.
+
+Use `gtk_file_chooser_set_select_multiple()` with Open and retrieve
+`gtk_file_chooser_get_filenames()`, or call `QFileDialog::getOpenFileNames()`.
+Press Space on a file or click Mark to toggle it. Open returns up to 16
+marked files in listing order after the worker checks every path. With
+no marks, Open returns the single chosen file. Changing the directory or
+filter and refreshing the list clear marks. For a single existing folder,
+use `GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER` or
+`QFileDialog::getExistingDirectory()`. Enter the desired folder and
+activate **Choose folder** to return the displayed directory.
+
+### Filename and MIME filters
+
+The numbered button cycles through up to eight named groups. A file
+appears if it matches any of the group's six possible rules. Folders
+stay visible and a typed path can still select a file outside the active
+filter. These rules only affect the listing.
+
+* Filename patterns are case-sensitive. `*` matches any sequence and
+  `?` matches one Unicode character. Use `[abc]`, `[0-9]` and `[!0-9]`
+  for sets, inclusive ranges and exclusions. A leading caret inside a
+  set also negates it. Backslash quotes the next character. Ranges use
+  Unicode scalar order. There is no locale folding or normalization.
+* MIME rules compare the last extension with the
+  [SDK table](../userspace/lib/include/srvros/document_rules.h) using
+  ASCII case folding. For example, `image/jpeg` includes `.JPG` and
+  `image/*` includes all listed image types. The picker never opens a file
+  to infer its format. `application/octet-stream` and `*/*` include files
+  with unknown or missing extensions.
+
+GTK applications can mix `gtk_file_filter_add_pattern()` and
+`gtk_file_filter_add_mime_type()` in a single GtkFileFilter. Read the
+chosen group with `gtk_file_chooser_get_filter()`. Qt applications can
+call `setMimeTypeFilters()`, `selectMimeTypeFilter()` and
+`selectedMimeTypeFilter()` on QFileDialog. Calling `setNameFilters()`
+replaces the MIME list. Unknown MIME types, malformed patterns, named
+POSIX classes and oversized requests use toolkit fallbacks.
+
+The [extended SDK](../userspace/lib/include/srvros/document_selection.h)
+uses version 2 of the private protocol. Initialize a zeroed request with
+`version = 2`, a mode, an optional starting path and optional named
+filters. Append rules with `srv_document_pattern()` or
+`srv_document_mime()` and check for a negative return before showing
+the dialog. Labels hold up to 55 bytes and patterns up to 63 bytes.
+`srv_document_select()` returns the path count, zero on cancellation or
+a negative value on error. Only success replaces the result. The bridge
+continues to handle version 1 clients.
+
+On Linux, `tools/host-env.sh make test-document-dialog` exercises both
+wire versions over a socket pair, including invalid replies and cancellation.
+It also runs with `make test-file-picker`. To repeat the advanced guest
+scenario, use a folder containing `a.png`, `b.md`, `c.txt` and `d.bin`.
+Choose that directory with the toolkit folder API, then pass it to
+multi-file Open with All (`*`) and Documents (`*.txt`, `*.md`) groups.
+Cycle to Documents, mark both visible rows and accept. Verify the two
+returned paths and the Documents filter through the toolkit getters.
+
+The bridge passes the validated desktop home and XDG profile paths to
+the child and retains its private temporary directory. Linux host tests
+continue to exercise their toolkit-local dialogs.
+
+Run `tools/host-env.sh python3 tools/wayland_smoke.py --windows --gtk-editor --editor --kernel build/kernel/srvros.elf`
+with both native editors staged. The test reopens Save As, copies the
+selected basename, edits it and cancels. Subsequent saves and reads check
+that cancellation preserved the editor's original path.
 
 ## Qt Widgets bring-up
 

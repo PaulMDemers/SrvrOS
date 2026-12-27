@@ -1,4 +1,6 @@
 #include "dialog_service.h"
+#include "document_filter.h"
+#include <srvros/io_limits.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -10,9 +12,20 @@
 
 _Static_assert(SRV_DOCUMENT_PATH == DESK_PICKER_PATH, "document selection size");
 
+_Static_assert(sizeof(struct srv_document_request) <= SRV_PIPE_BUF, "picker request");
+_Static_assert(sizeof(struct srv_document_result) <= SRV_PIPE_BUF, "picker response");
+enum { FILTER_BUTTON = DESK_PICKER_LIST + 1, MARK_BUTTON };
+
 static struct {
     int fd, replying, announce;
-    struct srv_document_message reply;
+    int legacy, marked, checking;
+    struct srv_document_request request;
+    struct srv_document_result reply;
+    struct desk_button filter, mark;
+    char caption[72], mark_caption[12];
+    struct desk_list_item visible[DESK_FILE_ENTRIES];
+    const char *detail[DESK_FILE_ENTRIES];
+    unsigned char marks[DESK_FILE_ENTRIES];
     struct desk_app window;
     struct desk_clipboard_client clipboard;
     unsigned char bytes[DESK_CLIPBOARD_BYTES + 1];
@@ -59,6 +72,7 @@ static void finish(int failed) {
     desk_chooser_cancel(&service.chooser);
     desk_window_close(&service.window);
     if (failed) service.reply.mode = 0;
+    service.reply.selected = service.request.selected;
     service.replying = 1;
 }
 
@@ -72,17 +86,30 @@ static int on_volume(const char *path) {
     return !strcmp(path, "/fat") || !strncmp(path, "/fat/", 5);
 }
 
-static int begin(struct desk_app *parent, const struct srv_document_message *m) {
-    if (!parent || m->version != 1 || (m->mode != SRV_DOCUMENT_OPEN && m->mode != SRV_DOCUMENT_SAVE_AS)
-        || m->path[sizeof(m->path)-1]) return -1;
+static int begin(struct desk_app *parent, const struct srv_document_request *m) {
+    if (!parent || !srv_document_request_valid(m)) return -1;
+    for (unsigned i = 0; i < m->filters; ++i) {
+        const struct srv_document_filter *f = &m->filter[i];
+        if (!desk_text_utf8_valid(f->label, strlen(f->label))) return -1;
+        for (const unsigned char *p = (const unsigned char *)f->label; *p; ++p)
+            if (*p < 32 || *p == 127) return -1;
+    }
+    service.marked = service.checking = 0;
+    service.mark = service.filter = (struct desk_button){0};
+    int folder = m->mode == SRV_DOCUMENT_FOLDER;
+    int many = m->mode == SRV_DOCUMENT_OPEN_MANY;
     int save = m->mode == SRV_DOCUMENT_SAVE_AS;
     char dir[DESK_PICKER_PATH] = "/fat/tmp", path[DESK_PICKER_PATH];
     const char *name = "";
-    if (*m->path && !desk_path_normalize(path, sizeof(path), m->path) &&
-        !strncmp(path, "/fat/", 5)) {
-        if (desk_path_parent(dir, sizeof(dir), path)) return -1;
-        const char *base = strrchr(path, '/') + 1;
-        if (save && strlen(base) < DESK_PICKER_NAME) name = base;
+    if (*m->path && !desk_path_normalize(path, sizeof(path), m->path) && on_volume(path)) {
+        /* Toolkits can supply a starting directory without a filename. */
+        if (folder || m->path[strlen(m->path)-1] == '/' || !strcmp(path, "/fat")) {
+            strcpy(dir, path);
+        } else {
+            if (desk_path_parent(dir, sizeof(dir), path)) return -1;
+            const char *base = strrchr(path, '/') + 1;
+            if (save && strlen(base) < DESK_PICKER_NAME) name = base;
+        }
     }
     if (service.job.broken) desk_file_job_close(&service.job);
     if (!service.job.pid) {
@@ -90,9 +117,14 @@ static int begin(struct desk_app *parent, const struct srv_document_message *m) 
         desk_chooser_init(&service.chooser, &service.picker, &service.job,
                           service.entries, service.items, service.details);
     }
-    if (desk_chooser_open(&service.chooser, save ? DESK_PICKER_SAVE : DESK_PICKER_OPEN, dir, name) ||
+    if (desk_chooser_open(&service.chooser, folder ? DESK_PICKER_FOLDER : save ? DESK_PICKER_SAVE : DESK_PICKER_OPEN, dir, name) ||
         desk_window_open_dialog(parent->connection, &service.window, parent,
-                                save ? "Save As" : "Open", 500, 360)) return -1;
+                                folder ? "Choose folder" : many ? "Open files" : save ? "Save As" : "Open", 500, 360)) return -1;
+    if (m->filters)
+        desk_ui_add(&service.picker.ui, FILTER_BUTTON, DESK_CONTROL_BUTTON, &service.filter, service.caption);
+    if (many)
+        desk_ui_add(&service.picker.ui, MARK_BUTTON, DESK_CONTROL_BUTTON, &service.mark, service.mark_caption);
+    service.caption[0] = 0;
     service.announce = 0;
     desk_clipboard_init(&service.clipboard, service.bytes);
     service.clipboard.window = service.window.window;
@@ -115,18 +147,46 @@ static void typed_path(struct desk_picker_result *action) {
     action->flags |= DESK_WIDGET_REDRAW;
 }
 
+static void check_next(void) {
+    struct desk_file_picker *p = &service.picker;
+    struct desk_file_probe probe = {0};
+    const char *path = service.marked ? service.reply.paths[service.checking] : p->target;
+    if (desk_file_job_start(&service.job, DESK_FILE_STAT, path, &probe, sizeof(probe), 0, 0)) {
+        desk_picker_error(p, "Could not check the selection.");
+        return;
+    }
+    desk_picker_loading(p);
+    desk_picker_message(p, "Checking selection…");
+}
+
 static void checked_target(int done) {
     struct desk_file_job *job = &service.job;
     struct desk_file_picker *p = &service.picker;
     if (!service.chooser.active) return; /* Canceled while checking. */
     struct desk_file_info info = {0};
     if (done > 0 && !job->response.status) memcpy(&info, job->incoming, sizeof(info));
-    if (info.kind == DESK_FILE_KIND_FOLDER) {
+    if (service.marked) {
+        if (info.kind != DESK_FILE_KIND_FILE) {
+            desk_picker_error(p, "A marked file is unavailable. Refresh and try again.");
+            return;
+        }
+        if (++service.checking < service.marked) check_next();
+        else {
+            service.reply.count = service.marked;
+            finish(0);
+        }
+        return;
+    }
+    if (p->mode == DESK_PICKER_FOLDER) {
+        if (info.kind != DESK_FILE_KIND_FOLDER) {
+            desk_picker_error(p, "Folder unavailable. Refresh and try again.");
+            return;
+        }
+    } else if (info.kind == DESK_FILE_KIND_FOLDER) {
         desk_text_buffer_set(&p->name_text, "", 0);
         desk_chooser_browse(&service.chooser);
         return;
-    }
-    if (info.kind != DESK_FILE_KIND_FILE &&
+    } else if (info.kind != DESK_FILE_KIND_FILE &&
         !(done > 0 && job->response.status == DESK_FILE_NOT_FOUND && p->mode == DESK_PICKER_SAVE)) {
         desk_picker_error(p, "Cannot open this file. Check the path and try again.");
 #ifdef SRVROS_WAYLAND_TEST_TITLES
@@ -141,22 +201,70 @@ static void checked_target(int done) {
         finish(1);
         return;
     }
-    strcpy(service.reply.path, selection.path);
+    strcpy(service.reply.paths[0], selection.path);
+    service.reply.count = 1;
     finish(0);
 }
 
-static void listing_ready(void) {
+static void show_listing(void) {
     struct desk_chooser *c = &service.chooser;
+    struct srv_document_request *r = &service.request;
     int visible = 0;
-    for (int i = 0; i < c->count; ++i)
-        if (c->items[i].label[0] != '.') c->items[visible++] = c->items[i];
-    if (visible != c->count) {
-        c->count = visible;
-        desk_picker_listing(c->picker, c->job->request.path, c->items, visible);
+    service.marked = 0;
+    memset(service.marks, 0, sizeof(service.marks));
+    for (int i = 0; i < c->count; ++i) {
+        const struct desk_list_item *item = &c->items[i];
+        if (!document_visible(r, item->label, item->folder)) continue;
+        service.detail[visible] = item->detail;
+        service.visible[visible++] = *item;
     }
+    desk_picker_listing(c->picker, c->picker->directory, service.visible, visible);
+    if (r->filters) {
+        snprintf(service.caption, sizeof(service.caption), "%u/%u %s",
+                 r->selected + 1, r->filters, r->filter[r->selected].label);
+        if (!visible) desk_picker_message(c->picker, "No matching files.");
+    }
+    if (r->mode == SRV_DOCUMENT_OPEN_MANY)
+        desk_picker_message(c->picker, "Use Space or Mark to toggle files, then Open.");
     if (c->job->response.truncated)
         desk_picker_message(c->picker, "Partial listing. Type a name to select another file.");
     service.announce = 1;
+}
+
+static void toggle_mark(void) {
+    struct desk_file_picker *p = &service.picker;
+    int i = p->list.selected;
+    if (p->busy || i < 0 || service.visible[i].folder) return;
+    if (!service.marks[i] && service.marked == SRV_DOCUMENT_FILES) {
+        desk_picker_message(p, "Selection full. Unmark a file first.");
+        return;
+    }
+    service.marks[i] ^= 1;
+    service.marked += service.marks[i] ? 1 : -1;
+    service.visible[i].detail = service.marks[i] ? "Selected" : service.detail[i];
+    if (service.marked)
+        snprintf(p->status, sizeof(p->status), "%d of %d marked. Open returns marked files.",
+                 service.marked, SRV_DOCUMENT_FILES);
+    else desk_picker_message(p, "Use Space or Mark to toggle files, then Open.");
+    desk_ui_focus(&p->ui, DESK_PICKER_LIST);
+}
+
+static void accept_targets(void) {
+    struct desk_file_picker *p = &service.picker;
+    service.checking = 0;
+    if (service.marked) {
+        int count = 0;
+        for (int i = 0; i < p->list.count; ++i) {
+            if (!service.marks[i]) continue;
+            if (desk_path_join(service.reply.paths[count++], SRV_DOCUMENT_PATH,
+                               p->directory, service.visible[i].label)) {
+                desk_picker_message(p, "Marked path is too long.");
+                return;
+            }
+        }
+        if (count != service.marked) return;
+    }
+    check_next();
 }
 
 static void clipboard_start(struct desk_picker_result action) {
@@ -213,6 +321,12 @@ int dialog_event(struct desk_app *w, const struct desk_packet *p) {
         struct srv_key_event key;
         memcpy(&key, p->text, sizeof(key));
         int submit = picker->name.focused && (key.flags & SRV_KEY_DOWN_EVENT) && key.usage == SRV_KEY_ENTER;
+        if (service.request.mode == SRV_DOCUMENT_OPEN_MANY && picker->list.focused &&
+            key.usage == SRV_KEY_SPACE && (key.flags & SRV_KEY_DOWN_EVENT)) {
+            if (!(key.flags & SRV_KEY_REPEAT)) toggle_mark();
+            w->dirty = 1;
+            return 1;
+        }
         action = desk_picker_key(picker, &key);
         if (submit && !action.operation) typed_path(&action);
     } else if (p->type == DESK_POINTER) {
@@ -227,6 +341,13 @@ int dialog_event(struct desk_app *w, const struct desk_packet *p) {
         action = desk_picker_pointer(picker, e, srv_monotonic_us());
         if (submit && !action.operation) typed_path(&action);
     } else if (p->type == DESK_SCROLL) action = desk_picker_scroll(picker, p->width, p->height, p->y);
+    if (!picker->busy && (action.flags & DESK_WIDGET_ACTIVATED)) {
+        w->dirty = 1;
+        if (action.field == FILTER_BUTTON && service.chooser.count >= 0) {
+            service.request.selected = (service.request.selected + 1) % service.request.filters;
+            show_listing();
+        } else if (action.field == MARK_BUTTON) toggle_mark();
+    }
     clipboard_start(action);
     if (action.flags & DESK_WIDGET_REDRAW) w->dirty = 1;
     if (!action.operation) return 1;
@@ -237,13 +358,7 @@ int dialog_event(struct desk_app *w, const struct desk_packet *p) {
         return 1;
     }
     if (action.operation == DESK_PICKER_ACCEPT) {
-        struct desk_file_probe probe = {0};
-        if (desk_file_job_start(&service.job, DESK_FILE_STAT, picker->target, &probe, sizeof(probe), 0, 0))
-            desk_picker_error(picker, "Could not check the file.");
-        else {
-            desk_picker_loading(picker);
-            desk_picker_message(picker, "Checking file…");
-        }
+        accept_targets();
         w->dirty = 1;
     } else if (desk_chooser_action(&service.chooser, action, NULL) == DESK_CHOOSER_CANCELED) finish(0);
     return 1;
@@ -261,7 +376,7 @@ void dialog_pump(struct desk_app *parent) {
         if (done) {
             if (service.chooser.pending) {
                 if (desk_chooser_finish(&service.chooser, service.chooser.pending_id, done) == DESK_CHOOSER_READY)
-                    listing_ready();
+                    show_listing();
             } else checked_target(done);
             w->dirty = 1;
         }
@@ -273,7 +388,19 @@ void dialog_pump(struct desk_app *parent) {
         if (desk_app_canvas(w, &canvas) != 1) return;
         struct desk_theme theme = desk_app_theme(w);
         desk_picker_configure(&service.picker, (struct desk_rect){0, 0, w->width, w->height});
-        desk_picker_focus(&service.picker, w->focused);
+        struct desk_file_picker *p = &service.picker;
+        struct desk_rect frame = p->frame;
+        int many = service.request.mode == SRV_DOCUMENT_OPEN_MANY;
+        int width = frame.w - 228 - (many ? 90 : 0);
+        if (service.request.filters)
+            desk_button_configure(&service.filter, (struct desk_rect){frame.x+16, frame.y+frame.h-36, width, 28},
+                                  !p->busy && service.chooser.count >= 0);
+        if (many) {
+            strcpy(service.mark_caption, p->list.selected >= 0 && service.marks[p->list.selected] ? "Unmark" : "Mark");
+            desk_button_configure(&service.mark, (struct desk_rect){frame.x+16+width+8, frame.y+frame.h-36, 82, 28},
+                                  !p->busy && p->list.selected >= 0 && !p->list.items[p->list.selected].folder);
+        }
+        desk_picker_focus(p, w->focused);
         desk_fill(&canvas, canvas.clip, theme.surface);
         desk_picker_draw(&canvas, &service.picker, &theme);
         int shown = desk_app_present(w);
@@ -290,18 +417,32 @@ void dialog_pump(struct desk_app *parent) {
      * client. Its next operation may immediately open an overwrite prompt. */
     if (service.fd < 0 || service.job.busy) return;
     if (service.replying) {
-        ssize_t n = write(service.fd, &service.reply, sizeof(service.reply));
+        struct srv_document_message old = {1, service.reply.mode, {0}};
+        if (service.legacy && service.reply.count) strcpy(old.path, service.reply.paths[0]);
+        const void *data = service.legacy ? (void *)&old : (void *)&service.reply;
+        ssize_t size = service.legacy ? sizeof(old) : sizeof(service.reply);
+        ssize_t n = write(service.fd, data, size);
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
-        if (n != sizeof(service.reply)) disconnect();
+        if (n != size) disconnect();
         service.replying = 0;
         return;
     }
-    struct srv_document_message request;
-    ssize_t n = read(service.fd, &request, sizeof(request));
+    union {
+        struct srv_document_message old;
+        struct srv_document_request request;
+        unsigned char bytes[sizeof(struct srv_document_request) + 1];
+    } input;
+    ssize_t n = read(service.fd, input.bytes, sizeof(input.bytes));
     if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
-    if (n != sizeof(request)) { disconnect(); return; }
-    service.reply = (struct srv_document_message){1, request.mode, {0}};
-    if (begin(parent, &request)) finish(1);
+    service.legacy = n == sizeof(input.old);
+    if (service.legacy) {
+        service.request = (struct srv_document_request){.version = 2, .mode = input.old.mode};
+        if (input.old.version != 1 || input.old.mode > SRV_DOCUMENT_SAVE_AS) service.request.mode = 0;
+        memcpy(service.request.path, input.old.path, sizeof(input.old.path));
+    } else if (n == sizeof(input.request)) service.request = input.request;
+    else { disconnect(); return; }
+    service.reply = (struct srv_document_result){.version = 2, .mode = service.request.mode};
+    if (begin(parent, &service.request)) finish(1);
 }
 
 void dialog_shutdown(void) {

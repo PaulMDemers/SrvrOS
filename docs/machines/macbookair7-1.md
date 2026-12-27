@@ -3,6 +3,45 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## MIME and filename filters
+
+2026-12-27. OS base `2fab7d4be`, ports `18b18e9`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. Both patch stacks applied without fuzz to verified sources.
+Rebuilt the SDK, affected native libraries, static clients and editor
+bundles. Temporary probes in a disposable Q35 guest returned `b.md` and
+`c.TXT` from a folder also containing `a.png` and `d.bin`. GTK combined
+`[a-c].md` with `text/plain`. The combined run was interrupted during Qt.
+The standalone Qt retry passed `text/*`, then switched the same dialog
+to `[a-c].md [!z].TXT` and verified that the MIME selection cleared.
+Socket and matcher checks passed with address and undefined behavior
+sanitizers. Both Linux bridge tests and the focused Q35 editor regressions
+passed. No physical staging.
+
+## Advanced file selection
+
+2026-12-27. OS base `b73879500`, ports `f396cdf`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. Rebuilt the SDK, affected GTK and Qt units, static clients
+and desktop bundles. Both patch sets applied without fuzz. Temporary GTK
+and Qt probe clients in a disposable 512 MiB Q35 guest chose `/fat/choices`,
+switched from All to Documents, marked `b.md` and `c.txt`, and verified
+both paths and the filter through the toolkit APIs. The initial GTK
+trial warned about missing icons and volume information. Keeping filters
+on GtkFileChooserNative removed both warnings on retest. The standard
+editors passed focused Open, Save As, clipboard and cancellation tests.
+No physical staging.
+
+## Toolkit file choosers
+
+2026-12-27. OS base `7b5eb295d`, ports base `95b16b6`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. Both port patch sets applied without fuzz. Enabled
+QFileDialog, rebuilt the affected native Qt Widgets and GTK units and
+relinked the static clients. Linux GTK and Qt bridge tests passed.
+The focused 512 MiB Q35 run with both editors passed Open, Save As,
+basename selection, clipboard transfer, cancellation, persisted byte
+checks and window retirement. A separate GtkFileChooserDialog trial
+passed with a missing hicolor icon warning. GtkFileChooserNative avoids
+constructing that fallback widget for simple requests. No physical staging.
+
 ## Shared document dialogs
 
 2026-12-27. OS base `4e1651f5b`, ports `95b16b6`, Apps `3077f72a7`, UI
