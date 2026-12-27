@@ -21,6 +21,12 @@ static const struct toolkit_app {
 #define TOOLKIT_COUNT (sizeof(toolkit_apps) / sizeof(toolkit_apps[0]))
 #define LAUNCHER_APP_SLOTS (DESK_APP_COUNT + SRV_BUNDLE_PROFILE_MAX + TOOLKIT_COUNT)
 
+static const struct toolkit_app *toolkit_by_id(const char *id) {
+    for (unsigned i = 0; i < TOOLKIT_COUNT; ++i)
+        if (!strcmp(toolkit_apps[i].id, id)) return &toolkit_apps[i];
+    return NULL;
+}
+
 static int toolkit_matches(const struct toolkit_app *app, const struct srv_bundle *bundle) {
     char path[SRV_BUNDLE_PATH];
     if (strcmp(bundle->id, app->id)) return 0;
@@ -31,17 +37,31 @@ static int toolkit_matches(const struct toolkit_app *app, const struct srv_bundl
     return !stat(path, &st) && S_ISREG(st.st_mode) && st.st_size > 0;
 }
 
-static unsigned toolkit_catalog(void) {
+/* Files can offer More apps without doing any manifest I/O in its input
+ * loop. This is a bounded hint only. Reopen the bundles for every choice. */
+static unsigned toolkit_catalog(char *extensions,size_t capacity) {
+    size_t used=0;
+    if(capacity)extensions[0]=0;
     unsigned mask = 0;
     for (unsigned i = 0; i < TOOLKIT_COUNT; ++i) {
         struct srv_bundle bundle;
-        if (srv_bundle_open(toolkit_apps[i].root, &bundle) == SRV_BUNDLE_OK &&
-            toolkit_matches(&toolkit_apps[i], &bundle)) mask |= 1u << i;
+        if (srv_bundle_open(toolkit_apps[i].root, &bundle) != SRV_BUNDLE_OK ||
+            !toolkit_matches(&toolkit_apps[i], &bundle)) continue;
+        mask |= 1u << i;
+        if(!capacity)continue;
+        for(unsigned n=0;n<SRV_BUNDLE_DOCUMENT_TYPES && bundle.documents[n][0];n++) {
+            char word[SRV_BUNDLE_EXTENSION+2];
+            snprintf(word,sizeof(word)," %s ",bundle.documents[n]);
+            size_t length=strlen(word);
+            if(used+length>=capacity || strstr(extensions,word))continue;
+            strcpy(extensions+used,word);
+            used+=length-1; /* Share the trailing space with the next word. */
+        }
     }
     return mask;
 }
 
-#define DOCUMENT_HANDLERS (DESK_APP_COUNT + SRV_BUNDLE_PROFILE_MAX + 2)
+#define DOCUMENT_HANDLERS (LAUNCHER_APP_SLOTS + 2)
 enum document_action { DOCUMENT_OPEN, DOCUMENT_CHOOSE, DOCUMENT_SAVE };
 struct document_handler { unsigned application; char id[SRV_BUNDLE_ID], name[64]; };
 struct document_choices {
@@ -64,9 +84,15 @@ static int resolve_document_handler(const struct srv_profile_session *profile,co
         builtin_document_handler(handler,app);return 1;
     }
     struct srv_bundle bundle;
-    enum srv_bundle_result status=app==DESK_APP_SKETCH?srv_bundle_open(SRV_BUNDLE_SKETCH,&bundle):
-        (srv_profile_has_store(profile)?srv_bundle_find_profile(profile->home,id,&bundle):SRV_BUNDLE_MISSING);
-    if(status!=SRV_BUNDLE_OK || strcmp(id,bundle.id) || !srv_bundle_accepts_document(&bundle,path))return 0;
+    const struct toolkit_app *toolkit=toolkit_by_id(id);
+    if(toolkit) {
+        if(srv_bundle_open(toolkit->root,&bundle)!=SRV_BUNDLE_OK || !toolkit_matches(toolkit,&bundle))return 0;
+    } else {
+        enum srv_bundle_result status=app==DESK_APP_SKETCH?srv_bundle_open(SRV_BUNDLE_SKETCH,&bundle):
+            (srv_profile_has_store(profile)?srv_bundle_find_profile(profile->home,id,&bundle):SRV_BUNDLE_MISSING);
+        if(status!=SRV_BUNDLE_OK || strcmp(id,bundle.id))return 0;
+    }
+    if(!srv_bundle_accepts_document(&bundle,path))return 0;
     *handler=(struct document_handler){.application=app};
     strcpy(handler->id,bundle.id);strcpy(handler->name,bundle.name);return 1;
 }
@@ -77,6 +103,10 @@ static void document_options(const struct srv_profile_session *profile,const cha
     unsigned count=desk_application_handlers(path,apps,DESK_APP_COUNT);
     for(unsigned i=0;i<count;i++)builtin_document_handler(&options->items[options->count++],apps[i]);
     if(resolve_document_handler(profile,"srvros.sketch",path,&options->items[options->count]))options->count++;
+    /* Preserve the built-in ranking. Optional editors participate only
+     * for extensions advertised by their currently installed manifests. */
+    for(unsigned i=0;i<TOOLKIT_COUNT;i++)
+        if(resolve_document_handler(profile,toolkit_apps[i].id,path,&options->items[options->count]))options->count++;
     struct srv_bundle_catalog catalog;
     if(srv_profile_has_store(profile) && srv_bundle_catalog_documents(profile->home,path,&catalog)==SRV_BUNDLE_OK) {
         for(unsigned i=0;i<catalog.count;i++) {

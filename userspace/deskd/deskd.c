@@ -300,6 +300,7 @@ struct session {
     struct desk_palette_item *palette_build;
     struct srv_bundle_catalog bundle_catalog;
     unsigned toolkit_mask;
+    char editor_extensions[sizeof(((struct desk_packet *)0)->text)];
     char document_path[SRV_BUNDLE_PATH];
     struct document_choices document_options;
     struct child_record **child_records;
@@ -1071,6 +1072,7 @@ static void lifecycle_poll(struct session *s) {
             s->launch_started++;
             *session_children(s,j->child_slot)=(uint64_t)j->pid;
             if(s->session_child && s->exiting)*session_child_cooperative(s,j->child_slot)=1;
+            if(j->application==DESK_APP_FILES)strcpy(s->editor_extensions,j->extensions);
             *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;if(!s->light_trial) s->scene.notice[0]=0;
         } else if(j->document_fallback && j->pid==SRV_ERR_INVAL && !s->exiting) {
             char path[SRV_BUNDLE_PATH];strcpy(path,j->path);
@@ -1112,8 +1114,12 @@ static void open_with_handler(struct session *s,const struct document_handler *h
     if(!*handler->id)open_builtin_document(s,desk_application_for_path(path),path);
     else if(handler->application && handler->application!=DESK_APP_SKETCH)
         open_builtin_document(s,handler->application,path);
-    else spawn_app_request_with_fallback(s,handler->application,path,
-        handler->application==DESK_APP_SKETCH?SRV_BUNDLE_SKETCH:handler->id,fallback);
+    else {
+        const struct toolkit_app *toolkit=toolkit_by_id(handler->id);
+        const char *bundle=toolkit?toolkit->root:
+            handler->application==DESK_APP_SKETCH?SRV_BUNDLE_SKETCH:handler->id;
+        spawn_app_request_with_fallback(s,handler->application,path,bundle,fallback);
+    }
 }
 static void request_close(struct session *s,int i) {
     if(!s->scene.apps) { close_client(s,i);return; }
@@ -2760,6 +2766,8 @@ static void service(struct session *s) {
             }
             struct desk_packet p=desk_packet_new(DESK_CONFIGURE);
             p.generation=c->generation;p.value=session_scale(s);
+            if(desktop_window_at(&s->scene,i)->application==DESK_APP_FILES && !c->parent_window)
+                strcpy(p.text,s->editor_extensions);
             p.width=desktop_window_at(&s->scene,i)->frame.w-2; p.height=desktop_window_at(&s->scene,i)->frame.h-45;
             if(!control_send(s,i,&p)) continue;
             c->configure=0;c->sent_generation=c->generation;

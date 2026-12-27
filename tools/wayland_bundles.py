@@ -19,6 +19,7 @@ GTK_DEPS = ROOT / 'build/atk-gdkpixbuf/prefix'
 GTK = ROOT / 'build/gtk3/prefix'
 QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
 QT_EDITOR = QT_CLIENT.with_name('srvros_editor.elf')
+EDITOR_DOCUMENTS = ['txt', 'md', 'log', 'csv', 'json', 'ini', 'conf', 'xml']
 
 
 def package_flags(prefix, option, packages):
@@ -92,7 +93,8 @@ def bundle(tmp, name, program, graphics=None, binaries=BUILD):
     title = {'GtkEditor': 'GTK Editor', 'QtEditor': 'Qt Editor'}.get(name, name)
     (app / 'Contents/manifest.json').write_text(json.dumps({
         'format': 1, 'id': f'srvros.{name.lower()}', 'name': title, 'version': '1.0.0',
-        'entry': 'bin/bridge', 'platform': 'x86_64-srvros', 'sdk': 1, 'documents': []
+        'entry': 'bin/bridge', 'platform': 'x86_64-srvros', 'sdk': 1,
+        'documents': EDITOR_DOCUMENTS if program in ('gtk-editor', QT_EDITOR) else []
     }))
     return f'--bundle={app}'
 

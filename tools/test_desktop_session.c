@@ -779,6 +779,12 @@ static void toolkit_launcher(void) {
     launcher_result(&s,(struct desk_palette_result){.id=bundle_launcher_id("srvros.gtkeditor")});
     assert(life_state(&worker.launch[0].state)==LIFE_QUEUED);
     assert(!strcmp(worker.launch[0].bundle,"/fat/apps/GtkEditor.app"));
+    const struct document_handler qt={.id="srvros.qteditor"};
+    open_with_handler(&s,&qt,"/fat/home/Notes sample.TXT",DESK_APP_TEXT);
+    assert(life_state(&worker.launch[1].state)==LIFE_QUEUED);
+    assert(!strcmp(worker.launch[1].bundle,"/fat/apps/QtEditor.app"));
+    assert(!strcmp(worker.launch[1].path,"/fat/home/Notes sample.TXT"));
+    assert(worker.launch[1].document_fallback==DESK_APP_TEXT);
     s.toolkit_mask=0;
     launcher_catalog(&s);
     assert(s.scene.launcher.count==DESK_APP_COUNT+SRV_BUNDLE_PROFILE_MAX);
