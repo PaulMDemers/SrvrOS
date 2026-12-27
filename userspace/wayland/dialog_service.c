@@ -78,11 +78,15 @@ static int begin(struct desk_app *parent, const struct srv_document_message *m) 
     int save = m->mode == SRV_DOCUMENT_SAVE_AS;
     char dir[DESK_PICKER_PATH] = "/fat/tmp", path[DESK_PICKER_PATH];
     const char *name = "";
-    if (*m->path && !desk_path_normalize(path, sizeof(path), m->path) &&
-        !strncmp(path, "/fat/", 5)) {
-        if (desk_path_parent(dir, sizeof(dir), path)) return -1;
-        const char *base = strrchr(path, '/') + 1;
-        if (save && strlen(base) < DESK_PICKER_NAME) name = base;
+    if (*m->path && !desk_path_normalize(path, sizeof(path), m->path) && on_volume(path)) {
+        /* Toolkits can supply a starting directory without a filename. */
+        if (m->path[strlen(m->path)-1] == '/' || !strcmp(path, "/fat")) {
+            strcpy(dir, path);
+        } else {
+            if (desk_path_parent(dir, sizeof(dir), path)) return -1;
+            const char *base = strrchr(path, '/') + 1;
+            if (save && strlen(base) < DESK_PICKER_NAME) name = base;
+        }
     }
     if (service.job.broken) desk_file_job_close(&service.job);
     if (!service.job.pid) {

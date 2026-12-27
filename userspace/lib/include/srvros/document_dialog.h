@@ -15,8 +15,9 @@ struct srv_document_message {
     char path[SRV_DOCUMENT_PATH];
 };
 
-/* current is an optional absolute document path. A selection transfers
- * only a path. The caller still owns overwrite confirmation and file I/O.
+/* current is an optional absolute document path or a starting directory
+ * ending in a slash. A selection transfers only a path. The caller still
+ * owns overwrite confirmation and file I/O.
  * Returns 1 on selection, 0 on cancellation, -1 on service failure. */
 static inline int srv_document_dialog(enum srv_document_mode mode, const char *current,
                                       char result[SRV_DOCUMENT_PATH]) {
