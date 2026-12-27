@@ -37,7 +37,7 @@ static int sleep112_cycle(void) {
                 sleep112_halt();
                 halts++;
             } while (timer_ticks()-tick<10);
-            lid=smc_pro112_lid();
+            lid=smc_pro112_lid_parked();
         } while (lid==1);
     }
     uint64_t end=timer_monotonic_us();

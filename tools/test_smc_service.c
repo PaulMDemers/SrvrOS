@@ -287,20 +287,31 @@ int main(void) {
         servicing=true;
         assert(smc_pro112_lid()==-2 && !m.commands);
         servicing=false;
-        assert(smc_pro112_lid()==-2 && lid112_checked && m.command==0x13 && !memcmp(m.key,"MSLD",4));
+        assert(smc_pro112_lid()==-2 && lid112_pending && !m.commands && ready(NULL));
+        assert(smc_pro112_lid()==-2 && !m.commands);
+        step();
+        assert(!lid112_pending && due==fan_deadline && lid112_checked && m.command==0x13 && !memcmp(m.key,"MSLD",4));
         for (unsigned i=0;i<2;i++) {
             m=(struct model){.length=1,.reply={1}};
-            assert(smc_pro112_lid()==1 && m.command==0x10 && !memcmp(m.key,"MSLD",4));
+            assert(smc_pro112_lid()==-2 && lid112_pending && !m.commands);
+            step();
+            assert(smc_pro112_lid()==1 && lid112_reply==-2 && m.commands==1 && m.command==0x10 && !memcmp(m.key,"MSLD",4));
             transport.io=writer;
             assert(smc_pro112_keyboard_sleep(true) && !light_wire[5]);
             transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
             m=(struct model){.length=1};
-            assert(smc_pro112_lid()==0);
+            assert(smc_pro112_lid_parked()==0);
             transport.io=writer;
             assert(smc_pro112_keyboard_sleep(false) && light_wire[5]==85 && smc_air62_slider(-1)==85);
             transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
         }
+        m=(struct model){.length=1,.reply={1}};
+        assert(smc_pro112_lid()==-2 && !m.commands);
+        step();
+        clock_us+=510000;
+        assert(smc_pro112_lid()==-2 && lid112_pending); /* discard a stale close */
         m=(struct model){.length=1,.reply={2}};
+        step();
         assert(smc_pro112_lid()==-1 && smc_pro112_lid()==-1 && m.commands==1);
         transport.io=writer;
         assert(smc_quiesce() && light_commands==10 && power_trace.light_auto_off==1 && !light_wire[5]);

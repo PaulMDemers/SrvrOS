@@ -20,6 +20,19 @@ Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`. Two inventory
 passes on this machine found a readable-size candidate, one-byte
 `MSLD` of type `ui8 `. Verify its read flag and open state at runtime.
 
+**First physical attempt incomplete.** On release `3ddbae50e642c632`
+(`7bc902254`) opening the Wi-Fi list a few seconds into startup left
+the desktop visible with no input. The lid had never been closed.
+No new session survived. All 577 prior USB files matched the baseline.
+The specific cause remains unconfirmed.
+
+Retry the early Wi-Fi click first. Queue one Settings launch through
+discovery, saved join and gateway check. Start lid polling after startup.
+The desktop consumes fresh worker results without performing SMC I/O.
+Only the parked loop polls the lid synchronously. Save the initial USB
+log before display entry, omit periodic saves and finish that same
+session on exit.
+
 Use the desktop SMC worker's idle gaps and the pinned Retina presenter.
 After a stable close, park the scheduler, blank the panel and keyboard
 and halt between timed lid reads. Preserve RAM, USB Home and device

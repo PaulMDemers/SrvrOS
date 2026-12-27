@@ -19,6 +19,8 @@ bool workspace_log_start_large_capture(void);
 bool workspace_log_start_full_capture(void);
 bool workspace_log_start_sound_trial(void);
 bool workspace_log_start_extended_capture(void);
+/* Boot and exit snapshots only, without launching a periodic writer. */
+bool workspace_log_start_pro112_home(void);
 bool workspace_log_start_radio_capture(void);
 /* Separate fixed capture for all calibration cleanup rounds; ordinary limits unchanged. */
 bool workspace_log_start_cal5_capture(void);

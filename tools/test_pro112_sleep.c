@@ -14,7 +14,8 @@ static struct { int token; bool active,vm,fault; uint64_t pid,frames; } broker11
 static bool display_present_owned_staging(uint64_t pid) { return pid==2; }
 static void *process_current(void) { return &root; }
 static uint64_t process_pid(void *p) { assert(p==&root);return 2; }
-static int smc_pro112_lid(void) { return sensor; }
+static int smc_pro112_lid(void) { assert(!parked);return sensor; }
+static int smc_pro112_lid_parked(void) { assert(parked && panel);return sensor; }
 static bool scheduler_io_active(void) { return busy; }
 static bool workspace_mount_hold_valid(uint64_t token) { return token==1; }
 static bool xhci_pro112_trial_input_ready(void) { return true; }

@@ -539,15 +539,36 @@ static bool trial_write(const char key[4],const uint8_t bytes[2]) {
 }
 
 #ifdef SRVROS_PRO112_BATTERY_DESKTOP
-/* IRQ exclusion serializes a short read with the existing IO worker.
- * During suspend the scheduler remains parked even on timer interrupts.
- * Keep these synchronous probes separate from worker transaction counts. */
-static bool lid112_checked, lid112_failed;
+/* One outstanding sample. The compositor never waits for the SMC.
+ * CPU0 calls with IRQs masked. The worker holds servicing until it has
+ * published the reply, so the next poll can consume it exactly once. */
+static bool lid112_checked, lid112_failed, lid112_pending;
+static int lid112_reply=-2;
+static uint64_t lid112_tick;
+
+static bool lid112_gap(void) {
+    return transaction_boundary() && stage==4 && battery_key==AC_BEGIN &&
+        !light_busy && !light_pending && !light_closing && probe.state!=SMC_PROBE_PENDING &&
+        snapshot.state==SRV_SMC_ACTIVE;
+}
+
 int smc_pro112_lid(void) {
     if (!pro112_keys || !working || stopping || lid112_failed) return -1;
-    if (servicing || !transaction_boundary() || stage!=4 || battery_key!=AC_BEGIN ||
-        light_busy || light_pending || light_closing || probe.state==SMC_PROBE_PENDING ||
-        snapshot.state!=SRV_SMC_ACTIVE) return -2;
+    if (servicing || !lid112_gap() || lid112_pending) return -2;
+    if (lid112_reply>=0) {
+        int lid=lid112_reply;
+        lid112_reply=-2;
+        if (timer_ticks()-lid112_tick<=50) return lid;
+    }
+    if (timer_ticks()<fan_deadline) {
+        lid112_pending=true;
+        due=timer_ticks();
+        scheduler_wake_all(&wake);
+    }
+    return -2;
+}
+
+static int read_lid112(void) {
     bool info=!lid112_checked;
     if (!lid_transaction(info)) {
         lid112_failed=true;
@@ -561,6 +582,12 @@ int smc_pro112_lid(void) {
     }
     if (transport.result[0]>1) { lid112_failed=true;return -1; }
     return transport.result[0];
+}
+
+int smc_pro112_lid_parked(void) {
+    if (!pro112_keys || !working || stopping || !lid112_checked || lid112_failed ||
+        servicing || lid112_pending || !lid112_gap()) return -1;
+    return read_lid112();
 }
 
 bool smc_pro112_keyboard_sleep(bool dark) {
@@ -578,6 +605,7 @@ bool smc_pro112_keyboard_sleep(bool dark) {
 }
 #else
 int smc_pro112_lid(void) { return -1; }
+int smc_pro112_lid_parked(void) { return -1; }
 bool smc_pro112_keyboard_sleep(bool dark) { (void)dark;return false; }
 #endif
 
@@ -811,6 +839,21 @@ static void stop_at_boundary(void) {
     working=false;
 }
 static void service_transaction(void) {
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+    if (lid112_pending) {
+        /* Drop the request if a key or a fan sample became due first.
+         * The desktop will ask again. Never splice a telemetry pair. */
+        lid112_pending=false;
+        if (!stopping && lid112_gap() && timer_ticks()<fan_deadline) {
+            lid112_reply=read_lid112();
+            uint64_t f=lock();
+            lid112_tick=timer_ticks();
+            due=light_pending ? lid112_tick : fan_deadline;
+            unlock(f);
+            return;
+        }
+    }
+#endif
     if(light_enabled && transaction_boundary()) {
         if(stopping && power_trace.light_level) { air_light_step();return; }
         /* Pro writes use the idle gap after telemetry, never the gap
