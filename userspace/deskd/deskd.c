@@ -207,7 +207,9 @@ struct pixel_cache {
 struct client {
     uint64_t pid,window,identity,generation,progress,present_input,parent_window;
     int managed,retiring,cooperative_close;
-    int report_view;
+    int report_view,report_state,state_dirty;
+    unsigned pointer_shape;
+    uint64_t press_serial;
     struct desk_output_view sent_view;
     int configure,awaiting,closing,close_requested,close_request_pending,preferences_dirty;
     struct desk_packet release,brightness_reply,audio_reply,display_reply;
@@ -276,7 +278,8 @@ struct session {
     struct {uint64_t pid;struct desk_packet packet;} pending_open[LIFE_LAUNCH_SLOTS];
     unsigned pending_opens;
     int cache_pending;
-    unsigned scale,pointer_buttons;
+    unsigned scale,pointer_buttons,requested_edges;
+    uint64_t press_serial,resizing_identity;
     struct display_runtime display;
     struct desktop_scene scene;
     struct desk_image_job wallpaper_job;
@@ -768,14 +771,30 @@ static void damage_window(struct session *s,int i) {
 static int modal_child(const struct session *s,int parent) {
     if(parent<0)return -1;
     const struct client *p=session_client(s,parent);
+    if(!p->pid || !p->window)return -1;
     for(int j=0;j<session_capacity(s);j++) {
         const struct client *c=session_client(s,j);
         if(c->pid==p->pid && c->parent_window==p->window && !c->closing)return j;
     }
     return -1;
 }
+static int modal_parent(const struct session *s,int i) {
+    if(i<0)return -1;
+    const struct client *child=session_client(s,i);
+    if(child->parent_window)for(int j=0;j<session_capacity(s);j++)
+        if(session_client(s,j)->pid==child->pid && session_client(s,j)->window==child->parent_window)return j;
+    return -1;
+}
+/* Parent IDs always predate children. Only state-aware connections can
+ * nest a second modal, and every task remains rooted at its first window. */
+static int window_root(const struct session *s,int i) {
+    int parent;
+    while((parent=modal_parent(s,i))>=0)i=parent;
+    return i;
+}
 static void focus(struct session *s,int i) {
-    int child=modal_child(s,i);if(child>=0)i=child;
+    int child;
+    while((child=modal_child(s,i))>=0)i=child;
     if(s->scene.launcher_open || s->scene.calendar_open || s->scene.notifications.opened) {
         /* New admissions still change dock counts while the overlay owns focus. */
         if(s->scene.apps)desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
@@ -796,11 +815,10 @@ static void focus(struct session *s,int i) {
     s->scene.focus=i;
     if (i>=0) {
         desktop_window_at(&s->scene,i)->minimized=0;
-        if(session_client(s,i)->parent_window)for(int j=0;j<session_capacity(s);j++)
-            if(session_client(s,j)->pid==session_client(s,i)->pid && session_client(s,j)->window==session_client(s,i)->parent_window) {
-                desktop_window_at(&s->scene,j)->minimized=0;damage_window(s,j);
-                desktop_window_at(&s->scene,j)->z=++s->scene.stack_serial;
-            }
+        for(int j=window_root(s,i);j>=0 && j!=i;j=modal_child(s,j)) {
+            desktop_window_at(&s->scene,j)->minimized=0;damage_window(s,j);
+            desktop_window_at(&s->scene,j)->z=++s->scene.stack_serial;
+        }
         desktop_window_at(&s->scene,i)->z=++s->scene.stack_serial;
         damage_window(s,i);
         if((s->scene.apps || s->ram_text) && previous!=i) {
@@ -813,12 +831,6 @@ static void focus(struct session *s,int i) {
         desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,44});
         desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
     }
-}
-/* Roots represent task entries; focus() redirects to an owned modal. */
-static int window_root(const struct session *s,int i) {
-    if(i>=0 && session_client(s,i)->parent_window)for(int j=0;j<session_capacity(s);j++)
-        if(session_client(s,j)->pid==session_client(s,i)->pid && session_client(s,j)->window==session_client(s,i)->parent_window)return j;
-    return i;
 }
 static int focus_candidate(const struct session *s,int i,int hidden) {
     const struct client *c=session_client(s,i);const struct desktop_window *w=desktop_window_at(&s->scene,i);
@@ -909,9 +921,9 @@ static int resize_apply(struct session *s,int i,struct desk_rect target) {
 }
 static void minimize(struct session *s,int i) {
     i=window_root(s,i);if(i<0 || !focus_candidate(s,i,1))return;
-    int child=modal_child(s,i);
-    damage_window(s,i);desktop_window_at(&s->scene,i)->minimized=1;
-    if(child>=0) {damage_window(s,child);desktop_window_at(&s->scene,child)->minimized=1;}
+    for(int j=i;j>=0;j=modal_child(s,j)) {
+        damage_window(s,j);desktop_window_at(&s->scene,j)->minimized=1;
+    }
     focus(s,-1);focus_best(s);
     if(s->trace)desk_log("deskd: minimized identity=%llu next=%llu\n",(unsigned long long)session_client(s,i)->identity,(unsigned long long)(s->scene.focus>=0?session_client(s,s->scene.focus)->identity:0));
 }
@@ -941,6 +953,61 @@ static void maximize(struct session *s,int i) {
     global_menu_rebuild(s);
     if(s->trace) desk_log("deskd: zoom pid=%llu maximized=%d frame=%d,%d,%d,%d\n",(unsigned long long)session_client(s,i)->pid,w->maximized,w->frame.x,w->frame.y,w->frame.w,w->frame.h);
 }
+/* Fullscreen uses the same content origin as a decorated frame. The
+ * scene clips off its margins, so input, damage and surface allocation
+ * all keep using the normal client coordinates. */
+static void window_modes(struct session *s,int i,unsigned mask,unsigned value) {
+    struct desktop_window *w=desktop_window_at(&s->scene,i);
+    unsigned modes=((w->maximized&~mask)|(mask&value))&
+        (DESK_WINDOW_FULLSCREEN|DESK_WINDOW_MAXIMIZED);
+    if(modes!=(unsigned)w->maximized) {
+        struct desk_rect original=w->maximized?w->restore:w->frame;
+        struct desk_rect view=window_viewport(s,w->frame),target=original;
+        if(modes&DESK_WINDOW_FULLSCREEN) {
+            if(view.w<280 || view.h<240 || view.w>DESK_MAX_WIDTH || view.h>DESK_MAX_HEIGHT)return;
+            target=(struct desk_rect){view.x-1,view.y-44,view.w+2,view.h+45};
+        } else if(modes && !desktop_place_in(view,original,DESKTOP_MAXIMIZE_PLACEMENT,&target))return;
+        if(!resize_apply(s,i,target))return;
+        w->restore=original;
+        w->maximized=modes;
+        global_menu_rebuild(s);
+    }
+    if((mask&value&DESK_WINDOW_MINIMIZE) && s->scene.focus==i)minimize(s,i);
+}
+
+static void window_request(struct session *s,int i,const struct desk_packet *p) {
+    struct client *c=session_client(s,i);
+    struct desktop_window *w=desktop_window_at(&s->scene,i);
+    if(!c->report_state || c->closing)return;
+    if(p->width==DESK_WINDOW_CURSOR) {
+        unsigned shape=p->value;
+        if(p->generation==c->generation && !p->height &&
+           ((shape<=10 && shape!=7) || shape==12 || (shape>=DESK_SHAPE_TEXT && shape<=DESK_SHAPE_DRAG)))
+            c->pointer_shape=shape;
+        return;
+    }
+    c->state_dirty=1;
+    if(c->parent_window || modal_child(s,i)>=0 || w->minimized)return;
+    if(!p->height) {
+        if(!(p->width&~DESK_WINDOW_MODES) && !(p->value&~p->width))
+            window_modes(s,i,p->width,p->value);
+        return;
+    }
+    /* xdg edges encode vertical bits first. The desktop uses horizontal
+     * bits first. Never start capture on a late or replayed press. */
+    unsigned e=p->height;
+    if(p->width || p->value || e>10 || (e&3)==3 || w->maximized || c->awaiting ||
+       s->scene.focus!=i || !pointer_owned(s,i) || !(s->pointer_buttons&MOUSE_LEFT) ||
+       p->generation!=c->generation || !p->serial || p->serial!=c->press_serial)return;
+    s->requested_edges=((e&3)<<2)|(e>>2);
+    c->press_serial=0;
+}
+
+static unsigned window_state(const struct session *s,int i) {
+    return desktop_window_at(&s->scene,i)->maximized |
+        (s->resizing_identity==session_client(s,i)->identity?DESK_WINDOW_RESIZING:0);
+}
+
 static void arrange_window(struct session *s,int i,unsigned placement) {
     struct desktop_window *w=desktop_window_at(&s->scene,i);struct desk_rect target;
     struct desk_rect original=w->maximized?w->restore:w->frame;
@@ -2474,8 +2541,8 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
             session_child_reply(s,child)->window=p->window;session_child_reply(s,child)->value=DESK_OPEN_INVALID;
             (*session_child_reply_blocked(s,child))=0;
         }
-        if((p->value&~(DESK_OPEN_CONNECTION|DESK_OPEN_MODAL|DESK_OPEN_OUTPUT_VIEW)) ||
-           ((p->value&(DESK_OPEN_MODAL|DESK_OPEN_OUTPUT_VIEW)) && !managed) || (*session_child_mode(s,child))!=(unsigned)(managed?2:1) ||
+        if((p->value&~(DESK_OPEN_CONNECTION|DESK_OPEN_MODAL|DESK_OPEN_OUTPUT_VIEW|DESK_OPEN_WINDOW_STATE)) ||
+           ((p->value&(DESK_OPEN_MODAL|DESK_OPEN_OUTPUT_VIEW|DESK_OPEN_WINDOW_STATE)) && !managed) || (*session_child_mode(s,child))!=(unsigned)(managed?2:1) ||
            (!managed && p->window!=DESK_DEFAULT_WINDOW) || i<session_capacity(s))return;
         if(managed && p->window<=(*session_child_last_window(s,child)))return;
         (*session_child_last_window(s,child))=p->window;
@@ -2483,7 +2550,14 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         if(p->value&DESK_OPEN_MODAL) {
             for(int j=0;j<session_capacity(s);j++) {
                 const struct client *candidate=session_client(s,j);
-                if(candidate->pid==pid && candidate->window==p->generation && !candidate->parent_window && !candidate->closing)parent=j;
+                if(candidate->pid!=pid || candidate->window!=p->generation || candidate->closing)continue;
+                if(candidate->parent_window) {
+                    int root=modal_parent(s,j);
+                    if(!(p->value&DESK_OPEN_WINDOW_STATE) || !candidate->report_state || root<0 ||
+                       session_client(s,root)->parent_window || session_client(s,root)->closing ||
+                       !session_client(s,root)->report_state)continue;
+                }
+                parent=j;
             }
             if(parent<0 || modal_child(s,parent)>=0)return;
             if(s->refuse_dialogs) {
@@ -2499,6 +2573,7 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         struct desktop_window *w=desktop_window_at(&s->scene,i);
         session_client(s,i)->pid=pid;session_client(s,i)->window=p->window;session_client(s,i)->identity=++s->window_serial;session_client(s,i)->managed=managed;session_client(s,i)->clipboard.pid=pid;session_client(s,i)->clipboard.window=p->window;session_client(s,i)->preferences_dirty=s->scene.apps;
         session_client(s,i)->report_view=(p->value&DESK_OPEN_OUTPUT_VIEW)!=0;
+        session_client(s,i)->report_state=(p->value&DESK_OPEN_WINDOW_STATE)!=0;
         session_client(s,i)->cooperative_close=cooperative_process(s,pid);
         w->visible=1;w->dialog=parent>=0;session_client(s,i)->parent_window=parent<0?0:p->generation;
         for(int n=0;n<children_capacity(s);n++) if((*session_children(s,n))==pid) w->application=(*session_child_apps(s,n));
@@ -2526,6 +2601,8 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         }
         if(managed)session_child_reply(s,child)->value=DESK_OPEN_OK;
         focus(s,i);
+        if(parent<0 && session_client(s,i)->report_state)
+            window_modes(s,i,DESK_WINDOW_MODES,p->surface&DESK_WINDOW_MODES);
         /* Save/Discard/Cancel and its picker must remain interactive while
          * exiting. A late root joins cooperative shutdown, never forced close. */
         if(s->exiting && parent<0)request_close(s,i);
@@ -2536,6 +2613,7 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
     }
     if(i==session_capacity(s))return;
     struct client *c=session_client(s,i); struct desktop_window *w=desktop_window_at(&s->scene,i);
+    if(p->type==DESK_WINDOW_REQUEST) {window_request(s,i,p);return;}
     if(p->type==DESK_TEXT_DROP) {receive_text_drop(s,i,p);return;}
     if(p->type==DESK_DISPLAY) {display_received(s,i,p);return;}
     if(p->type==DESK_RESIZE_REFUSED) {
@@ -2808,14 +2886,21 @@ static void service(struct session *s) {
             }
             struct desk_packet p=desk_packet_new(DESK_CONFIGURE);
             p.generation=c->generation;p.value=session_scale(s);
+            if(c->report_state)p.serial=window_state(s,i);
             if(desktop_window_at(&s->scene,i)->application==DESK_APP_FILES && !c->parent_window) {
                 int slot=child_index(s,c->pid);
                 if(slot>=0)strcpy(p.text,session_child_extensions(s,slot));
             }
             p.width=desktop_window_at(&s->scene,i)->frame.w-2; p.height=desktop_window_at(&s->scene,i)->frame.h-45;
             if(!control_send(s,i,&p)) continue;
-            c->configure=0;c->sent_generation=c->generation;
+            c->configure=0;c->state_dirty=0;c->sent_generation=c->generation;
             c->sent_frame=desktop_window_at(&s->scene,i)->frame;c->sent_restore=desktop_window_at(&s->scene,i)->restore;c->sent_maximized=desktop_window_at(&s->scene,i)->maximized;
+        }
+        if(c->report_state && c->state_dirty && !c->closing) {
+            struct desk_packet state=desk_packet_new(DESK_WINDOW_STATE);
+            state.value=window_state(s,i);state.generation=c->generation;
+            if(!control_send(s,i,&state))continue;
+            c->state_dirty=0;
         }
         if(c->pointer_cancel_pending && !c->closing) {
             struct desk_packet p=desk_packet_new(DESK_POINTER);
@@ -2966,7 +3051,7 @@ static int session_quiescent(const struct session *s) {
         const struct client *c=session_client(s,i);
         if(!c->pid) continue;
         if(c->clipboard.reading || c->clipboard.reply.type ||
-           c->configure || c->awaiting || c->closing || c->close_requested ||
+           c->configure || c->awaiting || c->state_dirty || c->closing || c->close_requested ||
            c->preferences_dirty || c->release.type || c->brightness_reply.type ||
            c->audio_reply.type || c->display_reply.type || c->wallpaper_reply_serial || c->wallpaper_invalidated ||
            c->input_count || c->input_blocked ||
@@ -2979,7 +3064,7 @@ static int hit(struct session *s,int x,int y) {
     for(int n=session_capacity(s)-1;n>=0;n--) {
         int i=order[n];struct desktop_window *w=desktop_window_at(&s->scene,i);
         if(!w->visible || w->minimized) continue;
-        struct desk_rect r=w->frame;
+        struct desk_rect r=(w->maximized&DESK_WINDOW_FULLSCREEN)?desktop_body(w->frame):w->frame;
         if(x>=r.x && y>=r.y && x<r.x+r.w && y<r.y+r.h) return i;
     }
     return -1;
@@ -2991,7 +3076,7 @@ static int resize_hit(struct session *s,int x,int y,unsigned *edges) {
     for(int n=session_capacity(s)-1;n>=0;n--) {
         int i=order[n];struct desktop_window *w=desktop_window_at(&s->scene,i);
         if(!w->visible || w->minimized)continue;
-        struct desk_rect r=w->frame;
+        struct desk_rect r=(w->maximized&DESK_WINDOW_FULLSCREEN)?desktop_body(w->frame):w->frame;
         if(x>=r.x && y>=r.y && x<(int64_t)r.x+r.w && y<(int64_t)r.y+r.h)return -1;
         unsigned e=desktop_resize_hit(r,x,y);
         if(e) { if(!w->maximized && !session_client(s,i)->closing && modal_child(s,i)<0) {*edges=e;return i;} return -1; }
@@ -3052,7 +3137,7 @@ static int dock_activate(struct session *s,unsigned app) {
     return found;
 }
 static int global_click(struct session *s,int x,int y) {
-    if(!s->scene.apps) return 0;
+    if(!s->scene.apps || desktop_fullscreen_at(&s->scene,x,y)) return 0;
     if(s->scene.wifi[0] && desk_widget_contains(desktop_wifi_rect(s->damage.width,s->scene.clock),x,y)) {
         spawn_app(s,DESK_APP_SETTINGS,"--wifi");return 1;
     }
@@ -3072,7 +3157,7 @@ static int global_click(struct session *s,int x,int y) {
     return desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y);
 }
 static bool scroll_at(struct session *s,int x,int y,int wx,int wy) {
-    if(s->scene.apps && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return false;
+    if(s->scene.apps && !desktop_fullscreen_at(&s->scene,x,y) && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return false;
     int i=hit(s,x,y);
     if (i<0 || session_client(s,i)->closing || modal_child(s,i)>=0) return false;
     struct desktop_window *w=desktop_window_at(&s->scene,i);
@@ -3138,7 +3223,7 @@ static int context_key(const struct srv_key_event *key) {
         ((key->usage==SRV_KEY_F10 && (key->modifiers&SRV_KEY_SHIFT)) || key->usage==0x65);
 }
 static void context_at(struct session *s,int x,int y,int keyboard) {
-    if(!keyboard && s->scene.apps) {
+    if(!keyboard && s->scene.apps && !desktop_fullscreen_at(&s->scene,x,y)) {
         unsigned app=desktop_dock_hit(&s->scene,s->damage.width,s->damage.height,x,y);
         if(app) {dock_windows(s,app);return;}
         if(desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return;
@@ -3161,8 +3246,9 @@ static void context_at(struct session *s,int x,int y,int keyboard) {
 /* Bind a release to the exact visible editor window. Neither the Files
  * client nor a delayed reply gets to pick a destination by PID or title. */
 static int drop_target(struct session *s,int x,int y) {
-    if(y<44 || s->scene.launcher_open || s->scene.calendar_open || s->scene.notifications.opened ||
-       desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return -1;
+    if(s->scene.launcher_open || s->scene.calendar_open || s->scene.notifications.opened)return -1;
+    if(!desktop_fullscreen_at(&s->scene,x,y) && (y<44 ||
+       desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y)))return -1;
     int i=hit(s,x,y);
     if(i<0 || modal_child(s,i)>=0)return -1;
     struct client *c=session_client(s,i);
@@ -3271,7 +3357,7 @@ static void pointer_at(struct session *s,int x,int y,unsigned buttons,int presse
         if (!(buttons&MOUSE_LEFT)) s->pointer_blocked=0;
         return;
     }
-    if(!s->pointer_pid && s->scene.apps && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return;
+    if(!s->pointer_pid && s->scene.apps && !desktop_fullscreen_at(&s->scene,x,y) && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return;
     if (pressed && !s->pointer_pid) {
         s->drop.source=0;s->drop.start_x=x;s->drop.start_y=y;
         int i=hit(s,x,y);
@@ -3293,6 +3379,10 @@ static void pointer_at(struct session *s,int x,int y,unsigned buttons,int presse
         struct desk_packet p=desk_packet_new(DESK_POINTER);
         p.x=x-desktop_window_at(&s->scene,i)->frame.x-1; p.y=y-desktop_window_at(&s->scene,i)->frame.y-44;
         p.generation=session_client(s,i)->generation;
+        if(pressed && session_client(s,i)->report_state) {
+            if(!++s->press_serial)++s->press_serial;
+            p.serial=session_client(s,i)->press_serial=s->press_serial;
+        }
         p.value=(buttons&MOUSE_LEFT?DESK_POINTER_LEFT:0)|(pressed?DESK_POINTER_PRESS:0);
         if(!buttons && s->scene.apps && s->scene.focus==i && !session_client(s,i)->parent_window &&
            (abs(x-s->drop.start_x)>=6 || abs(y-s->drop.start_y)>=6)) {
@@ -5237,6 +5327,16 @@ int main(int argc,char **argv) {
             }
         }
         unsigned snap_from=s.scene.snap_preview;
+        if(s.requested_edges) {
+            int i=s.scene.focus;
+            if(i>=0 && pointer_owned(&s,i) && (buttons&MOUSE_LEFT) && drag<0 && resize<0) {
+                resize=i;resize_identity=session_client(&s,i)->identity;
+                resize_edges=s.requested_edges;resize_start=resize_last=desktop_window_at(&s.scene,i)->frame;
+                resize_x=s.drop.start_x;resize_y=s.drop.start_y;
+                pointer_cancel(&s);
+            }
+            s.requested_edges=0;
+        }
         int cursor_changed=0,window_moved=0;
         long poll_clock=timed?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
@@ -5341,7 +5441,8 @@ int main(int argc,char **argv) {
                 cancel_input(&s,e.buttons);
                 if(apps) global_menu_result(&s,desk_menu_pointer(&s.scene.menu,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL}));
             }
-            if(apps && drag<0 && resize<0 && !s.pointer_pid && !(e.flags&MOUSE_CANCEL)) {
+            if(apps && drag<0 && resize<0 && !s.pointer_pid && !(e.flags&MOUSE_CANCEL) &&
+               (s.scene.menu.open>=0 || !desktop_fullscreen_at(&s.scene,x,y))) {
                 if(e.wheel_y)global_menu_result(&s,desk_menu_scroll(&s.scene.menu,e.wheel_y));
                 struct desk_menu_result result=desk_menu_pointer(&s.scene.menu,(struct desk_widget_event){
                     .type=DESK_WIDGET_POINTER,.x=x,.y=y,.down=(e.buttons&MOUSE_LEFT)!=0,
@@ -5481,6 +5582,30 @@ int main(int argc,char **argv) {
                 !(apps && desk_widget_contains(desktop_dock_frame(&s.scene,canvas.width,canvas.height),s.scene.cursor_x,s.scene.cursor_y)) &&
                 s.scene.cursor_y>=44)
                 (void)resize_hit(&s,s.scene.cursor_x,s.scene.cursor_y,&shape);
+            uint64_t resizing=resize>=0?resize_identity:0;
+            if(s.resizing_identity!=resizing) {
+                for(int j=0;j<session_capacity(&s);j++) {
+                    struct client *client=session_client(&s,j);
+                    if(client->report_state && (client->identity==resizing || client->identity==s.resizing_identity))
+                        client->state_dirty=1;
+                }
+                s.resizing_identity=resizing;
+            }
+            if(!shape && drag<0 && resize<0 && !s.pointer_blocked && !s.context_down &&
+               !desk_popup_active(&s.scene.context) && !s.scene.launcher_open && !s.scene.calendar_open &&
+               !s.scene.notifications.opened && s.scene.menu.open<0) {
+                int cx=s.scene.cursor_x,cy=s.scene.cursor_y;
+                int i=hit(&s,cx,cy);
+                if(i>=0 && desk_widget_contains(desktop_body(desktop_window_at(&s.scene,i)->frame),cx,cy) &&
+                   (desktop_fullscreen_at(&s.scene,cx,cy) ||
+                    (cy>=44 && !desk_widget_contains(desktop_dock_frame(&s.scene,canvas.width,canvas.height),cx,cy)))) {
+                    shape=session_client(&s,i)->pointer_shape;
+                    if(shape==DESK_SHAPE_DRAG)shape=0;
+                }
+                int owner=s.scene.focus;
+                if(owner>=0 && pointer_owned(&s,owner) && session_client(&s,owner)->pointer_shape==DESK_SHAPE_DRAG)
+                    shape=(s.modifiers&SRV_KEY_SHIFT)?DESK_SHAPE_MOVE:DESK_SHAPE_COPY;
+            }
             cursor_shape(&s,shape);
         }
         if (io_mode) {

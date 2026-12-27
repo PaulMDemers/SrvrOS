@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "../wayland/document_picker.h"
 #include <string.h>
 
 /* The desktop supplies the frame and a 420x240 modal client area. */
@@ -20,36 +21,47 @@ typedef struct {
     GtkEntry *name;
     GtkLabel *folder;
     GtkListStore *files;
+    GtkTreeView *tree;
     char *dir;
 } Picker;
 
 enum { NAME, DISPLAY, COLUMNS };
 
+typedef struct {
+    const char *folder;
+    GtkListStore *files;
+} Entries;
+
+static void append_entry(void *data, const char *name) {
+    Entries *items = data;
+    if (!g_utf8_validate(name, -1, NULL)) return;
+    g_autofree char *path = g_build_filename(items->folder, name, NULL);
+    gboolean folder = g_file_test(path, G_FILE_TEST_IS_DIR);
+    g_autofree char *display = folder ? g_strconcat(name, "/", NULL) : g_strdup(name);
+    gtk_list_store_insert_with_values(items->files, NULL, -1, NAME, name, DISPLAY, display, -1);
+}
+
 static void browse(Picker *p, const char *dir) {
-    g_autoptr(GError) error = NULL;
-    g_autoptr(GDir) entries = g_dir_open(dir, 0, &error);
-    if (!entries) {
-        gtk_label_set_text(p->folder, error->message);
+    Entries items = {dir, gtk_list_store_new(COLUMNS, G_TYPE_STRING, G_TYPE_STRING)};
+    int error = picker_list(dir, &items, append_entry);
+    if (error) {
+        gtk_label_set_text(p->folder, g_strerror(error));
+        g_object_unref(items.files);
         return;
     }
     g_free(p->dir);
     p->dir = g_strdup(dir);
     gtk_label_set_text(p->folder, dir);
-    gtk_list_store_clear(p->files);
+    gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(items.files), NAME, GTK_SORT_ASCENDING);
+    gtk_tree_view_set_model(p->tree, GTK_TREE_MODEL(items.files));
+    g_object_unref(p->files);
+    p->files = items.files;
     gtk_entry_set_text(p->name, "");
-    const char *name;
-    while ((name = g_dir_read_name(entries))) {
-        if (name[0] == '.' || !g_utf8_validate(name, -1, NULL)) continue;
-        g_autofree char *path = g_build_filename(dir, name, NULL);
-        gboolean folder = g_file_test(path, G_FILE_TEST_IS_DIR);
-        g_autofree char *display = folder ? g_strconcat(name, "/", NULL) : g_strdup(name);
-        gtk_list_store_insert_with_values(p->files, NULL, -1, NAME, name, DISPLAY, display, -1);
-    }
 }
 
 static void up(GtkButton *button, Picker *p) {
     (void)button;
-    if (!p->dir || !strcmp(p->dir, "/fat")) return;
+    if (!p->dir || !strcmp(p->dir, PICKER_ROOT)) return;
     g_autofree char *parent = g_path_get_dirname(p->dir);
     browse(p, parent);
 }
@@ -89,8 +101,8 @@ char *choose_document(GtkWindow *parent, const char *current, gboolean save) {
     gtk_box_pack_start(box, row, FALSE, FALSE, 0);
 
     p.files = gtk_list_store_new(COLUMNS, G_TYPE_STRING, G_TYPE_STRING);
-    gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(p.files), NAME, GTK_SORT_ASCENDING);
     GtkWidget *tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(p.files));
+    p.tree = GTK_TREE_VIEW(tree);
     gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(tree), FALSE);
     gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(tree), -1, "Name",
                                                 gtk_cell_renderer_text_new(), "text", DISPLAY, NULL);
@@ -104,9 +116,9 @@ char *choose_document(GtkWindow *parent, const char *current, gboolean save) {
     gtk_entry_set_activates_default(p.name, TRUE);
     gtk_box_pack_start(box, GTK_WIDGET(p.name), FALSE, FALSE, 0);
 
-    g_autofree char *start = current ? g_path_get_dirname(current) : g_strdup("/fat/tmp");
+    g_autofree char *start = current ? g_path_get_dirname(current) : g_canonicalize_filename(PICKER_START, NULL);
     browse(&p, start);
-    if (!p.dir) browse(&p, "/fat");
+    if (!p.dir) browse(&p, PICKER_ROOT);
     if (save && current) {
         g_autofree char *base = g_path_get_basename(current);
         gtk_entry_set_text(p.name, base);
@@ -118,8 +130,8 @@ char *choose_document(GtkWindow *parent, const char *current, gboolean save) {
     while (gtk_dialog_run(p.dialog) == GTK_RESPONSE_ACCEPT) {
         const char *input = gtk_entry_get_text(p.name);
         if (!*input) continue;
-        g_autofree char *path = g_canonicalize_filename(input, p.dir ? p.dir : "/fat");
-        if (strcmp(path, "/fat") && !g_str_has_prefix(path, "/fat/")) {
+        g_autofree char *path = g_canonicalize_filename(input, p.dir ? p.dir : PICKER_ROOT);
+        if (!picker_location(path)) {
             gtk_label_set_text(p.folder, "Choose a location on /fat.");
         } else if (g_file_test(path, G_FILE_TEST_IS_DIR)) {
             browse(&p, path);

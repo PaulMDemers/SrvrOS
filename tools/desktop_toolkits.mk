@@ -13,7 +13,8 @@ $(QT_EDITOR_ELF): private export LD_LIBRARY_PATH := $(QT_HOST_PREFIX)/lib/x86_64
 endif
 # SDK staging replaces the entire sysroot. Do not let a parallel Ninja
 # compile start until both the C++ headers and link response are ready.
-$(QT_EDITOR_ELF): userspace/qt/editor.cpp userspace/qt/platform.h userspace/wayland/document_drop.h | $(SDK_CXX_LINK)
+$(QT_EDITOR_ELF): userspace/qt/editor.cpp userspace/qt/platform.h userspace/qt/document_picker.h \
+    userspace/wayland/document_picker.h userspace/wayland/document_drop.h | $(SDK_CXX_LINK)
 	ninja -C build/qt/native/target -j2 srvros_editor
 endif
 TOOLKIT_PORTS := build/gtk3/prefix/lib/libgtk-3.a build/gtk3/prefix/share/glib-2.0/schemas/gschemas.compiled \

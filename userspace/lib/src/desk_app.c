@@ -257,12 +257,18 @@ int desk_window_open(struct desk_connection *c,struct desk_app *a,const char *ti
 }
 int desk_window_open_dialog(struct desk_connection *c,struct desk_app *a,struct desk_app *parent,
     const char *title,uint32_t width,uint32_t height) {
-    if(!c || !parent || parent->connection!=c || parent->parent_window || parent->opening ||
+    if(!c || !parent || parent->connection!=c || parent->opening ||
        parent->closing || parent->closed || parent->failed)return -1;
+    if(parent->parent_window) {
+        struct desk_app *root=c->windows;
+        while(root && root->window!=parent->parent_window)root=root->next;
+        if(!root || root->closing || root->closed || root->parent_window ||
+           !(root->open_request.value&parent->open_request.value&DESK_OPEN_WINDOW_STATE))return -1;
+    }
     for(struct desk_app *w=c->windows;w;w=w->next)if(w->parent_window==parent->window)return -1;
     if(desk_window_open(c,a,title,width,height))return -1;
     a->parent_window=parent->window;a->open_request.generation=parent->window;
-    a->open_request.value|=DESK_OPEN_MODAL;return 0;
+    a->open_request.value|=DESK_OPEN_MODAL|(parent->open_request.value&DESK_OPEN_WINDOW_STATE);return 0;
 }
 static int live_dialog(struct desk_app *parent) {
     for(struct desk_app *w=parent->connection->windows;w;w=w->next)

@@ -141,6 +141,8 @@ static void copy(size_t size) {
     desk_clipboard_copy(&clip.native, clip.focus->server, clip.bytes, size, tick());
 }
 
+int clipboard_pending(void) { return clip.fd >= 0 || clip.native.mode; }
+
 void clipboard_pump(void) {
     if (desk_clipboard_tick(&clip.native, tick()) < 0) reset_selection();
     if (clip.fd < 0) return;

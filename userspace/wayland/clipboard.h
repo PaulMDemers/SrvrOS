@@ -10,6 +10,7 @@ void clipboard_focus(struct desk_app *window);
 void clipboard_input(uint32_t serial);
 int clipboard_recent_input(uint32_t serial);
 void clipboard_packet(const struct desk_packet *packet);
+int clipboard_pending(void);
 void clipboard_pump(void);
 
 #endif

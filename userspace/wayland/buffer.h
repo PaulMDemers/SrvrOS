@@ -4,6 +4,23 @@
 #include <stdint.h>
 #include <wayland-server-protocol.h>
 
+/* Pending surface damage is double buffered. Clip in 64 bits before
+ * unioning client rectangles. Empty means use the conservative full copy. */
+struct buffer_damage {
+    uint32_t left, top, right, bottom;
+};
+
+static inline void buffer_damage_add(struct buffer_damage *d, int32_t x, int32_t y,
+                                     int32_t width, int32_t height) {
+    int64_t right = (int64_t)x + width, bottom = (int64_t)y + height;
+    if (width <= 0 || height <= 0 || right <= 0 || bottom <= 0) return;
+    uint32_t left = x < 0 ? 0 : (uint32_t)x, top = y < 0 ? 0 : (uint32_t)y;
+    if (!d->right || left < d->left) d->left = left;
+    if (!d->bottom || top < d->top) d->top = top;
+    if (right > d->right) d->right = (uint32_t)right;
+    if (bottom > d->bottom) d->bottom = (uint32_t)bottom;
+}
+
 struct buffer_state {
     uint32_t scale, transform;
 };

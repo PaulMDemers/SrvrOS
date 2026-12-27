@@ -1,5 +1,6 @@
 // A small raster Qt editor for the private Wayland session.
 #include "platform.h"
+#include "document_picker.h"
 #ifdef __SRVROS__
 #include "../wayland/document_drop.h"
 #include <QtCore/QSocketNotifier>
@@ -125,11 +126,9 @@ class Editor final : public QMainWindow {
 
     QString askPath(bool saveAs)
     {
-        bool accepted = false;
-        QString name = QInputDialog::getText(this, saveAs ? tr("Save As") : tr("Open"),
-            tr("File path"), QLineEdit::Normal, path, &accepted);
+        QString name = chooseDocument(this, path, saveAs);
         text->setFocus();
-        return accepted ? name : QString();
+        return name;
     }
 
     bool save(bool saveAs = false)
@@ -254,6 +253,10 @@ public:
         edit->addSeparator();
         edit->addAction(tr("&Find…"), QKeySequence::Find, this, [this] { find(true); });
         edit->addAction(tr("Find &Next"), QKeySequence::FindNext, this, [this] { find(false); });
+        auto *view = menuBar()->addMenu(tr("&View"));
+        view->addAction(tr("&Full Screen"), QKeySequence(Qt::Key_F11), this, [this] {
+            setWindowState(windowState() ^ Qt::WindowFullScreen);
+        });
         updatePosition();
         updateTitle();
         text->setFocus();

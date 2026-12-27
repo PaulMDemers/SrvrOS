@@ -7,16 +7,18 @@ document windows and their transient dialogs through one connection dispatcher.
 ## Modal dialog windows
 
 `desk_window_open_dialog(connection, child, parent, title, width, height)` queues
-an acknowledged window open. The parent must be admitted in the same connection,
-not closing and not itself a dialog. One child per parent and one ownership level
-are supported. A sibling document or unrelated application remains usable.
+an acknowledged window open. The parent must be live and admitted in the
+same connection. Each parent supports one child. By default only a document
+can own a dialog. Windows that opt in to `DESK_OPEN_WINDOW_STATE` also
+allow that dialog to own one more dialog. The library propagates this flag
+down the chain. A sibling document or unrelated application remains usable.
 `OPEN.value` combines CONNECTION and MODAL; `OPEN.generation` identifies the
 parent's window ID. The compositor validates that parent against the authenticated
-PID. Unknown, closed, nested, duplicate and foreign parents are refused.
+PID. Unknown, closed, duplicate, over-depth and foreign parents are refused.
 
-Activation of a blocked parent selects its child, restores it if minimized and
-raises the parent below it. Pointer, scroll and context actions cannot reach a
-blocked parent. Dialog close restores its parent only if the dialog held focus;
+Activation of a blocked parent selects its deepest child and restores
+the chain with each parent immediately below its child. Pointer, scroll
+and context actions cannot reach a blocked parent. Dialog close restores its parent only if the dialog held focus;
 it does not steal focus back from a different app. Parent lifetime cannot finish
 before its children: the connection closes a child before sending its parent's
 CLOSE and refuses parent disposal until child records are disposed.
@@ -96,14 +98,14 @@ can select a new instance before delivery. An unacknowledged timeout reports
 uncertainty and disables that service registration rather than blindly replaying
 an open that might already have succeeded. App/window death removes registration. Desktop exit declines new launches;
 a refused delivery cannot reopen an app behind a pending desktop shutdown.
-No generic external-app portal, filesystem permission boundary, nested modal
-hierarchy or stable external ABI is promised by these APIs.
+No generic external-app portal, filesystem permission boundary, arbitrary dialog
+depth or stable external ABI is promised by these APIs.
 
 ## Validation
 
-Host connection tests cover same-owner admission, duplicate/nested/foreign
-refusal, child-before-parent retirement/disposal, sequential quit cancellation,
-path ownership/offset checks, stale rejection and acknowledgement retry. Kernel
+Host connection tests cover same-owner admission, depth limits, duplicate and
+foreign parent refusal, child-before-parent retirement/disposal, sequential
+quit cancellation, path ownership/offset checks, stale rejection and acknowledgement retry. Kernel
 GUI tests reject client-forged open-document delivery. The actual Text/Preview
 and lifecycle VM fixtures check consumers and saved data; the machine record owns
 physical acceptance of a specific payload.

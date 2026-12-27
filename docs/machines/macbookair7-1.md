@@ -3,6 +3,28 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Wayland desktop integration
+
+2026-12-27. OS base `d2db8a691`, ports `78ccd53`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. Scope covers xdg-shell window requests, dialog and popup
+handling, cursor feedback, editor file selection and bridge repaint work.
+Built the toolkit desktop ISO and checked both editor clients and bridges
+against the staged bundles in the exFAT image. The host session, scene,
+overdraw, GUI and desk-app tests and the Linux GTK and Qt bridge tests
+passed. GTK to Qt and Qt to GTK copy and move passed on disposable Q35
+disks before the final independent child-surface adjustment.
+
+In Q35, a fullscreen configure alone left a stale 480×320 frame visible
+while Qt prepared its new canvas. The [window test](../wayland.md#window-controls)
+now waits for a 1280×800 buffer and samples the screen beyond the previous
+bounds. The isolated Qt run took about eight seconds from the first
+full-size buffer to visible repaint. The combined 512 MiB Q35 run passed
+with `--windows --gtk-editor --editor` after waiting for editor focus on
+dialog dismissal. It covered window state and interactive resize, child
+stacking, cursor changes, both editors' fullscreen pixels, browsing and
+saved file contents. Native idle waits appeared for all four clients.
+No physical staging.
+
 ## Native Qt selection transfers
 
 2026-12-27. OS base `51c7b2c33`, ports `78ccd53`. A clean Qt 6.10.2

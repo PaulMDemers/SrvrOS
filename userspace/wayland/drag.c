@@ -324,6 +324,8 @@ int drag_export(struct desk_app *app, const struct desk_packet *release) {
     return 1;
 }
 
+int drag_pending(void) { return drag.device || relay.state; }
+
 void drag_pump(void) {
     if (!relay.state) return;
     if (srv_monotonic_us() >= relay.deadline) { end(0); return; }

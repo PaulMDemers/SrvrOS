@@ -756,6 +756,78 @@ static void output_view_tests(void) {
     assert(view_count==2 && delivered_view.x==701 && s.clients[0].generation==1);
     forget(&s,0);
 }
+static void nested_window_tests(void) {
+    struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
+    alive=1;queue_full=0;send_allow=-1;sends=0;
+    desk_damage_init(&s.damage,1280,800);
+    struct desk_packet q=desk_packet_new(DESK_OPEN);
+    q.value=DESK_OPEN_CONNECTION|DESK_OPEN_WINDOW_STATE;q.width=400;q.height=280;
+    for(int n=0;n<3;n++) {
+        q.window=n+1;q.generation=n;
+        incoming(&s,42,&q);service(&s);
+        assert(s.clients[n].pid==42 && s.scene.focus==n && window_root(&s,n)==0);
+        q.value|=DESK_OPEN_MODAL;
+    }
+    q.window=4;q.generation=3;
+    incoming(&s,42,&q);service(&s);
+    assert(!s.clients[3].pid);
+    minimize(&s,2);assert(s.scene.focus<0);
+    for(int n=0;n<3;n++)assert(s.scene.windows[n].minimized);
+    focus(&s,0);assert(s.scene.focus==2);
+    for(int n=0;n<3;n++)assert(!s.scene.windows[n].minimized);
+    forget(&s,2);assert(s.scene.focus==1);
+    forget(&s,1);assert(s.scene.focus==0);
+    forget(&s,0);
+}
+
+static void window_state_tests(void) {
+    struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
+    alive=1;queue_full=0;send_allow=-1;sends=0;
+    desk_damage_init(&s.damage,1280,800);
+    struct desk_packet q=desk_packet_new(DESK_OPEN);
+    q.value=DESK_OPEN_CONNECTION|DESK_OPEN_WINDOW_STATE;q.width=400;q.height=280;
+    q.surface=DESK_WINDOW_MAXIMIZED;
+    incoming(&s,42,&q);service(&s);
+    struct desktop_window *w=&s.scene.windows[0];
+    struct client *c=&s.clients[0];
+    assert(w->maximized==DESK_WINDOW_MAXIMIZED && w->restore.w==402 && w->restore.h==325);
+    assert(sent[1]==DESK_CONFIGURE && sent_serials[1]==DESK_WINDOW_MAXIMIZED);
+    struct desk_rect placed=w->frame,normal=w->restore;
+    w->visible=1;c->awaiting=0;
+    q=desk_packet_new(DESK_WINDOW_REQUEST);
+    q.width=q.value=DESK_WINDOW_FULLSCREEN;
+    incoming(&s,43,&q);assert(w->maximized==DESK_WINDOW_MAXIMIZED);
+    incoming(&s,42,&q);
+    assert(w->maximized==(DESK_WINDOW_FULLSCREEN|DESK_WINDOW_MAXIMIZED));
+    struct desk_rect body=desktop_body(w->frame);
+    assert(!body.x && !body.y && body.w==1280 && body.h==800);
+    assert(desktop_fullscreen_at(&s.scene,0,0) && hit(&s,1279,799)==0);
+    assert(!global_click(&s,640,780));
+    uint64_t generation=c->generation;
+    incoming(&s,42,&q);assert(generation==c->generation);
+    q.value=0;incoming(&s,42,&q);
+    assert(!memcmp(&w->frame,&placed,sizeof(placed)) && w->maximized==DESK_WINDOW_MAXIMIZED);
+    q.width=DESK_WINDOW_MAXIMIZED;incoming(&s,42,&q);
+    assert(!w->maximized && !memcmp(&w->frame,&normal,sizeof(normal)));
+    service(&s);c->awaiting=0;
+    s.pointer_buttons=MOUSE_LEFT;
+    pointer_at(&s,120,160,MOUSE_LEFT,1);
+    assert(c->press_serial);
+    q.width=0;q.height=10;q.serial=c->press_serial+1;q.generation=c->generation;
+    incoming(&s,42,&q);assert(!s.requested_edges);
+    q.serial=c->press_serial;q.height=7;
+    incoming(&s,42,&q);assert(!s.requested_edges);
+    q.height=10;incoming(&s,42,&q);
+    assert(s.requested_edges==(DESKTOP_RESIZE_RIGHT|DESKTOP_RESIZE_BOTTOM));
+    s.requested_edges=0;incoming(&s,42,&q);assert(!s.requested_edges);
+    pointer_cancel(&s);
+    q=desk_packet_new(DESK_WINDOW_REQUEST);
+    q.width=q.value=DESK_WINDOW_MINIMIZE;
+    incoming(&s,42,&q);assert(w->minimized && s.scene.focus<0);
+    focus(&s,0);assert(!w->minimized);
+    forget(&s,0);
+}
+
 static void toolkit_launcher(void) {
     static struct lifecycle_worker worker;
     struct session s={.scene={.focus=-1,.apps=1},.worker=&worker};
@@ -2092,7 +2164,7 @@ int main(int argc,char **argv) {
     retired_cache_reuse();
     clipboard_client_retirement();
     delayed_control_delivery();
-    output_view_tests();
+    output_view_tests();window_state_tests();nested_window_tests();
     toolkit_launcher();
     connection_lifetime();
     shutdown_dialog_lifetime();

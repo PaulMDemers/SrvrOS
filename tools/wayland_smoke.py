@@ -256,8 +256,11 @@ def main():
     parser.add_argument('--qt', action='store_true', help='also exercise the static Qt Widgets client')
     parser.add_argument('--editor', action='store_true', help='exercise the static Qt text editor')
     parser.add_argument('--kernel', type=Path, help='stage this kernel in the disposable ISO')
+    parser.add_argument('--windows', action='store_true', help='exercise client window requests on the default display')
     parser.add_argument('--extend', action='store_true', help='exercise VirtIO hotplug with a Wayland client')
     args = parser.parse_args()
+    if args.extend and args.windows:
+        parser.error('--windows expects the default single display')
     graphics = PANGO if args.pango else CAIRO if args.cairo else None
     if args.gtk_deps:
         graphics = GTK_DEPS
@@ -343,6 +346,37 @@ def main():
                     qmp.call('human-monitor-command', {'command-line': f'sendkey {keys}'})
                     time.sleep(.3)
 
+                def browse_folders(name):
+                    # The same dialog must remain open when accepting a folder.
+                    for code in ('dot', 'dot', 'ret'):
+                        key(code)
+                    shot(name + '-root')
+                    for code in ('t', 'm', 'p', 'ret'):
+                        key(code)
+                    shot(name + '-tmp')
+
+                def check_fullscreen(name):
+                    key('f11')
+                    wait(b'wayland-test: configured 1280x800 fullscreen=1')
+                    # deskd can publish a padded snapshot while the client
+                    # reallocates the old 480x320 backing store. A configure
+                    # alone does not prove the editor painted the new size.
+                    wait(b'wayland-test: fullscreen buffer 1280x800')
+                    frame = name + '-fullscreen'
+                    deadline = time.monotonic() + 25
+                    while True:
+                        shot(frame)
+                        with Image.open(OUT / f'{frame}.ppm') as image:
+                            if all(min(image.getpixel(point)) > 200 for point in
+                                   ((1200, 120), (640, 680), (1200, 710))):
+                                image.save(OUT / f'{frame}.png')
+                                break
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError(f'{name} did not paint the fullscreen canvas')
+                    key('f11')
+                    wait(b'wayland-test: configured 480x320 fullscreen=0')
+                    time.sleep(.8)
+
                 wait(b'srv> ', 100)
                 if args.gtk:
                     serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/HelloGtk.app\n')
@@ -377,6 +411,8 @@ def main():
                     wait(b'deskd: opened pid=')
                     wait(b'wayland-test: clipboard read 0 bytes')
                     shot('gtk-editor')
+                    if args.windows:
+                        check_fullscreen('gtk-editor')
                     key('g')
                     wait(b'wayland-test: title=[*Untitled ')
                     for code in ('t', 'k', 'ret', 'o', 's', 'ctrl-a', 'ctrl-c'):
@@ -405,6 +441,8 @@ def main():
                     wait(b'parent=1')
                     wait(b'wayland-test: clipboard read 6 bytes')
                     shot('gtk-save')
+                    if args.windows:
+                        browse_folders('gtk-picker')
                     for code in ('n', 'o', 't', 'e', 'ret'):
                         key(code)
                     wait(b'wayland-test: title=[note ', 8)
@@ -493,6 +531,33 @@ def main():
                     check_cairo('day')
                 check_image('day', (245, 141, 101), (39, 135, 154))
                 check_text('day', args.pango)
+                if args.windows:
+                    key('s')
+                    shot('layer-desync')
+                    with Image.open(OUT / 'layer-desync.ppm') as frame:
+                        if frame.getpixel((42, 112)) != (239, 45, 180):
+                            raise RuntimeError('Child failed to paint before parent commit')
+                    for name in ('above', 'below', 'removed'):
+                        key('s')
+                        wait(b'wldemo: frame 480x320 night=0 released=1')
+                        shot('layer-' + name)
+                        with Image.open(OUT / f'layer-{name}.ppm') as frame:
+                            if (frame.getpixel((42, 128)) == (239, 45, 180)) != (name == 'above'):
+                                raise RuntimeError(f'Unexpected child stacking at {name}')
+                    for command, size, state in [
+                            ('m', '1262x623', 'max=1 fullscreen=0'),
+                            ('f', '1280x800', 'max=1 fullscreen=1'),
+                            ('f', '1262x623', 'max=1 fullscreen=0'),
+                            ('m', '480x320', 'max=0 fullscreen=0')]:
+                        key(command)
+                        wait(f'wldemo: size {size} {state}'.encode())
+                        wait(f'wldemo: frame {size} night=0 released=1'.encode())
+                        if size == '1280x800':
+                            shot('fullscreen')
+                    key('i')
+                    wait(b'wldemo: keyboard leave')
+                    key('alt-tab')
+                    wait(b'wldemo: keyboard enter')
                 qmp.mouse(154, 145)
                 qmp.mouse(0, 0, 1)
                 qmp.mouse(0, 0, 0)
@@ -568,6 +633,25 @@ def main():
                     key('ctrl-s')
                     wait(b'wldemo: GdkPixbuf 2.44.8 verified 1262x623 /fat/tmp/lake-2.png')
                     wait(b'wldemo: frame 1262x623 night=1 released=1')
+                if args.windows:
+                    key('m')
+                    wait(b'wldemo: size 480x320 max=0 fullscreen=0')
+                    wait(b'wldemo: frame 480x320 night=1 released=1')
+                    qmp.mouse(178 - 490, 201 - 750)
+                    shot('cursor-arrow')
+                    key('t')
+                    shot('cursor-text')
+                    with Image.open(OUT / 'cursor-arrow.ppm') as arrow, Image.open(OUT / 'cursor-text.ppm') as text:
+                        box = (155, 178, 202, 225)
+                        if arrow.crop(box).tobytes() == text.crop(box).tobytes():
+                            raise RuntimeError('Changing pointer shape did not repaint the cursor')
+                    key('r')
+                    qmp.mouse(0, 0, 1)
+                    wait(b'resizing=1')
+                    qmp.mouse(60, 40)
+                    qmp.mouse(0, 0, 0)
+                    wait(b'wldemo: size 540x360 max=0 fullscreen=0 resizing=0')
+                    shot('client-resize')
                 close_start = len(output)
                 key('meta_l-w')
                 wait(b'wayland: child reaped status=0')
@@ -679,6 +763,9 @@ def main():
                     wait(b'wayland-test: title=[Untitled ')
                     wait(b'deskd: opened pid=')
                     wait(b'wayland-test: clipboard read 0 bytes')
+                    if args.windows:
+                        time.sleep(.6)
+                        check_fullscreen('qt-editor')
                     key('q')
                     wait(b'wayland-test: title=[*Untitled')
                     for code in ('t', 'ret', 'o', 's', 'ctrl-a', 'ctrl-c'):
@@ -706,10 +793,22 @@ def main():
                     wait(b'wayland-test: title=[Save As]')
                     wait(b'parent=1')
                     wait(b'wayland-test: clipboard read 5 bytes')
+                    if args.windows:
+                        browse_folders('qt-picker')
                     path = ('slash', 'f', 'a', 't', 'slash', 't', 'm', 'p', 'slash', 'd', 'o', 'c', 'ret')
                     for code in path:
                         key(code)
-                    wait(b'wayland-test: title=[doc ')
+                    # Qt can change the document title before deskd
+                    # retires the dialog. Wait for keyboard focus and its
+                    # clipboard refresh before sending editor shortcuts.
+                    def wait_for_document():
+                        start = consumed
+                        wait(b'wayland-test: title=[doc ')
+                        marker = b'wayland-test: clipboard read 5 bytes'
+                        if marker not in output[start:consumed]:
+                            wait(marker)
+
+                    wait_for_document()
                     # Replace the same file, reopen it in a clean document
                     # and verify the resulting selection through deskd.
                     key('x')
@@ -724,7 +823,7 @@ def main():
                     wait(b'wayland-test: clipboard read 5 bytes')
                     for code in path:
                         key(code)
-                    wait(b'wayland-test: title=[doc ')
+                    wait_for_document()
                     key('ctrl-a')
                     key('ctrl-c')
                     wait(b'wayland-test: clipboard wrote 12 bytes')

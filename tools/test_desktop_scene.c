@@ -100,7 +100,8 @@ static void dynamic_damage(void) {
         desk_damage_init(&damage,W,H);desktop_snap_damage(&damage,s.snap_frame);s.snap_preview=0;
         draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);assert(!memcmp(full,tiles,sizeof(full)));
         /* Redraw the old and new footprints across cursor sizes and hotspots. */
-        const int shapes[]={1,2,4,8,5,6,9,10,0};
+        const int shapes[]={1,2,4,8,5,6,9,10,0,DESK_SHAPE_TEXT,DESK_SHAPE_LINK,
+            DESK_SHAPE_CROSS,DESK_SHAPE_COPY,DESK_SHAPE_MOVE,DESK_SHAPE_FORBIDDEN};
         for(unsigned k=0;k<sizeof(shapes)/sizeof(shapes[0]);k++) {
             desk_damage_init(&damage,W,H);
             desk_damage_add(&damage,desktop_cursor_bounds(&s));
