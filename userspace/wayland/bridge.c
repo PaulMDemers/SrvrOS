@@ -1170,8 +1170,9 @@ static int start_client(const char *path, char *document) {
     int drop[2] = {-1, -1};
     int sizes[2] = {-1, -1};
     char drop_env[48], size_env[48];
-    if (root && (!strcmp(root, SRV_BUNDLE_SYSTEM_ROOT "/GtkEditor.app") ||
-                 !strcmp(root, SRV_BUNDLE_SYSTEM_ROOT "/QtEditor.app"))) {
+    int editor = root && (!strcmp(root, SRV_BUNDLE_SYSTEM_ROOT "/GtkEditor.app") ||
+                          !strcmp(root, SRV_BUNDLE_SYSTEM_ROOT "/QtEditor.app"));
+    if (editor || (root && !strcmp(root, SRV_BUNDLE_SYSTEM_ROOT "/ImageViewer.app"))) {
         if (pipe2(drop, O_NONBLOCK)) {
             close(pair[0]);
             close(pair[1]);
@@ -1179,7 +1180,7 @@ static int start_client(const char *path, char *document) {
         }
         snprintf(drop_env, sizeof(drop_env), EDITOR_DROP_ENV "=%d", drop[0]);
     }
-    if (drop[0] >= 0 && !pipe2(sizes, O_NONBLOCK))
+    if (editor && !pipe2(sizes, O_NONBLOCK))
         snprintf(size_env, sizeof(size_env), EDITOR_SIZE_ENV "=%d", sizes[0]);
     /* Seven bridge entries, the validated desktop profile and a terminator.
      * Keep the bundle's private TMPDIR even in a local account session. */

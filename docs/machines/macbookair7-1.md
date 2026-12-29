@@ -3,6 +3,28 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Desktop Image Viewer
+
+2026-12-29. Integrated on OS `47d672713` with SrvrApps `ad5f2b9`
+(the tested `52bc938` tree), UI `7ddcbd3e6` and ports `20aa037`. The
+Files, desktop session, Wayland harness and documentation checks passed.
+
+2026-12-27. OS `96494a827`, ports `20aa037`, Apps `3077f72a7` and
+UI `7ddcbd3e6` with local changes on `device/macbookair7-1/desktop-image-viewer`
+and `codex/viewer-open-with` in SrvrApps. Files uses the full desktop chooser
+when the compact dialog has no room for optional handlers. The standard
+images include Image Viewer when the Qt media profile is staged.
+
+Both the 512 MiB diskless Q35 guest and a disposable UEFI ext4 installation
+launched the three toolkit apps from the palette, opened and dismissed
+their dialogs and exited cleanly. The AHCI `--viewer` test rendered the
+same sample PNG through a drop and Open With, kept Preview as default
+and preserved the original bytes. Release bridge, client, manifest and
+shared font bytes matched across images. Filesystem checks passed with
+8.3 MiB free on the 128 MiB exFAT disk and 20.4 MiB free on ext4.
+The host Files and desktop session tests and the AHCI `--live-documents`
+regression passed. No physical boot.
+
 ## Native Qt media and desktop integration
 
 2026-12-27. OS `57e76524a` and ports `20313d4` include the merged
