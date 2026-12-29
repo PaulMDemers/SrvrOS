@@ -84,6 +84,22 @@ class ProcessorTest(unittest.TestCase):
         text = idle_example()
         self.assertEqual(analyze_idle(text), analyze_idle(text.replace('moves=71 drops=1', 'moves=0 drops=0')))
 
+    def test_repeated_dim_then_ac(self):
+        text = (idle_example().replace('dims=1', 'dims=2')
+                .replace('first_us=115000000 last_us=175000000 gaps=100 off_us=57000000',
+                         'intervals=2 first_us=70500000 last_us=270000000 gaps=300 off_us=135000000')
+                .replace('writes=202', 'writes=602'))
+        text += '\npro112-idle: dim=1 at_us=252000000 input_us=191000000'
+        text += '\npro112-idle: dim=0 at_us=271000000 input_us=191000000'
+        result = analyze_idle(text)
+        self.assertEqual(result['intervals'], 2)
+        self.assertEqual(result['dimmed']['package_w'], 10)
+        self.assertNotIn('package_reduction_w', result)
+        for before, after in [('intervals=2', 'intervals=1'), ('off_us=135000000', 'off_us=15000000'),
+                              ('last_us=270000000', 'last_us=190000000'), ('input_restores=1', 'input_restores=2')]:
+            with self.subTest(field=before), self.assertRaises(ValueError):
+                analyze_idle(text.replace(before, after))
+
     def test_reject_incomplete_comparisons(self):
         for before, after in [('pending=0','pending=1'), ('writes=202','writes=200'),
                               ('off_us=57000000','off_us=7000000'), ('errors=0','errors=1'),

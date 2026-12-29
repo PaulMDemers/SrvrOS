@@ -8,7 +8,8 @@ static struct {
     unsigned checkpoints,submitted;
     bool uncertain,returned,compared,retired;
 #ifdef SRVROS_PRO112_INTERACTIVE
-    uint64_t dim_at,first_off,off_at,last_on,off_us,max_resume,gaps;
+    enum { GT112_HELD, GT112_DIMMED, GT112_RELEASING } idle;
+    uint64_t intervals,first_off,off_at,last_on,off_us,max_resume,gaps;
     unsigned off_frame;
 #endif
 } live112;
@@ -25,9 +26,9 @@ void live112_checkpoint(void (*fn)(void *),void *arg) {
  * frame or checkpoint is counted for a wake. */
 static uint64_t parked112_at;
 
-/* Single comparison in a dimmed Home session. Hold forcewake for the
- * first 45 seconds, then release it between verified flips for up to
- * one minute. Only the serialized broker can issue a request. */
+/* The serialized Home broker can let the GT idle between verified
+ * flips while dimmed. It must regain forcewake before any engine access,
+ * including on direct restore, lid sleep and client teardown. */
 static bool idle112_identity(void) {
     if (!live112_pending() || !live112_pinned() || live112.returned ||
         !live112.io->identity() || !pro112_pinned(rh112.base,rh112.ticket)) return false;
@@ -63,17 +64,14 @@ static bool idle112_resume(void) {
 }
 bool live112_dim(bool dim) {
     if (!live112_pending() || !live112_pinned() || !idle112_resume()) return false;
-    if (!dim) live112.dim_at=0;
-    else if (!live112.dim_at && !live112.first_off) live112.dim_at=live112.io->now();
+    if (!dim) live112.idle=GT112_HELD;
+    else if (live112.idle==GT112_HELD) live112.idle=GT112_DIMMED;
     return true;
 }
 static bool idle112_release(void) {
-    if (!live112.dim_at || live112.gaps>=256) return true;
+    if (live112.idle==GT112_HELD) return true;
     struct hsw_wake_result *r=live112.r;
     const struct hsw_wake_io *io=live112.io;
-    if (r->last<live112.dim_at) return idle112_fault();
-    uint64_t elapsed=r->last-live112.dim_at;
-    if (elapsed<45000000 || elapsed>=105000000) return true;
     unsigned n=live112.submitted;
     if (!live112.service || live112.off_at || !idle112_identity() ||
         r->writes!=1+2*live112.gaps || !fp112_state(r,io,n)) return idle112_fault();
@@ -83,6 +81,10 @@ static bool idle112_release(void) {
     if (!hsw_wake_wait(&step,io,false)) return idle112_fault();
     r->last=live112.off_at=step.last;
     if (!live112.first_off) live112.first_off=step.last;
+    if (live112.idle==GT112_DIMMED) {
+        live112.intervals++;
+        live112.idle=GT112_RELEASING;
+    }
     live112.off_frame=n;
     return true;
 }

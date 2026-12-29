@@ -72,15 +72,16 @@ bool live112_client(void) {
 #ifdef SRVROS_PRO112_INTERACTIVE
         if (fail==RH_OK || fail==CLIENT_EXIT || fail==RESUME_TIMEOUT) {
             if (n==2) assert(live112_dim(true));
-            if (n==3) {
-                assert(!live112.off_at && requests==1);
-                clock_us+=45000000;
-            }
-            if (n==4 || n==5) {
+            if (fail==CLIENT_EXIT && n==90) assert(live112.off_at);
+        }
+        if (fail==RH_OK) {
+            if (n==7 || n==12) assert(live112_dim(true));
+            if ((n>=3 && n<=5) || (n>=8 && n<=10) || (n>=13 && n<=313)) {
                 assert(live112.off_at && !(requests&1));
                 clock_us+=500000;
-            }
-            if (fail==CLIENT_EXIT && n==90) assert(live112.off_at);
+            } else assert(!live112.off_at && (requests&1));
+            /* Restore on activity after more than 256 releases and 105 s. */
+            if (n==313) assert(live112_dim(false) && !live112.off_at && (requests&1));
         }
         if (fail==RH_OK && (n==5 || n==10)) {
             assert(!live112_sleep_begin()); /* Inside a presentation service window. */

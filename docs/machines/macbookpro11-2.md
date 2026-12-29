@@ -41,10 +41,13 @@ checks submissions, checkpoints and latches. All four snapshots matched
 on replay, all 585 prior files were unchanged, Home synced and released
 USB, and recovery `b9104e58fb899f42` verified.
 
-**Next on this branch.** Replace the one-time comparison with release
-between verified flips throughout every battery dim interval. Reacquire
-before activity, sleep or teardown. Exercise two intervals, restoring
-with input then AC. Keep CPU frequency, scheduler, Wi-Fi, fan and panel
+**Sustained mode pending physical verification.** Home now releases
+the request between verified frames throughout every battery dim
+interval. It reacquires before the next flip, activity, sleep or
+teardown. Wait 45 seconds after dimming and drag Text, then wait for
+a second dim and reconnect AC after another 15 seconds. Replay both
+intervals with `python3 tools/pro112_battery.py --processor SESSION/exit.log`.
+The sustained run has no same-brightness control window. Keep CPU frequency, scheduler, Wi-Fi, fan and panel
 policy unchanged. Preserve `622436800ff11f20` and `2e58a75da16bc99b`.
 Base `47d672713`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `20aa037c4`.
 

@@ -99,9 +99,6 @@ def analyze_idle(text):
 
     gt = receipt('pro112-gt-idle', pending=0)
     gaps, start, end = gt['gaps'], gt['first_us'], gt['last_us']
-    if not (1 <= gaps <= 256 and 50_000_000 <= end-start <= 65_000_000
-            and (end-start)*0.8 <= gt['off_us'] <= end-start):
-        raise ValueError("Insufficient time with graphics wake released")
     receipt('pro112-wake', ok=1, writes=2+2*gaps, released=1, clean=1)
     # deskd counts completed window drags in 'drops'. Check presentation
     # against actual submissions and latches, including the final restore.
@@ -114,10 +111,30 @@ def analyze_idle(text):
     receipt('pro112-motion', arms=frames+1, latches=frames+1)
     receipt('pro112-s2idle-end', cycles=0, failed=0)
     receipt('desktop-battery-source', first_ac=1, last_ac=1, changes=2)
-    receipt('desktop-battery-dim', dims=1, input_restores=1)
     receipt('pro112-panel', restored=1, retired=1)
     receipt('pro112-home-end', synced=1, released=1)
     events = re.findall(r'^pro112-idle: dim=([01]) at_us=(\d+) input_us=(\d+)$', text, re.M)
+    # Sustained Home has no fixed-brightness control phase. Check the
+    # two dim intervals separately from the historical one-minute trial.
+    if 'intervals' in gt:
+        receipt('desktop-battery-dim', dims=2, input_restores=1)
+        if gt['intervals'] != 2 or [e[0] for e in events] != ['1', '0', '1', '0']:
+            raise ValueError("Need two dim intervals with graphics wake released")
+        (dim, prior), (restore, activity), (again, last), (ac, still) = [
+            tuple(map(int, e[1:])) for e in events]
+        duration = restore-dim + ac-again
+        if not (dim-prior >= 60_000_000 and dim <= start < activity <= restore < again and activity <= last
+                and again-last >= 60_000_000 and last == still and again <= end <= ac
+                and 2 <= gaps and 0.8*duration <= gt['off_us'] <= duration):
+            raise ValueError("Expected input then power restoration across two dim intervals")
+        rows = readings(text, processor=True)
+        return dict(intervals=2, gaps=gaps, released_percent=round(100*gt['off_us']/duration, 2),
+                    max_resume_us=gt['resume_max_us'],
+                    dimmed=processor_window(rows, dim+8_000_000, min(dim+38_000_000, activity)))
+    receipt('desktop-battery-dim', dims=1, input_restores=1)
+    if not (1 <= gaps <= 256 and 50_000_000 <= end-start <= 65_000_000
+            and (end-start)*0.8 <= gt['off_us'] <= end-start):
+        raise ValueError("Insufficient time with graphics wake released")
     if len(events) != 2 or [e[0] for e in events] != ['1', '0']:
         raise ValueError("Need one uninterrupted dim interval")
     dim, last_input = map(int, events[0][1:])
