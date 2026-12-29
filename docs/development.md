@@ -56,6 +56,11 @@ of `tools/mk_exfat_image.py`. Its 256 MiB volume uses 8 KiB clusters.
 The ISO embeds that entire image. Budget for the larger initramfs when
 sizing a VM. On a writable diskless boot, unmodified pages are read from
 the immutable image and only changed pages consume additional RAM.
+Freeing exFAT clusters returns fully covered private pages to the frame
+allocator after the bitmap update succeeds. For a FAT chain the driver
+compares the old and new bitmap to identify the released runs. If the
+extra bitmap allocation fails, file deletion can still succeed without
+reclaiming those pages. Physical disks receive no discard requests.
 See [desktop image checks](wayland.md#desktop-image) for the 512 MiB
 Q35 guest. The generic image builder keeps its 128 MiB default and the
 installer, compact device images and self-hosting disks use separate

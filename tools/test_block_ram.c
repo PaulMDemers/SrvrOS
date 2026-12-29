@@ -9,28 +9,54 @@
 static unsigned fail, allocations, frees, frame_frees;
 static _Alignas(uint64_t) uint8_t frames[8 * PMM_FRAME_SIZE];
 static unsigned used, limit = 8;
-static struct block_device saved;
+static bool busy[8], irq_enabled = true, in_io;
+uint64_t block_test_irq_save(void) { bool old=irq_enabled;irq_enabled=false;return old; }
+void block_test_irq_restore(uint64_t flags) { irq_enabled=flags!=0; }
+void console_printf(const char *fmt, ...) { (void)fmt; }
+bool scheduler_io_begin(void) { assert(!irq_enabled && !in_io);return in_io=true; }
+bool scheduler_io_active(void) { return in_io; }
+void scheduler_io_end(void) { assert(in_io);in_io=false; }
+bool scheduler_io_yield(void) { return false; }
+uint64_t timer_monotonic_us(void) { return 0; }
+bool timer_reference_ready(void) { return true; }
+static void reset(void) {
+    memset(busy,0,sizeof(busy));
+    used=0;
+    block_init();
+}
+static void full_registry(void) {
+    static const uint8_t bytes[512];
+    reset();
+    for(unsigned i=0;i<BLOCK_MAX_DEVICES;i++)
+        assert(block_register_memory("slot",bytes,sizeof(bytes),512));
+}
 void *kmalloc(size_t size) { if(fail==1)return NULL;allocations++;return malloc(size); }
 void kfree(void *p) { frees++;free(p); }
 uint64_t pmm_alloc_frames(uint64_t count) {
     assert(count && count<=2);
     if(fail==2 || used+count>limit)return 0;
-    unsigned start=used;
-    used+=count;
-    return (start+1)*PMM_FRAME_SIZE;
+    for(unsigned i=0;i+count<=8;i++) {
+        if(busy[i] || (count==2 && busy[i+1]))continue;
+        for(unsigned j=0;j<count;j++)busy[i+j]=true;
+        used+=count;
+        return (i+1)*PMM_FRAME_SIZE;
+    }
+    return 0;
 }
 void *pmm_phys_to_virt(uint64_t addr) {
-    assert(addr && !(addr%PMM_FRAME_SIZE) && addr<=used*PMM_FRAME_SIZE);
+    assert(addr && !(addr%PMM_FRAME_SIZE) && addr<=sizeof(frames));
+    assert(busy[addr/PMM_FRAME_SIZE-1]);
     return frames+addr-PMM_FRAME_SIZE;
 }
 void pmm_free_frame_range(uint64_t addr,uint64_t count) {
-    assert(count<=used && addr==(used-count+1)*PMM_FRAME_SIZE);
+    assert(count && count<=used);
+    for(unsigned i=0;i<count;i++) {
+        memset(pmm_phys_to_virt(addr),0xcc,PMM_FRAME_SIZE);
+        busy[addr/PMM_FRAME_SIZE-1]=false;
+        addr+=PMM_FRAME_SIZE;
+    }
     used-=count;
     frame_frees++;
-}
-struct block_device *block_register(const char *name,uint64_t size,uint64_t count,block_read_fn read,block_write_fn write,void *p) {
-    if(fail==3)return NULL;
-    saved=(struct block_device){.used=true,.name=name,.block_size=size,.block_count=count,.read=read,.write=write,.private_data=p};return &saved;
 }
 static void live_volume(void) {
     const uint64_t size=256ull*1024*1024;
@@ -47,10 +73,10 @@ static void live_volume(void) {
     assert(!block_register_boot_ram("missing",NULL,size));
     fail=1;
     assert(!block_register_boot_ram("oom",source,size));
-    fail=3;
+    fail=0;full_registry();
     assert(!block_register_boot_ram("full",source,size));
     assert(!used && allocations==frees);
-    fail=0;
+    reset();
     struct block_device *dev=block_register_boot_ram("live",source,size);
     assert(dev && dev->block_count==524288 && dev->block_size==512 && !used);
     assert(dev->read(dev,boundary-2,out,4) && !memcmp(out,source+boundary-2,4));
@@ -73,14 +99,40 @@ static void live_volume(void) {
     assert(!source[boundary-1] && source[boundary+1]==0x31);
     assert(dev->write(dev,size-1,data,1) && used==5 && dev->flush(dev));
     assert(dev->read(dev,size-1,out,1) && *out==0x55 && source[size-1]==0x56);
+    /* Populate the real cache, then reclaim only the complete middle pages. */
+    assert(dev->reclaim && block_read(dev,boundary,out,1) && *out==0xa7);
+    dev->reclaim(dev,1,UINT64_MAX);
+    dev->reclaim(dev,boundary+1,PMM_FRAME_SIZE-1);
+    dev->reclaim(dev,size-1,2);
+    assert(used==5 && irq_enabled);
+    dev->reclaim(dev,boundary-1,sizeof(data));
+    assert(used==3 && irq_enabled);
+    dev->reclaim(dev,boundary-1,sizeof(data));
+    assert(used==3 && block_read(dev,boundary-1,out,sizeof(out)));
+    assert(out[0]==0x55 && out[sizeof(out)-1]==0xa7);
+    for(unsigned i=1;i<sizeof(out)-1;i++)assert(!out[i]);
+    /* A failed reservation must leave discarded pages zero, then a partial
+     * write may reuse a poisoned frame without exposing either old source. */
+    limit=4;
+    assert(!dev->write(dev,boundary,data,2*PMM_FRAME_SIZE) && used==3);
+    assert(dev->read(dev,boundary+1,out,1) && !*out && source[boundary+1]==0x31);
+    limit=8;
+    assert(block_write(dev,boundary,data,1) && used==4);
+    assert(block_read(dev,boundary,out,2) && out[0]==0x55 && !out[1]);
+    dev->reclaim(dev,0,size);
+    assert(!used && irq_enabled && block_read(dev,size-1,out,1) && !*out);
+    assert(source[size-1]==0x56 && source[boundary+1]==0x31);
     kfree(dev->private_data);
-    used=0; /* Simulate reboot, the only teardown of a registered RAM disk. */
+    reset();
     dev=block_register_boot_ram("partial",source,boundary+512);
     assert(dev && dev->write(dev,boundary+511,data,1) && used==1);
     assert(dev->read(dev,boundary+1,out,1) && *out==0x31);
     assert(!dev->read(dev,boundary+512,out,1));
+    dev->reclaim(dev,boundary,512);
+    assert(!used && dev->read(dev,boundary+511,out,1) && !*out);
     kfree(dev->private_data);
     free(source);
+    puts("live-ram: PASS partial edges, frame return, cache invalidation, zero reuse and OOM");
     puts("live-ram: PASS lazy pages, cross-128 MiB transfer, atomic reservation failure, reuse and last sector");
 }
 int main(void) {
@@ -90,10 +142,13 @@ int main(void) {
     assert(!block_register_ram_copy("bad",source,513));
     assert(!block_register_ram_copy("bad",source,128ull*1024*1024+512));
     assert(!block_register_ram_copy("bad",NULL,512));
-    for(fail=1;fail<=3;fail++)assert(!block_register_ram_copy("fault",source,sizeof(source)));
+    for(fail=1;fail<=2;fail++)assert(!block_register_ram_copy("fault",source,sizeof(source)));
+    fail=0;full_registry();
+    assert(!block_register_ram_copy("fault",source,sizeof(source)));
+    reset();
     assert(allocations==2 && frees==2 && frame_frees==1);
     fail=0;struct block_device *dev=block_register_ram_copy("scratch",source,sizeof(source));assert(dev);
-    assert(dev->block_size==512 && dev->block_count==9);
+    assert(!dev->reclaim && dev->block_size==512 && dev->block_count==9);
     assert(dev->read(dev,3584,data,1024) && !memcmp(data,source+3584,1024));
     memset(data,0x42,sizeof(data));assert(dev->write(dev,3584,data,1024));
     assert(!memcmp(source,original,sizeof(source)));
@@ -102,7 +157,7 @@ int main(void) {
     assert(!dev->write(dev,4608,data,1) && !dev->read(dev,4608,data,1));
     assert(!dev->write(dev,UINT64_MAX,data,2) && !dev->read(dev,1,data,UINT64_MAX));
     assert(dev->flush(dev));kfree(dev->private_data);
-    used=0;
+    reset();
     live_volume();
     puts("ram-copy: PASS independent bytes, cross-page writes, exact bounds, overflow, allocation/registry cleanup");
 }

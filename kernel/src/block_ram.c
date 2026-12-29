@@ -5,6 +5,7 @@
 #include <srvros/heap.h>
 #include <srvros/ram_copy.h>
 #include <stddef.h>
+#include <srvros/block_irq.h>
 
 #define EAGER_LIMIT (128ull * 1024 * 1024)
 #define BOOT_LIMIT (256ull * 1024 * 1024)
@@ -12,8 +13,14 @@
 struct ram_copy {
     uint64_t size;
     union { uint8_t *bytes; const uint8_t *base; };
-    uint8_t *pages[];
+    /* Zero selects the boot image. Reclaimed pages read as zeros even
+     * when the boot image held file data at the same offset. */
+    uint64_t pages[];
 };
+#define RECLAIMED UINT64_MAX
+static const uint8_t zeros[PMM_FRAME_SIZE];
+static bool private_frame(uint64_t frame) { return frame && frame != RECLAIMED; }
+
 static bool range(struct block_device *device,uint64_t offset,uint64_t length) {
     if(!device || !device->private_data)return false;
     struct ram_copy *ram=device->private_data;
@@ -63,7 +70,7 @@ static bool reserve_pages(struct ram_copy *ram, uint64_t offset, uint64_t length
     uint64_t end = (offset + length + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
     uint64_t pending = 0;
     for (uint64_t i = first; i < end; ++i) {
-        if (ram->pages[i]) continue;
+        if (private_frame(ram->pages[i])) continue;
         uint64_t frame = pmm_alloc_frames(1);
         if (!frame) {
             while (pending) {
@@ -77,13 +84,14 @@ static bool reserve_pages(struct ram_copy *ram, uint64_t offset, uint64_t length
         pending = frame;
     }
     for (uint64_t i = first; i < end; ++i) {
-        if (ram->pages[i]) continue;
-        uint8_t *page = pmm_phys_to_virt(pending);
+        if (private_frame(ram->pages[i])) continue;
+        uint64_t frame = pending;
+        uint8_t *page = pmm_phys_to_virt(frame);
         pending = *(uint64_t *)page;
         uint64_t at = i * PMM_FRAME_SIZE;
         uint64_t available = ram->size - at;
-        ram_copy(page, ram->base + at, available < PMM_FRAME_SIZE ? available : PMM_FRAME_SIZE);
-        ram->pages[i] = page;
+        ram_copy(page, ram->pages[i] == RECLAIMED ? zeros : ram->base + at, available < PMM_FRAME_SIZE ? available : PMM_FRAME_SIZE);
+        ram->pages[i] = frame;
     }
     return true;
 }
@@ -94,7 +102,8 @@ static bool overlay_transfer(struct block_device *device, uint64_t offset, uint6
     struct ram_copy *ram = device->private_data;
     if (in && length && !reserve_pages(ram, offset, length)) return false;
     while (length) {
-        uint8_t *page = ram->pages[offset / PMM_FRAME_SIZE];
+        uint64_t frame = ram->pages[offset / PMM_FRAME_SIZE];
+        uint8_t *page = private_frame(frame) ? pmm_phys_to_virt(frame) : NULL;
         uint64_t within = offset % PMM_FRAME_SIZE;
         uint64_t n = PMM_FRAME_SIZE - within;
         if (n > length) n = length;
@@ -102,7 +111,8 @@ static bool overlay_transfer(struct block_device *device, uint64_t offset, uint6
             ram_copy(page + within, in, n);
             in += n;
         } else {
-            ram_copy(out, page ? page + within : ram->base + offset, n);
+            const uint8_t *src = page ? page + within : ram->base + offset;
+            ram_copy(out, frame == RECLAIMED ? zeros : src, n);
             out += n;
         }
         offset += n;
@@ -118,6 +128,29 @@ static bool overlay_write(struct block_device *device, uint64_t offset, const vo
     return data && overlay_transfer(device, offset, length, NULL, data);
 }
 
+/* Keep partial edge pages intact. Bound each IRQ-off interval because the
+ * frame allocator poisons every byte on release. The filesystem continues
+ * to own the freed range until this hint returns. */
+static void overlay_reclaim(struct block_device *device, uint64_t offset, uint64_t length) {
+    if (!range(device, offset, length) || !length) return;
+    struct ram_copy *ram = device->private_data;
+    uint64_t first = (offset + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
+    uint64_t end = (offset + length) / PMM_FRAME_SIZE;
+    if (offset + length == ram->size && ram->size % PMM_FRAME_SIZE) ++end;
+    while (first < end) {
+        uint64_t flags = irq_save();
+        if (device->offline) { irq_restore(flags); return; }
+        block_forget(device);
+        uint64_t stop = end - first > 16 ? first + 16 : end;
+        for (; first < stop; ++first) {
+            uint64_t frame = ram->pages[first];
+            ram->pages[first] = RECLAIMED;
+            if (private_frame(frame)) pmm_free_frame_range(frame, 1);
+        }
+        irq_restore(flags);
+    }
+}
+
 struct block_device *block_register_boot_ram(const char *name, const uint8_t *data, uint64_t size) {
     if (size <= EAGER_LIMIT) return block_register_ram_copy(name, data, size);
     if (!name || !data || size > BOOT_LIMIT || size % 512) return NULL;
@@ -126,10 +159,11 @@ struct block_device *block_register_boot_ram(const char *name, const uint8_t *da
     if (!ram) return NULL;
     ram->base = data;
     ram->size = size;
-    for (uint64_t i = 0; i < pages; ++i) ram->pages[i] = NULL;
+    for (uint64_t i = 0; i < pages; ++i) ram->pages[i] = 0;
     struct block_device *device = block_register(name, 512, size / 512, overlay_read, overlay_write, ram);
     if (!device) { kfree(ram); return NULL; }
     device->flush = ram_flush;
+    device->reclaim = overlay_reclaim;
     return device;
 }
 

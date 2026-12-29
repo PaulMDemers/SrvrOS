@@ -3,6 +3,24 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Live RAM reclamation
+
+2026-12-29. Based on OS `39070680d` with Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On `device/macbookair7-1/live-ram-reclaim`,
+the RAM overlay returns private frames after exFAT releases clusters.
+Host tests passed for cache invalidation, zero reads on reuse, allocation
+failure, the last alias, fragmented chains and failed bitmap publication.
+The block RAM tests also passed with ASan and UBSan. The exFAT crash
+and retirement suites passed 350 simulated write and flush fault cases.
+
+In a 512 MiB diskless Q35 guest, two copy, compare and delete cycles
+restored 137984 KiB free on the live filesystem. General frame counts
+were 26 → 3492 → 28 and 28 → 3492 → 28. Each deletion returned 3464
+frames (13856 KiB). Both editors and Image Viewer then launched and
+exited cleanly. A separate AHCI guest mounted the attached disk, accepted
+an image drop and offered the viewer through Open With. Preview remained
+the default. No physical boot or media test was performed.
+
 ## Live filesystem capacity
 
 2026-12-29. Based on OS `11d7337cf`, Apps `ad5f2b9`, UI `7ddcbd3e6`

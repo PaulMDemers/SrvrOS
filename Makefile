@@ -5175,9 +5175,9 @@ build/tests/posix-capture-host$(HOST_EXE): tools/test_posix_capture.c kernel/src
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include tools/test_posix_capture.c -o $@
 
-build/tests/block-ram-host$(HOST_EXE): tools/test_block_ram.c kernel/src/block_ram.c kernel/include/srvros/block.h kernel/include/srvros/ram_copy.h $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/block-ram-host$(HOST_EXE): tools/test_block_ram.c kernel/src/block_ram.c kernel/src/block.c kernel/src/block_claim.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_block_ram.c kernel/src/block_ram.c -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -Wl,--gc-sections -o $@
 
 .PHONY: test-audio-io-receipt
 test-core: test-audio-io-receipt
