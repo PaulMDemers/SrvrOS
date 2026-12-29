@@ -17,6 +17,8 @@
 #include <QStatusBar>
 #ifdef __SRVROS__
 #include <srvros/desk_clipboard_formats.h>
+#include <QSocketNotifier>
+#include "../wayland/document_drop.h"
 #else
 #define DESK_CLIP_PAYLOAD (256u * 1024u)
 #endif
@@ -158,6 +160,17 @@ public:
                         [this] { render(qMax(12, zoom ? zoom / 2 : 50)); });
         view->addAction(tr("&Actual size"), QKeySequence(Qt::CTRL | Qt::Key_1), this, [this] { render(100); });
         view->addAction(tr("&Fit"), QKeySequence(Qt::CTRL | Qt::Key_0), this, [this] { render(0); });
+#ifdef __SRVROS__
+        const int fd = editor_drop_fd();
+        if (fd >= 0) {
+            auto *watch = new QSocketNotifier(fd, QSocketNotifier::Read, this);
+            connect(watch, &QSocketNotifier::activated, this, [this, watch, fd, drop = editor_drop{}]() mutable {
+                int ready = editor_drop_read(&drop, fd);
+                if (ready < 0) watch->setEnabled(false);
+                if (ready == 1) setFiles({QString::fromUtf8(drop.path)});
+            });
+        }
+#endif
         setFiles(paths);
     }
 };

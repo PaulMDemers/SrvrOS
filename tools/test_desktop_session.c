@@ -985,6 +985,9 @@ static void toolkit_launcher(void) {
     launcher_catalog(&s);
     assert(s.scene.launcher.count==DESK_APP_COUNT);
     s.toolkit_mask=3;
+    launcher_catalog(&s);
+    assert(s.scene.launcher.count==DESK_APP_COUNT+2);
+    s.toolkit_mask=7;
     s.bundle_catalog.count=SRV_BUNDLE_PROFILE_MAX;
     for(unsigned i=0;i<SRV_BUNDLE_PROFILE_MAX;i++) {
         snprintf(s.bundle_catalog.items[i].id,SRV_BUNDLE_ID,"org.example.app%u",i);
@@ -1007,6 +1010,15 @@ static void toolkit_launcher(void) {
     assert(!strcmp(worker.launch[1].bundle,"/fat/apps/QtEditor.app"));
     assert(!strcmp(worker.launch[1].path,"/fat/home/Notes sample.TXT"));
     assert(worker.launch[1].document_fallback==DESK_APP_TEXT);
+    assert(!strcmp(s.scene.launcher.items[DESK_APP_COUNT+2].label,"Image Viewer"));
+    launcher_result(&s,(struct desk_palette_result){.id=bundle_launcher_id("srvros.imageviewer")});
+    assert(!strcmp(worker.launch[2].bundle,"/fat/apps/ImageViewer.app"));
+    const struct document_handler viewer={.id="srvros.imageviewer"};
+    open_with_handler(&s,&viewer,"/fat/home/Sample.PNG",DESK_APP_PREVIEW);
+    assert(!strcmp(worker.launch[3].bundle,"/fat/apps/ImageViewer.app"));
+    assert(!strcmp(worker.launch[3].path,"/fat/home/Sample.PNG"));
+    assert(worker.launch[3].document_fallback==DESK_APP_PREVIEW);
+    assert(!toolkit_by_id(viewer.id)->text_drop);
     s.toolkit_mask=0;
     launcher_catalog(&s);
     assert(s.scene.launcher.count==DESK_APP_COUNT+SRV_BUNDLE_PROFILE_MAX);

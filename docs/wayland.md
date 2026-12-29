@@ -256,12 +256,16 @@ of the Linux bridge smoke tests.
 
 Build the [GTK 3 port](#native-gdk-and-gtk-3-on-wayland) and the
 [Qt Widgets clients](#native-qt-widgets-window) in the same checkout first.
-Then run the following to require both editors and test the release ISO.
+For **Image Viewer**, use the [Qt media profile](#qt-image-viewer)
+when building Qt. Then run the following to require both editors and
+test the release ISO.
 
 ```sh
 tools/host-env.sh make -j3 DESKTOP_TOOLKITS=1 all
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --attached
+# With the Qt media profile
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --viewer
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --live-documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops
@@ -272,7 +276,10 @@ tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer qt-to-g
 ```
 
 The default `DESKTOP_TOOLKITS=auto` includes both editors when both
-ports and the Wayland bridge dependencies are staged. A fresh checkout
+ports and the Wayland bridge dependencies are staged. It adds
+`/fat/apps/ImageViewer.app` when the current Qt build also provides the
+`srvros_viewer` target and executable. A reduced Widgets build still
+ships the editors alone, even if an older viewer binary remains. A fresh checkout
 still builds the base desktop without downloading toolkit sources. Set
 `DESKTOP_TOOLKITS=0` to build the base image even with the ports present.
 The selection affects the standard exFAT volume in the live ISO and the
@@ -281,13 +288,20 @@ keep their own bundle lists. The Hello programs remain test fixtures.
 
 At the `srv>` prompt run `run /fat/bin/deskd --apps` if the desktop
 is not already active. Press Super+Space and search for **GTK Editor**
-or **Qt Editor**.
+or **Qt Editor**. On the media build, search for **Image Viewer** to
+launch the viewer without a file. You can also open a PNG from Files
+with **Ctrl+Shift+O** or drop it onto the viewer. The built-in Preview
+remains the default. A live session opens the full chooser directly when
+the built-in choices already fill the compact dialog. The `--viewer` test
+opens a PNG with a space and uppercase extension both ways, checks the
+pixels and verifies that the original file stayed unchanged.
+
 The desktop checks the system bundles in its background catalog worker.
-The two entries use the existing private Wayland bridge and keep the
+The toolkit apps use the existing private Wayland bridge and keep the
 built-in Text editor as the default document handler. They take no
-profile installation slots. Their bundle roots are `/fat/apps/GtkEditor.app`
-and `/fat/apps/QtEditor.app`. If the in-tree Qt editor sources change,
-the build uses Ninja to refresh the staged client. Keep the same host
+profile installation slots. The editor bundle roots are `/fat/apps/GtkEditor.app`
+and `/fat/apps/QtEditor.app`. When a staged Qt client changes,
+the build uses Ninja to refresh it. Keep the same host
 tools and library path available as for the Qt Widgets build.
 
 In Files select a document and press **Ctrl+Shift+O** for **Open With**.
@@ -309,16 +323,26 @@ The profile test also exercises reopening with Enter and changing defaults.
 
 The first toolkit ISO boot entry and the diskless QEMU launch targets
 set `srvros.ram-fallback=on`. When there is no AHCI or VirtIO system
-disk, the kernel mounts a writable 128 MiB RAM copy of the embedded
-system volume. The original image stays immutable. Files on that copy
-disappear at reboot. An attached disk retains precedence. A failed disk
-mount, explicit read-only trial or failed RAM allocation does not enable
-the fallback. On read-only media the bridge cannot create a private
-runtime directory, so the editors need a writable system volume.
+disk, the kernel mounts a writable 256 MiB exFAT volume. The embedded
+image stays immutable. A 512 KiB page map tracks private 4 KiB pages
+allocated on first write. Changes disappear at reboot. When exFAT releases
+clusters after deletion, replacement or truncation, the RAM disk returns
+their private frames to the allocator. Released pages read as zeros.
+The embedded image, page map and live metadata still consume memory.
+Available RAM can limit writes before the disk is full.
+
+An attached disk retains precedence. A failed disk mount, explicit read-only
+trial or failed RAM allocation does not enable the fallback. On read-only
+media the bridge cannot create a private runtime directory, so the toolkit
+apps need a writable system volume.
 
 The [launcher test](../tools/desktop_toolkit_smoke.py) boots the standard
-ISO without an attached data disk. It opens each editor from the palette,
-opens and dismisses Find, and checks both the bridge and client exits.
+ISO without an attached data disk. It checks the live volume geometry,
+then twice copies and compares application bytes past the former 128 MiB
+limit. After each deletion it checks filesystem space with `df` and frame
+recovery with `memstat`. It launches the toolkit apps selected by the
+image build, opens and dismisses Find in both editors and Open in
+Image Viewer, then checks for clean bridge and client exits.
 With `--attached` it repeats the test on a disposable AHCI copy and checks
 the mount source. To test an installed system, build `make install-image`,
 set `OVMF_CODE` and `OVMF_VARS` as described in the
@@ -987,7 +1011,9 @@ limit. The clipboard allows up to 256 KiB of encoded PNG.
 
 The guest opens a generated PNG with the native chooser and checks the
 rendered color area at full and half scale, then again after pasting.
-The viewer bundle is optional and only staged by `--viewer`.
+This smoke runs a private test image. Rebuild the [standard desktop
+image](#desktop-image) after staging the media profile to ship the viewer
+with the release bridge and shared fonts.
 
 ### Upstream Qt Calculator
 

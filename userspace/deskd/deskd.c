@@ -3385,10 +3385,11 @@ static int drop_target(struct session *s,int x,int y) {
     int slot=child_index(s,c->pid);
     return slot>=0 && *session_child_extensions(s,slot)?i:-1;
 }
-static int toolkit_window(struct session *s,int i) {
+static int text_drop_window(struct session *s,int i) {
     if(i<0 || desktop_window_at(&s->scene,i)->application)return 0;
     int slot=child_index(s,session_client(s,i)->pid);
-    return slot>=0 && *session_child_editor(s,slot);
+    unsigned app=slot>=0?*session_child_editor(s,slot):0;
+    return app && app<=TOOLKIT_COUNT && toolkit_apps[app-1].text_drop;
 }
 
 /* The release chooses both endpoints. Only the original target can confirm
@@ -3513,7 +3514,7 @@ static void pointer_at(struct session *s,int x,int y,unsigned buttons,int presse
         if(!buttons && s->scene.apps && s->scene.focus==i && !session_client(s,i)->parent_window &&
            (abs(x-s->drop.start_x)>=6 || abs(y-s->drop.start_y)>=6)) {
             int target=drop_target(s,x,y);
-            int text=toolkit_window(s,i) && toolkit_window(s,target) && target!=i;
+            int text=text_drop_window(s,i) && text_drop_window(s,target) && target!=i;
             if(target>=0 && (text || desktop_window_at(&s->scene,i)->application==DESK_APP_FILES)) {
                 s->drop.action=text?((s->modifiers&SRV_KEY_SHIFT)?DESK_DROP_MOVE:DESK_DROP_COPY):0;
                 s->drop.received=s->drop.total=s->drop.delivered=0;

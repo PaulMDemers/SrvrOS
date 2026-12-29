@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise the release editors from Home or Files on disposable guest disks."""
+"""Exercise the release toolkit apps from Home or Files on disposable guest disks."""
 import argparse
+from io import BytesIO
 import os
 from pathlib import Path
 import re
@@ -22,12 +23,23 @@ OUT = ROOT / 'build/review/desktop-toolkits'
 
 PROFILE = '/fat/home/associations'
 DOCUMENT = 'Notes sample.TXT'
+PICTURE = 'Lake sample.PNG'
+PICTURE_COLOR = (36, 177, 95)
 TRANSFER_PAIRS = {
     'gtk-to-gtk': ('GtkEditor', 'GtkEditor'),
     'gtk-to-qt': ('GtkEditor', 'QtEditor'),
     'qt-to-gtk': ('QtEditor', 'GtkEditor'),
 }
 ORIGINAL = 'café\r\nsecond'.encode()
+
+
+def prepare_picture(disk):
+    image = ExfatFixture(disk.read_bytes())
+    data = BytesIO()
+    Image.new('RGB', (64, 32), PICTURE_COLOR).save(data, 'PNG')
+    image.add_directory_files('assoc', {PICTURE: data.getvalue()})
+    disk.write_bytes(image.data)
+    return data.getvalue()
 
 
 def prepare_documents(disk, multiple=False):
@@ -176,6 +188,37 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
         qmp.key('slash' if char == '/' else char)
     qmp.key('ret')
     wait(b'file-result role=files op=3 status=0')
+    if mode == 'viewer':
+        def check_image(name):
+            for _ in range(12):
+                frame = shot(name)
+                colors = frame.getcolors(frame.width * frame.height)
+                if any(color == PICTURE_COLOR and count == 64 * 32 for count, color in colors):
+                    return
+            raise RuntimeError(f'Missing PNG pixels in {name}')
+
+        launch('image viewer')
+        pid = editor('ImageViewer')
+        drag((180, 132), (860, 132))
+        shot('viewer-drop-ready')
+        drag((265, 279), (860, 232))
+        wait(rb'document-route reply pid=' + pid + rb' accepted=1', 12)
+        check_image('viewer-drop')
+        shortcut('meta_l-w')
+        wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
+
+        # Both native handlers must remain available, with Preview first.
+        shortcut('ctrl-shift-o')
+        wait(re.escape(f'document-choices path=/fat/assoc/{PICTURE} candidates=3 default=srvros.preview'.encode()))
+        shot('viewer-open-with')
+        qmp.key('end')
+        qmp.key('ret')
+        pid = editor('ImageViewer')
+        check_image('viewer-document')
+        shortcut('meta_l-w')
+        wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
+        return
+
     if mode == 'text-transfer':
         # Each process owns a private Wayland seat. Move the editor clear
         # of Files before dropping its document. The launcher focuses an
@@ -294,6 +337,59 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
         wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
 
 
+def check_live_capacity(serial, wait):
+    # This runs only on the volatile diskless guest. Cross the old 128 MiB
+    # boundary with real file writes, compare every byte and reclaim space.
+    def run(command, marker=None):
+        serial.sendall(b'run /fat/bin/' + command + b'\n')
+        match = wait(marker) if marker else None
+        wait(rb'run: pid=[0-9]+ exited status=0', 90)
+        wait(b'srv> ')
+        return match
+
+    def usage():
+        match = run(b'df /fat', rb'(?i:exfat)\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+%\s+/fat')
+        total, used, available = map(int, match.groups())
+        if total != 262000 or used + available != total:
+            raise RuntimeError(f'Unexpected live volume accounting: {match.group()!r}')
+        return used, available
+
+    def frames():
+        serial.sendall(b'memstat\n')
+        count = int(wait(rb'pmm: general=(\d+)').group(1))
+        wait(b'srv> ')
+        return count
+
+    before, free = usage()
+    source = b'/fat/apps/GtkEditor.app/Contents/bin/client'
+    # Repeat on the same paths to exercise a second allocation after reclaim.
+    for cycle in range(2):
+        initial = frames()
+        copies = []
+        for n in range(4):
+            path = f'/fat/tmp/capacity-{n}'.encode()
+            run(b'cp ' + source + b' ' + path)
+            copies.append(path)
+            run(b'cmp -s ' + source + b' ' + path)
+            peak, _ = usage()
+            if peak > 128 * 1024:
+                break
+        if peak <= max(before, 128 * 1024):
+            raise RuntimeError('Live write did not exercise the additional space')
+        written = frames()
+        for path in copies:
+            run(b'rm ' + path)
+        if usage() != (before, free):
+            raise RuntimeError('Live volume failed to reclaim the temporary files')
+        final = frames()
+        # Each frame is 4 KiB. Allow 64 KiB of metadata and runtime variation.
+        expected = (peak - before) // 4
+        if min(written - initial, written - final) < expected - 16 or final > initial + 16:
+            raise RuntimeError(f'Expected {expected} temporary frames, got {initial} -> {written} -> {final}')
+        print(f'Live pass {cycle + 1}: free {free} KiB, peak usage {peak} KiB, '
+              f'general frames {initial} -> {written} -> {final}', flush=True)
+
+
 def exercise(serial, qmp, output, mode, transfer, out):
     consumed = 0
 
@@ -331,8 +427,10 @@ def exercise(serial, qmp, output, mode, transfer, out):
         qmp.call('screendump', {'filename': str(frame)})
         with Image.open(frame) as image:
             image.save(out / f'{name}.png')
+            return image.copy()
 
     wait({'diskless': b'storage: writable RAM system volume',
+          'viewer': b'exfat: mounted /fat from ahci0 ',
           'text-transfer': b'exfat: mounted /fat from ahci0 ',
           'drag-data': b'exfat: mounted /fat from ahci0 ',
           'drops': b'exfat: mounted /fat from ahci0 ',
@@ -340,7 +438,11 @@ def exercise(serial, qmp, output, mode, transfer, out):
           'live-documents': b'exfat: mounted /fat from ahci0 ',
           'documents': b'exfat: mounted /fat from ahci0 ',
           'installed': b'installed-root: selected device=ahci0p2 format=ext4-v1 role=system'}[mode], 100)
+    if mode == 'diskless':
+        wait(rb'block: live-ram blocks=524288 block_size=512 size=268435456 fs=EXFAT +write=yes')
     wait(b'srv> ')
+    if mode == 'diskless':
+        check_live_capacity(serial, wait)
     if mode == 'documents':
         serial.sendall(b'run /fat/bin/sh /fat/assoc/prepare.sh\n')
         wait(b'exited status=0')
@@ -357,24 +459,30 @@ def exercise(serial, qmp, output, mode, transfer, out):
         wait(rb'deskd: commit pid=' + pid + rb' generation=')
         return pid
 
-    if mode in ('drops', 'drag-data', 'text-transfer'):
+    expected_exits = {'documents': 4, 'drag-data': 3}.get(mode, 2)
+    if mode in ('viewer', 'drops', 'drag-data', 'text-transfer'):
         exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer)
     elif mode in ('documents', 'live-documents'):
         exercise_documents(qmp, wait, shortcut, shot, editor, mode == 'live-documents')
     else:
-        for name in ('GtkEditor', 'QtEditor'):
+        apps = [('GtkEditor', 'gtk editor', 'ctrl-f', 'find'), ('QtEditor', 'qt editor', 'ctrl-f', 'find')]
+        selection = ROOT / 'build/desktop-toolkits/enabled'
+        if selection.is_file() and selection.read_text().split() == ['1', 'viewer']:
+            apps.append(('ImageViewer', 'image viewer', 'ctrl-o', 'open'))
+        expected_exits = len(apps)
+        for name, query, command, dialog in apps:
             shortcut('meta_l-spc')
             wait(b'launcher opened')
-            for char in name.lower().replace('editor', ' editor'):
+            for char in query:
                 qmp.key('spc' if char == ' ' else char)
             shot(f'{name}-launcher')
             qmp.key('ret')
             pid = editor(name)
             shot(name)
-            shortcut('ctrl-f')
+            shortcut(command)
             wait(rb'deskd: opened pid=' + pid + rb' window=\d+ id=\d+ parent=1')
             wait(rb'deskd: commit pid=' + pid + rb' generation=')
-            shot(f'{name}-find')
+            shot(f'{name}-{dialog}')
             qmp.key('esc')
             wait(rb'deskd: retired pid=' + pid + rb'\r?\n')
             shortcut('meta_l-w')
@@ -384,13 +492,15 @@ def exercise(serial, qmp, output, mode, transfer, out):
     wait(b'run: pid=[0-9]+ exited status=0')
     if mode == 'drops' and output.count(b'document-route request=') != 4:
         raise RuntimeError('Unexpected drop count, including canceled drags')
-    if b'wayland-test:' in output or output.count(b'wayland: child reaped status=0') != {'documents': 4, 'drag-data': 3}.get(mode, 2):
+    if b'wayland-test:' in output or output.count(b'wayland: child reaped status=0') != expected_exits:
         raise RuntimeError('Expected clean exits from all release bridges')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--viewer', dest='mode', action='store_const', const='viewer',
+                       help='launch Image Viewer, drop a PNG and open it again through Files')
     modes.add_argument('--attached', dest='mode', action='store_const', const='attached',
                        help='attach a private copy of the standard AHCI disk')
     modes.add_argument('--text-transfer', nargs='?', const='gtk-to-gtk', choices=TRANSFER_PAIRS,
@@ -407,7 +517,7 @@ def main():
                        help='prepare and boot a temporary ext4 installation with OVMF_CODE and OVMF_VARS')
     parser.set_defaults(mode='diskless')
     args = parser.parse_args()
-    out = OUT
+    out = OUT / 'viewer' if args.mode == 'viewer' else OUT
     if args.text_transfer:
         args.mode = 'text-transfer'
         if args.text_transfer != 'gtk-to-gtk':
@@ -440,10 +550,12 @@ def main():
         else:
             cmd.extend(['-M', 'q35', '-m', '512M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
                         '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0'])
-            if args.mode in ('attached', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
+            if args.mode in ('attached', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
                 disk = Path(work) / 'desktop.exfat'
                 shutil.copyfile(ROOT / 'build/srvros.exfat', disk)
-                if args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
+                if args.mode == 'viewer':
+                    original_picture = prepare_picture(disk)
+                elif args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
                     prepare_documents(disk, multiple=args.mode in ('drag-data', 'text-transfer'))
         if disk:
             cmd.extend(['-drive', f'if=none,id=disk,file={disk},format=raw', '-device', 'ich9-ahci,id=ahci',
@@ -465,6 +577,9 @@ def main():
         finally:
             (out / f'{args.mode}.log').write_bytes(output)
             stop_process(process)
+        if args.mode == 'viewer':
+            if ExfatFixture(disk.read_bytes()).read('assoc/' + PICTURE) != original_picture:
+                raise RuntimeError('Viewer changed the original PNG')
         if args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
             image = ExfatFixture(disk.read_bytes())
             edits = b'gqrs' if args.mode == 'documents' else b'gq'

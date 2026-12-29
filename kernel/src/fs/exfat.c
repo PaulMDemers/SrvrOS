@@ -2646,6 +2646,18 @@ static bool allocate_clusters(struct exfat_volume *volume,
     return !volume->write_blocked && allocate_fragmented_clusters(volume, count, first_cluster, no_fat_chain);
 }
 
+/* Allocation ownership changes only once the bitmap write succeeds. A
+ * device may then release private storage. Do not expose stale directory
+ * or payload bytes through the transaction-local read cache on reuse. */
+static void reclaim_extent(struct exfat_volume *volume, uint64_t first, uint64_t last) {
+    uint64_t start, end;
+    if (!cluster_offset(volume, (uint32_t)first + 2, &start) ||
+        !cluster_offset(volume, (uint32_t)last + 2, &end)) return;
+    uint64_t length = end - start + volume->cluster_size;
+    mutation_reads_invalidate(volume, start, length);
+    volume->device->reclaim(volume->device, start, length);
+}
+
 static bool free_file_clusters_impl(struct exfat_file *file) {
     if (file == NULL ||
         file->volume == NULL ||
@@ -2671,7 +2683,18 @@ static bool free_file_clusters_impl(struct exfat_file *file) {
     struct exfat_volume *volume = file->volume;
     uint64_t io_bytes=allocation_bitmap_io_bytes(volume);
     if(!io_bytes)return false;
-    uint8_t *bitmap = kmalloc(io_bytes);
+    /* FAT links are cleared during traversal. Preserve only the original
+     * allocation bits for fragmented files so we can identify exact runs
+     * afterwards. Decline the hint if the extra scratch is unavailable. */
+    bool reclaim = volume->device && volume->device->reclaim;
+    uint8_t *before = NULL;
+    uint8_t *bitmap = NULL;
+    if (reclaim && !file->no_fat_chain) {
+        bitmap = kmalloc(2 * io_bytes);
+        if (bitmap) before = bitmap + io_bytes;
+        else reclaim = false;
+    }
+    if (!bitmap) bitmap = kmalloc(io_bytes);
     if (bitmap == NULL) {
         return false;
     }
@@ -2681,6 +2704,7 @@ static bool free_file_clusters_impl(struct exfat_file *file) {
         return false;
     }
 
+    if (before) copy_memory(before, bitmap, io_bytes);
     uint64_t bitmap_bytes = allocation_bitmap_bytes(volume);
     uint64_t bitmap_clusters = bitmap_bytes * 8;
     uint32_t cluster = file->first_cluster;
@@ -2728,6 +2752,20 @@ static bool free_file_clusters_impl(struct exfat_file *file) {
     /* NoFatChain FAT entries are invalid by format; freeing the bitmap is the
      * same ownership publication without rewriting ignored stale cells. */
     bool ok = write_bitmap_span(volume,bitmap,first_bit,last_bit);
+    if (ok && reclaim) {
+        if (file->no_fat_chain) {
+            reclaim_extent(volume, first_bit, last_bit);
+        } else {
+            uint64_t bit = first_bit;
+            while (bit <= last_bit) {
+                uint64_t start = bit;
+                while (bit <= last_bit && bitmap_bit_is_set(before, bit) &&
+                       !bitmap_bit_is_set(bitmap, bit)) ++bit;
+                if (bit > start) reclaim_extent(volume, start, bit - 1);
+                ++bit;
+            }
+        }
+    }
     kfree(bitmap);
     return ok;
 }

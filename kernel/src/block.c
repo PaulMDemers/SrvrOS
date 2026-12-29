@@ -1,4 +1,5 @@
 #include <srvros/block.h>
+#include <srvros/block_irq.h>
 #include <srvros/console.h>
 #include <srvros/scheduler.h>
 #include <srvros/timer.h>
@@ -41,29 +42,6 @@ static uint64_t cache_misses;
 static uint64_t cache_write_throughs;
 static unsigned service_blocks;
 static uint64_t last_service_us, service_windows;
-
-#ifdef SRVROS_BLOCK_HOST_TEST
-uint64_t block_test_irq_save(void);
-void block_test_irq_restore(uint64_t flags);
-#endif
-
-static uint64_t irq_save(void) {
-#ifdef SRVROS_BLOCK_HOST_TEST
-    return block_test_irq_save();
-#else
-    uint64_t flags;
-    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
-    return flags;
-#endif
-}
-
-static void irq_restore(uint64_t flags) {
-#ifdef SRVROS_BLOCK_HOST_TEST
-    block_test_irq_restore(flags);
-#else
-    if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
-#endif
-}
 
 static bool streq(const char *a, const char *b) {
     while (*a != '\0' && *b != '\0') {

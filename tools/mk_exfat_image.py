@@ -12,6 +12,9 @@ SECTOR_SIZE = 512
 # allocation bitmap within one cluster, including on the compiler disks
 # which need room for Clang, headers and npm build products alongside Node.
 PROFILE = sys.argv[2] if __name__ == "__main__" and len(sys.argv) > 2 else ""
+# The standard live disk uses 8 KiB clusters so its 256 MiB volume still
+# fits the single allocation bitmap and existing 256-sector FAT.
+LIVE_IMAGE = PROFILE == "--live"
 CACHE_IMAGE = PROFILE == "--node-cache"
 NODE_IMAGE = PROFILE in ("--node-cxx", "--node-npm") or (
     PROFILE and any(arg.startswith(("node=", "v8probe=")) for arg in sys.argv[2:]))
@@ -26,12 +29,12 @@ if SYSTEM_BUILD:
         WORK_SCALE = 3
     elif "--work-disk-1g" in sys.argv[2:]:
         WORK_SCALE = 2
-SECTORS_PER_CLUSTER = 32 if SYSTEM_BUILD else 128 if CACHE_IMAGE else 16 if NODE_IMAGE else 8
+SECTORS_PER_CLUSTER = 32 if SYSTEM_BUILD else 128 if CACHE_IMAGE else 16 if NODE_IMAGE or LIVE_IMAGE else 8
 CLUSTER_SIZE = SECTOR_SIZE * SECTORS_PER_CLUSTER
 # Keep enough room for the growing base userspace and early ports. The builder
 # validates cluster usage below so future growth fails loudly instead of writing
 # data past the declared exFAT volume.
-TOTAL_SECTORS = WORK_SCALE * 1048576 if SYSTEM_BUILD else 524288 if NODE_IMAGE else 262144
+TOTAL_SECTORS = WORK_SCALE * 1048576 if SYSTEM_BUILD else 524288 if NODE_IMAGE or LIVE_IMAGE else 262144
 FAT_OFFSET = 24
 FAT_LENGTH = 512 if CACHE_IMAGE or PROFILE == "--node-cxx" else WORK_SCALE * 256
 CLUSTER_HEAP_OFFSET = FAT_OFFSET + FAT_LENGTH
@@ -238,9 +241,11 @@ def extra_entries(children, allocate, payloads, label):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--node-npm|--node-cxx|--node-cache|--compact-desktop|--pro121-home|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--local=DIR] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--toolkit-fonts] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--live|--capture-only|--node-npm|--node-cxx|--node-cache|--compact-desktop|--pro121-home|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--local=DIR] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--toolkit-fonts] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
+    if LIVE_IMAGE and (SYSTEM_BUILD or NODE_IMAGE):
+        raise ValueError("--live is a separate profile from work and Node images")
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
     capture_only = sys.argv[2:] == ["--capture-only"]
     sizes = {"--node-cache": 3072 * 2048, "--node-cxx": 384 * 2048, "--node-npm": TOTAL_SECTORS, "--probe-userspace": 28 * 2048, "--trackpad-desktop": 32 * 2048, "--compact-desktop": 40 * 2048, "--pro121-home": 44 * 2048, "--air61-home": 56 * 2048, "--air62-home": 36 * 2048}
@@ -294,7 +299,7 @@ def main():
     toolkit_fonts = False
     air62_checklist = False
     ssd_checklist = False
-    for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
+    for arg in ([] if capture_only else sys.argv[3:] if compact or LIVE_IMAGE else sys.argv[2:]):
         if arg.startswith("--system-store="):
             if system_store is not None or not arg.split("=", 1)[1]:
                 raise ValueError("provide one system package store")

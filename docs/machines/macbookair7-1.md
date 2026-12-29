@@ -3,6 +3,65 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Live RAM reclamation
+
+2026-12-29. Based on OS `39070680d` with Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On `device/macbookair7-1/live-ram-reclaim`,
+the RAM overlay returns private frames after exFAT releases clusters.
+Host tests passed for cache invalidation, zero reads on reuse, allocation
+failure, the last alias, fragmented chains and failed bitmap publication.
+The block RAM tests also passed with ASan and UBSan. The exFAT crash
+and retirement suites passed 350 simulated write and flush fault cases.
+
+In a 512 MiB diskless Q35 guest, two copy, compare and delete cycles
+restored 137984 KiB free on the live filesystem. General frame counts
+were 26 → 3492 → 28 and 28 → 3492 → 28. Each deletion returned 3464
+frames (13856 KiB). Both editors and Image Viewer then launched and
+exited cleanly. A separate AHCI guest mounted the attached disk, accepted
+an image drop and offered the viewer through Open With. Preview remained
+the default. No physical boot or media test was performed.
+
+## Live filesystem capacity
+
+2026-12-29. Based on OS `11d7337cf`, Apps `ad5f2b9`, UI `7ddcbd3e6`
+and ports `20aa037`. On `device/macbookair7-1/live-capacity`, doubling
+the standard exFAT image to 256 MiB raised free space from 8.3 to 134.8 MiB
+with both editors and Image Viewer. The ISO grew from 160 to 288 MiB.
+The diskless guest allocates private pages on first write.
+
+The 512 MiB Q35 guest reached 137872 KiB used, compared the temporary
+copy byte for byte, recovered the initial free space after deletion and
+launched all three apps. The AHCI guest mounted the attached disk and
+passed the viewer test. The USB image's GPT data partition matched the
+live volume byte for byte. No physical media or hardware was tested.
+
+Host RAM tests passed under ASan and UBSan, including allocation failure.
+The live, default, capture, probe and compact filesystems passed exFAT
+checks. The 160 MiB ext4 image passed e2fsck and matched the live image's
+toolkit binaries, manifests and shared fonts.
+
+## Desktop Image Viewer
+
+2026-12-29. Integrated on OS `47d672713` with SrvrApps `ad5f2b9`
+(the tested `52bc938` tree), UI `7ddcbd3e6` and ports `20aa037`. The
+Files, desktop session, Wayland harness and documentation checks passed.
+
+2026-12-27. OS `96494a827`, ports `20aa037`, Apps `3077f72a7` and
+UI `7ddcbd3e6` with local changes on `device/macbookair7-1/desktop-image-viewer`
+and `codex/viewer-open-with` in SrvrApps. Files uses the full desktop chooser
+when the compact dialog has no room for optional handlers. The standard
+images include Image Viewer when the Qt media profile is staged.
+
+Both the 512 MiB diskless Q35 guest and a disposable UEFI ext4 installation
+launched the three toolkit apps from the palette, opened and dismissed
+their dialogs and exited cleanly. The AHCI `--viewer` test rendered the
+same sample PNG through a drop and Open With, kept Preview as default
+and preserved the original bytes. Release bridge, client, manifest and
+shared font bytes matched across images. Filesystem checks passed with
+8.3 MiB free on the 128 MiB exFAT disk and 20.4 MiB free on ext4.
+The host Files and desktop session tests and the AHCI `--live-documents`
+regression passed. No physical boot.
+
 ## Native Qt media and desktop integration
 
 2026-12-27. OS `57e76524a` and ports `20313d4` include the merged

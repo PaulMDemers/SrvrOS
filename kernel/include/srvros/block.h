@@ -40,6 +40,9 @@ struct block_device {
     /* A private writable view exclusively leased from a read-only disk.
      * Include its checkpoints in global sync without granting raw writes. */
     struct block_device *sync_view;
+    /* Optional, best-effort hint for a released filesystem byte range.
+     * The provider owns cache invalidation and serialization. */
+    void (*reclaim)(struct block_device *device, uint64_t offset, uint64_t length);
 };
 
 void block_init(void);
@@ -47,8 +50,10 @@ struct block_device *block_register_memory(const char *name,
     const uint8_t *data,
     uint64_t size,
     uint64_t block_size);
-/* Explicit volatile boot-lifetime copy, capped at 128 MiB. Registration failure
- * releases its frames; successful devices live until reboot. Original is immutable. */
+/* The boot image remains immutable and resident for the lifetime of this
+ * volatile device. Larger images allocate private pages on first write. */
+struct block_device *block_register_boot_ram(const char *name,const uint8_t *data,uint64_t size);
+/* Independent eager copy for scratch images up to 128 MiB. */
 struct block_device *block_register_ram_copy(const char *name,const uint8_t *data,uint64_t size);
 #ifdef SRVROS_SELFHOST
 struct block_device *block_register_build_ram(const uint8_t *prefix,uint64_t length);
