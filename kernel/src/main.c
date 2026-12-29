@@ -4823,6 +4823,10 @@ void kmain(void) {
                 home112_logged=workspace_log_start_pro112_home();
                 /* Existing gated, read-only package energy and CPU0 counters. */
                 power_init();
+#ifdef SRVROS_PRO112_WIFI
+                if (home112_logged && !wifi_fb112 && initramfs_find("/Home-cpu-policy"))
+                    pro112_cpu_arm();
+#endif
                 thermal_init();
                 smc_init();
                 audio_init_pro112_home();
@@ -4840,6 +4844,9 @@ void kmain(void) {
             live112_run();
             bool quiet112=true;
             if (unified112) {
+#ifdef SRVROS_PRO112_WIFI
+                pro112_cpu_report();
+#endif
                 sleep112_report();
                 struct gui_light_stats keys=gui_light_stop();
                 bool muted=audio_home_finish();

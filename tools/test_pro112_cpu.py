@@ -1,0 +1,63 @@
+import unittest
+from pro112_cpu import analyze
+from test_pro112_battery import idle_example
+
+
+def example():
+    lines = [s for s in idle_example().splitlines() if not s.startswith(
+        ('pro112-idle:', 'pro112-gt-idle:', 'pro112-drain:', 'pro112-wake:'))]
+    lines += [
+        'pro112-idle: dim=1 at_us=70000020 input_us=5000000',
+        'pro112-idle: dim=0 at_us=220000000 input_us=219999900',
+        'pro112-gt-idle: first_us=70500000 last_us=219900000 gaps=300 off_us=145000000 pending=0 intervals=1',
+        'pro112-wake: ok=1 writes=602 released=1 clean=1',
+        'pro112-cpu: fault=0 count=5 original=9472 target=3072 final=9472 misc=327680 limit=7 c3=3500 c6=3499 max3=9999 max6=10002',
+    ]
+    for t in range(70, 220, 2):
+        lines.append(f'pro112-drain: us={t*10**6} ua=-1500000 uv=12000000 cpu_us={t*10**6} '
+                     f'flags=3 energy={t*8*2**14} shift=14')
+    tsc = a = m = c3 = c6 = 0
+    energy = 2**32 - 100
+    for i in range(5):
+        ctl = 9472 if i < 2 else 3072
+        lines.append(f'pro112-cpu-point: i={i} us={70_000_000+i*35_000_000} tsc={tsc} '
+                     f'aperf={a} mperf={m} energy={energy} c3={c3} c6={c6} c7=0 pc3=0 pc6=0 ctl={ctl}')
+        delta = 35_000_000*2500
+        tsc += delta
+        m += delta//10
+        a += 3_500_000*(3400 if i == 0 else 1200)
+        c3 += delta//2 if i == 2 else 0
+        c6 += delta*7//10 if i == 3 else 0
+        energy = (energy+35*(10-i)*2**14) % 2**32
+    return '\n'.join(lines)
+
+
+class CpuPolicyTest(unittest.TestCase):
+    def test_measurements(self):
+        p = analyze(example())['phases']
+        self.assertEqual([s['package_w'] for s in p.values()], [10, 9, 8, 7])
+        self.assertEqual([s['active_mhz'] for s in p.values()], [3400, 1200, 1200, 1200])
+        self.assertEqual(p['scaled_c3']['residency_pct']['c3'], 50)
+        self.assertEqual(p['scaled_c6']['residency_pct']['c6'], 70)
+        self.assertEqual(p['scaled_c6']['residency_pct']['pc6'], 0)
+        self.assertEqual(p['scaled_hlt']['cpu0_active_pct'], 10)
+        self.assertEqual(p['original_hlt']['battery_w'], 18)
+
+    def test_hint_is_not_residency(self):
+        s = example().replace('c6=61250000000', 'c6=0')
+        self.assertEqual(analyze(s)['phases']['scaled_c6']['residency_pct']['c6'], 0)
+
+    def test_partial_or_invalid(self):
+        for before, after in [('fault=0','fault=3'), ('final=9472','final=3072'),
+                              ('ctl=3072','ctl=9472'), ('max3=9999','max3=21000'),
+                              ('c6=3499','c6=0'), ('i=3','i=4'), ('mperf=8750000000 ', 'mperf=0 '),
+                              ('c6=61250000000','c6=99999999999'), ('intervals=1','intervals=2'),
+                              ('input_us=219999900','input_us=200000000')]:
+            s = example().replace(before, after)
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                analyze(s)
+
+    def test_missing_battery_sample(self):
+        s = '\n'.join(line for line in example().splitlines() if not line.startswith('pro112-drain: us=11'))
+        with self.assertRaises(ValueError):
+            analyze(s)

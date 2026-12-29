@@ -1,4 +1,7 @@
 #include "pro112_limits.h"
+#ifdef SRVROS_PRO112_WIFI
+#include "pro112_cpu.h"
+#endif
 /* Pre-init only. Linear staging and tiled mirrors stay private to the
  * broker. Only the live build publishes through the pinned flip callback. */
 #include <srvros/display_access.h>
@@ -130,6 +133,9 @@ bad:
 static bool b112_end(void) {
     if (!b112_context() || !broker112.active) return false;
 #ifdef SRVROS_PRO112_LIVE
+#ifdef SRVROS_PRO112_WIFI
+    pro112_cpu_dim(false);
+#endif
     if (!broker112.vm && !live112_end(broker112.fb.address,broker112.frames,broker112.fault)) return false;
 #endif
 #ifdef SRVROS_PRO112_FORCED
