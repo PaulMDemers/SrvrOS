@@ -14,9 +14,11 @@
  * separate from both built-in application numbers and profile lookups. */
 static const struct toolkit_app {
     const char *root, *id, *name;
+    int text_drop;
 } toolkit_apps[] = {
-    {SRV_BUNDLE_SYSTEM_ROOT "/GtkEditor.app", "srvros.gtkeditor", "GTK Editor"},
-    {SRV_BUNDLE_SYSTEM_ROOT "/QtEditor.app", "srvros.qteditor", "Qt Editor"},
+    {SRV_BUNDLE_SYSTEM_ROOT "/GtkEditor.app", "srvros.gtkeditor", "GTK Editor", 1},
+    {SRV_BUNDLE_SYSTEM_ROOT "/QtEditor.app", "srvros.qteditor", "Qt Editor", 1},
+    {SRV_BUNDLE_SYSTEM_ROOT "/ImageViewer.app", "srvros.imageviewer", "Image Viewer", 0},
 };
 #define TOOLKIT_COUNT (sizeof(toolkit_apps) / sizeof(toolkit_apps[0]))
 #define LAUNCHER_APP_SLOTS (DESK_APP_COUNT + SRV_BUNDLE_PROFILE_MAX + TOOLKIT_COUNT)
@@ -104,7 +106,7 @@ static void document_options(const struct srv_profile_session *profile,const cha
     unsigned count=desk_application_handlers(path,apps,DESK_APP_COUNT);
     for(unsigned i=0;i<count;i++)builtin_document_handler(&options->items[options->count++],apps[i]);
     if(resolve_document_handler(profile,"srvros.sketch",path,&options->items[options->count]))options->count++;
-    /* Preserve the built-in ranking. Optional editors participate only
+    /* Preserve the built-in ranking. Optional apps participate only
      * for extensions advertised by their currently installed manifests. */
     for(unsigned i=0;i<TOOLKIT_COUNT;i++)
         if(resolve_document_handler(profile,toolkit_apps[i].id,path,&options->items[options->count]))options->count++;

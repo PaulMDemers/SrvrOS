@@ -118,9 +118,12 @@ def bundle(tmp, name, program, graphics=None, binaries=BUILD, *, shared_fonts=Fa
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
+    parser.add_argument('--viewer', action='store_true', help='stage the media-profile PNG viewer')
     parser.add_argument('--shared-fonts', action='store_true', help='use an image built with --toolkit-fonts')
     parser.add_argument('--inspector', type=Path, required=True)
     args = parser.parse_args()
+    if args.viewer and not QT_VIEWER.is_file():
+        parser.error('build the Qt media profile before staging Image Viewer')
     args.destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.destination) as work:
         tmp = Path(work).resolve()
@@ -129,6 +132,9 @@ def main():
         bundle(tmp, 'GtkEditor', 'gtk-editor', GTK, binaries=tmp, shared_fonts=args.shared_fonts)
         bundle(tmp, 'QtEditor', QT_EDITOR, binaries=tmp, shared_fonts=args.shared_fonts)
         apps = [tmp / 'GtkEditor.app', tmp / 'QtEditor.app']
+        if args.viewer:
+            bundle(tmp, 'ImageViewer', QT_VIEWER, binaries=tmp, shared_fonts=args.shared_fonts)
+            apps.append(tmp / 'ImageViewer.app')
         for app in apps:
             subprocess.run([args.inspector, 'inspect', app], check=True)
         for app in apps:

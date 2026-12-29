@@ -15,6 +15,7 @@ void tool_files_copy_path(struct tool *t) { (void)t;assert(0); }
 static struct tool t;
 static unsigned started,launched,clipboard_id,cancels;
 static unsigned bundle_launches,document_requests,drop_requests;
+static const char *requested_path="/fat/notes.txt";
 int desk_app_drop_document(struct desk_app *app,const char *path,unsigned serial) {
     assert(app==&t.window && (serial&DESK_DROP_SERIAL)==42);
     assert(!strcmp(path,drop_requests==2?"/fat/Alpha":"/fat/notes.txt"));
@@ -25,7 +26,7 @@ int desk_app_launch_bundle(struct desk_app *app,const char *path) {
     assert(app==&t.window && !strcmp(path,"/fat/Sketch.app"));bundle_launches++;return 0;
 }
 int desk_app_open_document(struct desk_app *app,const char *path,int choose_handler) {
-    assert(app==&t.window && choose_handler && !strcmp(path,"/fat/notes.txt"));
+    assert(app==&t.window && choose_handler && !strcmp(path,requested_path));
     assert(!t.modal);document_requests++;return 0;
 }
 int desk_app_cancel_close(struct desk_app *app) { (void)app;cancels++;return 0; }
@@ -476,6 +477,11 @@ int main(int argc,char **argv) {
     expected_app=DESK_APP_PREVIEW;tool_files_dialog(&t,TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_PREVIEW);assert(!t.modal && launched==3);
     activate(TOOL_OPEN_WITH);expected_app=DESK_APP_TEXT;
     tool_files_dialog(&t,TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_TEXT);assert(!t.modal && launched==4);
+    strcpy(t.window.configure.text," txt png ");
+    requested_path="/fat/Photo.PNG";
+    activate(TOOL_OPEN_WITH);
+    assert(!t.modal && document_requests==2 && launched==4);
+    t.window.configure.text[0]=0;
     expected_path="/fat/notes.txt";strcpy(t.entries[saved_selection].name,"notes.txt");
     t.job.busy=1;activate(TOOL_OPEN_WITH);assert(!t.modal && launched==4);t.job.busy=0;
     t.table.body.selected=0;activate(TOOL_OPEN_WITH);assert(!t.modal && launched==4);
