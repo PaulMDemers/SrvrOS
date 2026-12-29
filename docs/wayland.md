@@ -324,8 +324,9 @@ The profile test also exercises reopening with Enter and changing defaults.
 The first toolkit ISO boot entry and the diskless QEMU launch targets
 set `srvros.ram-fallback=on`. When there is no AHCI or VirtIO system
 disk, the kernel mounts a writable 256 MiB exFAT volume. The embedded
-image stays immutable. A 512 KiB page map tracks private 4 KiB pages
-allocated on first write. Changes disappear at reboot. When exFAT releases
+image stays immutable. A 512 KiB page map tracks private 4 KiB pages.
+The RAM disk prepares existing filesystem metadata at mount and allocates
+file data on first write. Changes disappear at reboot. When exFAT releases
 clusters after deletion, replacement or truncation, the RAM disk returns
 their private frames to the allocator. Released pages read as zeros.
 The embedded image, page map and live metadata still consume memory.
@@ -337,8 +338,8 @@ media the bridge cannot create a private runtime directory, so the toolkit
 apps need a writable system volume.
 
 The [launcher test](../tools/desktop_toolkit_smoke.py) boots the standard
-ISO without an attached data disk. It checks the live volume geometry,
-then twice copies and compares application bytes past the former 128 MiB
+ISO without an attached data disk. It checks the metadata reservation
+and live volume geometry, then twice copies and compares application bytes past the former 128 MiB
 limit. After each deletion it checks filesystem space with `df` and frame
 recovery with `memstat`. It also creates a second file between two writes
 to the first, deletes the first file and verifies that the second remains

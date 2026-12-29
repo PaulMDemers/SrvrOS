@@ -1768,9 +1768,16 @@ recovery or certify full exFAT conformance.
 For live RAM reclamation, run these focused host tests from the repository root.
 
 ```sh
-tools/host-env.sh make test-posix-capture build/tests/exfat-nofat-host
+tools/host-env.sh make test-posix-capture build/tests/exfat-nofat-host build/tests/exfat-driver
 build/tests/exfat-nofat-host
+tools/host-env.sh python3 tools/test_installed_root_exfat.py --driver build/tests/exfat-driver --output build/review/installed-root-host
 ```
+
+The RAM fixture forces a reservation failure at each metadata page,
+checks rollback and fills the frame pool. It then updates the volume
+flags, directory entry, FAT and allocation bitmap without new allocations.
+`tools/test_installed_root_exfat.py` also exercises clean mount refusal and
+retry, including rejection before reservation on invalid media.
 
 The RAM fixture uses the block cache and exFAT release code with all eight
 test frames occupied and heap allocation disabled. The FAT and bitmap

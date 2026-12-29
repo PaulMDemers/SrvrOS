@@ -450,6 +450,11 @@ def exercise(serial, qmp, output, mode, transfer, out):
             image.save(out / f'{name}.png')
             return image.copy()
 
+    if mode == 'diskless':
+        prepared = int(wait(rb'exfat: prepared (\d+) metadata pages on live-ram', 100)[1])
+        if not 0 < prepared < 65536:
+            raise RuntimeError(f'Unexpected live metadata reservation: {prepared} pages')
+        print(f'Live metadata backing: {prepared} pages ({prepared * 4} KiB)', flush=True)
     wait({'diskless': b'storage: writable RAM system volume',
           'viewer': b'exfat: mounted /fat from ahci0 ',
           'text-transfer': b'exfat: mounted /fat from ahci0 ',

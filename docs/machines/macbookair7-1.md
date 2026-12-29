@@ -3,6 +3,30 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Live filesystem metadata under memory pressure
+
+2026-12-29. Based on OS `1b33b8edd`, Apps `ad5f2b9`, UI `7ddcbd3e6`
+and ports `20aa037`. On `device/macbookair7-1/live-metadata-pressure`,
+writable RAM mount admission prepares private copies of the existing
+volume flags, FAT, system streams and directories. File data remains lazy.
+Directory growth, replacement sidecars and VFS buffers may still need
+memory.
+
+The host fixture rolled back every injected reservation failure. With
+all test frames occupied and heap allocations disabled, it updated the
+dirty flag, directory entry, FAT and allocation bitmap and cleared the
+dirty flag. The mount driver verified refusal, retry and rejection of
+invalid media without issuing writes. Boot geometry, block, cache,
+POSIX capture and RAM sanitizer checks passed, along with 350 simulated
+exFAT write and flush fault cases.
+
+The 512 MiB diskless Q35 guest reserved 249 pages (996 KiB). General
+frame counts went from 270 to 3734 and back to 270 on both large-file
+cycles. The interleaved delete returned 256 frames with its neighbour
+intact. Both editors and Image Viewer launched and exited. The AHCI
+guest mounted the attached disk without preparing RAM metadata and
+passed the viewer test. No physical media or native boot was tested.
+
 ## Fragmented file reclamation under memory pressure
 
 2026-12-29. Started on OS `b60337487` and integrated `8a6b2be6c` with

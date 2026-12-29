@@ -6,6 +6,7 @@
 
 #define BLOCK_MAX_DEVICES 32
 #define BLOCK_MAX_BATCH_BYTES 16384u
+#define BLOCK_PREPARE_PAGE_BYTES 4096u
 
 struct block_device;
 
@@ -43,6 +44,10 @@ struct block_device {
     /* Optional, best-effort hint for a released filesystem byte range.
      * The provider owns cache invalidation and serialization. */
     void (*reclaim)(struct block_device *device, uint64_t offset, uint64_t length);
+    /* Optional private backing for existing metadata before writable mount.
+     * One bit per BLOCK_PREPARE_PAGE_BYTES, low bit first. All or nothing.
+     * No content changes and no retained pointer into the caller's map. */
+    bool (*prepare_metadata)(struct block_device *device, const uint8_t *map, uint64_t pages);
 };
 
 void block_init(void);

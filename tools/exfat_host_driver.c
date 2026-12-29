@@ -144,13 +144,22 @@ static void inspection_io_report(bool explicit_mountpoint) {
     assert(!writes && !flushes);
     if(explicit_mountpoint)printf("inspection-io: writes=%u flushes=%u\n",writes,flushes);
 }
+/* Reject the first backing request and accept the retry. Admission must
+ * undo its namespace and claim before the second attempt. */
+static unsigned preparations;
+static bool prepare_metadata_fixture(struct block_device *d,const uint8_t *map,uint64_t pages) {
+    assert(map && (map[0]&1) && pages==1+(block_device_size(d)-1)/BLOCK_PREPARE_PAGE_BYTES);
+    assert(!writes && !flushes);
+    return ++preparations==2;
+}
 int main(int argc, char **argv) {
     if(argc<3)return invalid_inspection_arguments();
     if(!strncmp(argv[1],"--",2) || !strncmp(argv[2],"--",2))return invalid_inspection_arguments();
     bool image_range=!strcmp(argv[2],"image-range");
     bool headroom_only=!strcmp(argv[2],"headroom-check");
     bool writable_only=!strcmp(argv[2],"writable-check");
-    bool clean_only=!strcmp(argv[2],"clean-check");
+    bool metadata_check=!strcmp(argv[2],"metadata-check");
+    bool clean_only=metadata_check || !strcmp(argv[2],"clean-check");
     bool inspection=writable_only||headroom_only||image_range||!strcmp(argv[2],"allocation-check");
     bool check_only=clean_only||inspection;
     bool explicit_mountpoint=false;
@@ -191,14 +200,20 @@ int main(int argc, char **argv) {
     }
     if(clean_only) {
         assert(argc==4 && (!strcmp(argv[3],"accept") || !strcmp(argv[3],"refuse")));
+        if(metadata_check) {
+            d.prepare_metadata=prepare_metadata_fixture;
+            assert(!exfat_mount_block_device_clean("/vol",&d));
+            assert(!vfs_count() && !writes && !flushes && !io_depth);
+        }
         bool mounted=exfat_mount_block_device_clean("/vol",&d);
+        if(metadata_check)assert(preparations==(mounted ? 2u : 0u));
         assert(!writes && !flushes);
         if (mounted) {
             assert(exfat_is_writable("/vol"));
             assert(exfat_unmount("/vol"));
         }
         assert(!vfs_count() && !writes && !flushes);
-        printf("clean-check: %s writes=%u flushes=%u\n",mounted?"accepted":"refused",writes,flushes);
+        printf("%s: %s writes=%u flushes=%u\n",argv[2],mounted?"accepted":"refused",writes,flushes);
         close(fd);
         return mounted == !strcmp(argv[3],"accept") ? 0 : 1;
     }
