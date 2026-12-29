@@ -14,6 +14,31 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### CPU frequency and deeper idle · 29 December 2026
+
+**Trial pending.** On `546ec1346` with Apps `ad5f2b907`, UI `7ddcbd3e6`
+and Ports `20aa037c4`, measure the effect of a lower CPU0 performance
+request and then C3 and C6 idle hints on the same dimmed desktop.
+The last build sampled about 3.47 GHz while active. On this i7-4870HQ,
+Ubuntu exposes 800–3700 MHz and C3/C6 via MWAIT 0x10/0x20.
+CPUID signature 0x40661 and leaf 5 (64, 64, 3, 0x42120) were captured
+locally. The last two dimmed windows averaged 9.24 and 9.34 W package.
+
+Limit changes to an explicitly marked private Home trial. Use the
+Pro11,2 dim and restore callbacks and a private scheduler object. Run
+35 seconds each at the initial ratio with HLT, 1.2 GHz requested with
+HLT, then that request with C3 and C6. Check actual APERF/MPERF,
+package energy, battery drain and hardware residency separately.
+Keep the periodic wake timer, firmware limits, CPU voltages, other
+processors, fan policy and display timing unchanged. Restore the
+original ratio on completion, activity, AC, lid sleep or exit. Stop
+on unsupported capabilities, unexpected readback or wake failure.
+
+Start on AC with USB, saved Wi-Fi and the internal display. Unplug,
+leave the Mac untouched through dimming and 150 more seconds, check
+pointer response, reconnect AC and use Return to console. Keep
+`17859b8f653e0bd1` and recovery `b9104e58fb899f42`.
+
 ### CPU package idle power · 29 December 2026
 
 **Sustained mode verified on this Mac.** Installed release
