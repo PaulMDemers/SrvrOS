@@ -63,15 +63,23 @@ read-only image. Ordinary file data still uses copy-on-write. The serial
 log reports the number of prepared 4 KiB pages. The desktop build with
 both editors and Image Viewer used 249 pages (996 KiB) in Q35.
 
-Freeing exFAT clusters returns fully covered private pages to the frame
-allocator after the bitmap update succeeds. The live driver temporarily
-uses one 128 KiB slot in the exFAT read cache to hold the working bitmap
-and, for fragmented files, its original contents. Comparing the two
-identifies exactly which clusters were released. This step needs no heap
+The writable live mount also reserves 36 frames (144 KiB) for directory
+growth and replacement of the internal `.srvros/meta` file. This budgets
+128 KiB for replacement data plus two directory clusters. The driver tries
+the frame allocator first. Ordinary file payloads cannot draw from the
+reserve. After the bitmap update succeeds, fully released private pages
+refill the reserve before returning to the frame allocator.
+
+Two reusable 16 KiB buffers cover common allocation and directory work.
+The mount prepares file and directory tables, serialization buffers and
+shared VFS capacity for up to 16 more nodes. Other mounts can use the
+VFS slots. Larger operations, repeated growth without reclamation and
+requests beyond this capacity can still run out of memory.
+
+The live driver uses one 128 KiB slot in the exFAT read cache to hold
+the working bitmap and, for fragmented files, its original contents.
+Comparing the two identifies the released clusters. This step needs no heap
 allocation, even at the smallest supported cluster size on a 256 MiB disk.
-Existing filesystem structures can be updated without a new data frame.
-Creating or growing directories, staging a replacement `.srvros/meta`
-file and allocating VFS or serialization buffers can still require memory.
 Physical disks receive no reservation or discard requests.
 See [desktop image checks](wayland.md#desktop-image) for the 512 MiB
 Q35 guest. The generic image builder keeps its 128 MiB default and the

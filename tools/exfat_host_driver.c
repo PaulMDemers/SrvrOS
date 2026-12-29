@@ -55,10 +55,11 @@ void test_sync_content_case(const char *mode,struct block_device *device);
 bool scheduler_io_begin(void) { if(foreign) return false; io_depth++; return true; }
 void scheduler_io_end(void) { assert(io_depth); io_depth--; }
 bool scheduler_io_active(void) { return foreign || io_depth != 0; }
+static bool deny_heap;
 static uint64_t alloc_calls, fail_alloc_at, live_bytes, peak_bytes;
 struct allocation { max_align_t alignment; uint64_t size; };
 void *kmalloc(uint64_t n) {
-    if(++alloc_calls==fail_alloc_at || n>SIZE_MAX-sizeof(struct allocation)) return NULL;
+    if(++alloc_calls==fail_alloc_at || deny_heap || n>SIZE_MAX-sizeof(struct allocation)) return NULL;
     struct allocation *p=malloc(sizeof(*p)+n);if(!p)return NULL;
     p->size=n;live_bytes+=n;if(live_bytes>peak_bytes)peak_bytes=live_bytes;return p+1;
 }
@@ -147,11 +148,52 @@ static void inspection_io_report(bool explicit_mountpoint) {
 /* Reject the first backing request and accept the retry. Admission must
  * undo its namespace and claim before the second attempt. */
 static unsigned preparations;
-static bool prepare_metadata_fixture(struct block_device *d,const uint8_t *map,uint64_t pages) {
+static bool prepare_metadata_fixture(struct block_device *d,const uint8_t *map,uint64_t pages,uint64_t spare_pages) {
+    assert(spare_pages);
     assert(map && (map[0]&1) && pages==1+(block_device_size(d)-1)/BLOCK_PREPARE_PAGE_BYTES);
     assert(!writes && !flushes);
     return ++preparations==2;
 }
+static unsigned growth_calls, retired_runs;
+static bool growth_fixture(struct block_device *d,uint64_t offset,uint64_t bytes) {
+    assert(deny_heap && bytes && offset<block_device_size(d) && bytes<=block_device_size(d)-offset);
+    growth_calls++;
+    return true;
+}
+static void reclaim_fixture(struct block_device *d,uint64_t offset,uint64_t bytes) {
+    assert(deny_heap && bytes && offset<block_device_size(d) && bytes<=block_device_size(d)-offset);
+    retired_runs++;
+}
+
+static void pressure_growth(struct block_device *d,const char *path) {
+    preparations=1; /* Accept the initial plan. No heap once admitted. */
+    d->prepare_metadata=prepare_metadata_fixture;
+    d->prepare_growth=growth_fixture;
+    d->reclaim=reclaim_fixture;
+    assert(exfat_mount_block_device_clean("/vol",d) && preparations==2);
+    uint64_t before=alloc_calls;
+    deny_heap=true;
+    assert(exfat_write_file_mode(path,(const uint8_t *)"payload",7,0600));
+    assert(growth_calls>=2 && retired_runs); /* parent extension and sidecar */
+    assert(exfat_create_directory("/vol/pressure"));
+    unsigned prior=retired_runs;
+    assert(vfs_chmod(path,0644) && vfs_chmod(path,0640));
+    assert(retired_runs>=prior+2 && exfat_is_writable("/vol"));
+    deny_heap=false;
+    assert(alloc_calls==before);
+    assert(exfat_unmount("/vol"));
+    d->prepare_metadata=NULL;d->prepare_growth=NULL;d->reclaim=NULL;
+    assert(exfat_mount_block_device_clean("/vol",d));
+    equal(path,(const uint8_t *)"payload",7);
+    equal("/vol/anchor.txt",(const uint8_t *)"unchanged",9);
+    assert(vfs_lookup("/vol/pressure") && (vfs_lookup(path)->metadata.mode&07777)==0640);
+    assert(!vfs_lookup("/vol/.srvros/meta.tmp"));
+    struct exfat_check_result check={0};
+    assert(exfat_check("/vol",&check) && !check.errors && !check.leaked_clusters);
+    assert(exfat_unmount("/vol"));
+    printf("live-pressure: %s growth=%u retired=%u heap_calls=0 remount PASS\n",path,growth_calls,retired_runs);
+}
+
 int main(int argc, char **argv) {
     if(argc<3)return invalid_inspection_arguments();
     if(!strncmp(argv[1],"--",2) || !strncmp(argv[2],"--",2))return invalid_inspection_arguments();
@@ -317,6 +359,10 @@ int main(int argc, char **argv) {
         assert(!resolved && offset==UINT64_MAX && !writes && !flushes);
         printf("scratch refused: %s\n",mounted?"extent":"import");
         close(fd);return 0;
+    }
+    if(!strcmp(argv[2],"pressure-grow-root") || !strcmp(argv[2],"pressure-grow-dir")) {
+        pressure_growth(&d,!strcmp(argv[2],"pressure-grow-root")?"/vol/new.txt":"/vol/grow/new.txt");
+        assert(fsync(fd)==0);close(fd);return 0;
     }
     if(!strcmp(argv[2],"foreign")) {
         foreign=true;

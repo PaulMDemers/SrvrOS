@@ -94,9 +94,20 @@ void vfs_reindex_borrowed_paths(void) {
 
 static bool vfs_reserve_nodes_impl(uint64_t additional) {
     if(additional > VFS_MAX_NODES-node_count) return false;
+    uint64_t original = node_capacity;
     while(node_capacity-node_count < additional) {
         struct vfs_node *block=kcalloc(VFS_NODE_BLOCK,sizeof(*block));
-        if(!block) return false;
+        if (!block) {
+            /* No slot from this reservation has been published. Keep the
+             * previous capacity and return partial growth under pressure. */
+            while (node_capacity > original) {
+                node_capacity -= VFS_NODE_BLOCK;
+                uint64_t index = node_capacity / VFS_NODE_BLOCK;
+                kfree(node_blocks[index]);
+                node_blocks[index] = NULL;
+            }
+            return false;
+        }
         node_blocks[node_capacity/VFS_NODE_BLOCK]=block;
         node_capacity+=VFS_NODE_BLOCK;
     }

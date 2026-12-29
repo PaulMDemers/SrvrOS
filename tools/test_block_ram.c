@@ -235,13 +235,13 @@ static void metadata_pressure(void) {
     /* Partial reservation must preserve a preexisting private payload. */
     uint8_t marker=0x51, value;
     assert(block_write(d,heap+3*4096,&marker,1) && used==1);
-    assert(!d->prepare_metadata(d,NULL,pages) && !d->prepare_metadata(d,map,pages-1));
+    assert(!d->prepare_metadata(d,NULL,pages,0) && !d->prepare_metadata(d,map,pages-1,0));
     for(limit=1;limit<8;limit++) {
-        assert(!d->prepare_metadata(d,map,pages) && used==1 && irq_enabled);
+        assert(!d->prepare_metadata(d,map,pages,0) && used==1 && irq_enabled);
         assert(d->read(d,heap+3*4096,&value,1) && value==marker);
         assert(d->read(d,entry,&value,1) && value==EXFAT_ENTRY_FILE);
     }
-    assert(d->prepare_metadata(d,map,pages) && used==limit);
+    assert(d->prepare_metadata(d,map,pages,0) && used==limit);
     free(map);
     unsigned heap_before=heap_calls, frames_before=frame_calls;
     fail=1;
@@ -264,6 +264,43 @@ static void metadata_pressure(void) {
     kfree(d->private_data);
     free(source);
     puts("exfat-ram: PASS metadata-only preparation, atomic exhaustion rollback and allocation-free deletion writes");
+}
+
+static void growth_pressure(void) {
+    reset();
+    const uint64_t size=256ull*1024*1024, pages=size/PMM_FRAME_SIZE;
+    uint8_t *source=calloc(1,size), *map=calloc(1,pages/8);
+    assert(source && map);
+    struct block_device *d=block_register_boot_ram("growth",source,size);
+    assert(d && d->prepare_growth);
+    map[0]=3;
+    for(limit=1;limit<6;limit++)
+        assert(!d->prepare_metadata(d,map,pages,4) && !used && irq_enabled);
+    assert(d->prepare_metadata(d,map,pages,4) && used==6);
+    uint8_t byte=0x85;
+    const uint64_t at=8*PMM_FRAME_SIZE, span=4*PMM_FRAME_SIZE;
+    assert(!d->write(d,at,&byte,1)); /* payload cannot borrow */
+    assert(!d->prepare_growth(d,size-1,2));
+    assert(!d->prepare_growth(d,at,span+1)); /* return all borrowed frames */
+    for(unsigned pass=0;pass<3;pass++) {
+        assert(d->prepare_growth(d,at,span) && used==6);
+        assert(!d->prepare_growth(d,at+span,1));
+        uint8_t saved;
+        assert(d->read(d,at,&saved,1) && !saved);
+        assert(d->write(d,at,&byte,1) && !source[at]);
+        d->reclaim(d,at,span);
+        assert(used==6 && irq_enabled);
+    }
+    /* Mix a normal allocation and borrowed pages in a failed reservation. */
+    limit=8;
+    assert(!d->prepare_growth(d,at,span+2*PMM_FRAME_SIZE+1) && used==6);
+    assert(d->prepare_growth(d,at,span+2*PMM_FRAME_SIZE) && used==8);
+    d->reclaim(d,at,span+2*PMM_FRAME_SIZE);
+    assert(used==6);
+    kfree(d->private_data);
+    free(source);free(map);
+    reset();
+    puts("exfat-ram: PASS protected growth reserve, failed partial admission, mixed rollback and repeated refill");
 }
 
 int main(void) {
@@ -292,5 +329,6 @@ int main(void) {
     live_volume();
     fragmented_release();
     metadata_pressure();
+    growth_pressure();
     puts("ram-copy: PASS independent bytes, cross-page writes, exact bounds, overflow, allocation/registry cleanup");
 }

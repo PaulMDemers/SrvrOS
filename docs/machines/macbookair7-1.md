@@ -3,6 +3,31 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Live directory growth and metadata replacement
+
+2026-12-29. Based on OS `546ec1346`, Apps `ad5f2b9`, UI `7ddcbd3e6`
+and ports `20aa037`. On `device/macbookair7-1/live-mutation-pressure`,
+the writable live mount prepares two 16 KiB work buffers and capacity
+for up to 16 more nodes. The VFS capacity is shared. A separate 144 KiB
+frame reserve covers directory growth and internal metadata replacement
+when ordinary frame allocation fails. Reclamation refills it first.
+
+With heap allocation disabled after mount, the file-backed driver grew
+the root and a subdirectory in separate tests, created a directory and
+replaced the sidecar repeatedly. Both remounts verified contents, mode,
+an unrelated file and the allocation graph. The VFS fixture failed the
+third block allocation and verified rollback of the first two. RAM
+sanitizer checks covered reserve exhaustion, rollback and repeated
+refill. All 493 simulated exFAT growth, retirement and recovery fault
+cases passed.
+
+The 512 MiB Q35 diskless guest prepared 249 metadata pages and 36 growth
+frames. Both large-file cycles used 306, then 3770, then 306 general
+frames. Deleting the interleaved file returned 256 frames and preserved
+its neighbour. Both editors and Image Viewer passed. The AHCI guest
+mounted the attached disk without the live reserve and passed the
+viewer test. No physical media or native boot was tested.
+
 ## Live filesystem metadata under memory pressure
 
 2026-12-29. Based on OS `1b33b8edd`, Apps `ad5f2b9`, UI `7ddcbd3e6`

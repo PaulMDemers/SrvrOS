@@ -14,6 +14,7 @@ _Static_assert(BLOCK_PREPARE_PAGE_BYTES == PMM_FRAME_SIZE, "RAM metadata page si
 struct ram_copy {
     uint64_t size;
     union { uint8_t *bytes; const uint8_t *base; };
+    uint64_t spare_head, spare_count, spare_target;
     /* Zero selects the boot image. Reclaimed pages read as zeros even
      * when the boot image held file data at the same offset. */
     uint64_t pages[];
@@ -69,15 +70,32 @@ struct block_device *block_register_ram_copy(const char *name,const uint8_t *dat
 static bool needs_page(const struct ram_copy *ram, const uint8_t *map, uint64_t i) {
     return (!map || (map[i / 8] & (1u << (i % 8)))) && !private_frame(ram->pages[i]);
 }
-static bool reserve_pages(struct ram_copy *ram, uint64_t first, uint64_t end, const uint8_t *map) {
+/* A free frame stores its own link. No extra heap operation is needed on
+ * exhaustion. Releasing a sidecar replenishes the next replacement. */
+static void park_frame(struct ram_copy *ram, uint64_t frame) {
+    *(uint64_t *)pmm_phys_to_virt(frame) = ram->spare_head;
+    ram->spare_head = frame;
+    ++ram->spare_count;
+}
+static uint64_t take_frame(struct ram_copy *ram) {
+    uint64_t frame = ram->spare_head;
+    ram->spare_head = *(uint64_t *)pmm_phys_to_virt(frame);
+    --ram->spare_count;
+    return frame;
+}
+static bool reserve_pages(struct ram_copy *ram, uint64_t first, uint64_t end,
+                          const uint8_t *map, bool growth) {
+    uint64_t initial_spares = ram->spare_count;
     uint64_t pending = 0;
     for (uint64_t i = first; i < end; ++i) {
         if (!needs_page(ram, map, i)) continue;
         uint64_t frame = pmm_alloc_frames(1);
+        if (!frame && growth && ram->spare_count) frame = take_frame(ram);
         if (!frame) {
             while (pending) {
                 uint64_t next = *(uint64_t *)pmm_phys_to_virt(pending);
-                pmm_free_frame_range(pending, 1);
+                if (ram->spare_count < initial_spares) park_frame(ram, pending);
+                else pmm_free_frame_range(pending, 1);
                 pending = next;
             }
             return false;
@@ -101,12 +119,32 @@ static bool reserve_pages(struct ram_copy *ram, uint64_t first, uint64_t end, co
 /* Mount admission owns the volume. Use the same two-pass reservation as
  * ordinary writes so an exhausted allocator leaves every old mapping intact.
  * Cached bytes stay valid because private pages start as exact copies. */
-static bool overlay_prepare_metadata(struct block_device *device, const uint8_t *map, uint64_t pages) {
+static bool overlay_prepare_metadata(struct block_device *device, const uint8_t *map,
+                                     uint64_t pages, uint64_t spare_pages) {
     if (!map || !pages || !device || !device->private_data) return false;
     struct ram_copy *ram = device->private_data;
     if (pages != (ram->size + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE) return false;
     uint64_t flags = irq_save();
-    bool ok = !device->offline && reserve_pages(ram, 0, pages, map);
+    uint64_t old = ram->spare_count;
+    bool ok = !device->offline && spare_pages <= pages && spare_pages >= ram->spare_target;
+    while (ok && ram->spare_count < spare_pages) {
+        uint64_t frame = pmm_alloc_frames(1);
+        if (!frame) ok = false;
+        else park_frame(ram, frame);
+    }
+    if (ok) ok = reserve_pages(ram, 0, pages, map, false);
+    if (ok) ram->spare_target = spare_pages;
+    else while (ram->spare_count > old) pmm_free_frame_range(take_frame(ram), 1);
+    irq_restore(flags);
+    return ok;
+}
+
+static bool overlay_prepare_growth(struct block_device *device, uint64_t offset, uint64_t length) {
+    if (!length || !range(device, offset, length)) return false;
+    uint64_t first = offset / PMM_FRAME_SIZE;
+    uint64_t end = (offset + length + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
+    uint64_t flags = irq_save();
+    bool ok = !device->offline && reserve_pages(device->private_data, first, end, NULL, true);
     irq_restore(flags);
     return ok;
 }
@@ -118,7 +156,7 @@ static bool overlay_transfer(struct block_device *device, uint64_t offset, uint6
     if (in && length) {
         uint64_t first = offset / PMM_FRAME_SIZE;
         uint64_t end = (offset + length + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
-        if (!reserve_pages(ram, first, end, NULL)) return false;
+        if (!reserve_pages(ram, first, end, NULL, false)) return false;
     }
     while (length) {
         uint64_t frame = ram->pages[offset / PMM_FRAME_SIZE];
@@ -164,7 +202,9 @@ static void overlay_reclaim(struct block_device *device, uint64_t offset, uint64
         for (; first < stop; ++first) {
             uint64_t frame = ram->pages[first];
             ram->pages[first] = RECLAIMED;
-            if (private_frame(frame)) pmm_free_frame_range(frame, 1);
+            if (!private_frame(frame)) continue;
+            if (ram->spare_count < ram->spare_target) park_frame(ram, frame);
+            else pmm_free_frame_range(frame, 1);
         }
         irq_restore(flags);
     }
@@ -176,6 +216,7 @@ struct block_device *block_register_boot_ram(const char *name, const uint8_t *da
     uint64_t pages = (size + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
     struct ram_copy *ram = kmalloc(sizeof(*ram) + pages * sizeof(*ram->pages));
     if (!ram) return NULL;
+    ram->spare_head = ram->spare_count = ram->spare_target = 0;
     ram->base = data;
     ram->size = size;
     for (uint64_t i = 0; i < pages; ++i) ram->pages[i] = 0;
@@ -184,6 +225,7 @@ struct block_device *block_register_boot_ram(const char *name, const uint8_t *da
     device->flush = ram_flush;
     device->reclaim = overlay_reclaim;
     device->prepare_metadata = overlay_prepare_metadata;
+    device->prepare_growth = overlay_prepare_growth;
     return device;
 }
 
