@@ -337,6 +337,43 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
         wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
 
 
+def check_live_capacity(serial, wait):
+    # This runs only on the volatile diskless guest. Cross the old 128 MiB
+    # boundary with real file writes, compare every byte and reclaim space.
+    def run(command, marker=None):
+        serial.sendall(b'run /fat/bin/' + command + b'\n')
+        match = wait(marker) if marker else None
+        wait(rb'run: pid=[0-9]+ exited status=0', 90)
+        wait(b'srv> ')
+        return match
+
+    def usage():
+        match = run(b'df /fat', rb'(?i:exfat)\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+%\s+/fat')
+        total, used, available = map(int, match.groups())
+        if total != 262000 or used + available != total:
+            raise RuntimeError(f'Unexpected live volume accounting: {match.group()!r}')
+        return used, available
+
+    before, free = usage()
+    source = b'/fat/apps/GtkEditor.app/Contents/bin/client'
+    copies = []
+    for n in range(4):
+        path = f'/fat/tmp/capacity-{n}'.encode()
+        run(b'cp ' + source + b' ' + path)
+        copies.append(path)
+        run(b'cmp -s ' + source + b' ' + path)
+        peak, _ = usage()
+        if peak > 128 * 1024:
+            break
+    if peak <= max(before, 128 * 1024):
+        raise RuntimeError('Live write did not exercise the additional space')
+    for path in copies:
+        run(b'rm ' + path)
+    if usage() != (before, free):
+        raise RuntimeError('Live volume failed to reclaim the temporary files')
+    print(f'Live volume free {free} KiB, peak usage {peak} KiB, copies verified and removed', flush=True)
+
+
 def exercise(serial, qmp, output, mode, transfer, out):
     consumed = 0
 
@@ -385,7 +422,11 @@ def exercise(serial, qmp, output, mode, transfer, out):
           'live-documents': b'exfat: mounted /fat from ahci0 ',
           'documents': b'exfat: mounted /fat from ahci0 ',
           'installed': b'installed-root: selected device=ahci0p2 format=ext4-v1 role=system'}[mode], 100)
+    if mode == 'diskless':
+        wait(rb'block: live-ram blocks=524288 block_size=512 size=268435456 fs=EXFAT +write=yes')
     wait(b'srv> ')
+    if mode == 'diskless':
+        check_live_capacity(serial, wait)
     if mode == 'documents':
         serial.sendall(b'run /fat/bin/sh /fat/assoc/prepare.sh\n')
         wait(b'exited status=0')

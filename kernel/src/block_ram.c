@@ -1,11 +1,19 @@
-/* Explicit boot-lifetime, volatile scratch disk. Never aliases the immutable
- * initramfs bytes and never enables writes on a physical block device. */
+/* Boot-lifetime volatile disks. Never modify the immutable initramfs bytes
+ * or enable writes on a physical block device. */
 #include <srvros/block.h>
 #include <srvros/pmm.h>
 #include <srvros/heap.h>
+#include <srvros/ram_copy.h>
 #include <stddef.h>
 
-struct ram_copy { uint8_t *bytes; uint64_t size; };
+#define EAGER_LIMIT (128ull * 1024 * 1024)
+#define BOOT_LIMIT (256ull * 1024 * 1024)
+
+struct ram_copy {
+    uint64_t size;
+    union { uint8_t *bytes; const uint8_t *base; };
+    uint8_t *pages[];
+};
 static bool range(struct block_device *device,uint64_t offset,uint64_t length) {
     if(!device || !device->private_data)return false;
     struct ram_copy *ram=device->private_data;
@@ -43,8 +51,86 @@ static struct block_device *register_copy(const char *name, const uint8_t *data,
 }
 
 struct block_device *block_register_ram_copy(const char *name,const uint8_t *data,uint64_t size) {
-    if(size>128ull*1024*1024)return NULL;
+    if(size>EAGER_LIMIT)return NULL;
     return register_copy(name,data,size,size);
+}
+
+/* The block layer serializes these callbacks. Reserve every missing page
+ * before modifying any bytes. Link unused frames through their first word
+ * so a failed allocation can release them without a second allocation. */
+static bool reserve_pages(struct ram_copy *ram, uint64_t offset, uint64_t length) {
+    uint64_t first = offset / PMM_FRAME_SIZE;
+    uint64_t end = (offset + length + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
+    uint64_t pending = 0;
+    for (uint64_t i = first; i < end; ++i) {
+        if (ram->pages[i]) continue;
+        uint64_t frame = pmm_alloc_frames(1);
+        if (!frame) {
+            while (pending) {
+                uint64_t next = *(uint64_t *)pmm_phys_to_virt(pending);
+                pmm_free_frame_range(pending, 1);
+                pending = next;
+            }
+            return false;
+        }
+        *(uint64_t *)pmm_phys_to_virt(frame) = pending;
+        pending = frame;
+    }
+    for (uint64_t i = first; i < end; ++i) {
+        if (ram->pages[i]) continue;
+        uint8_t *page = pmm_phys_to_virt(pending);
+        pending = *(uint64_t *)page;
+        uint64_t at = i * PMM_FRAME_SIZE;
+        uint64_t available = ram->size - at;
+        ram_copy(page, ram->base + at, available < PMM_FRAME_SIZE ? available : PMM_FRAME_SIZE);
+        ram->pages[i] = page;
+    }
+    return true;
+}
+
+static bool overlay_transfer(struct block_device *device, uint64_t offset, uint64_t length,
+                             uint8_t *out, const uint8_t *in) {
+    if (!range(device, offset, length)) return false;
+    struct ram_copy *ram = device->private_data;
+    if (in && length && !reserve_pages(ram, offset, length)) return false;
+    while (length) {
+        uint8_t *page = ram->pages[offset / PMM_FRAME_SIZE];
+        uint64_t within = offset % PMM_FRAME_SIZE;
+        uint64_t n = PMM_FRAME_SIZE - within;
+        if (n > length) n = length;
+        if (in) {
+            ram_copy(page + within, in, n);
+            in += n;
+        } else {
+            ram_copy(out, page ? page + within : ram->base + offset, n);
+            out += n;
+        }
+        offset += n;
+        length -= n;
+    }
+    return true;
+}
+
+static bool overlay_read(struct block_device *device, uint64_t offset, void *data, uint64_t length) {
+    return data && overlay_transfer(device, offset, length, data, NULL);
+}
+static bool overlay_write(struct block_device *device, uint64_t offset, const void *data, uint64_t length) {
+    return data && overlay_transfer(device, offset, length, NULL, data);
+}
+
+struct block_device *block_register_boot_ram(const char *name, const uint8_t *data, uint64_t size) {
+    if (size <= EAGER_LIMIT) return block_register_ram_copy(name, data, size);
+    if (!name || !data || size > BOOT_LIMIT || size % 512) return NULL;
+    uint64_t pages = (size + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
+    struct ram_copy *ram = kmalloc(sizeof(*ram) + pages * sizeof(*ram->pages));
+    if (!ram) return NULL;
+    ram->base = data;
+    ram->size = size;
+    for (uint64_t i = 0; i < pages; ++i) ram->pages[i] = NULL;
+    struct block_device *device = block_register(name, 512, size / 512, overlay_read, overlay_write, ram);
+    if (!device) { kfree(ram); return NULL; }
+    device->flush = ram_flush;
+    return device;
 }
 
 #ifdef SRVROS_SELFHOST

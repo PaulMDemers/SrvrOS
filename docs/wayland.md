@@ -323,15 +323,20 @@ The profile test also exercises reopening with Enter and changing defaults.
 
 The first toolkit ISO boot entry and the diskless QEMU launch targets
 set `srvros.ram-fallback=on`. When there is no AHCI or VirtIO system
-disk, the kernel mounts a writable 128 MiB RAM copy of the embedded
-system volume. The original image stays immutable. Files on that copy
-disappear at reboot. An attached disk retains precedence. A failed disk
-mount, explicit read-only trial or failed RAM allocation does not enable
-the fallback. On read-only media the bridge cannot create a private
+disk, the kernel mounts a writable 256 MiB exFAT volume. The embedded
+image stays immutable. A 512 KiB page map tracks private 4 KiB pages
+allocated on first write. Changes disappear at reboot. Removing files
+recovers filesystem space, while private pages remain allocated until
+reboot. Available RAM can therefore limit writes before the disk is full.
+An attached disk retains precedence. A failed disk mount, explicit read-only
+trial or failed RAM allocation does not enable the fallback. On read-only
+media the bridge cannot create a private
 runtime directory, so the toolkit apps need a writable system volume.
 
 The [launcher test](../tools/desktop_toolkit_smoke.py) boots the standard
-ISO without an attached data disk. It launches the toolkit apps selected
+ISO without an attached data disk. It checks the live volume geometry,
+copies and compares application bytes past the former 128 MiB limit and
+verifies free space after removing the copies. It launches the toolkit apps selected
 by the image build, opens and dismisses Find in both editors and Open in
 Image Viewer, then checks for clean bridge and client exits.
 With `--attached` it repeats the test on a disposable AHCI copy and checks

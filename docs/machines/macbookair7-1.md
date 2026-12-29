@@ -3,6 +3,25 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Live filesystem capacity
+
+2026-12-29. Based on OS `11d7337cf`, Apps `ad5f2b9`, UI `7ddcbd3e6`
+and ports `20aa037`. On `device/macbookair7-1/live-capacity`, doubling
+the standard exFAT image to 256 MiB raised free space from 8.3 to 134.8 MiB
+with both editors and Image Viewer. The ISO grew from 160 to 288 MiB.
+The diskless guest allocates private pages on first write.
+
+The 512 MiB Q35 guest reached 137872 KiB used, compared the temporary
+copy byte for byte, recovered the initial free space after deletion and
+launched all three apps. The AHCI guest mounted the attached disk and
+passed the viewer test. The USB image's GPT data partition matched the
+live volume byte for byte. No physical media or hardware was tested.
+
+Host RAM tests passed under ASan and UBSan, including allocation failure.
+The live, default, capture, probe and compact filesystems passed exFAT
+checks. The 160 MiB ext4 image passed e2fsck and matched the live image's
+toolkit binaries, manifests and shared fonts.
+
 ## Desktop Image Viewer
 
 2026-12-29. Integrated on OS `47d672713` with SrvrApps `ad5f2b9`
