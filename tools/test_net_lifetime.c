@@ -834,9 +834,14 @@ static void ipv6_router(void) {
     ip6_advert(src,mac,ra,sizeof(ra)-1);
     assert(ip6_route(id,out,true)<0);
     ip6_advert(src,mac,ra,sizeof(ra));
-    assert(!ip6_route(id,out,true) && !memcmp(out,mac,6));
-    assert(!net_ipv6_address(false,SRV_IP6_RESOLVER,out) && !memcmp(out,src,16));
+    assert(ip6_route(id,out,true)<0);
+    assert(net_ipv6_address(false,SRV_IP6_PREFIX_ADDR,out)<0);
+    discovery_poll(true);
+    assert(prefix_probe.state==DAD_WAIT);
     ticks+=100;
+    discovery_poll(true);
+    assert(!ip6_route(id,out,true) && !memcmp(out,mac,6));
+    assert(prefix_probe.state==DAD_READY);
     assert(net_ipv6_address(false,SRV_IP6_RESOLVER,out)<0);
     assert(!ip6_route(id,out,true));
     ticks+=100;
@@ -844,6 +849,43 @@ static void ipv6_router(void) {
     assert(!net_ipv6_address(false,SRV_IP6_PREFIX_ADDR,out));
     ticks+=100;
     assert(net_ipv6_address(false,SRV_IP6_PREFIX_ADDR,out)<0);
+}
+
+static void ipv6_duplicate(void) {
+    reset();
+    link_probe.state=DAD_PENDING;
+    uint8_t out[16],ns[24]={135},ip[40]={0};
+    discovery_poll(true);
+    assert(link_probe.state==DAD_WAIT && net_ipv6_address(false,SRV_IP6_LINK,out)<0);
+    memcpy(ns+8,ip6_link,16);
+    solicited_node(ip+24,ip6_link);
+    ip[7]=254;
+    assert(!dad_input(ip,ns,24) && link_probe.state==DAD_WAIT);
+    ip[7]=255;
+    assert(dad_input(ip,ns,24));
+    ticks+=101;
+    discovery_poll(true);
+    assert(link_probe.state==DAD_DUPLICATE && net_ipv6_address(false,SRV_IP6_LINK,out)<0);
+    link_probe.state=DAD_READY;
+}
+static void multicast_sources(void) {
+    reset();
+    uint64_t first=net_udp_open(),second=net_udp_open();
+    uint32_t group=0xe8010203,src=0x0a000202;
+    struct udp_socket *s=find_udp_socket(first);
+    assert(s && find_udp_socket(second));
+    assert(!net_group_option(first,SRV_GROUP_ADD_SOURCE,group,src));
+    assert(!net_group_option(first,SRV_GROUP_ADD_SOURCE,group,src+1));
+    assert(udp_member(s,group,src) && !udp_member(s,group,src+2));
+    assert(net_group_option(first,SRV_GROUP_JOIN,group,0)<0);
+    assert(net_group_option(first,SRV_GROUP_ADD_SOURCE,group,src)==SRV_ERR_ADDRINUSE);
+    assert(!net_group_option(second,SRV_GROUP_JOIN,group,0));
+    struct membership m;
+    group_state(group,&m);assert(m.any);
+    assert(!net_group_option(second,SRV_GROUP_LEAVE,group,0));
+    group_state(group,&m);assert(!m.any && m.count==2);
+    assert(!net_group_option(first,SRV_GROUP_DROP_SOURCE,group,src));
+    assert(!udp_member(s,group,src) && udp_member(s,group,src+1));
 }
 
 static void loopback_listener(void) {
@@ -883,7 +925,7 @@ int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"close")) final_close(false);
     else if(!strcmp(argv[1],"pending")) final_close(true);
-    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); ipv6_router(); }
+    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); ipv6_router(); ipv6_duplicate(); multicast_sources(); }
     else if(!strcmp(argv[1],"inherited")) inherited_connection();
     else if(!strcmp(argv[1],"backlog")) inherited_backlog();
     else if(!strcmp(argv[1],"abort")) abort_controls();

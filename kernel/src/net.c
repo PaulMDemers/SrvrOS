@@ -167,7 +167,7 @@ struct udp_datagram {
 };
 
 struct udp_socket {
-    uint32_t groups[8];
+    uint32_t groups[8],sources[8];
     uint8_t group_hops;
     bool group_loop;
     uint8_t families;
@@ -1294,9 +1294,9 @@ static bool udp_queue_push(struct udp_socket *socket,
 }
 
 static bool ip6_routed_key(uint32_t id);
-static bool udp_member(const struct udp_socket *s,uint32_t group) {
+static bool udp_member(const struct udp_socket *s,uint32_t group,uint32_t src) {
     if(!s || !group) return false;
-    for(unsigned i=0;i<8;i++) if(s->groups[i]==group) return true;
+    for(unsigned i=0;i<8;i++) if(s->groups[i]==group && (!s->sources[i] || s->sources[i]==src)) return true;
     return false;
 }
 static void udp_deliver(uint16_t dst_port,
@@ -1337,7 +1337,7 @@ static void handle_udp(const uint8_t *ip, uint16_t ip_header_length, uint16_t ip
     }
     udp_packets++;
     uint32_t dst=read_be32(ip+16);
-    if((dst>>28)==14 && !udp_member(find_udp_family(dst_port,SRV_IP4_ONLY),dst)) return;
+    if((dst>>28)==14 && !udp_member(find_udp_family(dst_port,SRV_IP4_ONLY),dst,read_be32(ip+12))) return;
 
     if (src_port == DHCP_SERVER_PORT && dst_port == DHCP_CLIENT_PORT) {
         if(o)o->dhcp++;
@@ -2720,7 +2720,7 @@ static void handle_ipv4(const uint8_t *frame, uint16_t length) {
         (void)dhcp_rx_refused(NET_DHCP_RX_IP_HEADER);return;
     }
     if (dst_ip != local_ip && dst_ip != 0xffffffffu &&
-        !(ip[9]==IP_PROTO_UDP && (dst_ip>>28)==14)) {
+        !((ip[9]==IP_PROTO_UDP || ip[9]==2) && (dst_ip>>28)==14)) {
         (void)dhcp_rx_refused(NET_DHCP_RX_IP_DESTINATION);return;
     }
     if (checksum_bytes(ip, header_length, 0) != 0) {
@@ -2737,7 +2737,11 @@ static void handle_ipv4(const uint8_t *frame, uint16_t length) {
     uint16_t payload_length = total_length - header_length;
     uint32_t src_ip = read_be32(ip + 12);
 
-    if (ip[9] == IP_PROTO_ICMP) {
+    if (ip[9]==2 && !managed_worker && !bounded_connection.started) {
+        uint64_t flags=bounded_connection_lock();
+        igmp_query(ip,header_length,payload_length);
+        bounded_connection_unlock(flags);
+    } else if (ip[9] == IP_PROTO_ICMP) {
         handle_icmp(frame, length, ip, header_length, payload_length, src_ip);
     } else if (ip[9] == IP_PROTO_TCP) {
         /* Only the in-kernel queue may supply local TCP endpoints. */
@@ -2899,6 +2903,10 @@ static void net_worker(void *arg) {
             bounded_connection_unlock(flags);
             if(!live)continue;
         } else received=probe_worker_device_poll(32,false);
+        if(initialized && !managed_worker && !normal_worker_connection && !probe_worker.attempted) {
+            discovery_poll(received==0);
+            multicast_poll();
+        }
         rx_worker_polls++;
         if (received != 0) {
             rx_worker_packets += received;
@@ -2933,6 +2941,12 @@ static void net_init_mode(bool quiet) {
     }
 
     clear_bytes((uint8_t *)&ip6_config,sizeof(ip6_config));
+    clear_bytes((uint8_t *)reports,sizeof(reports));
+    legacy_until[0]=legacy_until[1]=0;
+    link_probe.state=DAD_PENDING;
+    prefix_probe.state=DAD_PENDING;
+    rs_sent=0;
+    next_rs=0;
     ip6_link[0]=0xfe;ip6_link[1]=0x80;
     copy_bytes(ip6_link+8,local_mac,3);ip6_link[8]^=2;
     ip6_link[11]=0xff;ip6_link[12]=0xfe;copy_bytes(ip6_link+13,local_mac+3,3);
@@ -4972,23 +4986,37 @@ int64_t net_udp_open(void) {
     return -1;
 }
 
-int64_t net_group_option(uint64_t handle,unsigned op,uint32_t value) {
+int64_t net_group_option(uint64_t handle,unsigned op,uint32_t value,uint32_t source) {
     struct udp_socket *s=find_udp_socket(handle);
     if(!s) return SRV_ERR_BADF;
     if(op==SRV_GROUP_HOPS && value<=255) { s->group_hops=value;return 0; }
     if(op==SRV_GROUP_LOOP && value<=1) { s->group_loop=value;return 0; }
-    if(op!=SRV_GROUP_JOIN && op!=SRV_GROUP_LEAVE) return SRV_ERR_INVAL;
+    bool join=op==SRV_GROUP_JOIN || op==SRV_GROUP_ADD_SOURCE;
+    if(!join && op!=SRV_GROUP_LEAVE && op!=SRV_GROUP_DROP_SOURCE) return SRV_ERR_INVAL;
+    if((op>=SRV_GROUP_ADD_SOURCE)!=(source!=0)) return SRV_ERR_INVAL;
+    if(source) {
+        if(SRV_IP6_KEY(value)) {
+            const uint8_t *a=ip6_address(source);
+            if(!a || a[0]==0xff) return SRV_ERR_INVAL;
+        } else if(SRV_IP6_KEY(source) || source>=0xe0000000u) return SRV_ERR_INVAL;
+    }
     if(SRV_IP6_KEY(value)) {
         const uint8_t *addr=ip6_address(value);
         if(!addr || addr[0]!=0xff || !(s->families&SRV_IP6_ONLY)) return SRV_ERR_INVAL;
     } else if((value>>28)!=14 || !(s->families&SRV_IP4_ONLY)) return SRV_ERR_INVAL;
     for(unsigned i=0;i<8;i++) if(s->groups[i]==value) {
-        if(op==SRV_GROUP_JOIN) return SRV_ERR_ADDRINUSE;
-        s->groups[i]=0;
+        if((source==0)!=(s->sources[i]==0)) return SRV_ERR_INVAL;
+        if(s->sources[i]!=source) continue;
+        if(join) return SRV_ERR_ADDRINUSE;
+        group_remove(s,i);
         return 0;
     }
-    if(op==SRV_GROUP_JOIN) for(unsigned i=0;i<8;i++) if(!s->groups[i]) {
-        s->groups[i]=value;
+    if(join) for(unsigned i=0;i<8;i++) if(!s->groups[i]) {
+        struct membership before={0};
+        group_state(value,&before);
+        s->groups[i]=value;s->sources[i]=source;
+        for(unsigned k=0;k<before.count;k++) if(before.source[k]==source) return 0;
+        group_change(value,source,true,before.any);
         return 0;
     }
     return SRV_ERR_INVAL;
@@ -5062,7 +5090,7 @@ int64_t net_udp_send_checked(uint64_t socket_id,
         uint8_t group[6]={1,0,0x5e,(remote_ip>>16)&127,remote_ip>>8,remote_ip};
         if(socket->group_hops && !send_udp_packet(group,local_ip_bytes,remote_ip,socket->local_port,
             remote_port,buffer,length,socket->group_hops)) return -1;
-        if(socket->group_loop && udp_member(find_udp_family(remote_port,SRV_IP4_ONLY),remote_ip))
+        if(socket->group_loop && udp_member(find_udp_family(remote_port,SRV_IP4_ONLY),remote_ip,local_ip))
             udp_deliver(remote_port,local_ip,socket->local_port,buffer,length);
         return length;
     }
@@ -5087,7 +5115,7 @@ int64_t net_udp_send_checked(uint64_t socket_id,
         if(dst[0]==0xff) {
             if(socket->group_hops && !ip6_emit(mac,dst,IP_PROTO_UDP,udp,length+8,socket->group_hops))
                 return -1;
-            if(socket->group_loop && udp_member(find_udp_family(remote_port,SRV_IP6_ONLY),remote_ip))
+            if(socket->group_loop && udp_member(find_udp_family(remote_port,SRV_IP6_ONLY),remote_ip,SRV_IP6_LINK))
                 udp_deliver(remote_port,SRV_IP6_LINK,source,buffer,length);
             return length;
         }
@@ -5979,6 +6007,7 @@ int64_t net_close(uint64_t handle) {
         if (socket->refs != 0) {
             return 0;
         }
+        for(unsigned i=0;i<8;i++) if(socket->groups[i]) group_remove(socket,i);
         clear_bytes((uint8_t *)socket, sizeof(*socket));
         scheduler_wake_all(&udp_wait_queue);
         process_file_poll_wake();

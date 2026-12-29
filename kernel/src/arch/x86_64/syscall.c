@@ -4689,14 +4689,17 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_NET_IPV6: {
         uint8_t address[16];
         void *user=(void *)frame->rdx;
-        if(frame->rdi>=SRV_IP6_UDP && frame->rdi<=SRV_GROUP_LOOP) {
+        if(frame->rdi>=SRV_IP6_UDP && frame->rdi<=SRV_GROUP_DROP_SOURCE) {
             uint64_t irq=irq_save();
             struct process_file *file=process_file_at(process_current(),frame->rsi);
             if(!file || file->type!=PROCESS_FILE_NET_UDP || frame->rdx>UINT32_MAX)
                 frame->rax=SRV_ERR_INVAL;
             else if(frame->rdi==SRV_IP6_UDP)
                 frame->rax=net_udp6(file->handle,frame->rdx);
-            else frame->rax=net_group_option(file->handle,frame->rdi,frame->rdx);
+            else if(frame->rdi>=SRV_GROUP_ADD_SOURCE && frame->rcx>UINT32_MAX)
+                frame->rax=SRV_ERR_INVAL;
+            else frame->rax=net_group_option(file->handle,frame->rdi,frame->rdx,
+                frame->rdi>=SRV_GROUP_ADD_SOURCE?frame->rcx:0);
             irq_restore(irq);
             return;
         }

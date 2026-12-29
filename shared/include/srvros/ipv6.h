@@ -13,6 +13,9 @@
 #define SRV_GROUP_LEAVE 4u
 #define SRV_GROUP_HOPS 5u
 #define SRV_GROUP_LOOP 6u
+/* Source operations take a group ID in rdx and source ID in rcx. */
+#define SRV_GROUP_ADD_SOURCE 7u
+#define SRV_GROUP_DROP_SOURCE 8u
 /* Read-only address queries, never usable as transport IDs. */
 #define SRV_IP6_PREFIX_ADDR 0x7fffffffu
 #define SRV_IP6_RESOLVER 0x7ffffffeu

@@ -1,5 +1,8 @@
 # Node.js routed networking audit (M62.4)
 
+For the subsequent discovery, duplicate address and multicast work, see
+[M62.5](node-multicast.md). The results below describe the M62.4 build.
+
 The [M62.3 audit](node-ipv6.md) established loopback and link-local
 IPv6. This milestone adds a default route, address and DNS configuration
 from router advertisements, UDP multicast and network access as a regular

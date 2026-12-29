@@ -30,6 +30,20 @@ struct sockaddr_in6 {
     uint32_t sin6_scope_id;
 };
 
+struct ip_mreq_source {
+    struct in_addr imr_multiaddr, imr_interface, imr_sourceaddr;
+};
+
+struct group_source_req {
+    unsigned int gsr_interface;
+    struct sockaddr_storage gsr_group, gsr_source;
+};
+
+#define IP_ADD_SOURCE_MEMBERSHIP 39
+#define IP_DROP_SOURCE_MEMBERSHIP 40
+#define MCAST_JOIN_SOURCE_GROUP 46
+#define MCAST_LEAVE_SOURCE_GROUP 47
+
 struct ip_mreq {
     struct in_addr imr_multiaddr;
     struct in_addr imr_interface;

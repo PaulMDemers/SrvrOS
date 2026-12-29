@@ -4296,6 +4296,9 @@ peer and a launcher that runs Node as UID and GID 1001.
 The [M62.4 network audit](node-routing.md) covers router advertisements,
 AAAA resolution, UDP multicast and non-root client and server sockets.
 
+The [M62.5 audit](node-multicast.md) covers router solicitation,
+duplicate address detection, IGMP and MLD reports and source filtering.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

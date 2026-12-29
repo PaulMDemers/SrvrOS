@@ -1813,8 +1813,38 @@ static int multicast_option(struct posix_socket *s,int level,int opt,const void 
         errno=EINVAL;return -1;
     }
     unsigned op;
-    uint32_t arg=0;
-    if(opt==(v6?IPV6_JOIN_GROUP:IP_ADD_MEMBERSHIP) || opt==(v6?IPV6_LEAVE_GROUP:IP_DROP_MEMBERSHIP)) {
+    uint32_t arg=0,source=0;
+    if(opt==(v6?MCAST_JOIN_SOURCE_GROUP:IP_ADD_SOURCE_MEMBERSHIP) ||
+       opt==(v6?MCAST_LEAVE_SOURCE_GROUP:IP_DROP_SOURCE_MEMBERSHIP)) {
+        op=opt==(v6?MCAST_JOIN_SOURCE_GROUP:IP_ADD_SOURCE_MEMBERSHIP)?
+            SRV_GROUP_ADD_SOURCE:SRV_GROUP_DROP_SOURCE;
+        if(v6) {
+            struct group_source_req req;
+            struct sockaddr_in6 group,from;
+            if(len<sizeof(req)) goto invalid;
+            memcpy(&req,value,sizeof(req));
+            memcpy(&group,&req.gsr_group,sizeof(group));
+            memcpy(&from,&req.gsr_source,sizeof(from));
+            if(req.gsr_interface>1 || group.sin6_family!=AF_INET6 || from.sin6_family!=AF_INET6 ||
+               group.sin6_scope_id>1 || from.sin6_scope_id>1 ||
+               !IN6_IS_ADDR_MULTICAST(&group.sin6_addr) || IN6_IS_ADDR_MULTICAST(&from.sin6_addr) ||
+               IN6_IS_ADDR_UNSPECIFIED(&from.sin6_addr)) goto invalid;
+            long g=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,0,(long)&group.sin6_addr);
+            long a=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,0,(long)&from.sin6_addr);
+            if(g<0 || a<0) goto invalid;
+            arg=g;source=a;
+        } else {
+            struct ip_mreq_source req;
+            if(len<sizeof(req)) goto invalid;
+            memcpy(&req,value,sizeof(req));
+            struct srv_net_status_info info;
+            if(req.imr_interface.s_addr && (srv_net_status_info(&info)<0 ||
+               ntohl(req.imr_interface.s_addr)!=info.local_ip)) goto invalid;
+            arg=ntohl(req.imr_multiaddr.s_addr);
+            source=ntohl(req.imr_sourceaddr.s_addr);
+            if(!IN_MULTICAST(arg) || !source || source>=0xe0000000u || SRV_IP6_KEY(source)) goto invalid;
+        }
+    } else if(opt==(v6?IPV6_JOIN_GROUP:IP_ADD_MEMBERSHIP) || opt==(v6?IPV6_LEAVE_GROUP:IP_DROP_MEMBERSHIP)) {
         op=opt==(v6?IPV6_JOIN_GROUP:IP_ADD_MEMBERSHIP)?SRV_GROUP_JOIN:SRV_GROUP_LEAVE;
         if(v6) {
             struct ipv6_mreq req;
@@ -1847,7 +1877,8 @@ static int multicast_option(struct posix_socket *s,int level,int opt,const void 
         if(opt==(v6?IPV6_MULTICAST_LOOP:IP_MULTICAST_LOOP)) { op=SRV_GROUP_LOOP;arg=!!arg; }
         else op=SRV_GROUP_HOPS;
     }
-    long result=srv_syscall3(SYS_NET_IPV6,op,s->listener_fd,arg);
+    long result=source?srv_syscall5(SYS_NET_IPV6,op,s->listener_fd,arg,source,0):
+                       srv_syscall3(SYS_NET_IPV6,op,s->listener_fd,arg);
     if(result==0) return 0;
     if(result==SRV_ERR_ADDRINUSE) { errno=EADDRINUSE;return -1; }
 invalid:
@@ -1856,9 +1887,11 @@ invalid:
 
 int setsockopt(int fd, int level, int option_name, const void *option_value, socklen_t option_len) {
     struct posix_socket *socket = socket_at(fd);
-    if((level==IPPROTO_IP && (option_name==IP_MULTICAST_IF || option_name==IP_ADD_MEMBERSHIP ||
+    if((level==IPPROTO_IP && (option_name==IP_ADD_SOURCE_MEMBERSHIP || option_name==IP_DROP_SOURCE_MEMBERSHIP ||
+        option_name==IP_MULTICAST_IF || option_name==IP_ADD_MEMBERSHIP ||
         option_name==IP_DROP_MEMBERSHIP || option_name==IP_MULTICAST_LOOP || option_name==IP_MULTICAST_TTL)) ||
-       (level==IPPROTO_IPV6 && (option_name==IPV6_MULTICAST_IF || option_name==IPV6_JOIN_GROUP ||
+       (level==IPPROTO_IPV6 && (option_name==MCAST_JOIN_SOURCE_GROUP || option_name==MCAST_LEAVE_SOURCE_GROUP ||
+        option_name==IPV6_MULTICAST_IF || option_name==IPV6_JOIN_GROUP ||
         option_name==IPV6_LEAVE_GROUP || option_name==IPV6_MULTICAST_LOOP || option_name==IPV6_MULTICAST_HOPS)))
         return multicast_option(socket,level,option_name,option_value,option_len);
     if(level==IPPROTO_IPV6 && option_name==IPV6_V6ONLY && socket && socket->domain==AF_INET6) {

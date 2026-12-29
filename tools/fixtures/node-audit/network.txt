@@ -6,3 +6,13 @@ dgram-send-default-host
 dgram-connect-send-default-host
 dns-lookup-promises
 dgram-address
+dgram-implicit-bind
+dgram-send-multi-buffer-copy
+dgram-send-empty-packet
+dgram-sendto
+dgram-connect-send-empty-buffer
+dgram-udp4
+dgram-send-callback-buffer-length
+dgram-send-callback-multi-buffer
+dgram-connect-send-multi-string-array
+dgram-setTTL

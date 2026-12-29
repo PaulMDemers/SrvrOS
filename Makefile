@@ -2506,7 +2506,7 @@ test-desktop: test-gui-wait
 .PHONY: test-net-worker
 test-net-worker: build/tests/net-worker-host$(HOST_EXE)
 	$<
-build/tests/net-worker-host$(HOST_EXE): tools/test_net_worker.c kernel/src/net.c kernel/src/net_ipv6.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/net-worker-host$(HOST_EXE): tools/test_net_worker.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 test-core: test-net-worker
@@ -2514,7 +2514,7 @@ test-core: test-net-worker
 .PHONY: test-net-lifetime
 test-net-lifetime: build/tests/net-lifetime-host$(HOST_EXE)
 	@for mode in close pending ephemeral inherited backlog abort deadline fin-failure simultaneous future-ack wrap-ack syn-ack stale-hold stale-io reuse stale-wait rst-window rst-connect receive-window receive-duplicate terminal-error terminal-eof timewait-pressure repeat-syn allocation-outbound allocation-inbound allocation-backlog partial-ack partial-fin partial-window overlap-wrap window-order window-overlap window-handshake persist-reopen persist-responsive persist-data persist-silent persist-close ipv4-fragments packet-bounds option-invalid option-valid mss-passive mss-active mss-default mss-syn-wire; do $< $$mode || exit $$?; done
-build/tests/net-lifetime-host$(HOST_EXE): tools/test_net_lifetime.c kernel/src/net.c kernel/src/net_ipv6.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/net-lifetime-host$(HOST_EXE): tools/test_net_lifetime.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 test-core: test-net-lifetime
@@ -4032,7 +4032,7 @@ build/tests/mt76-net5-host$(HOST_EXE): tools/test_mt76_net5.c kernel/src/drivers
 test-core: test-mt76-net5-stack
 test-mt76-net5-stack: build/tests/mt76-net5-stack-host$(HOST_EXE)
 	$<
-build/tests/mt76-net5-stack-host$(HOST_EXE): tools/test_mt76_net5_stack.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_device.c kernel/src/drivers/mt76_net5.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/mt76-net5-stack-host$(HOST_EXE): tools/test_mt76_net5_stack.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc kernel/src/net_device.c kernel/src/drivers/mt76_net5.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_NET_DEVICE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< tools/net_bounded_legacy_stubs.c kernel/src/net_device.c kernel/src/drivers/mt76_net5.c -Wl,--gc-sections -o $@
 
@@ -4833,7 +4833,7 @@ test-storage-wait-result:
 test-core: test-tcp-accept
 test-tcp-accept: build/tests/tcp-accept-host$(HOST_EXE)
 	$<
-build/tests/tcp-accept-host$(HOST_EXE): tools/test_tcp_accept.c kernel/src/net.c kernel/src/net_ipv6.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/tcp-accept-host$(HOST_EXE): tools/test_tcp_accept.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 
@@ -5677,7 +5677,7 @@ build/ap-probe/scheduler.o: kernel/src/scheduler.c $(ZIG) $(LIMINE_PROTOCOL_DIR)
 .PHONY: test-net-datagram test-posix-datagram
 test-net-datagram: build/tests/net-datagram-host$(HOST_EXE)
 	@for mode in icmp-checksum icmp-code icmp-reply udp-wire udp-pressure udp-truncate udp-send-reuse udp-close-wait udp-inherited udp-bind udp-try-send; do $< $$mode || exit $$?; done
-build/tests/net-datagram-host$(HOST_EXE): tools/test_net_datagram.c kernel/src/net.c kernel/src/net_ipv6.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/net-datagram-host$(HOST_EXE): tools/test_net_datagram.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 test-posix-datagram: build/tests/posix-datagram-host$(HOST_EXE)
@@ -5713,7 +5713,7 @@ build/ap-probe/platform.o: kernel/diagnostics/platform_audit.c kernel/diagnostic
 .PHONY: test-net-query test-posix-udp-owner
 test-net-query: build/tests/net-query-host$(HOST_EXE)
 	@for mode in arp-overlap arp-timeout arp-cache arp-exit arp-opcode dns-overlap dns-arp-overlap dns-completed-overlap dns-source dns-id dns-exit dns-failure-retry dns-timeout dns-last-poll dns-deadline-wake; do $< $$mode || exit $$?; done
-build/tests/net-query-host$(HOST_EXE): tools/test_net_query.c kernel/src/net.c kernel/src/net_ipv6.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/net-query-host$(HOST_EXE): tools/test_net_query.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 test-posix-udp-owner: build/tests/posix-udp-owner-host$(HOST_EXE)
@@ -5745,7 +5745,7 @@ build/tests/fd-io-restart-host$(HOST_EXE): tools/test_fd_io_restart.c tools/lega
 DNS_RESPONSE_MODES := valid case question qtype qclass qr opcode tc rcode self-pointer forward-pointer bad-pointer unrelated trailing-answer trailing-additional bounds cname interior-pointer header-pointer cname-cycle cname-length cname-conflict unrelated-first
 test-dns-response: build/tests/dns-kernel-host$(HOST_EXE) build/tests/dns-libc-host$(HOST_EXE)
 	@for binary in $^; do for mode in $(DNS_RESPONSE_MODES); do $$binary $$mode || exit $$?; done; done
-build/tests/dns-kernel-host$(HOST_EXE): tools/test_dns_response.c kernel/src/net.c kernel/src/net_ipv6.inc shared/include/srvros/dns_wire.h $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/dns-kernel-host$(HOST_EXE): tools/test_dns_response.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc shared/include/srvros/dns_wire.h $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 build/tests/dns-libc-host$(HOST_EXE): tools/test_dns_response.c userspace/lib/src/posix_socket.c userspace/lib/src/ipv6.inc shared/include/srvros/dns_wire.h shared/include/srvros/syscall_numbers.h userspace/lib/include/netdb.h userspace/lib/include/srvros/resolver_trace.h tools/posix_socket_host_names.h
@@ -5768,7 +5768,7 @@ build/tests/socket-try-io-host$(HOST_EXE): tools/test_socket_try_io.c kernel/src
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-net-transfer: build/tests/net-transfer-host$(HOST_EXE)
 	$<
-build/tests/net-transfer-host$(HOST_EXE): tools/test_net_transfer.c kernel/src/net.c kernel/src/net_ipv6.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/net-transfer-host$(HOST_EXE): tools/test_net_transfer.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 .PHONY: test-net-transfer
@@ -7330,7 +7330,7 @@ build/tests/mt76-dma5-host$(HOST_EXE): tools/test_mt76_dma5.c kernel/src/drivers
 test-core: test-mt76-dma5-stack
 test-mt76-dma5-stack: build/tests/mt76-dma5-stack-host$(HOST_EXE)
 	$<
-build/tests/mt76-dma5-stack-host$(HOST_EXE): tools/test_mt76_dma5_stack.c tools/test_mt76_net5_stack.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_device.c kernel/src/drivers/mt76_net5.c kernel/src/drivers/mt76_dma5.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/mt76-dma5-stack-host$(HOST_EXE): tools/test_mt76_dma5_stack.c tools/test_mt76_net5_stack.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc kernel/src/net_device.c kernel/src/drivers/mt76_net5.c kernel/src/drivers/mt76_dma5.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_NET_DEVICE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< tools/net_bounded_legacy_stubs.c kernel/src/net_device.c kernel/src/drivers/mt76_net5.c kernel/src/drivers/mt76_dma5.c -Wl,--gc-sections -o $@
 
@@ -7877,7 +7877,7 @@ test-core: test-net-dhcp-retry
 test-wifi-completion-foundations: test-net-dhcp-retry
 test-net-dhcp-retry: build/tests/net-dhcp-retry-host$(HOST_EXE)
 	$<
-build/tests/net-dhcp-retry-host$(HOST_EXE): tools/test_net_dhcp_retry.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_device.c $(KERNEL_HEADERS)
+build/tests/net-dhcp-retry-host$(HOST_EXE): tools/test_net_dhcp_retry.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc kernel/src/net_device.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
 
@@ -7886,7 +7886,7 @@ test-core: test-net-probe-quiet
 test-wifi-completion-foundations: test-net-probe-quiet
 test-net-probe-quiet: build/tests/net-probe-quiet-host$(HOST_EXE)
 	$<
-build/tests/net-probe-quiet-host$(HOST_EXE): tools/test_net_probe_quiet.c kernel/src/net.c kernel/src/net_ipv6.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+build/tests/net-probe-quiet-host$(HOST_EXE): tools/test_net_probe_quiet.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 
@@ -7943,7 +7943,7 @@ test-xhci-wifi-desktop: build/tests/xhci-stack5-host$(HOST_EXE)
 	$< --desktop-active-remove 1
 	$< --desktop-active-remove 2
 	$< --desktop-active-remove 3
-build/tests/xhci-stack5-host$(HOST_EXE): tools/test_xhci_wifi_stack5.c tools/test_http_native_guard.c kernel/src/http_network_probe.c tools/test_xhci_wifi_stream5.c tools/fixtures/mt76-stream5-dhcp-synthetic.h tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc kernel/src/drivers/xhci_wifi_stream5.inc kernel/include/srvros/mt76_stream5_probe.h $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE) tools/fixtures/mt76-stack5-peer.c tools/fixtures/mt76-stack5-peer.h kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_device.c kernel/src/drivers/xhci_wifi_stack5.inc kernel/src/drivers/mt76_stack5_probe.c kernel/include/srvros/mt76_stack5_probe.h tools/test_mt76_survey5_parent.c tools/test_mt76_channel_vco5.c kernel/src/drivers/rtl8188cu_station.c tools/test_xhci_rtl8188cu_station.inc tools/test_xhci_netgear_auto.inc tools/test_xhci_netgear_replug.inc userspace/init/netgear_trial.h build/tests/netgear-auto-fixture.o build/tests/http-trial-fixture.o tools/test_xhci_uvc.inc kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c
+build/tests/xhci-stack5-host$(HOST_EXE): tools/test_xhci_wifi_stack5.c tools/test_http_native_guard.c kernel/src/http_network_probe.c tools/test_xhci_wifi_stream5.c tools/fixtures/mt76-stream5-dhcp-synthetic.h tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc kernel/src/drivers/xhci_wifi_stream5.inc kernel/include/srvros/mt76_stream5_probe.h $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE) tools/fixtures/mt76-stack5-peer.c tools/fixtures/mt76-stack5-peer.h kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc kernel/src/net_device.c kernel/src/drivers/xhci_wifi_stack5.inc kernel/src/drivers/mt76_stack5_probe.c kernel/include/srvros/mt76_stack5_probe.h tools/test_mt76_survey5_parent.c tools/test_mt76_channel_vco5.c kernel/src/drivers/rtl8188cu_station.c tools/test_xhci_rtl8188cu_station.inc tools/test_xhci_netgear_auto.inc tools/test_xhci_netgear_replug.inc userspace/init/netgear_trial.h build/tests/netgear-auto-fixture.o build/tests/http-trial-fixture.o tools/test_xhci_uvc.inc kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_NETGEAR_AUTO_FIXTURE -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_NET_DEVICE_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -DSRVROS_RTL8188CU_IP_TEST $(HOST_OPENSSL_CFLAGS) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/mt76_stack5_probe.c kernel/src/drivers/rtl8188cu_station.c kernel/src/net.c kernel/src/net_device.c tools/test_http_native_guard.c tools/fixtures/mt76-stack5-peer.c tools/test_mt76_survey5_parent.c build/tests/netgear-auto-fixture.o build/tests/http-trial-fixture.o -Wl,--gc-sections $(HOST_OPENSSL_LIBS) -o $@
 build/tests/netgear-auto-fixture.o: userspace/init/netgear_trial.c userspace/init/netgear_trial.h
@@ -7962,10 +7962,10 @@ test-net-bounded-probe: build/tests/net-bounded-probe-host$(HOST_EXE)
 test-core: test-net-bootstrap-abort
 test-net-bootstrap-abort: build/tests/net-bootstrap-abort-host$(HOST_EXE)
 	$<
-build/tests/net-bootstrap-abort-host$(HOST_EXE): tools/test_net_bootstrap_abort.c tools/test_net_bounded_probe.c tools/test_net_dhcp_retry.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_device.c $(KERNEL_HEADERS)
+build/tests/net-bootstrap-abort-host$(HOST_EXE): tools/test_net_bootstrap_abort.c tools/test_net_bounded_probe.c tools/test_net_dhcp_retry.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc kernel/src/net_device.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
-build/tests/net-bounded-probe-host$(HOST_EXE): tools/test_net_bounded_probe.c tools/test_net_dhcp_retry.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_device.c $(KERNEL_HEADERS)
+build/tests/net-bounded-probe-host$(HOST_EXE): tools/test_net_bounded_probe.c tools/test_net_dhcp_retry.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc kernel/src/net_device.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
 WIFI_STACK5_TRACE_ARGS ?=
@@ -8010,7 +8010,7 @@ test-core: test-net-tcp-try test-http-exact
 test-wifi-completion-foundations: test-net-tcp-try test-http-exact
 test-net-tcp-try: build/tests/net-tcp-try-host$(HOST_EXE)
 	$<
-build/tests/net-tcp-try-host$(HOST_EXE): tools/test_net_tcp_try.c kernel/src/net.c kernel/src/net_ipv6.inc $(KERNEL_HEADERS)
+build/tests/net-tcp-try-host$(HOST_EXE): tools/test_net_tcp_try.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 test-http-exact: build/tests/http-exact-host$(HOST_EXE)
@@ -8024,7 +8024,7 @@ test-core: test-net-tcp-frontend test-net-tcp-frontend-sdk
 test-wifi-completion-foundations: test-net-tcp-frontend test-net-tcp-frontend-sdk
 test-net-tcp-frontend: build/tests/net-tcp-frontend-host$(HOST_EXE)
 	$<
-build/tests/net-tcp-frontend-host$(HOST_EXE): tools/test_net_tcp_frontend.c tools/test_net_tcp_try.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/net-tcp-frontend-host$(HOST_EXE): tools/test_net_tcp_frontend.c tools/test_net_tcp_try.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-net-tcp-frontend-sdk: build/tests/net-tcp-frontend-sdk-host$(HOST_EXE)
@@ -8081,7 +8081,7 @@ test-core: test-net-prepared-worker
 test-wifi-completion-foundations: test-net-prepared-worker
 test-net-prepared-worker: build/tests/net-prepared-worker-host$(HOST_EXE)
 	$<
-build/tests/net-prepared-worker-host$(HOST_EXE): tools/test_net_prepared_worker.c kernel/src/net.c kernel/src/net_ipv6.inc $(KERNEL_HEADERS)
+build/tests/net-prepared-worker-host$(HOST_EXE): tools/test_net_prepared_worker.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
 test-http-child: build/tests/process-pipe-handoff-host$(HOST_EXE) build/tests/http-child-owner-host$(HOST_EXE) build/tests/httpget-wifi-exact-host$(HOST_EXE) build/tests/init-network-probe-host$(HOST_EXE)
@@ -8316,7 +8316,7 @@ test-xhci-http-reconnect5: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
 	$< --case 63
 	$< --case 64
 	$< --case 65
-build/tests/xhci-http-reconnect5-host$(HOST_EXE): tools/test_xhci_wifi_http_reconnect.c tools/test_mt76_http_rf_parent.c tools/test_mt76_survey5_parent.c tools/test_mt76_channel_vco5.c userspace/wifihttpprobe/http_exact.c userspace/wifihttpprobe/http_exact.h tools/test_xhci_wifi_stack5.c tools/test_http_native_guard.c kernel/src/http_network_probe.c tools/test_xhci_wifi_stream5.c tools/fixtures/mt76-stream5-dhcp-synthetic.h tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc kernel/src/drivers/xhci_wifi_stream5.inc kernel/include/srvros/mt76_stream5_probe.h $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE) tools/fixtures/mt76-stack5-peer.c tools/fixtures/mt76-stack5-peer.h kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_device.c kernel/src/drivers/xhci_wifi_stack5.inc kernel/src/drivers/mt76_stack5_probe.c kernel/include/srvros/mt76_stack5_probe.h
+build/tests/xhci-http-reconnect5-host$(HOST_EXE): tools/test_xhci_wifi_http_reconnect.c tools/test_mt76_http_rf_parent.c tools/test_mt76_survey5_parent.c tools/test_mt76_channel_vco5.c userspace/wifihttpprobe/http_exact.c userspace/wifihttpprobe/http_exact.h tools/test_xhci_wifi_stack5.c tools/test_http_native_guard.c kernel/src/http_network_probe.c tools/test_xhci_wifi_stream5.c tools/fixtures/mt76-stream5-dhcp-synthetic.h tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc kernel/src/drivers/xhci_wifi_stream5.inc kernel/include/srvros/mt76_stream5_probe.h $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE) tools/fixtures/mt76-stack5-peer.c tools/fixtures/mt76-stack5-peer.h kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc kernel/src/net_device.c kernel/src/drivers/xhci_wifi_stack5.inc kernel/src/drivers/mt76_stack5_probe.c kernel/include/srvros/mt76_stack5_probe.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_NET_DEVICE_HOST_TEST -DSRVROS_NET_PREPARED_WORKER_HOST_TEST $(HOST_OPENSSL_CFLAGS) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< tools/test_mt76_http_rf_parent.c kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/mt76_stack5_probe.c kernel/src/net.c kernel/src/net_device.c tools/test_http_native_guard.c tools/fixtures/mt76-stack5-peer.c userspace/wifihttpprobe/http_exact.c -Wl,--gc-sections $(HOST_OPENSSL_LIBS) -o $@
 build/kernel/src/drivers/xhci.c.o build/tests/xhci-host$(HOST_EXE) build/tests/xhci-stack5-host$(HOST_EXE) build/tests/xhci-http-reconnect5-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_http_reconnect5.inc kernel/src/drivers/xhci_wifi_desktop5.inc
@@ -8461,7 +8461,7 @@ build/tests/desktop-session-host$(HOST_EXE) $(DESKD_OBJ) $(DESKCLIENT_OBJ): user
 test-core: test-net-empty-snapshot
 test-net-empty-snapshot: build/tests/net-empty-snapshot-host$(HOST_EXE)
 	$<
-build/tests/net-empty-snapshot-host$(HOST_EXE): tools/test_net_empty_snapshot.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_device.c $(KERNEL_HEADERS)
+build/tests/net-empty-snapshot-host$(HOST_EXE): tools/test_net_empty_snapshot.c kernel/src/net.c kernel/src/net_ipv6.inc kernel/src/net_multicast.inc kernel/src/net_device.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 

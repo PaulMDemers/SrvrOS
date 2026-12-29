@@ -719,9 +719,10 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   [`--suite platform`](node-platform.md) for the 36 additional upstream files
   and checks of link timestamps and bind semantics. For [M62.3](node-ipv6.md)
   use `--suite identity` to run as UID 1001 or `--suite ipv6` for six socket cases.
-  The [M62.4 suite](node-routing.md) adds `--suite network` for eight more
-  cases. Both network groups now run as UID 1001. Run
-  `python3 tools/node_ipv6.py --kvm` separately for routed Ethernet. Use
+  The [M62.5 network suite](node-multicast.md) expands `--suite network`
+  to 18 files. Both network groups run as UID 1001. Run
+  `python3 tools/node_ipv6.py --kvm` separately to check Ethernet discovery,
+  address conflicts, source filtering, group reports and routing. Use
   [`--suite scheduling`](node-scheduling.md) for CPU contention and TCP
   listener checks, or `--suite parallel`, `--suite limits` or `--suite bench` for individual
   groups. See the audit for the minimal-image exclusions and comparison mode.

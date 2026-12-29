@@ -36,11 +36,11 @@ upstream conformance, universal package support or production readiness.
   readable by other guest processes. Keep using isolated guests and disposable
   credentials until there is process isolation and mediated credential access.
 - Node's [bundled libuv adapter](../ports/srvros/node/linux/runtime/platform.c)
-  reports [scheduler CPU and load statistics](node-scheduling.md) and one
-  IPv4 interface. SMP accounting and separate interrupt timing remain open.
+  reports [scheduler CPU and load statistics](node-scheduling.md) and IPv4 and IPv6
+  addresses on loopback and Ethernet. SMP accounting and separate interrupt timing remain open.
   Its [spawn adapter](../ports/srvros/node/linux/runtime/spawn.c) rejects
   detached and UID/GID-changing launches. The [runtime patch](../ports/srvros/node/linux/runtime/runtime.patch)
-  has explicit gaps including multicast interface selection and WASI sync flags.
+  retains restrictions on WASI sync flags.
   The [V8 manifest](../ports/srvros/node/PORT.md) describes a bring-up profile
   with incomplete native diagnostics. Check the generated build flags too.
 - The [POSIX profile](posix-supported-profile.md), [libuv history](libuv-port.md)
@@ -62,6 +62,7 @@ advance. Package examples are candidates for qualification.
 | [M62.2](node-platform.md) | Expand filesystem, process and network coverage and resolve platform failures. | Replay the combined sample, verify independent binds and check link timestamps across remount. |
 | [M62.3](node-ipv6.md) | Add IPv6 loopback and link-local sockets and run Node without root. | Replay the combined sample, check Ethernet with an independent peer and verify access control as UID 1001. |
 | [M62.4](node-routing.md) | Add a default IPv6 route, DNS AAAA and multicast. | Check non-root Node over private Ethernet, eight new upstream cases and the combined audit. |
+| [M62.5](node-multicast.md) | Solicit routers, check tentative addresses and report multicast memberships. | Verify address conflicts, source filtering, reports and ten more UDP tests in QEMU. |
 | M63 | Install Code, Node, npm, Git, helpers and licenses as versioned applications. Separate immutable tools from user state. | Launch from Silver on a blank writable disk with no prepared project or trace configuration. Run node, npm and Git and reopen after reboot. |
 | M64 | Welcome screen, File Manager handoff, open folder, new workspace, recent projects, project-local tools and safe mode. | Open unrelated folders, including one without package.json. Decline trust and verify no project code or tools execute. |
 | M65 | Guest-native clone, create, install, select toolchain and run workflows with progress and cancellation. | From a blank disk, clone a public repo and scaffold a second app. Interrupt and retry installation. Build both without a host-populated dependency cache. |
