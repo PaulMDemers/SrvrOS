@@ -4,6 +4,37 @@ from air72_power import verify_kernel_return, verify_wake_receipt, wake_observat
 
 
 class ConnectedPower(unittest.TestCase):
+    def test_pci_signal_detail(self):
+        legacy = wake_observation(47, 2, 1)
+        self.assertEqual(legacy["meaning"], "controller reset or root repair failed")
+        self.assertEqual(wake_observation(47, 2, 1, 2, 1), dict(legacy, repeat_confirmed=True))
+        self.assertEqual(wake_observation(47, 2, 1, pci_detail=True), dict(legacy, detail=None))
+        self.assertFalse(legacy["repeat_confirmed"])
+        expected = {
+            11: "reset refused", 12: "legacy capability", 13: "BIOS", 14: "SMI",
+            22: "bus plan", 23: "active bridge", 24: "withdrawal", 31: "endpoint",
+            32: "bridge I/O", 33: "prefetch", 34: "root image", 41: "timed out",
+            42: "post-reset", 43: "bindings", 44: "new decode",
+        }
+        for code, reason in expected.items():
+            pair = divmod(code, 10)
+            groups = (2, 1, *pair)
+            once = wake_observation(47, *groups, pci_detail=True)
+            self.assertEqual((once["short"], once["detail"], once["repeat_confirmed"]), (groups, pair, False))
+            self.assertIn(reason, once["meaning"])
+            self.assertEqual(wake_observation(47, *groups, *groups, pci_detail=True),
+                             dict(once, repeat_confirmed=True))
+            with self.assertRaises(ValueError):
+                wake_observation(47, *groups)
+            self.assertEqual(wake_observation(47, *pair, *pair, pci_detail=True),
+                             wake_observation(47, *pair, *pair))
+        for tail in ((1,), (2, 1), (0, 1), (1, 5), (4, 4, 2), (4, 4, 4, 4),
+                     (4, 4, 2, 1, 4, 3), (4, 4, 2, 2, 4, 4), (4, 4, 2, 1, 4, 4, 1)):
+            with self.assertRaises(ValueError):
+                wake_observation(47, 2, 1, *tail, pci_detail=True)
+        with self.assertRaises(ValueError):
+            wake_observation(46, 2, 1, 4, 4, pci_detail=True)
+
     def test_air_sleep_inventory(self):
         log = ("air72-s3-memory: facs=0x8ad06000 nvs=1 mapped=1 layout=1 clear=1 low=0x1000 root=0x800000 sole=1 cpu=1\n"
                "air72-s3-events: pm1=0x0000000000000001 lid_status=0 lid_enable=0 ec_enable=1\n"
@@ -798,6 +829,20 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                                             session, {k: with_wells(v) for k,v in files.items()})
             self.assertTrue(check_wells(initial, retained)["automatic"])
             start47, wake47, final47, logs = check_wells(initial, retained, True)
+            signal = b"air72-signal: pci-detail=1\n"
+            marked = start47.replace(b"air72-entry:", signal+b"air72-entry:")
+            startup = verify_entry_start(marked.decode())
+            self.assertEqual(startup, dict(verify_entry_start(start47.decode()), pci_detail=True))
+            self.assertFalse(startup["sleep_verified"] or startup["wake_verified"])
+            for bad in (marked.replace(signal, signal*2), signal+start47, marked.replace(signal, signal+b"\n"),
+                        marked.replace(b"pci-detail=1", b"pci-detail=0"), marked.replace(b"revision=47", b"revision=46")):
+                with self.assertRaisesRegex(ValueError, "PCI signal marker"):
+                    verify_entry_start(bad.decode())
+            with self.assertRaises(ValueError):
+                verify_wake_receipt(marked, wake47, session)
+            marked_wake = marked + wake47[len(start47):].replace(
+                f"startup_bytes={len(start47)}".encode(), f"startup_bytes={len(marked)}".encode())
+            self.assertTrue(verify_wake_receipt(marked, marked_wake, session)["wake_verified"])
             with self.assertRaises(ValueError):
                 verify_kernel_return(start47, wake47, final47, session, logs)
             marker = b"air72-rearm: pid=9 ready=1\n"

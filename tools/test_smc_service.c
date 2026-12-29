@@ -25,16 +25,16 @@ bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8
     return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
 }
 bool display_profile_is_pro81(void) { return false; }
-static uint64_t signal_waits[52];
-static unsigned signal_count;
+static uint64_t signal_waits[80]; /* 2,1,4,4 twice and four half-second waits */
+static unsigned signal_count,signal_fail_at;
 bool timer_delay_us(uint64_t us) {
     assert(us==8 || us==400000 || us==450000 || us==500000 || us==1200000);
     if (us!=8) {
-        assert(signal_count<52);
+        assert(signal_count<sizeof signal_waits/sizeof *signal_waits);
         signal_waits[signal_count++]=us;
     }
     clock_us+=us;
-    return delay_ok;
+    return delay_ok && (us==8 || signal_count!=signal_fail_at);
 }
 uint64_t pci_device_count(void) { return chipset?2:0; }
 const struct pci_device *pci_device_at(uint64_t i) { assert(i<2);return &devices[i]; }
@@ -130,6 +130,37 @@ static void battery_sample(const uint16_t words[AC_END+1]) {
         assert(m.command==0x10 && !memcmp(m.key,battery_keys[i].name,4));
     }
 }
+static void test_wake_detail(void) {
+    const unsigned invalid[]={211,1111,2211,12111,UINT32_MAX};
+    signal_count=light_commands=0;
+    for (unsigned i=0;i<sizeof invalid/sizeof *invalid;i++)
+        assert(!signal_wake_repeat(invalid[i]) && !signal_count && !light_commands);
+    for (unsigned detail=0;detail<100;detail++) {
+        signal_count=light_commands=0;
+        unsigned a=detail/10,b=detail%10;
+        if (!a || a>4 || !b || b>4 || detail==21) {
+            assert(!signal_wake_repeat(2100+detail) && !signal_count && !light_commands);
+            continue;
+        }
+        /* Each copy must match the original pair timings back to back. */
+        assert(signal_wake_code(21) && signal_wake_code(detail));
+        unsigned n=signal_count;
+        uint64_t copy[38];
+        assert(n==22+2*(a+b));
+        memcpy(copy,signal_waits,n*sizeof *copy);
+        signal_count=light_commands=0;
+        assert(signal_wake_repeat(2100+detail) && signal_count==2*n+4);
+        assert(light_commands==2*n && !light_wire[5]);
+        assert(!memcmp(copy,signal_waits,n*sizeof *copy));
+        for (unsigned i=n;i<n+4;i++) assert(signal_waits[i]==500000);
+        assert(!memcmp(copy,signal_waits+n+4,n*sizeof *copy));
+    }
+    for (signal_fail_at=1;signal_fail_at<=80;signal_fail_at++) {
+        signal_count=light_commands=0;
+        assert(!signal_wake_repeat(2144) && signal_count==signal_fail_at && !light_wire[5]);
+    }
+    signal_fail_at=0;
+}
 static void test_wake_signal(void) {
     assert(!smc_air72_signal_start() && !smc_air72_signal_finish(3));
     for (unsigned i=0;i<6;i++) {
@@ -169,6 +200,7 @@ static void test_wake_signal(void) {
         for (unsigned i=n;i<n+4;i++) assert(signal_waits[i]==500000);
         assert(!memcmp(signal_waits,signal_waits+n+4,n*sizeof *signal_waits));
     }
+    test_wake_detail();
     delay_ok=false;light_commands=signal_count=0;
     assert(!signal_wake_repeat(32) && light_commands==1 && !light_wire[5]);
     delay_ok=true;reject_light=true;
@@ -176,7 +208,7 @@ static void test_wake_signal(void) {
     reject_light=false;light_commands=0;
     assert(!smc_air72_signal_finish(6));
     clock_us=1000000;
-    puts("smc-signal: PASS Air keyboard metadata, off baseline, pulse counts, timeout and busy refusal");
+    puts("smc-signal: PASS Air keyboard metadata, off baseline, repeated pairs and PCI details, timeout and busy refusal");
 }
 
 int main(void) {

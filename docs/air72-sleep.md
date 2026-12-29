@@ -2742,6 +2742,66 @@ last flash, power off and restart. After two wakes let Home reconnect
 and exit automatically. Verify both wake receipts and the final exit
 from that same session.
 
+### Second wake after the retained notification change
+
+The December 29 run of `2ef7d8b64a398faf` (`0ddad206e`) saved a
+power-button wake with PM1 status `0x8100` and lid status zero.
+The first wake recovered USB, the workspace, Home PID 2 and Wi-Fi.
+Session `000663cc4b585f6e-00` ends at `00000002-park.log` with a
+pending EC notification at rearm and the retained checks complete.
+There is no second wake receipt, EC query result or exit log.
+
+The operator reported **2–1** on the second cycle. On this unmarked
+revision 47 image that pair follows the S3 return, CPU context and
+power-button checks, wake vector retirement and successful ACPI
+cleanup. The entry code maps every xHCI reset and PCI root repair
+failure to this pair before a full reset. It never reaches the timer
+probe or a USB receipt on this path. The pair cannot identify the EC
+event, controller fault or failed PCI check. The second copy of the
+pattern was not reported.
+
+Several root functions had zero PCI commands after wake one. The
+retained host model can repair a displaced BAR with decode still
+disabled. If the simulated firmware also grants decode or bus mastering
+absent at capture, the plan stops before the first resource write. The
+old image would signal 2–1 in that case or on any of seven controller
+reset failures. This model does not establish the Air's second PCI state.
+
+### Keyboard details for reset and repair failures
+
+On revision 47 images with `air72-signal: pci-detail=1` immediately
+before `air72-entry`, count the short flashes before each long light.
+Only a 2–1 failure gets two more counts. Both copies include all four
+counts, with a pause between copies. Other failures still repeat a
+single pair. Video the keys until restart. Skip the power tap if lights
+start. A full extended pattern can take about 42 seconds. Start the
+60-second dark-screen timeout at the last flash if the keys light up.
+
+| Counts after 2–1 | Check that stopped recovery |
+| --- | --- |
+| 1–1 | xHCI reset prerequisites or initial halted controller check |
+| 1–2 | Legacy capability or controller ownership |
+| 1–3 | BIOS handoff |
+| 1–4 | Legacy SMI isolation or halted controller recheck |
+| 2–2 | Bus plan or unsupported bridge BARs |
+| 2–3 | Unsupported command or active bridge during a bus change |
+| 2–4 | PCI command withdrawal or readback |
+| 3–1 | Endpoint BAR layout |
+| 3–2 | Bridge I/O or memory encoding |
+| 3–3 | Bridge prefetch layout or replay |
+| 3–4 | Root image, write or readback |
+| 4–1 | Controller reset wait or timeout |
+| 4–2 | Post-reset verification |
+| 4–3 | Stale controller bindings |
+| 4–4 | New decode or bus mastering on a displaced BAR or window |
+
+Pass one `--short-before-long` per count to `tools/air72_power.py`
+with `--s3-entry` and that session's `boot.log`. Include the full repeat
+if seen. An isolated 2–1 leaves the detail unknown. The decoder reserves
+2–1–2–1 for the older two-pair recording. Keyboard observations never
+substitute for wake receipts. Run `make test-air72-peers test-smc
+test-air72-power-report` for the simulated failures, pulses and decoder.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure

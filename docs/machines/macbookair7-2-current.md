@@ -5,6 +5,28 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
+**December 29 second firmware return.** Release `2ef7d8b64a398faf`
+from `0ddad206e`, session `000663cc4b585f6e-00`, advanced past the
+repeat entry refusal. The first power-button wake reopened the workspace
+on port 13. Home PID 2 advanced from six frames to ten, reconnected
+and requested sleep again. All six recovery checkpoints and the second
+park snapshot survived. The last lines show EC status `0x20`, retained
+checks passing and rearm ready. No second wake receipt or exit survived.
+
+The operator reported **2–1** on cycle two. On that image the code
+requires a firmware return, power-button wake status, CPU and vector
+checks, and successful ACPI cleanup. The kernel then signals failure
+during xHCI reset or PCI root repair and deliberately resets. The repeat
+of the light pattern was not reported. The EC reply and exact failing
+check are unknown. All 12 archive hashes, Ubuntu return and recovery
+`ae7b5048c0683033` verified. Two-cycle resume remains incomplete.
+
+**Next experiment.** Keep the #778 desktop and matched pins. Distinguish
+the [second wake failures](../air72-sleep.md#second-wake-after-the-retained-notification-change)
+using the existing PCI and xHCI results, keyboard light and host decoder.
+Preserve all entry, DMA, resource and reset checks. Require two physical
+wake receipts, the same Home, three Wi-Fi connections and a clean exit.
+
 **December 29 repeat entry.** Release `ed149dd3bb0d2223` from
 `152351f05` returned twice. Session `000663cbc0e1e023-00` saved startup
 only. The keyboard flashed before the power tap, but the pattern was
@@ -20,21 +42,13 @@ disarmed the lid, restored the event enables and recovered USB. The
 exit snapshot, all 13 hashes, Ubuntu return and recovery verified.
 There was no second sleep. The pending event's identity is unknown.
 
-The next experiment keeps the tested #778 desktop and matched pins.
-Only the retained Air7,2 desktop may query a lone pending notification
-at the first isolated check. Share the query limit with the timed
-window. Test the event owner and receipt verifier, including refusal
-and cleanup. Keep the first entry and other models unchanged. Require
-two physical wake receipts, the same Home, three Wi-Fi connections
-and a clean exit before accepting the trial.
-
 The [retained notification change](../air72-sleep.md#retained-ec-notification-on-the-second-request)
 passed host replay with the Air tables, all 256 EC replies, loss of
 AC, a power button event, a vanished request, repeated SCI, stale output
 and timeout. The receipt tests require a single passive reply and 25
 fresh samples. Desktop, power, USB, Wi-Fi and 447 boot tests passed.
-Generic Q35 suspended and resumed in one boot. Physical validation of
-the new query is pending.
+Generic Q35 suspended and resumed in one boot. The Air reached the
+second wake, but no saved log shows whether it needed the query.
 
 **December 29 wake-source diagnostics.** Repeat the attended revision 47
 trial on the December 26 integration baseline (`7a0b472bf`, Apps

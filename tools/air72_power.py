@@ -246,12 +246,17 @@ def check_window_stop(log):
 def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
-    rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
+    lines = log.splitlines()
+    rows = [s for s in lines if s.startswith("air72-entry")]
     pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|4[0-7]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
     revision = int(match[1] or 1)
+    signal = [i for i, line in enumerate(lines) if line.startswith("air72-signal")]
+    if signal and (revision != 47 or signal != [lines.index(rows[0]) - 1] or
+                   lines[signal[0]] != "air72-signal: pci-detail=1"):
+        raise ValueError("Invalid or misplaced Air PCI signal marker")
     baseline = [line for line in log.splitlines() if line.startswith("air72-usb-base")]
     if revision >= 10:
         fields = "header hcs1 hcs2 hcs3 hcc db rt".split()
@@ -344,8 +349,11 @@ def verify_entry_start(log):
             log.find("Checking sleep resources") < log.index(plan) < log.find("PHYSICAL S3 TEST") <
             log.index(rows[0]) < log.find("workspace-log: snapshot=boot.log ")):
         raise ValueError("Misplaced Air S3 readiness")
-    return dict(**verify_workspace_link(log), pts_delay_us=verify_air_methods(log),
-                revision=revision, ready=True, sleep_verified=False, wake_verified=False)
+    result = dict(**verify_workspace_link(log), pts_delay_us=verify_air_methods(log),
+                  revision=revision, ready=True, sleep_verified=False, wake_verified=False)
+    if signal:
+        result["pci_detail"] = True
+    return result
 
 
 def _smc_sample(rows, phase):
@@ -937,8 +945,40 @@ def verify_home_return(before, rows, revision, input_before=None, keyboard_level
                 wifi_published=True, wifi_connected=radio[1]=="1")
 
 
-def wake_observation(revision, count, second=None, *repeat):
-    """Interpret a complete operator-reported pattern separately from the log."""
+PCI_DETAILS = {
+    (1, 1): "xHCI reset refused by initial checks",
+    (1, 2): "xHCI legacy capability or ownership check failed",
+    (1, 3): "xHCI BIOS handoff failed",
+    (1, 4): "xHCI legacy SMI isolation failed",
+    (2, 2): "invalid PCI bus plan or unsupported bridge BARs",
+    (2, 3): "unsupported PCI command or active bridge during bus change",
+    (2, 4): "PCI command withdrawal or readback failed",
+    (3, 1): "unsupported endpoint BAR layout",
+    (3, 2): "unsupported bridge I/O or memory encoding",
+    (3, 3): "bridge prefetch layout or replay failed",
+    (3, 4): "PCI root image, write or readback failed",
+    (4, 1): "xHCI reset timed out or reset wait failed",
+    (4, 2): "xHCI post-reset verification failed",
+    (4, 3): "xHCI bindings remained after reset",
+    (4, 4): "new decode or bus master permission on a displaced PCI BAR or window",
+}
+
+
+def wake_observation(revision, count, second=None, *repeat, pci_detail=False):
+    """Interpret operator counts independently of wake receipt validation."""
+    if pci_detail and revision != 47:
+        raise ValueError("Unexpected Air PCI signal format")
+    # The same revision also shipped with a two-group signal. Only a
+    # marked boot can distinguish a detail from a conflicting repeat.
+    if pci_detail and (count, second) == (2, 1):
+        if not repeat:
+            return dict(wake_observation(revision, count, second), detail=None)
+        detail = repeat[:2]
+        groups = (count, second, *detail)
+        if detail not in PCI_DETAILS or (repeat[2:] and repeat[2:] != groups):
+            raise ValueError("Invalid Air PCI detail or conflicting signal repeat")
+        return dict(short=groups, detail=detail, long_end=True, meaning=PCI_DETAILS[detail],
+                    repeat_confirmed=bool(repeat[2:]))
     if repeat and (not 12 <= revision <= 47 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
     if 4 <= revision <= 47:
@@ -1999,7 +2039,9 @@ if __name__ == "__main__":
     parser.add_argument("--wake-log", type=Path, help="verify the matching wake.log")
     parser.add_argument("--resume-log", type=Path, help="verify normal scheduling and remount in exit.log")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
-                        help="one observed count per long ending, pass both groups on revisions 4 through 21 and optionally both copies on 12 through 21")
+                        help="one count per long light, two groups from revision 4 or four for a "
+                             "2,1 PCI detail signal on marked boots. Optionally include the full "
+                             "second copy from revision 12")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:
         parser.error("--short-before-long requires --s3-entry")
@@ -2024,9 +2066,8 @@ if __name__ == "__main__":
                 result["continuation"] = verify_kernel_return(args.log.read_bytes(), receipt,
                                                             args.resume_log.read_bytes(), args.log.parent.name, stages)
         if args.short_before_long is not None:
-            if len(args.short_before_long) > 4:
-                parser.error("Too many signal groups")
-            result["operator"] = wake_observation(result["startup"]["revision"], *args.short_before_long)
+            result["operator"] = wake_observation(result["startup"]["revision"], *args.short_before_long,
+                                                  pci_detail=result["startup"].get("pci_detail", False))
     elif (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
             args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
             args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined or args.s3_prepared or args.s3_methods or args.s3_controller or args.s3_return):

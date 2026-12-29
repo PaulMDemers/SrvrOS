@@ -434,7 +434,8 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
                  * the parked snapshot. Bus renumbering still requires
                  * a bridge that was already disabled at capture. */
                 uint16_t command=image[i].command;
-                if ((command&~0x547u) || (command&7&~s->command[i])) return AIR_ROOT_COMMAND;
+                if (command&~0x547u) return AIR_ROOT_COMMAND;
+                if (command&7&~s->command[i]) return AIR_ROOT_NEW_ACCESS;
                 changed|=kind;
                 targets|=1u<<i;
             }
@@ -514,10 +515,12 @@ static unsigned air_wake_pci(struct air_routes *s) {
         if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
         switch (xhci_air72_reset(p)) {
         case XHCI_AIR_RESET_REFUSED: result=AIR_USB_PROBE; break;
-        case XHCI_AIR_LEGACY: case XHCI_AIR_BIOS: case XHCI_AIR_SMI:
-        case XHCI_AIR_TIMEOUT: case XHCI_AIR_POST_RESET: case XHCI_AIR_STALE:
-            result=AIR_USB_RESET;
-            break;
+        case XHCI_AIR_LEGACY: result=AIR_USB_LEGACY; break;
+        case XHCI_AIR_BIOS: result=AIR_USB_BIOS; break;
+        case XHCI_AIR_SMI: result=AIR_USB_SMI; break;
+        case XHCI_AIR_TIMEOUT: result=AIR_USB_TIMEOUT; break;
+        case XHCI_AIR_POST_RESET: result=AIR_USB_POST_RESET; break;
+        case XHCI_AIR_STALE: result=AIR_USB_STALE; break;
         case XHCI_AIR_RESET_OK:
             if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
             result=air_restore_root(s,fenced|2);

@@ -598,8 +598,12 @@ static bool signal_wake_pattern(unsigned flashes) {
 }
 
 static bool signal_wake_code(unsigned code) {
-    unsigned first=code/10, second=code%10;
+    /* Validate the entire result before lighting the prefix. Reserve
+     * 2,1,2,1 for the original repeated PCI failure with no detail. */
+    unsigned prefix=code/100, first=code/10%10, second=code%10;
+    if (prefix && (prefix!=21 || code%100==21)) return false;
     return first && first<=4 && second && second<=4 &&
+        (!prefix || (signal_wake_pattern(2) && signal_wake_pattern(1))) &&
         signal_wake_pattern(first) && signal_wake_pattern(second);
 }
 

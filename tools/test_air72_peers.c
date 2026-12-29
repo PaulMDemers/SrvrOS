@@ -337,7 +337,7 @@ static void setup_air_root(void) {
     }
 }
 
-static void test_retained_paths(void) {
+static void setup_retained_root(void) {
     setup_air_root();
     dev[19].bus=5;
     cfg[19][0]=0x156b8086;
@@ -347,6 +347,29 @@ static void test_retained_paths(void) {
     cfg[16][4]=cfg[18][4]=0;
     cfg[17][1]=0x100402;
     for (unsigned i=20;i<26;i++) cfg[i][0]=UINT32_MAX;
+}
+
+/* After a first wake, a parked function may have lost its original
+ * decode or bus master permission. A displaced BAR alone is repairable.
+ * New access at the same time must still stop the plan before writes. */
+static void test_retained_repair(void) {
+    for (unsigned access=0;access<=7;access++) {
+        setup_retained_root();
+        cfg[2][1]=0;
+        struct air_routes routes={.retained=true};
+        assert(air_routes_check(&routes,true) && air_routes_check(&routes,false));
+        assert(!routes.command[2]);
+        cfg[2][4]=4;
+        cfg[2][1]=access;
+        assert(air_wake_pci(&routes)==(access ? 2144 : AIR_ENDPOINT_RESTORED));
+        assert(probes==1 && !root_fences && root_writes==!access);
+        assert(cfg[2][4]==(access ? 4 : dev[2].bar[0]) && cfg[2][1]==access);
+    }
+    puts("air72-retained: PASS displaced BAR, newly enabled decode or bus master, no unsafe repair");
+}
+
+static void test_retained_paths(void) {
+    setup_retained_root();
     struct air_peer_hold h={.wlan_parked=true,.retained=true};
     struct air_routes routes={.retained=true};
     cfg[3][1]=0x100006;
@@ -451,22 +474,22 @@ static void test_home_devices(void) {
 static void test_air_wake(void) {
     static const unsigned expected[]={
         41, 12, 12, 12, 41, 41, 41, 14, 13, 13,
-        14, 21, 21, 41, 41, 42, 41, 14, 12, 12,
+        14, 2111, 2111, 41, 41, 42, 41, 14, 12, 12,
         13, 12, 41, 12, 41, 14, 14, 41, 14, 42,
-        41, 41, 12, 12, 13, 41, 21, 21, 41, 12,
+        41, 41, 12, 12, 13, 41, 2111, 2111, 41, 12,
         12, 41, 14, 14, 14, 14, 13, 14, 14, 12,
         12, 12, 41, 41, 13, 41, 42, 42, 42, 42,
         13, 13, 13, 13, 43, 13, 13, 13, 13, 13,
-        13, 13, 43, 31, 13, 42, 13, 13, 21, 21,
-        21, 21, 21, 21, 21, 41, 41, 44, 34, 22,
-        32, 42, 43, 44, 34, 34, 22, 22, 23, 43,
-        34, 42, 31, 43, 34, 33, 34, 43, 41, 43,
-        43, 43, 23, 23, 22, 22, 22, 41, 43, 34,
-        34, 34, 34, 23, 43, 22, 22, 43, 43, 44,
-        24, 24, 24, 24, 24, 14, 23, 42, 31, 31,
-        31, 23, 23, 34, 43, 33, 33, 33, 33, 33,
-        33, 33, 32, 43, 43, 33, 43, 33, 32, 22,
-        43, 41, 43, 34, 34, 34, 34, 33, 33, 43,
+        13, 13, 43, 2131, 13, 42, 13, 13, 2111, 2112,
+        2113, 2114, 2141, 2142, 2143, 41, 41, 44, 2134, 2122,
+        2132, 42, 43, 44, 2134, 2134, 2122, 2122, 2144, 43,
+        2134, 42, 2131, 43, 2134, 2133, 2134, 43, 41, 43,
+        43, 43, 2123, 2123, 2122, 2122, 2122, 41, 43, 2134,
+        2134, 2134, 2134, 2123, 43, 2122, 2122, 43, 43, 44,
+        2124, 2124, 2124, 2124, 2124, 14, 2123, 42, 2131, 2131,
+        2131, 2123, 2123, 2134, 43, 2133, 2133, 2133, 2133, 2133,
+        2133, 2133, 2132, 43, 43, 2133, 43, 2133, 2132, 2122,
+        43, 41, 43, 2134, 2134, 2134, 2134, 2133, 2133, 43,
     };
     for (usb_fault=0;usb_fault<sizeof expected/sizeof *expected;usb_fault++) {
         setup_air_root();
@@ -728,6 +751,7 @@ static void test_nhi_ready(void) {
 int main(void) {
     test_air_dma();
     test_retained_paths();
+    test_retained_repair();
     test_home_devices();
     test_nhi_ready();
     test_air_wake();

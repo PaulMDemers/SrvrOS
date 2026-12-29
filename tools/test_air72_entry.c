@@ -74,7 +74,9 @@ static bool timer_delay_us(uint64_t t) {
     return fault!=19;
 }
 static bool smc_air72_signal_finish(unsigned n) {
-    assert(n>=11 && n<=44 && disarmed==(n!=11 || fault==29 || fault==30 || fault==33) && !flashes && !writes);
+    assert((n<=44 || (fault==31 && n/100==21 && n%100!=21)) &&
+           n/10%10>=1 && n/10%10<=4 && n%10>=1 && n%10<=4);
+    assert(disarmed==(n!=11 || fault==29 || fault==30 || fault==33) && !flashes && !writes);
     flashes=n;
     return true;
 }
@@ -87,10 +89,11 @@ static enum air72_cleanup air72_wake_restore(void *p) {
     assert(p && (control==0x1401 || control==1) && retired==1 && !disarmed++);
     return fault==29 ? AIR72_ECSS : fault==30 ? AIR72_STATUS : fault==33 ? AIR72_FIXED : AIR72_CLEAN;
 }
+static unsigned pci_failure;
 static unsigned air_wake_pci(unsigned *routes) {
     assert(!(*routes)++ && disarmed==1 && retired==1 && !writes);
     assert(fault!=29 && fault!=30 && fault!=33);
-    return fault==31 ? 31 : fault==32 ? 44 : 42;
+    return fault==31 ? pci_failure : fault==32 ? 44 : 42;
 }
 static bool timer_reference_reanchor(void) {
     assert(commits && !writes && !retired);
@@ -162,9 +165,9 @@ static void run(void) {
         assert((!fault || fault>=14) && writes==2);
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
                          fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 11 :
-                         fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? 21 :
+                         fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? pci_failure :
                          fault>=41 && fault<=44 ? fault : 22));
-        assert(samples==(flashes>=41 || fault==35 || fault==36 || fault==37 || fault==44 || fault==26 || fault==45 || fault==47));
+        assert(samples==((flashes>=41 && flashes<=44) || fault==35 || fault==36 || fault==37 || fault==44 || fault==26 || fault==45 || fault==47));
         assert(retired==(disarmed || fault==28));
     }
 }
@@ -178,7 +181,16 @@ int main(void) {
         assert(!air_entry_resources(fadt,244));
         fadt[offset]^=1;
     }
+    pci_failure=AIR_ENDPOINT_HELD;
     for(fault=0;fault<=47;fault++)run();
+    fault=31;
+    const unsigned failures[]={12,13,14,2111,2112,2113,2114,2122,2123,2124,
+                               2131,2132,2133,2134,2141,2142,2143,2144};
+    for(unsigned i=0;i<sizeof failures/sizeof *failures;i++) {
+        pci_failure=failures[i];
+        run();
+        assert(commits==1 && retired==1 && disarmed==1 && !samples && flashes==pci_failure && writes==2);
+    }
     assert(air_wake_code(true,false,0x8101,0)==1 && air_wake_code(true,true,0xffff,0)==1);
     puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, cleanup levels, live return, low page refusal and failure reset");
 }

@@ -86,7 +86,7 @@ static bool air_sleep_entry(struct air72_interval *interval, struct wake_page *w
                             signal=ready ? 44 : 22;
                         }
                     }
-                } else if (signal>=21) signal=21;
+                }
             }
         }
         (void)smc_air72_signal_finish(signal);

@@ -719,11 +719,13 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
                       "Home will sleep TWICE after Wi-Fi connects. Keep AC and USB attached.\n"
                       "One long keyboard light now. After the SCREEN goes dark, wait 15 seconds.\n"
                       "If still dark, tap power ONCE unless the keyboard flashes or restart begins.\n"
-                      "If flashing, skip the tap and record both groups of short flashes twice.\n"
+                      "If flashing, skip the tap. Video all flashes until the restart.\n"
+                      "Count shorts before each long light. Two or four counts repeat once.\n"
                       "After BOTH wakes leave Home alone. Wait for automatic return to Ubuntu.\n"
                       "If still dark 60 seconds after the tap or last flash, power off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
             air_command_reserve() && console_sync() && smc_air72_signal_start();
+        console_write("air72-signal: pci-detail=1\n");
         console_printf("air72-entry: reset=%u signal=%u attended=1 revision=47 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
