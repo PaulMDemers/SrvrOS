@@ -145,12 +145,16 @@ def verify_s3_workspace(log, usb=(), controller=(), reader=()):
     return int(start[1])
 
 
+def _arm_success(cycle):
+    return (f"air72-arm: cycle={cycle} ready=1 wrote=1 checked=1 paired=1 "
+            "cleared=1 retry=0 restored=1 poisoned=0 pass=1")
+
+
 def verify_s3_arm(log, rows, generation):
     if len(rows) != 12:
         raise ValueError("Missing or duplicate wake arming records")
     for cycle in (1, 2):
-        if rows[5+cycle] != (f"air72-arm: cycle={cycle} ready=1 wrote=1 checked=1 paired=1 "
-                             "cleared=1 retry=0 restored=1 poisoned=0 pass=1"):
+        if rows[5+cycle] != _arm_success(cycle):
             raise ValueError("Failed or out-of-order lid arming cycle")
     if not (rows[0].startswith("air72-s3-usb: revoked=") and rows[-1].startswith("air72-s3-usb: held=") and
             log.index(rows[0]) < log.index(rows[6]) < log.index(rows[7]) <
@@ -332,7 +336,7 @@ def verify_entry_start(log):
     elif command:
         raise ValueError("Unexpected Air USB command preparation")
     if any(s in log for s in ("air72-s3:", "air72-step:", "air72-source-stop:", "s3-dispatch:", "s3-vector:",
-                              "air72-controller:", "air72-policy: preparation refused",
+                              "air72-controller:", "air72-notice:", "air72-watch:", "air72-policy: preparation refused",
                               "workspace-log: snapshot=exit.log", "exception:", "deskd: opening")):
         raise ValueError("Unexpected activity during Air S3 startup")
     plan = verify_air_plan(log)
@@ -508,12 +512,24 @@ def _wake_cycle(startup, report, session, entry, cycle):
                 rows.index(steps[2]) < rows.index(watched[0]) < rows.index(controller) < rows.index(steps[3])):
             raise ValueError("Missing fresh Air wake-source window")
         sample, code = int(watch[1]), int(watch[2], 16)
+        passive = (0, 0x10, 0x40, 0xce, 0xd0)
         if sample:
-            if (code not in (0, 0x10, 0x40, 0xce, 0xd0) or
+            if (code not in passive or
                     notices != [f"air72-notice: sample={sample} code={watch[2]}"] or
                     not rows.index(steps[2]) < rows.index(notices[0]) < rows.index(watched[0])):
                 raise ValueError("Unexpected Air EC notification")
-        elif notices or code:
+        elif notices:
+            # The retained owner may spend its one query before sampling.
+            # Arm 1 must have returned cleanly and all 25 samples must be fresh.
+            early = re.fullmatch(r"air72-notice: phase=before-fields retained=1 code=(0x[0-9a-f]{16})",
+                                 notices[0]) if len(notices) == 1 else None
+            arm = _arm_success(1)
+            if (revision != 47 or not repeat or not early or int(early[1], 16) not in passive or code or
+                    [r for r in rows if r.startswith("air72-arm:")] != [arm] or
+                    not rows.index(steps[2]) < rows.index(arm) < rows.index(notices[0]) < rows.index(watched[0])):
+                raise ValueError("Unexpected early Air EC notification")
+            result["early_ec_notification"] = hex(int(early[1], 16))
+        elif code:
             raise ValueError("Conflicting Air EC notification")
         result.update(interrupted_sample=sample, ec_notification=hex(code) if sample else None, fresh_samples=25)
     if revision >= 25:
@@ -666,6 +682,8 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
                 held[1] < first["smc_samples"]["generation"]):
             raise ValueError("Home or sensor generation changed between cycles")
         first.pop("automatic")  # Only the final return has an exit acknowledgement.
+        if "early_ec_notification" in resumed:
+            result["early_ec_notification"] = resumed["early_ec_notification"]
         return dict(result, cycles=2, first_wake=first)
     if revision >= 27 and (not stages or len(verify_home_progress(receipt, stages, final)) < (5 if revision >= 34 else 4)):
         raise ValueError("Incomplete Home recovery checkpoints")
@@ -684,7 +702,10 @@ def _kernel_cycle(startup, receipt, final, session, revision, proof, continuatio
     if (len(ticks) != 1 or not re.fullmatch(r"s3-interrupts: timer_delivered=1 ticks=(?:[2-9]|[1-9][0-9]+)", ticks[0])
             or [r for r in rows if r in required or r.startswith(("s3-workspace:", "air72-s3:", "air72-input:", "s3-interrupts: timer_delivered="))] != ticks + required
             or (not continuation and not rows[-1].startswith("workspace-log: snapshot=exit.log ")) or not tail.endswith("\n")
-            or any(s in tail for s in ("air72-home-park:", "air72-display-park:", "air72-sci:", "air72-sci-readback:", "air72-dispatch:", "s3-runtime:", "air72-wake:", "s3-receipt:", "air72-step:", "exception:", "xhci-sleep: failed="))):
+            or any(s in tail for s in ("air72-home-park:", "air72-display-park:", "air72-sci:",
+                                       "air72-sci-readback:", "air72-dispatch:", "s3-runtime:", "air72-wake:",
+                                       "s3-receipt:", "air72-step:", "air72-notice:", "air72-watch:",
+                                       "exception:", "xhci-sleep: failed="))):
         raise ValueError("Missing or conflicting Air kernel continuation")
     result = dict(session=session, timer=True, scheduler=True, workspace=True, keyboard_trackpad_queued=True, desktop=False)
     if revision >= 42:

@@ -305,13 +305,13 @@ static bool lid_roundtrip(const struct snapshot *active, struct ec_transport *ec
 struct wake_sample {
     uint32_t before, after, final;
     unsigned samples;
-    bool acknowledged, paired, restored;
+    bool acknowledged, paired, restored, queried;
     const char *phase;
     struct source_stop stop;
 };
 
-/* Only the isolated desktop observation window may separate a lone
- * notification from a busy EC. All commit checks require both clear. */
+/* Only the isolated desktop checks may distinguish a lone notification
+ * from a busy EC. All commit checks require both clear. */
 static bool check_sources(const struct snapshot *active, uint32_t status, struct source_stop *stop,
                           bool *notice) {
     struct snapshot now={0};
@@ -355,7 +355,7 @@ static void query_command(void *ctx, uint8_t value) {
     }
 }
 
-static bool query_notice(struct ec_transport *ec, uint8_t *code) {
+static bool query_notice(struct ec_transport *ec, uint8_t *code, bool require_sent) {
     if (!ec_transport_begin_query(ec, timer_monotonic_us(), 20000)) return false;
     struct ec_io saved = ec->io;
     struct notice_io io = {.ec=ec};
@@ -369,7 +369,9 @@ static bool query_notice(struct ec_transport *ec, uint8_t *code) {
         }
     }
     ec->io = saved;
-    if (rc <= 0) return false;
+    /* The transport can complete without sending QR_EC if SCI vanished.
+     * A retained notification needs an actual response, even for zero. */
+    if (rc <= 0 || (require_sent && !io.sent)) return false;
     *code = ec->result;
     return true;
 }
@@ -382,6 +384,26 @@ static bool passive_notice(uint8_t code) {
     return !code || code == 0x10 || code == 0x40 || code == 0xce || code == 0xd0;
 }
 
+/* Share one query across the early retained check and the timed window.
+ * Both callers already checked the live route, PM1 and every enable.
+ * Only the timed window has the lid GPE enabled. */
+static bool handle_notice(const struct snapshot *isolated, struct ec_transport *ec,
+                          struct wake_sample *sample, unsigned interrupted, uint8_t *code) {
+    struct source_stop *stop = &sample->stop;
+    uint64_t allowed = interrupted ? 0x0001000000000000ull : 0;
+    if (sample->queried || pack(isolated->gpe) || pack(isolated->gpe+8) != allowed ||
+        !query_notice(ec,code,!interrupted)) return source_failure(stop,"ec-query",ec->error);
+    sample->queried = true;
+    if (interrupted)
+        console_printf("air72-notice: sample=%u code=%x\n",(uint64_t)interrupted,(uint64_t)*code);
+    else
+        console_printf("air72-notice: phase=before-fields retained=1 code=%x\n",(uint64_t)*code);
+    if (!passive_notice(*code)) return source_failure(stop,"ec-notice",*code);
+    /* Allow SCI to settle once. Any remaining notification vetoes entry. */
+    if (!timer_delay_us(1000)) return source_failure(stop,"clock",0);
+    return check_sources(isolated,1,stop,NULL);
+}
+
 static bool watch_sources(const struct snapshot *isolated, struct ec_transport *ec,
                           uint8_t armed, struct wake_sample *sample, bool desktop) {
     struct source_stop *stop = &sample->stop;
@@ -390,19 +412,12 @@ static bool watch_sources(const struct snapshot *isolated, struct ec_transport *
     while (sample->samples < 25) {
         if (!timer_delay_us(10000)) return source_failure(stop,"clock",0);
         bool notice = false;
-        if (!check_sources(isolated,1,stop,desktop && !interrupted ? &notice : NULL)) return false;
+        if (!check_sources(isolated,1,stop,desktop && !sample->queried ? &notice : NULL)) return false;
         uint8_t lid = 0;
         if (notice) {
             interrupted = sample->samples + 1;
-            if (pack(isolated->gpe) || pack(isolated->gpe+8) != 0x0001000000000000ull ||
-                !query_notice(ec,&code)) return source_failure(stop,"ec-query",ec->error);
-            console_printf("air72-notice: sample=%u code=%x\n",(uint64_t)interrupted,(uint64_t)code);
-            if (!passive_notice(code)) return source_failure(stop,"ec-notice",code);
-            /* Allow status to settle after the query response. An
-             * asserted SCI after this interval still vetoes entry. */
-            if (!timer_delay_us(1000)) return source_failure(stop,"clock",0);
+            if (!handle_notice(isolated,ec,sample,interrupted,&code)) return false;
             uint8_t sleep = 255, wake = 0;
-            if (!check_sources(isolated,1,stop,NULL)) return false;
             if (!read_field(ec,EC_SLEEP,&sleep) || sleep || !read_field(ec,EC_WAKE,&wake) || wake!=armed)
                 return source_failure(stop,"ec-state",ec->error);
         }
@@ -640,8 +655,22 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
     if (low) return source_failure(&sample->stop,"gpe-low",low);
     if (high!=(retained?0:0x0004004000000000ull))
         return source_failure(&sample->stop,"gpe-high",high);
-    if (!window_idle(sample,"before-fields",active,sample->before) ||
-        !window_field(sample,"sleep",ec,EC_SLEEP,0xff,0) ||
+    /* After wake one the desktop owns SCI with every GPE masked. A
+     * notification may already be pending before the first field read.
+     * Never consume one here on first entry or with inherited WAK_STS. */
+    bool desktop=checkpoint && checkpoint->controller && checkpoint->controller->desktop &&
+        !checkpoint->controller->unsafe && !checkpoint->controller->resumed;
+    bool notice=false;
+    sample->phase="before-fields";
+    if (!check_sources(active,sample->before,&sample->stop,
+                       retained && desktop && sample->before==1 ? &notice : NULL)) return false;
+    if (notice) {
+        uint8_t code;
+        if (!pads_match(checkpoint->controller,0)) return source_failure(&sample->stop,"pads",0);
+        if (!handle_notice(active,ec,sample,0,&code)) return false;
+        if (!pads_match(checkpoint->controller,0)) return source_failure(&sample->stop,"pads",0);
+    }
+    if (!window_field(sample,"sleep",ec,EC_SLEEP,0xff,0) ||
         !window_field(sample,"lid-ac",ec,EC_LID,3,3) ||
         !window_field(sample,"wake",ec,EC_WAKE,0xff,armed) ||
         !window_idle(sample,"after-fields",active,sample->before)) return false;
@@ -668,8 +697,6 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
     sample->paired=enable && window_idle(sample,"after-enable",&isolated,1) &&
         window_field(sample,"paired-wake",ec,EC_WAKE,0xff,armed);
     if (sample->paired) sample->phase=NULL; /* The observation loop reports sample numbers. */
-    bool desktop=checkpoint && checkpoint->controller && checkpoint->controller->desktop &&
-        !checkpoint->controller->unsafe && !checkpoint->controller->resumed;
     bool held=sample->paired && watch_sources(&isolated,ec,armed,sample,desktop) &&
         read_field(ec,EC_WAKE,&live) && live==armed &&
         read_field(ec,EC_SLEEP,&sleep) && !sleep && sources_idle(&isolated,1);

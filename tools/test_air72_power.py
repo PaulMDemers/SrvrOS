@@ -812,6 +812,39 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             partial = {k:v for k,v in logs.items() if k not in repeated}
             self.assertEqual(verify_home_progress(wake47, partial)[-1], marker.decode().strip())
             self.assertEqual(verify_kernel_return(start47, wake47, final47, session, logs)["cycles"], 2)
+            # Preserve the first cycle's timed notification. Replace only the
+            # second interval, including every checkpoint that extends it.
+            arm = (b"air72-arm: cycle=1 ready=1 wrote=1 checked=1 paired=1 "
+                   b"cleared=1 retry=0 restored=1 poisoned=0 pass=1\n")
+            early = b"air72-notice: phase=before-fields retained=1 code=0x0000000000000040\n"
+            fresh_watch = b"air72-watch: interrupted=0 code=0x0000000000000000 fresh=25\n"
+            def early_return(interval, extra=b""):
+                def update(data):
+                    return data[:len(parked)] + data[len(parked):].replace(notice+watch, interval)
+                final = update(final47).replace(b"workspace-log: snapshot=exit.log", extra+b"workspace-log: snapshot=exit.log")
+                return verify_kernel_return(start47, wake47, final, session, {k: update(v) for k,v in logs.items()})
+
+            for code in (0, 0x10, 0x40, 0xce, 0xd0):
+                row = early.replace(b"0040", f"{code:04x}".encode())
+                self.assertEqual(early_return(arm+row+fresh_watch)["early_ec_notification"], hex(code))
+            for bad in (early+fresh_watch, early+arm+fresh_watch, arm+fresh_watch+early,
+                        arm+early*2+fresh_watch, arm+early+notice+watch, arm+early+watch,
+                        arm+early+fresh_watch.replace(b"fresh=25", b"fresh=24"),
+                        arm+early+fresh_watch.replace(b"0000 fresh", b"0040 fresh"),
+                        arm.replace(b"restored=1", b"restored=0")+early+fresh_watch,
+                        arm*2+early+fresh_watch):
+                with self.assertRaises(ValueError):
+                    early_return(bad)
+            for old, new in ((b"0040", b"0020"), (b"0040", b"00ff"), (b"0040", b"040"),
+                             (b"retained=1", b"retained=0"), (b"before-fields", b"after-fields")):
+                with self.assertRaises(ValueError):
+                    early_return(arm+early.replace(old,new)+fresh_watch)
+            with self.assertRaises(ValueError):
+                verify_wake_receipt(start47, wake47.replace(notice+watch, arm+early+fresh_watch), session)
+            with self.assertRaises(ValueError):
+                verify_entry_start((start47+early).decode())
+            with self.assertRaises(ValueError):
+                early_return(arm+early+fresh_watch, extra=early)
             for bad in (b"", initial, retained*2, retained.replace(b"requested=0", b"requested=1"),
                         retained.replace(b"after=0xc", b"after=0x4")):
                 with self.assertRaises(ValueError):

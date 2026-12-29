@@ -1854,8 +1854,8 @@ static void sleep_check_tick(struct session *s,struct sleep_check *check,uint64_
         check->since=now;
         check->owner=view.owner;
         strcpy(s->scene.notice,check->requested==2?"Both wakes complete. Returning to Ubuntu.":
-            check->requested?"Sleep 2 of 2. After 15 seconds of darkness, tap power once.":
-            "Sleep 1 of 2. After 15 seconds of darkness, tap power once.");
+            check->requested?"Sleep 2 of 2. After 15s dark, tap power once unless keys flash.":
+            "Sleep 1 of 2. After 15s dark, tap power once unless keys flash.");
         desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
         return;
     }

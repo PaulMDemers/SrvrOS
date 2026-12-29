@@ -4812,7 +4812,7 @@ void kmain(void) {
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
             if(logging && (!!survey + !!trial + !!events + !!arm + usb_markers)==1 && marker->size==1 && marker->data[0]=='1') {
                 console_write(lid_trial ? "Checking lid wake. Wait for the close prompt. Keep AC and USB attached.\n" :
-                    entry_trial && display_profile_is_air72_board() ? "S3 trial. Keep lid open. After screen goes dark wait 15 seconds, then tap power once. Logs are automatic.\n" :
+                    entry_trial && display_profile_is_air72_board() ? "S3 trial. Keep lid open. After 15 seconds of darkness tap power once unless the keyboard flashes or restart begins.\n" :
                     return_trial ? "Testing CPU wake return. Keep lid open, AC and USB attached. No system sleep.\n" :
                     controller_trial ? "Testing controller sleep preparation. Keep lid open, AC and USB attached. No system sleep.\n" :
                     peer_trial ? "Testing PCI devices and wake sources. Keep lid open, AC and USB attached. No buttons or sleep request.\n" :

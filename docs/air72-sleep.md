@@ -2684,7 +2684,7 @@ There was no second S3 entry or wake.
 
 ### Early wake-source diagnostics
 
-The December 29 build keeps the revision 47 wake receipts and entry
+The December 29 trace build keeps the revision 47 wake receipts and entry
 rules. On an early refusal, read the first `air72-source-stop` in
 `exit.log` after the matching sleep request. The kernel saves the
 failure in memory and prints it after attempting to disarm the lid.
@@ -2704,6 +2704,43 @@ This path adds no register reads, queries, retries or acknowledgments.
 
 Check the subsequent arm and event restoration lines independently.
 A successful rollback protects the workspace but cannot count as a wake.
+
+### Retained EC notification on the second request
+
+The first December 29 run of release `ed149dd3bb0d2223` saved only
+`boot.log`. The retry reached the second request. It recorded EC status
+`0x20` at rearm, at event setup and at the first `before-fields` check.
+That last check stopped the attempt before the timed observation loop
+could query the EC. Arm cleanup, USB recovery and the exit snapshot
+succeeded. The status alone does not identify a lid event.
+
+The next revision 47 trial lets the retained desktop use the existing
+single QR_EC query at that first check. The original arm must have
+completed and the second arm must have verified EWLO. Require PM1 status
+1, only the fixed power button enabled, masked SCI delivery, both GPE
+enable banks empty, unchanged GPIO pads and exactly SCI_EVT at the EC.
+The wake vector is still unpublished. Other early checks remain strict.
+
+Look for `air72-notice: phase=before-fields retained=1 code=...` in the
+second wake receipt or the exit log. A disappearing notification without
+a command cannot be reported as a zero response. An actual response
+must pass the same [passive notification checks](#revision-30-handles-a-pending-ec-notification-before-sleep)
+as a timed query. A second notification vetoes the attempt, even if the
+first reply was zero. After 1 ms, recheck the sources and pads, ECSS,
+open lid, AC and armed EWLO. Require 25 uninterrupted samples before
+controller preparation. The watch line reports only the timed window.
+A poisoned transport precludes further EC commands and may halt before
+the USB log can be saved.
+
+Exercise the event model and receipt checks with `make test-air72-events
+test-air72-power-report`. On the Air keep AC and the direct workspace
+attached, the SD slot empty and the lid open. Wait 15 seconds after each
+dark screen. Tap power once only if still dark and no keyboard flashes,
+wake or restart have begun. If the keyboard flashes, skip the tap and
+record the complete pattern. If still dark 60 seconds after the tap or
+last flash, power off and restart. After two wakes let Home reconnect
+and exit automatically. Verify both wake receipts and the final exit
+from that same session.
 
 ## Remaining sleep work
 
