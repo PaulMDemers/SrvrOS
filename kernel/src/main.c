@@ -816,7 +816,7 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_ima
      * allow a volatile fallback on diskless boots, never after a failed
      * disk mount or during a read-only storage trial. */
     if (copy_ram || (ram_fallback && !disk && !boot_image_only)) {
-        struct block_device *ram = block_register_ram_copy(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
+        struct block_device *ram = block_register_boot_ram(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
         if (diagnostic_ram) {
             console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n", ram ? "ready" : "FAILED", size);
             if (!ram || !fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_NORMAL)) console_write("exfat: fallback block mount failed\n");
