@@ -103,8 +103,15 @@ def analyze_idle(text):
             and (end-start)*0.8 <= gt['off_us'] <= end-start):
         raise ValueError("Insufficient time with graphics wake released")
     receipt('pro112-wake', ok=1, writes=2+2*gaps, released=1, clean=1)
-    receipt('pro112-live', returned=1, compared=1, retired=1, uncertain=0)
-    receipt('pro112-desktop', drops=0, errors=0, clean=1)
+    # deskd counts completed window drags in 'drops'. Check presentation
+    # against actual submissions and latches, including the final restore.
+    desktop = receipt('pro112-desktop', errors=0, exit=1, clean=1)
+    frames = desktop['frames']
+    if frames < gaps:
+        raise ValueError("More wake releases than desktop frames")
+    receipt('pro112-live', submitted=frames, checkpoints=2*frames,
+            returned=1, compared=1, retired=1, uncertain=0)
+    receipt('pro112-motion', arms=frames+1, latches=frames+1)
     receipt('pro112-s2idle-end', cycles=0, failed=0)
     receipt('desktop-battery-source', first_ac=1, last_ac=1, changes=2)
     receipt('desktop-battery-dim', dims=1, input_restores=1)

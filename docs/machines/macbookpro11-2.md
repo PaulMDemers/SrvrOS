@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-27. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
+Updated 2026-12-29. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
@@ -14,25 +14,39 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### CPU package idle power · 27 December 2026
+### CPU package idle power · 29 December 2026
 
-**Experiment pending.** Base `47d672713`, Apps `3077f72a7`, UI
-`7ddcbd3e6`, Ports `20aa037c4`. The prior desktop held graphics
-forcewake from 3.14 to 244.29 seconds. Does releasing that request
-between completed frames reduce the 10.71 W measured while dimmed?
+**Verified a one-minute comparison on battery.** Release `622436800ff11f20`
+from `ebb926d37` passed both VM boots. Session `session-000663cbad3ff4ac-00`
+kept the internal panel dimmed during all three windows with USB and
+built-in Wi-Fi connected. The operator confirmed brightness and dimming.
 
-On this unit's Home branch, change only the Pro11,2 presentation
-callbacks and the power log and decoder. Compare two idle intervals
-at the same dim brightness in one discharge. Leave CPU frequency,
-scheduler, fan policy, Wi-Fi and panel timing unchanged. Measure CPU0
-active time from the existing reference counter. Verify the wake
-handshake before any further engine access, including on lid sleep
-and desktop exit. Stop on lost ownership or unconfirmed wake.
+| Graphics wake request | Sample span | Battery | Package | CPU0 active |
+| --- | ---: | ---: | ---: | ---: |
+| Held before | 28.43 s | 22.71 W | 10.81 W | 7.52% |
+| Released between frames | 26.43 s | 20.86 W | 9.26 W | 7.34% |
+| Held again | 22.07 s | 22.69 W | 10.83 W | 7.92% |
 
-Use USB, the internal panel and saved Wi-Fi. Leave the desktop untouched
-for two minutes after dimming. Check brightness and drag Text on return,
-restore AC and use Return to console. Preserve installed battery release
-`2e58a75da16bc99b` and recovery `b9104e58fb899f42`.
+Battery draw fell 1.85 W (8.1%) and package power fell 1.55 W (14.3%)
+during the comparison. CPU0 active time changed by 0.18 percentage points.
+The third window starts three seconds after the final reacquisition
+and ends one second before input. This measures short-term draw.
+Neither full-charge runtime nor GPU sleep residency was measured.
+
+The request was released for 59.21 of 60.20 seconds across 122 gaps.
+Maximum reacquisition and validation took 208 µs. All 935 desktop frames
+and the final restore latched. The first decoder misread one completed
+drag as a lost frame. The corrected `tools/pro112_battery.py --processor`
+checks submissions, checkpoints and latches. All four snapshots matched
+on replay, all 585 prior files were unchanged, Home synced and released
+USB, and recovery `b9104e58fb899f42` verified.
+
+**Next on this branch.** Replace the one-time comparison with release
+between verified flips throughout every battery dim interval. Reacquire
+before activity, sleep or teardown. Exercise two intervals, restoring
+with input then AC. Keep CPU frequency, scheduler, Wi-Fi, fan and panel
+policy unchanged. Preserve `622436800ff11f20` and `2e58a75da16bc99b`.
+Base `47d672713`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `20aa037c4`.
 
 ### Battery runtime and idle dimming · 27 December 2026
 

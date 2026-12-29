@@ -48,8 +48,9 @@ def idle_example():
         'pro112-idle: dim=0 at_us=191000000 input_us=190000000',
         'pro112-gt-idle: first_us=115000000 last_us=175000000 gaps=100 off_us=57000000 resume_max_us=540 pending=0',
         'pro112-wake: ok=1 writes=202 released=1 clean=1',
-        'pro112-live: returned=1 compared=1 retired=1 uncertain=0',
-        'pro112-desktop: drops=0 errors=0 clean=1',
+        'pro112-live: submitted=935 checkpoints=1870 returned=1 compared=1 retired=1 uncertain=0',
+        'pro112-desktop: frames=935 moves=71 drops=1 errors=0 exit=1 clean=1',
+        'pro112-motion: arms=936 latches=936',
         'pro112-s2idle-end: cycles=0 failed=0',
         'desktop-battery-source: first_ac=1 last_ac=1 changes=2',
         'desktop-battery-dim: dims=1 input_restores=1',
@@ -79,9 +80,14 @@ class ProcessorTest(unittest.TestCase):
         self.assertEqual(r['between_frames']['cpu0_active_percent'], 4)
         self.assertEqual(r['released_percent'], 95)
 
+    def test_completed_drag_does_not_change_power(self):
+        text = idle_example()
+        self.assertEqual(analyze_idle(text), analyze_idle(text.replace('moves=71 drops=1', 'moves=0 drops=0')))
+
     def test_reject_incomplete_comparisons(self):
         for before, after in [('pending=0','pending=1'), ('writes=202','writes=200'),
-                              ('off_us=57000000','off_us=7000000'), ('drops=0','drops=2'),
+                              ('off_us=57000000','off_us=7000000'), ('errors=0','errors=1'),
+                              ('latches=936','latches=935'), ('submitted=935','submitted=934'),
                               ('cycles=0','cycles=1'), ('changes=2','changes=4'),
                               ('input_us=190000000','input_us=140000000'),
                               ('flags=3','flags=1'), ('nominal=2500','nominal=1800'),
