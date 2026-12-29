@@ -6,7 +6,9 @@
 #include <srvros/block.h>
 #include <srvros/pmm.h>
 #include <srvros/heap.h>
-static unsigned fail, allocations, frees, frame_frees;
+#define SRVROS_EXFAT_HOST_TEST
+#include "../kernel/src/fs/exfat.c"
+static unsigned fail, allocations, frees, frame_frees, heap_calls, frame_calls;
 static _Alignas(uint64_t) uint8_t frames[8 * PMM_FRAME_SIZE];
 static unsigned used, limit = 8;
 static bool busy[8], irq_enabled = true, in_io;
@@ -30,9 +32,10 @@ static void full_registry(void) {
     for(unsigned i=0;i<BLOCK_MAX_DEVICES;i++)
         assert(block_register_memory("slot",bytes,sizeof(bytes),512));
 }
-void *kmalloc(size_t size) { if(fail==1)return NULL;allocations++;return malloc(size); }
+void *kmalloc(size_t size) { heap_calls++;if(fail==1)return NULL;allocations++;return malloc(size); }
 void kfree(void *p) { frees++;free(p); }
 uint64_t pmm_alloc_frames(uint64_t count) {
+    frame_calls++;
     assert(count && count<=2);
     if(fail==2 || used+count>limit)return 0;
     for(unsigned i=0;i+count<=8;i++) {
@@ -135,6 +138,64 @@ static void live_volume(void) {
     puts("live-ram: PASS partial edges, frame return, cache invalidation, zero reuse and OOM");
     puts("live-ram: PASS lazy pages, cross-128 MiB transfer, atomic reservation failure, reuse and last sector");
 }
+/* Use the real filesystem release, block cache and live RAM overlay with
+ * a full frame pool. Dirty FAT and bitmap pages already have backing, as
+ * they do after allocating the file. No heap or frame requests may follow. */
+static void fragmented_release(void) {
+    reset();
+    const uint64_t size=256ull*1024*1024;
+    uint8_t *source=calloc(1,size);
+    assert(source);
+    struct block_device *d=block_register_boot_ram("pressure",source,size);
+    assert(d && d->reclaim);
+    struct exfat_volume v={.device=d,.image_size=size,.sector_size=512,.cluster_size=8192,
+        .cluster_count=32750,.allocation_bitmap_cluster=2,.allocation_bitmap_size=4094,
+        .cluster_heap_offset_bytes=280*512,.fat_offset_bytes=24*512,.mutation_depth=1};
+    const uint32_t chain[]={10,3,8,5,6};
+    struct exfat_file f={.volume=&v,.first_cluster=chain[0],.allocated_clusters=5};
+    uint64_t keep;
+    assert(cluster_offset(&v,4,&keep));
+    const uint8_t marker=0x79;
+    assert(block_write(d,keep,&marker,1));
+    for(unsigned pass=0;pass<2;pass++) {
+        uint8_t bits[2]={5,0}; /* bitmap and surviving neighbour */
+        for(unsigned i=0;i<5;i++) {
+            uint64_t pos;
+            assert(cluster_offset(&v,chain[i],&pos));
+            assert(block_write(d,pos,&marker,1));
+            bitmap_set_bit(bits,chain[i]-2);
+            uint8_t cell[4];
+            write_u32(cell,i==4?0xffffffffu:chain[i+1]);
+            assert(block_write(d,v.fat_offset_bytes+chain[i]*4,cell,4));
+        }
+        assert(block_write(d,v.cluster_heap_offset_bytes,bits,sizeof(bits)));
+        assert(used==limit && used==8);
+        mutation_reads_reset(&v);
+        mutation_reads.next=EXFAT_READ_CACHE_ROWS-1;
+        uint8_t value;
+        assert(volume_read(&v,keep,&value,1) && value==marker);
+        unsigned heap_before=heap_calls, frames_before=frame_calls;
+        fail=1;
+        assert(free_file_clusters(&f));
+        fail=0;
+        assert(!mutation_reads.reclaim_busy && used==3 && irq_enabled);
+        assert(heap_calls==heap_before && frame_calls==frames_before);
+        assert(volume_read(&v,keep,&value,1) && value==marker);
+        assert(block_read(d,v.cluster_heap_offset_bytes,bits,2) && bits[0]==5 && !bits[1]);
+        for(unsigned i=0;i<5;i++) {
+            uint64_t pos;
+            assert(cluster_offset(&v,chain[i],&pos));
+            assert(block_read(d,pos,&value,1) && !value);
+        }
+        mutation_reads_reset(NULL);
+    }
+    d->reclaim(d,0,size);
+    assert(!used);
+    kfree(d->private_data);
+    free(source);
+    puts("exfat-ram: PASS fragmented release twice at full frame capacity without heap or frame allocation");
+}
+
 int main(void) {
     uint8_t source[4608], original[4608], data[1024];
     for(unsigned i=0;i<sizeof(source);i++)source[i]=i;
@@ -159,5 +220,6 @@ int main(void) {
     assert(dev->flush(dev));kfree(dev->private_data);
     reset();
     live_volume();
+    fragmented_release();
     puts("ram-copy: PASS independent bytes, cross-page writes, exact bounds, overflow, allocation/registry cleanup");
 }

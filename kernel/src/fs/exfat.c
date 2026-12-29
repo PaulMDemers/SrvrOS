@@ -395,6 +395,7 @@ static void copy_memory(void *dst, const void *src, uint64_t length) {
 static struct {
     const struct exfat_volume *volume;
     unsigned next;
+    bool reclaim_busy; /* Last row is scratch until cluster release returns. */
     uint64_t epoch;
     struct {uint64_t offset,length;uint8_t bytes[EXFAT_READ_CACHE_BYTES];} rows[EXFAT_READ_CACHE_ROWS];
 } mutation_reads;
@@ -464,6 +465,7 @@ static bool volume_read(const struct exfat_volume *volume, uint64_t offset, void
     if(ok && cached && mutation_reads.volume==volume && epoch==mutation_reads.epoch) {
         mutation_reads_advance();
         unsigned i=mutation_reads.next++%EXFAT_READ_CACHE_ROWS;
+        if (mutation_reads.reclaim_busy && i == EXFAT_READ_CACHE_ROWS - 1) return ok;
         mutation_reads.rows[i].offset=offset;mutation_reads.rows[i].length=length;
         copy_memory(mutation_reads.rows[i].bytes,buffer,length);
     }
@@ -2658,6 +2660,77 @@ static void reclaim_extent(struct exfat_volume *volume, uint64_t first, uint64_t
     volume->device->reclaim(volume->device, start, length);
 }
 
+static bool release_cluster_bits(struct exfat_file *file, uint8_t *bitmap,
+                                 uint64_t io_bytes, bool reclaim) {
+    struct exfat_volume *volume = file->volume;
+    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
+        return false;
+    }
+
+    /* Save the original bits before clearing FAT links. Only ownership
+     * transitions in the published bitmap are eligible for reclamation. */
+    uint8_t *before = reclaim && !file->no_fat_chain ? bitmap + io_bytes : NULL;
+    if (before) copy_memory(before, bitmap, io_bytes);
+    uint64_t bitmap_bytes = allocation_bitmap_bytes(volume);
+    uint64_t bitmap_clusters = bitmap_bytes * 8;
+    uint32_t cluster = file->first_cluster;
+    uint64_t first_bit=UINT64_MAX,last_bit=0;
+    for (uint64_t i = 0; i < file->allocated_clusters; i++) {
+        if (cluster < 2 || cluster >= volume->cluster_count + 2) {
+            return false;
+        }
+
+        uint32_t next = cluster + 1;
+        if (!file->no_fat_chain && i + 1 < file->allocated_clusters) {
+            if (!next_cluster(volume, cluster, &next)) {
+                return false;
+            }
+        }
+
+        uint64_t bit_index = cluster - 2;
+        if (bit_index < bitmap_clusters) {
+            bitmap_clear_bit(bitmap, bit_index);
+            if(bit_index<first_bit)first_bit=bit_index;
+            if(bit_index>last_bit)last_bit=bit_index;
+        }
+
+        if (!file->no_fat_chain && !write_fat_entry(volume, cluster, 0)) {
+            return false;
+        }
+
+        if (file->no_fat_chain) {
+            cluster++;
+        } else {
+            cluster = next;
+        }
+    }
+
+#if defined(SRVROS_EXFAT_HOST_TEST) && defined(SRVROS_EXFAT_EAGER_NOFAT)
+    if (file->no_fat_chain && !fill_fat_range(volume, file->first_cluster,
+            file->allocated_clusters, 0)) {
+        return false;
+    }
+#endif
+    /* NoFatChain FAT entries are invalid by format; freeing the bitmap is the
+     * same ownership publication without rewriting ignored stale cells. */
+    bool ok = write_bitmap_span(volume,bitmap,first_bit,last_bit);
+    if (ok && reclaim) {
+        if (file->no_fat_chain) {
+            reclaim_extent(volume, first_bit, last_bit);
+        } else {
+            uint64_t bit = first_bit;
+            while (bit <= last_bit) {
+                uint64_t start = bit;
+                while (bit <= last_bit && bitmap_bit_is_set(before, bit) &&
+                       !bitmap_bit_is_set(bitmap, bit)) ++bit;
+                if (bit > start) reclaim_extent(volume, start, bit - 1);
+                ++bit;
+            }
+        }
+    }
+    return ok;
+}
+
 static bool free_file_clusters_impl(struct exfat_file *file) {
     if (file == NULL ||
         file->volume == NULL ||
@@ -2683,89 +2756,27 @@ static bool free_file_clusters_impl(struct exfat_file *file) {
     struct exfat_volume *volume = file->volume;
     uint64_t io_bytes=allocation_bitmap_io_bytes(volume);
     if(!io_bytes)return false;
-    /* FAT links are cleared during traversal. Preserve only the original
-     * allocation bits for fragmented files so we can identify exact runs
-     * afterwards. Decline the hint if the extra scratch is unavailable. */
+    /* The serialized mutation can borrow one clean read-cache row. Even
+     * at 512 bytes per cluster, a 256 MiB RAM disk needs at most 64 KiB
+     * per bitmap. Keep the row invalid across FAT reads, cache wraps and
+     * resets, including error paths. Advancing the epoch also prevents a
+     * pending cache fill or write from restoring its previous contents. */
     bool reclaim = volume->device && volume->device->reclaim;
-    uint8_t *before = NULL;
-    uint8_t *bitmap = NULL;
-    if (reclaim && !file->no_fat_chain) {
-        bitmap = kmalloc(2 * io_bytes);
-        if (bitmap) before = bitmap + io_bytes;
-        else reclaim = false;
-    }
-    if (!bitmap) bitmap = kmalloc(io_bytes);
-    if (bitmap == NULL) {
-        return false;
+    if (reclaim && !mutation_reads.reclaim_busy && io_bytes <= EXFAT_READ_CACHE_BYTES / 2) {
+        unsigned slot = EXFAT_READ_CACHE_ROWS - 1;
+        mutation_reads_advance();
+        mutation_reads.rows[slot].length = 0;
+        mutation_reads.reclaim_busy = true;
+        bool ok = release_cluster_bits(file, mutation_reads.rows[slot].bytes, io_bytes, true);
+        mutation_reads.reclaim_busy = false;
+        return ok;
     }
 
-    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
-        kfree(bitmap);
-        return false;
-    }
-
-    if (before) copy_memory(before, bitmap, io_bytes);
-    uint64_t bitmap_bytes = allocation_bitmap_bytes(volume);
-    uint64_t bitmap_clusters = bitmap_bytes * 8;
-    uint32_t cluster = file->first_cluster;
-    uint64_t first_bit=UINT64_MAX,last_bit=0;
-    for (uint64_t i = 0; i < file->allocated_clusters; i++) {
-        if (cluster < 2 || cluster >= volume->cluster_count + 2) {
-            kfree(bitmap);
-            return false;
-        }
-
-        uint32_t next = cluster + 1;
-        if (!file->no_fat_chain && i + 1 < file->allocated_clusters) {
-            if (!next_cluster(volume, cluster, &next)) {
-                kfree(bitmap);
-                return false;
-            }
-        }
-
-        uint64_t bit_index = cluster - 2;
-        if (bit_index < bitmap_clusters) {
-            bitmap_clear_bit(bitmap, bit_index);
-            if(bit_index<first_bit)first_bit=bit_index;
-            if(bit_index>last_bit)last_bit=bit_index;
-        }
-
-        if (!file->no_fat_chain && !write_fat_entry(volume, cluster, 0)) {
-            kfree(bitmap);
-            return false;
-        }
-
-        if (file->no_fat_chain) {
-            cluster++;
-        } else {
-            cluster = next;
-        }
-    }
-
-#if defined(SRVROS_EXFAT_HOST_TEST) && defined(SRVROS_EXFAT_EAGER_NOFAT)
-    if (file->no_fat_chain && !fill_fat_range(volume, file->first_cluster,
-            file->allocated_clusters, 0)) {
-        kfree(bitmap);
-        return false;
-    }
-#endif
-    /* NoFatChain FAT entries are invalid by format; freeing the bitmap is the
-     * same ownership publication without rewriting ignored stale cells. */
-    bool ok = write_bitmap_span(volume,bitmap,first_bit,last_bit);
-    if (ok && reclaim) {
-        if (file->no_fat_chain) {
-            reclaim_extent(volume, first_bit, last_bit);
-        } else {
-            uint64_t bit = first_bit;
-            while (bit <= last_bit) {
-                uint64_t start = bit;
-                while (bit <= last_bit && bitmap_bit_is_set(before, bit) &&
-                       !bitmap_bit_is_set(bitmap, bit)) ++bit;
-                if (bit > start) reclaim_extent(volume, start, bit - 1);
-                ++bit;
-            }
-        }
-    }
+    /* Ordinary disks, oversized maps and nested releases retain their
+     * independent single bitmap. Never borrow an active owner's row. */
+    uint8_t *bitmap = kmalloc(io_bytes);
+    if (!bitmap) return false;
+    bool ok = release_cluster_bits(file, bitmap, io_bytes, false);
     kfree(bitmap);
     return ok;
 }

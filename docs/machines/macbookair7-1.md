@@ -3,6 +3,24 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Fragmented file reclamation under memory pressure
+
+2026-12-29. Started on OS `b60337487` and integrated `8a6b2be6c` with
+Apps `ad5f2b9`, UI `7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/fragmented-ram-reclaim`, exFAT borrows one existing
+cache slot for the allocation maps while releasing live RAM clusters.
+With the FAT and bitmap already private, two host passes each returned
+five data frames from a full eight-frame pool without requesting heap
+or frame allocations. A neighbouring file survived. Failure on the
+second bitmap write returned no frames. The cache, bitmap and POSIX
+capture tests and 350 simulated exFAT fault cases passed.
+
+The 512 MiB diskless Q35 test recovered 3464 frames on each large copy
+and delete cycle. The interleaved append test returned 256 frames for
+the 1 MiB file and compared the surviving file byte for byte. Both
+editors and Image Viewer opened and exited. Physical hardware was
+not tested.
+
 ## Live RAM reclamation
 
 2026-12-29. Based on OS `39070680d` with Apps `ad5f2b9`, UI
