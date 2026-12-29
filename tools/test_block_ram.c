@@ -33,6 +33,11 @@ static void full_registry(void) {
         assert(block_register_memory("slot",bytes,sizeof(bytes),512));
 }
 void *kmalloc(size_t size) { heap_calls++;if(fail==1)return NULL;allocations++;return malloc(size); }
+void *kcalloc(size_t n,size_t size) {
+    assert(!size || n<=SIZE_MAX/size);
+    void *data=kmalloc(n*size);
+    return data ? memset(data,0,n*size) : NULL;
+}
 void kfree(void *p) { frees++;free(p); }
 uint64_t pmm_alloc_frames(uint64_t count) {
     frame_calls++;
@@ -196,6 +201,71 @@ static void fragmented_release(void) {
     puts("exfat-ram: PASS fragmented release twice at full frame capacity without heap or frame allocation");
 }
 
+/* A fragmented root (3 -> 6), subdirectory (8), bitmap (2), upcase (7)
+ * and file (5 -> 4). Leave every metadata page cold until mount preparation. */
+static void metadata_pressure(void) {
+    reset();
+    const uint64_t size=256ull*1024*1024, pages=size/PMM_FRAME_SIZE;
+    const uint64_t fat=12288, heap=32768;
+    uint8_t *source=calloc(1,size), *map=calloc(1,pages/8);
+    assert(source && map);
+    source[heap]=0x7f;
+    for(unsigned i=2;i<=7;i++)write_u32(source+fat+4*i,i==3 ? 6 : i==5 ? 4 : 0xffffffffu);
+    const uint64_t entry=heap+4*4096;
+    source[entry]=EXFAT_ENTRY_FILE;
+    struct block_device *d=block_register_boot_ram("metadata",source,size);
+    assert(d && d->prepare_metadata);
+    struct exfat_mount *m=&mounts[0];
+    struct exfat_volume *v=&m->volume;
+    *v=(struct exfat_volume){.device=d,.image_size=size,.sector_size=512,.cluster_size=4096,
+        .cluster_count=512,.allocation_bitmap_cluster=2,.allocation_bitmap_size=64,
+        .upcase_table_cluster=7,.upcase_table_size=60,.cluster_heap_offset_bytes=heap,
+        .fat_offset_bytes=fat,.root_directory_cluster=3};
+    struct exfat_directory dirs[2]={{.path="/",.first_cluster=3},
+        {.path="/sub",.first_cluster=8,.allocated_clusters=1,.data_length=4096,.no_fat_chain=true}};
+    struct exfat_file_slot slot={.path="/test",.file={.volume=v,.first_cluster=5,
+        .allocated_clusters=2,.size=8192,.valid_size=8192,.file_entry_offset=entry,.secondary_count=2}};
+    m->dir_blocks[0]=dirs;m->dir_count=2;
+    m->file_blocks[0]=&slot;m->file_count=1;
+    struct exfat_check_result check={0};
+    assert(check_mount(m,&check,map) && !used);
+    assert(count_used_bitmap_bits(map,0,pages)==7);
+    assert(!bitmap_bit_is_set(map,heap/4096+2) && !bitmap_bit_is_set(map,heap/4096+3));
+
+    /* Partial reservation must preserve a preexisting private payload. */
+    uint8_t marker=0x51, value;
+    assert(block_write(d,heap+3*4096,&marker,1) && used==1);
+    assert(!d->prepare_metadata(d,NULL,pages) && !d->prepare_metadata(d,map,pages-1));
+    for(limit=1;limit<8;limit++) {
+        assert(!d->prepare_metadata(d,map,pages) && used==1 && irq_enabled);
+        assert(d->read(d,heap+3*4096,&value,1) && value==marker);
+        assert(d->read(d,entry,&value,1) && value==EXFAT_ENTRY_FILE);
+    }
+    assert(d->prepare_metadata(d,map,pages) && used==limit);
+    free(map);
+    unsigned heap_before=heap_calls, frames_before=frame_calls;
+    fail=1;
+    assert(write_volume_flags(v,2));
+    assert(write_deleted_entry_set(&slot.file) && volume_flush(v));
+    slot.path[0]=0;
+    assert(free_file_clusters(&slot.file) && used==7);
+    assert(write_volume_flags(v,0) && !v->write_blocked);
+    assert(frame_calls==frames_before && heap_calls==heap_before);
+    fail=0;
+    block_forget(d);
+    assert(block_read(d,106,&value,1) && !value);
+    assert(block_read(d,entry,&value,1) && value==(EXFAT_ENTRY_FILE&0x7f));
+    assert(block_read(d,heap,&value,1) && value==0x73);
+    assert(block_read(d,fat+5*4,&value,1) && !value);
+    assert(source[heap]==0x7f && source[entry]==EXFAT_ENTRY_FILE && source[fat+5*4]==4);
+    d->reclaim(d,0,size);
+    assert(!used);
+    memset(m,0,sizeof(*m));
+    kfree(d->private_data);
+    free(source);
+    puts("exfat-ram: PASS metadata-only preparation, atomic exhaustion rollback and allocation-free deletion writes");
+}
+
 int main(void) {
     uint8_t source[4608], original[4608], data[1024];
     for(unsigned i=0;i<sizeof(source);i++)source[i]=i;
@@ -209,7 +279,7 @@ int main(void) {
     reset();
     assert(allocations==2 && frees==2 && frame_frees==1);
     fail=0;struct block_device *dev=block_register_ram_copy("scratch",source,sizeof(source));assert(dev);
-    assert(!dev->reclaim && dev->block_size==512 && dev->block_count==9);
+    assert(!dev->reclaim && !dev->prepare_metadata && dev->block_size==512 && dev->block_count==9);
     assert(dev->read(dev,3584,data,1024) && !memcmp(data,source+3584,1024));
     memset(data,0x42,sizeof(data));assert(dev->write(dev,3584,data,1024));
     assert(!memcmp(source,original,sizeof(source)));
@@ -221,5 +291,6 @@ int main(void) {
     reset();
     live_volume();
     fragmented_release();
+    metadata_pressure();
     puts("ram-copy: PASS independent bytes, cross-page writes, exact bounds, overflow, allocation/registry cleanup");
 }

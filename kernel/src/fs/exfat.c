@@ -3664,12 +3664,37 @@ static void check_bitmap_leaks(struct exfat_check_result *result,
     }
 }
 
+static bool mark_metadata_pages(const struct exfat_volume *v, uint8_t *map,
+                                uint64_t offset, uint64_t length) {
+    if (!length || offset >= v->image_size || length > v->image_size - offset) return false;
+    uint64_t last = (offset + length - 1) / BLOCK_PREPARE_PAGE_BYTES;
+    for (uint64_t i = offset / BLOCK_PREPARE_PAGE_BYTES; i <= last; ++i) bitmap_set_bit(map, i);
+    return true;
+}
+
+/* Capture the validated system streams and directory chains before ordinary
+ * files join the ownership map. Only the first boot region's flags change.
+ * Include exactly the FAT entries addressable on this volume. */
+static bool collect_metadata_pages(const struct exfat_volume *v, const uint8_t *seen, uint8_t *map) {
+    if (!mark_metadata_pages(v, map, 106, 2) ||
+        !mark_metadata_pages(v, map, v->fat_offset_bytes, ((uint64_t)v->cluster_count + 2) * 4))
+        return false;
+    for (uint32_t i = 0; i < v->cluster_count; ++i) {
+        if (!bitmap_bit_is_set(seen, i)) continue;
+        uint64_t offset;
+        if (!cluster_offset(v, i + 2, &offset) ||
+            !mark_metadata_pages(v, map, offset, v->cluster_size)) return false;
+    }
+    return true;
+}
+
 /* exFAT 5.1/7.1.5: the allocation bitmap, not the FAT, defines whether
  * a cluster is allocated. Linux deletion and exfatprogs recovery can leave
  * stale FAT entries in bitmap-free clusters. Validate every referenced cluster
  * against the bitmap above, and detect unreferenced allocated clusters below;
  * do not interpret an unreferenced free cluster's old FAT value as ownership. */
-static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *result) {
+static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *result,
+                        uint8_t *metadata_pages) {
     struct exfat_volume *volume = &mount->volume;
     uint64_t bitmap_bytes = allocation_bitmap_bytes(volume);
     uint64_t bitmap_bits = bitmap_bytes * 8;
@@ -3723,6 +3748,11 @@ static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *re
     for (uint64_t i = 0; i < mount->dir_count; i++) {
         check_directory_clusters(result, mount, bitmap, bitmap_bits, seen, seen_bytes, i);
     }
+    if (metadata_pages && !collect_metadata_pages(volume, seen, metadata_pages)) {
+        check_error(result, mount->mountpoint, "invalid metadata extent");
+        ok = false;
+        goto out;
+    }
     for (uint64_t i = 0; i < mount->file_count; i++) {
         if (path_slot(mount, i)[0] != '\0') {
             check_file_clusters(result, mount, bitmap, bitmap_bits, seen, seen_bytes, i);
@@ -3762,7 +3792,7 @@ static bool exclusive_range(const char *path,uint64_t bytes,bool single,
         if(i!=index && path_slot(mount, i)[0] && file_slot(mount, i)->first_cluster==file->first_cluster)return false;
     struct exfat_check_result result={0};
     uint64_t start;
-    if(!check_mount(mount,&result)||!cluster_offset(v,file->first_cluster,&start)||
+    if(!check_mount(mount,&result,NULL)||!cluster_offset(v,file->first_cluster,&start)||
        start%v->sector_size)return false;
     if(!file->no_fat_chain) {
         for(uint64_t i=1;i<file->allocated_clusters;i++) {
@@ -3798,7 +3828,7 @@ static bool check_impl(const char *mountpoint, struct exfat_check_result *result
             continue;
         }
         any = true;
-        (void)check_mount(&mounts[i], out);
+        (void)check_mount(&mounts[i], out, NULL);
     }
 
     if (!any) {
@@ -4507,9 +4537,15 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     }
     /* Before sidecar recovery or any user mutation, establish allocation
      * ownership. Unsupported or inconsistent media remains available read-only. */
+    uint8_t *metadata_pages = NULL;
+    uint64_t pages = 1 + (size - 1) / BLOCK_PREPARE_PAGE_BYTES;
     if (!mount->volume.write_blocked) {
+        if (clean && !mount->portable && device->prepare_metadata) {
+            metadata_pages = kcalloc((pages + 7) / 8, 1);
+            if (!metadata_pages) goto no_backing;
+        }
         struct exfat_check_result check = {0};
-        if (!check_mount(mount, &check)) mount->volume.write_blocked = true;
+        if (!check_mount(mount, &check, metadata_pages)) mount->volume.write_blocked = true;
     }
 #ifdef SRVROS_EXFAT_HOST_TEST
     /* Legacy metadata loading must return before parsing/replaying sidecars.
@@ -4530,10 +4566,14 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     }
     if (clean && (!block_device_online(device) || (!mount->portable &&
         (mount->volume.write_blocked || !device->write || !parent || !parent->flush ||
-         !load_mount_metadata(mount, admission))))) {
-        vfs_unregister_prefix(mountpoint);
-        clear_mount(mount);
-        return false;
+         !load_mount_metadata(mount, admission))))) goto reject;
+    /* Clean admission never replays a sidecar. Prepare only after all
+     * validation has passed and before publishing the writable mount. */
+    if (metadata_pages) {
+        if (!device->prepare_metadata(device, metadata_pages, pages)) goto no_backing;
+        console_printf("exfat: prepared %u metadata pages on %s\n",
+            count_used_bitmap_bits(metadata_pages, 0, pages), device->name);
+        kfree(metadata_pages);
     }
     if (!clean) (void)load_mount_metadata(mount, admission);
     mount->credential_mount=clean && streq(mountpoint,"/fat");
@@ -4546,6 +4586,14 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
         mount->volume.cluster_size);
     mount->ready=true;
     return true;
+
+no_backing:
+    console_write("exfat: insufficient backing for writable metadata\n");
+reject:
+    if (metadata_pages) kfree(metadata_pages);
+    vfs_unregister_prefix(mountpoint);
+    clear_mount(mount);
+    return false;
 }
 
 bool exfat_mount_image(const char *mountpoint,const uint8_t *image,uint64_t size) {
