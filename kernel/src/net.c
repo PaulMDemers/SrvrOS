@@ -90,6 +90,7 @@ struct net_listener {
     uint8_t families;
     bool loopback;
     bool link_only;
+    bool prefix_only;
     bool used;
     uint64_t id;
     uint32_t refs;
@@ -166,9 +167,13 @@ struct udp_datagram {
 };
 
 struct udp_socket {
+    uint32_t groups[8];
+    uint8_t group_hops;
+    bool group_loop;
     uint8_t families;
     bool local_only;
     bool link_only;
+    bool prefix_only;
     bool used, link_lost;
     uint64_t id;
     uint32_t refs;
@@ -1288,6 +1293,12 @@ static bool udp_queue_push(struct udp_socket *socket,
     return true;
 }
 
+static bool ip6_routed_key(uint32_t id);
+static bool udp_member(const struct udp_socket *s,uint32_t group) {
+    if(!s || !group) return false;
+    for(unsigned i=0;i<8;i++) if(s->groups[i]==group) return true;
+    return false;
+}
 static void udp_deliver(uint16_t dst_port,
     uint32_t remote_ip,
     uint16_t remote_port,
@@ -1295,7 +1306,8 @@ static void udp_deliver(uint16_t dst_port,
     uint16_t length) {
     struct udp_socket *socket = find_udp_family(dst_port,SRV_IP6_KEY(remote_ip)?SRV_IP6_ONLY:SRV_IP4_ONLY);
     if(socket && ((socket->local_only && remote_ip!=SRV_IP6_LOOP) ||
-                  (socket->link_only && remote_ip==SRV_IP6_LOOP))) return;
+                  (socket->prefix_only && !ip6_routed_key(remote_ip)) ||
+                  (socket->link_only && (remote_ip==SRV_IP6_LOOP || ip6_routed_key(remote_ip))))) return;
     if (socket == 0) {
         return;
     }
@@ -1324,6 +1336,8 @@ static void handle_udp(const uint8_t *ip, uint16_t ip_header_length, uint16_t ip
         (void)dhcp_rx_refused(NET_DHCP_RX_UDP_CHECKSUM);return;
     }
     udp_packets++;
+    uint32_t dst=read_be32(ip+16);
+    if((dst>>28)==14 && !udp_member(find_udp_family(dst_port,SRV_IP4_ONLY),dst)) return;
 
     if (src_port == DHCP_SERVER_PORT && dst_port == DHCP_CLIENT_PORT) {
         if(o)o->dhcp++;
@@ -1454,7 +1468,8 @@ static struct tcp_connection *alloc_connection(uint16_t local_port,
     const uint8_t *remote_mac) {
     struct net_listener *listener = find_listener_for_port(local_port);
     if (!listener || !(listener->families & (SRV_IP6_KEY(remote_ip)?SRV_IP6_ONLY:SRV_IP4_ONLY)) ||
-        (listener->link_only && remote_ip == SRV_IP6_LOOP) ||
+        (listener->prefix_only && !ip6_routed_key(remote_ip)) ||
+        (listener->link_only && (remote_ip == SRV_IP6_LOOP || ip6_routed_key(remote_ip))) ||
         (listener->loopback && remote_ip != TCP_LOOPBACK && remote_ip != SRV_IP6_LOOP)) {
         return 0;
     }
@@ -2704,7 +2719,8 @@ static void handle_ipv4(const uint8_t *frame, uint16_t length) {
         length < ETH_HEADER_SIZE + total_length) {
         (void)dhcp_rx_refused(NET_DHCP_RX_IP_HEADER);return;
     }
-    if (dst_ip != local_ip && dst_ip != 0xffffffffu) {
+    if (dst_ip != local_ip && dst_ip != 0xffffffffu &&
+        !(ip[9]==IP_PROTO_UDP && (dst_ip>>28)==14)) {
         (void)dhcp_rx_refused(NET_DHCP_RX_IP_DESTINATION);return;
     }
     if (checksum_bytes(ip, header_length, 0) != 0) {
@@ -2745,7 +2761,8 @@ void net_handle_ethernet_frame(const uint8_t *frame, uint16_t length) {
     }
     dhcp_identity5_record(frame,length,false);
     if (!initialized || frame == 0 || length < ETH_HEADER_SIZE ||
-        (!is_for_local_mac(frame) && !(frame[0]==0x33 && frame[1]==0x33 && read_be16(frame+12)==0x86dd))) {
+        (!is_for_local_mac(frame) &&
+         !(frame[0]==1 && frame[1]==0 && frame[2]==0x5e && read_be16(frame+12)==ETH_TYPE_IPV4) && !(frame[0]==0x33 && frame[1]==0x33 && read_be16(frame+12)==0x86dd))) {
         (void)dhcp_rx_refused(NET_DHCP_RX_ETHERNET);return;
     }
 
@@ -2915,6 +2932,7 @@ static void net_init_mode(bool quiet) {
         return;
     }
 
+    clear_bytes((uint8_t *)&ip6_config,sizeof(ip6_config));
     ip6_link[0]=0xfe;ip6_link[1]=0x80;
     copy_bytes(ip6_link+8,local_mac,3);ip6_link[8]^=2;
     ip6_link[11]=0xff;ip6_link[12]=0xfe;copy_bytes(ip6_link+13,local_mac+3,3);
@@ -4887,6 +4905,7 @@ static int64_t listen_tcp(uint16_t port, uint8_t ttl, bool loopback, bool allow_
             listeners[i].loopback = loopback;
             listeners[i].families = families;
             listeners[i].link_only = false;
+            listeners[i].prefix_only = false;
             if (next_listener_id == 0) {
                 next_listener_id = 1;
             }
@@ -4900,6 +4919,7 @@ static int64_t listen_tcp(uint16_t port, uint8_t ttl, bool loopback, bool allow_
 int64_t net_listen6(uint16_t port,uint8_t ttl,unsigned mode) {
     int64_t handle=listen_tcp(port,ttl,mode==SRV_LISTEN_V6_LOOP,false,
                               mode==SRV_LISTEN_DUAL?SRV_IP_DUAL:SRV_IP6_ONLY);
+    if(handle>=0 && mode==SRV_BIND_V6_PREFIX) find_listener(handle)->prefix_only=true;
     if(handle>=0 && mode==SRV_LISTEN_V6_LINK) find_listener(handle)->link_only=true;
     return handle;
 }
@@ -4937,6 +4957,8 @@ int64_t net_udp_open(void) {
             clear_bytes((uint8_t *)&udp_sockets[i], sizeof(udp_sockets[i]));
             udp_sockets[i].used = true;
             udp_sockets[i].families=SRV_IP4_ONLY;
+            udp_sockets[i].group_hops=1;
+            udp_sockets[i].group_loop=true;
             udp_sockets[i].id = next_udp_socket_id++;
             udp_sockets[i].refs = 1;
             udp_sockets[i].owner = owner;
@@ -4950,14 +4972,37 @@ int64_t net_udp_open(void) {
     return -1;
 }
 
+int64_t net_group_option(uint64_t handle,unsigned op,uint32_t value) {
+    struct udp_socket *s=find_udp_socket(handle);
+    if(!s) return SRV_ERR_BADF;
+    if(op==SRV_GROUP_HOPS && value<=255) { s->group_hops=value;return 0; }
+    if(op==SRV_GROUP_LOOP && value<=1) { s->group_loop=value;return 0; }
+    if(op!=SRV_GROUP_JOIN && op!=SRV_GROUP_LEAVE) return SRV_ERR_INVAL;
+    if(SRV_IP6_KEY(value)) {
+        const uint8_t *addr=ip6_address(value);
+        if(!addr || addr[0]!=0xff || !(s->families&SRV_IP6_ONLY)) return SRV_ERR_INVAL;
+    } else if((value>>28)!=14 || !(s->families&SRV_IP4_ONLY)) return SRV_ERR_INVAL;
+    for(unsigned i=0;i<8;i++) if(s->groups[i]==value) {
+        if(op==SRV_GROUP_JOIN) return SRV_ERR_ADDRINUSE;
+        s->groups[i]=0;
+        return 0;
+    }
+    if(op==SRV_GROUP_JOIN) for(unsigned i=0;i<8;i++) if(!s->groups[i]) {
+        s->groups[i]=value;
+        return 0;
+    }
+    return SRV_ERR_INVAL;
+}
+
 int64_t net_udp6(uint64_t handle,unsigned mode) {
     struct udp_socket *socket=find_udp_socket(handle);
     if(!socket || socket->local_port) return SRV_ERR_INVAL;
-    if(mode && mode!=SRV_UDP6_ONLY && mode!=SRV_UDP6_LOOP && mode!=SRV_UDP6_LINK)
+    if(mode && mode!=SRV_UDP6_ONLY && mode!=SRV_UDP6_LOOP && mode!=SRV_UDP6_LINK && mode!=SRV_BIND_V6_PREFIX)
         return SRV_ERR_INVAL;
     socket->families=mode?SRV_IP6_ONLY:SRV_IP_DUAL;
     socket->local_only=mode==SRV_UDP6_LOOP;
     socket->link_only=mode==SRV_UDP6_LINK;
+    socket->prefix_only=mode==SRV_BIND_V6_PREFIX;
     return 0;
 }
 
@@ -5012,6 +5057,15 @@ int64_t net_udp_send_checked(uint64_t socket_id,
         return -1;
     }
 
+    if((remote_ip>>28)==14) {
+        if(!(socket->families&SRV_IP4_ONLY)) return SRV_ERR_INVAL;
+        uint8_t group[6]={1,0,0x5e,(remote_ip>>16)&127,remote_ip>>8,remote_ip};
+        if(socket->group_hops && !send_udp_packet(group,local_ip_bytes,remote_ip,socket->local_port,
+            remote_port,buffer,length,socket->group_hops)) return -1;
+        if(socket->group_loop && udp_member(find_udp_family(remote_port,SRV_IP4_ONLY),remote_ip))
+            udp_deliver(remote_port,local_ip,socket->local_port,buffer,length);
+        return length;
+    }
     if (broadcast) {
         return send_udp_packet(broadcast_mac, local_ip_bytes, remote_ip, socket->local_port,
             remote_port, buffer, (uint16_t)length, socket->ipv4_ttl) ? (int64_t)length : -1;
@@ -5030,6 +5084,13 @@ int64_t net_udp_send_checked(uint64_t socket_id,
         write_be16(udp+4,length+8);write_be16(udp+6,0);
         copy_bytes(udp+8,buffer,length);
         const uint8_t *dst=ip6_address(remote_ip);
+        if(dst[0]==0xff) {
+            if(socket->group_hops && !ip6_emit(mac,dst,IP_PROTO_UDP,udp,length+8,socket->group_hops))
+                return -1;
+            if(socket->group_loop && udp_member(find_udp_family(remote_port,SRV_IP6_ONLY),remote_ip))
+                udp_deliver(remote_port,SRV_IP6_LINK,source,buffer,length);
+            return length;
+        }
         if(!ip6_local(remote_ip))
             return ip6_emit(mac,dst,IP_PROTO_UDP,udp,length+8,64)?(int64_t)length:-1;
         ip6_header(ip,dst,dst,IP_PROTO_UDP,length+8,64);
@@ -5179,7 +5240,8 @@ int64_t net_sockname(uint64_t handle, uint32_t *ip_out, uint16_t *port_out) {
             return -1;
         }
         *ip_out = SRV_IP6_KEY(connection->remote_ip) ?
-            (connection->remote_ip==SRV_IP6_LOOP?SRV_IP6_LOOP:SRV_IP6_LINK) :
+            (connection->remote_ip==SRV_IP6_LOOP?SRV_IP6_LOOP:
+             ip6_global(ip6_address(connection->remote_ip))?SRV_IP6_PREFIX_ADDR:SRV_IP6_LINK) :
             connection->remote_ip == TCP_LOOPBACK ? TCP_LOOPBACK : local_ip;
         *port_out = connection->local_port;
         return 0;
@@ -5312,7 +5374,9 @@ int64_t net_connect_try(uint32_t remote_ip, uint16_t remote_port) {
     /* Do not even allocate a client port before cache-only route admission. */
     if(SRV_IP6_KEY(remote_ip)) {
         struct ip6_peer *peer=ip6_peer(remote_ip);
-        if(peer && !__atomic_load_n(&peer->resolved,__ATOMIC_ACQUIRE)) return SRV_ERR_AGAIN;
+        if(peer && peer->address[0]==0xff) return SRV_ERR_INVAL;
+        if(peer && !ip6_local(remote_ip) && (!ip6_global(peer->address) || ip6_direct(peer->address)) &&
+           !__atomic_load_n(&peer->resolved,__ATOMIC_ACQUIRE)) return SRV_ERR_AGAIN;
         if(ip6_route(remote_ip,remote_mac,true)) return -1;
     } else if ((remote_ip >> 24) == 127 && remote_ip != TCP_LOOPBACK) return -1;
     else if (remote_ip == TCP_LOOPBACK) clear_bytes(remote_mac, sizeof(remote_mac));
@@ -5334,6 +5398,8 @@ int64_t net_connect_with_ttl(uint32_t remote_ip, uint16_t remote_port, bool nonb
 
     uint8_t remote_mac[6];
     if(SRV_IP6_KEY(remote_ip)) {
+        const uint8_t *dst=ip6_address(remote_ip);
+        if(!dst || dst[0]==0xff) return SRV_ERR_INVAL;
         if(ip6_route(remote_ip,remote_mac,false)) return -1;
     } else if ((remote_ip >> 24) == 127 && remote_ip != TCP_LOOPBACK) return -1;
     else if (remote_ip == TCP_LOOPBACK) clear_bytes(remote_mac, sizeof(remote_mac));

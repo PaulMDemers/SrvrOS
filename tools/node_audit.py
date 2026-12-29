@@ -36,7 +36,7 @@ def output(*args):
 
 def selected_cases(suite):
     names = []
-    for group in ('parallel', 'platform', 'ipv6'):
+    for group in ('parallel', 'platform', 'ipv6', 'network'):
         if suite in (group, 'all'):
             names.extend((FIXTURES / (group + '.txt')).read_text().split())
     if len(set(names)) != len(names):
@@ -136,13 +136,13 @@ def main():
     parser.add_argument('--qemu', default=os.environ.get('QEMU', 'qemu-system-x86_64'))
     parser.add_argument('--kvm', action='store_true')
     parser.add_argument('--timeout', type=int, default=120)
-    parser.add_argument('--suite', choices=['ipv6', 'identity', 'platform', 'parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
+    parser.add_argument('--suite', choices=['network', 'ipv6', 'identity', 'platform', 'parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
     parser.add_argument('--resume', action='store_true', help='continue a matching interrupted suite after reboot')
-    parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel, ipv6 or platform')
+    parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel, network, ipv6 or platform')
     parser.add_argument('--compare', type=Path, help='fail on lost passes from an earlier JSON result')
     args = parser.parse_args()
-    if args.case and args.suite not in ('ipv6', 'platform', 'parallel'):
-        parser.error('--case requires --suite parallel, ipv6 or platform')
+    if args.case and args.suite not in ('network', 'ipv6', 'platform', 'parallel'):
+        parser.error('--case requires --suite parallel, network, ipv6 or platform')
     baseline = json.loads(args.compare.read_text())['results'] if args.compare else None
     if args.timeout < 1:
         parser.error('timeout must be positive')
@@ -155,9 +155,13 @@ def main():
                   parallel_files=len(list((SOURCE / 'test/parallel').glob('test-*.*js'))),
                   fixtures={p.name: sha(p) for p in sorted(FIXTURES.iterdir()) if p.is_file()},
                   cat_sha256=sha(args.cat) if args.cat else None, selection=args.case, results={})
+    unprivileged = {'test-' + case + '.js' for group in ('network', 'ipv6')
+                    for case in selected_cases(group)}
+    unprivileged.update(('identity', 'test-fs-access.js'))
     identity = args.suite in ('identity', 'platform', 'all') and (
         not args.case or 'test-fs-access.js' in args.case)
-    if identity:
+    launcher = identity or args.suite in ('network', 'ipv6')
+    if launcher:
         report['launcher_sha256'] = sha(BUILD / 'as-user')
     checkpoint = args.out / (args.suite + '.partial')
     if args.resume:
@@ -169,13 +173,15 @@ def main():
         tmp = Path(tmp)
         disk = tmp / 'audit.exfat'
         programs = ['node=' + str(args.node)]
-        if identity:
+        if launcher:
             bundle = tmp / 'audit.app'
             bundle.mkdir()
             shutil.copytree(SOURCE / 'test/common', bundle / 'common')
             (bundle / 'parallel').mkdir()
-            shutil.copyfile(SOURCE / 'test/parallel/test-fs-access.js', bundle / 'parallel/test-fs-access.js')
-            shutil.copyfile(FIXTURES / 'identity.cjs', bundle / 'identity.cjs')
+            if identity:
+                shutil.copyfile(FIXTURES / 'identity.cjs', bundle / 'identity.cjs')
+            for name in sorted(unprivileged - {'identity'}):
+                shutil.copyfile(SOURCE / 'test/parallel' / name, bundle / 'parallel' / name)
             programs.extend(['as-user=' + str(BUILD / 'as-user'), '--bundle=' + str(bundle)])
         if args.cat:
             programs.append('cat=' + str(args.cat))
@@ -189,7 +195,7 @@ def main():
         if args.suite in ('limits', 'all'):
             shutil.copyfile(FIXTURES / 'limits.cjs', root / 'limits.cjs')
             commands['limits'] = '/vol/limits.cjs'
-        if args.suite in ('ipv6', 'platform', 'parallel', 'all'):
+        if args.suite in ('network', 'ipv6', 'platform', 'parallel', 'all'):
             if args.suite in ('platform', 'all') and not args.case:
                 shutil.copyfile(FIXTURES / 'platform.cjs', root / 'platform.cjs')
                 commands['platform'] = '/vol/platform.cjs'
@@ -199,13 +205,14 @@ def main():
                 if missing:
                     parser.error(f'unknown cases: {sorted(missing)}')
                 commands = {name: commands[name] for name in args.case}
-        if identity:
-            if not args.case:
-                commands['identity'] = '/fat/apps/audit.app/identity.cjs'
-            if args.suite == 'identity' or 'test-fs-access.js' in commands:
-                path = bundle / 'parallel/test-fs-access.js'
-                flags = re.findall(r'^// Flags: (.+)$', path.read_text(), re.M)
-                commands[path.name] = ' '.join([*flags, '/fat/apps/audit.app/parallel/' + path.name])
+        if identity and not args.case:
+            commands['identity'] = '/fat/apps/audit.app/identity.cjs'
+        if args.suite == 'identity':
+            commands['test-fs-access.js'] = ''
+        for name in (commands.keys() & unprivileged) - {'identity'}:
+            path = bundle / 'parallel' / name
+            flags = re.findall(r'^// Flags: (.+)$', path.read_text(), re.M)
+            commands[name] = ' '.join([*flags, '/fat/apps/audit.app/parallel/' + name])
         if args.suite in ('bench', 'all'):
             shutil.copyfile(FIXTURES / 'bench.cjs', root / 'bench.cjs')
             commands.update({f'bench-{n}': '/vol/bench.cjs' for n in range(1, 6)})
@@ -222,7 +229,7 @@ def main():
                 monitor(serial, 'mount -w ext2 virtio1 /vol', b'type=ext2 mode=rw')
                 while remaining:
                     name = remaining.pop(0)
-                    program = 'as-user' if name in ('identity', 'test-fs-access.js') else 'node'
+                    program = 'as-user' if name in unprivileged else 'node'
                     result, log = execute(serial, commands[name], args.timeout, program)
                     result['launcher'] = program
                     (args.out / (name + '.log')).write_text(log)

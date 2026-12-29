@@ -203,7 +203,7 @@ static struct srv_winsize console_winsize;
 static bool console_winsize_set;
 static uint64_t random_state;
 static uint64_t isolated_random_state;
-#define ISOLATED_RANDOM_MAX 16u
+#define ISOLATED_RANDOM_MAX 256u
 
 static uint64_t irq_save(void) {
 #if defined(SRVROS_SYSCALL_COPY_HOST_TEST)
@@ -3650,7 +3650,7 @@ static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_
     if (op == SRV_NET_TTL_LISTEN || op == SRV_NET_TTL_LOOPBACK || op == SRV_NET_TTL_LISTEN_NEW) {
         bool independent = op == SRV_NET_TTL_LISTEN_NEW;
         if (a > UINT16_MAX || (!b && op == SRV_NET_TTL_LISTEN) || b > UINT8_MAX ||
-            c == 3 || c > (independent ? SRV_LISTEN_V6_LINK : 0u) || d) return SRV_ERR_INVAL;
+            c == 3 || c > (independent ? SRV_BIND_V6_PREFIX : 0u) || d) return SRV_ERR_INVAL;
         uint64_t irq = irq_save();
         handle = c>=SRV_LISTEN_DUAL ? net_listen6(a,b,c) : independent ? net_listen_new((uint16_t)a, (uint8_t)b, c != 0) :
             net_listen_scoped((uint16_t)a, (uint8_t)b, op == SRV_NET_TTL_LOOPBACK);
@@ -4689,11 +4689,14 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_NET_IPV6: {
         uint8_t address[16];
         void *user=(void *)frame->rdx;
-        if(frame->rdi==SRV_IP6_UDP) {
+        if(frame->rdi>=SRV_IP6_UDP && frame->rdi<=SRV_GROUP_LOOP) {
             uint64_t irq=irq_save();
             struct process_file *file=process_file_at(process_current(),frame->rsi);
-            frame->rax=file && file->type==PROCESS_FILE_NET_UDP && frame->rdx<=SRV_UDP6_LINK ?
-                net_udp6(file->handle,frame->rdx):SRV_ERR_INVAL;
+            if(!file || file->type!=PROCESS_FILE_NET_UDP || frame->rdx>UINT32_MAX)
+                frame->rax=SRV_ERR_INVAL;
+            else if(frame->rdi==SRV_IP6_UDP)
+                frame->rax=net_udp6(file->handle,frame->rdx);
+            else frame->rax=net_group_option(file->handle,frame->rdi,frame->rdx);
             irq_restore(irq);
             return;
         }
@@ -5308,6 +5311,21 @@ static bool namespace_syscall(const struct isr_frame *frame) {
  * narrower than the privileged launch, file and device interfaces. */
 static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     switch(frame->rax) {
+    /* Keep privileged ports and interface administration restricted.
+     * Use the independent listener operation to avoid aliasing a service. */
+    case SYS_NET_IPV4_TTL:
+        if(frame->rdi==SRV_NET_TTL_LISTEN_NEW) return !frame->rsi || frame->rsi>=1024;
+        return frame->rdi<=SRV_NET_TTL_CONNECT;
+    case SYS_NET_UDP_BIND:
+        return frame->rsi<=UINT16_MAX && (!frame->rsi || frame->rsi>=1024);
+    case SYS_VECTOR_IO:
+        return !process_fd_is_console(process_current(),frame->rdi,true);
+    case SYS_NET_ACCEPT: case SYS_NET_CONNECT: case SYS_NET_UDP_OPEN:
+    case SYS_NET_UDP_SENDTO: case SYS_NET_UDP_RECVFROM: case SYS_NET_IPV6:
+    case SYS_NET_STATUS_INFO: case SYS_NET_SOCKNAME: case SYS_NET_PEERNAME:
+    case SYS_NET_SHUTDOWN: case SYS_NET_ERROR: case SYS_NET_PEEK:
+    case SYS_SOCKET_TRY_IO:
+        return true;
     case SYS_GUI_REGISTER: case SYS_GFX_INFO:
         return process_scope_display_allowed(process_current());
     case SYS_POWEROFF:
@@ -5343,8 +5361,8 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
             gui_server_is_owner(process_pid(process_current()));
     case SYS_RANDOM:
         /* Bound each request. Never substitute best-effort output for entropy. */
-        return (frame->rsi<=ISOLATED_RANDOM_MAX && !frame->rdx) ||
-            (frame->rsi<=256 && frame->rdx==SRV_RANDOM_REQUIRE_ENTROPY);
+        return frame->rsi<=ISOLATED_RANDOM_MAX &&
+            (!frame->rdx || frame->rdx==SRV_RANDOM_REQUIRE_ENTROPY);
     case SYS_GUI_SEND: case SYS_GUI_RECV: case SYS_GUI_WAIT: case SYS_GUI_WAIT_IO:
     case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
@@ -5381,7 +5399,7 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
             (frame->rdi==SRV_DIRECTORY_READ_INFO &&
              gui_scoped_member(process_pid(process_current())));
     case SYS_FCNTL:
-        return frame->rsi==SRV_F_GETFL || frame->rsi==SRV_F_SETLK ||
+        return frame->rsi==SRV_F_DUPFD_CLOEXEC || frame->rsi==SRV_F_GETFL || frame->rsi==SRV_F_SETLK ||
             frame->rsi==SRV_F_GETFD || frame->rsi==SRV_F_SETFD || frame->rsi==SRV_F_SETFL ||
             (frame->rsi==SRV_F_SETLKW && gui_scoped_member(process_pid(process_current())));
     case SYS_READ:
@@ -5398,7 +5416,8 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
 
 void syscall_dispatch(struct isr_frame *frame) {
     if(process_get_credentials(process_current()).uid && !isolated_syscall_allowed(frame)) {
-        frame->rax=(uint64_t)SRV_ERR_PERM;
+        frame->rax=(frame->rax==SYS_NET_UDP_BIND || frame->rax==SYS_NET_IPV4_TTL) ?
+            (uint64_t)SRV_ERR_ACCES : (uint64_t)SRV_ERR_PERM;
         return;
     }
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO

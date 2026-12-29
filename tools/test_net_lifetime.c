@@ -38,6 +38,7 @@ static unsigned char creator_token,child_token;
 static struct process *creator(void) { return (struct process *)&creator_token; }
 static struct process *child(void) { return (struct process *)&child_token; }
 uint64_t timer_ticks(void) { return ticks; }
+uint64_t timer_monotonic_us(void) { return ticks*10000; }
 void scheduler_wake_all(struct scheduler_wait_queue *q) {
     if(q==&read_wait_queue) {
         if(observe_rx) assert(!irq_flags); /* A newly ready reader cannot preempt here. */
@@ -821,6 +822,30 @@ static void ipv6_ethernet(void) {
     assert(frames==2);
 }
 
+static void ipv6_router(void) {
+    reset();
+    uint8_t src[16]={0xfe,0x80,[15]=2},mac[6]={2,3,4,5,6,7};
+    uint8_t remote[16]={0x20,1,0xd,0xb8,0,2,[15]=9},out[16]={0};
+    uint8_t ra[72]={134,[7]=2,[16]=3,4,64,192,[23]=3,[27]=2,
+                    [32]=0x20,1,0xd,0xb8,0,1,[48]=25,3,[55]=1};
+    memcpy(ra+56,src,16);
+    uint32_t id=ip6_intern(remote,true);
+    assert(id && ip6_route(id,out,true)<0);
+    ip6_advert(src,mac,ra,sizeof(ra)-1);
+    assert(ip6_route(id,out,true)<0);
+    ip6_advert(src,mac,ra,sizeof(ra));
+    assert(!ip6_route(id,out,true) && !memcmp(out,mac,6));
+    assert(!net_ipv6_address(false,SRV_IP6_RESOLVER,out) && !memcmp(out,src,16));
+    ticks+=100;
+    assert(net_ipv6_address(false,SRV_IP6_RESOLVER,out)<0);
+    assert(!ip6_route(id,out,true));
+    ticks+=100;
+    assert(ip6_route(id,out,true)<0);
+    assert(!net_ipv6_address(false,SRV_IP6_PREFIX_ADDR,out));
+    ticks+=100;
+    assert(net_ipv6_address(false,SRV_IP6_PREFIX_ADDR,out)<0);
+}
+
 static void loopback_listener(void) {
     reset();
     local_ip = 0x0a00020f;
@@ -858,7 +883,7 @@ int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"close")) final_close(false);
     else if(!strcmp(argv[1],"pending")) final_close(true);
-    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); }
+    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); ipv6_router(); }
     else if(!strcmp(argv[1],"inherited")) inherited_connection();
     else if(!strcmp(argv[1],"backlog")) inherited_backlog();
     else if(!strcmp(argv[1],"abort")) abort_controls();

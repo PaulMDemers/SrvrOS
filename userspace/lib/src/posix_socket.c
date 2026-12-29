@@ -835,12 +835,13 @@ int bind(int fd, const struct sockaddr *addr, socklen_t addrlen) {
     if(endpoint(socket,addr,addrlen,&ip,&port,1)<0) return -1;
     if(socket->type==SOCK_DGRAM && socket->domain==AF_INET6) {
         unsigned mode=ip==SRV_IP6_LOOP ? SRV_UDP6_LOOP : ip==SRV_IP6_LINK ? SRV_UDP6_LINK :
-                      socket->v6only ? SRV_UDP6_ONLY : 0;
+                      SRV_IP6_KEY(ip) ? SRV_BIND_V6_PREFIX : socket->v6only ? SRV_UDP6_ONLY : 0;
         if(srv_syscall3(SYS_NET_IPV6,SRV_IP6_UDP,socket->listener_fd,mode)<0) { errno=EINVAL;return -1; }
     }
     if (socket->type == SOCK_DGRAM) {
-        if (socket->listener_fd < 0 || srv_net_udp_bind(socket->listener_fd, port) < 0) {
-            errno = EADDRINUSE;
+        long result = socket->listener_fd < 0 ? -1 : srv_net_udp_bind(socket->listener_fd, port);
+        if (result < 0) {
+            errno = result == SRV_ERR_ACCES ? EACCES : EADDRINUSE;
             return -1;
         }
     }
@@ -891,7 +892,7 @@ int listen(int fd, int backlog) {
     if(socket->domain==AF_INET6 && (!socket->bind_ip || SRV_IP6_KEY(socket->bind_ip)))
         scoped = socket->bind_ip==SRV_IP6_LINK ? SRV_LISTEN_V6_LINK :
                  socket->loopback ? SRV_LISTEN_V6_LOOP :
-                 socket->v6only ? SRV_LISTEN_V6 : SRV_LISTEN_DUAL;
+                 socket->bind_ip ? SRV_BIND_V6_PREFIX : socket->v6only ? SRV_LISTEN_V6 : SRV_LISTEN_DUAL;
     long listener = ipv4_ttl_call(SRV_NET_TTL_LISTEN_NEW, socket->port, ttl, scoped, 0);
     if (!socket_connect_completion_current(fd, generation, -1, listener, socket, object_generation)) return -1;
     socket->connecting = 0;
@@ -1805,8 +1806,61 @@ static int ipv4_tos_default(int fd, struct posix_socket *socket) {
     return 0;
 }
 
+static int multicast_option(struct posix_socket *s,int level,int opt,const void *value,socklen_t len) {
+    bool v6=level==IPPROTO_IPV6;
+    if(!s) { errno=EBADF;return -1; }
+    if(!value || s->type!=SOCK_DGRAM || s->domain!=(v6?AF_INET6:AF_INET)) {
+        errno=EINVAL;return -1;
+    }
+    unsigned op;
+    uint32_t arg=0;
+    if(opt==(v6?IPV6_JOIN_GROUP:IP_ADD_MEMBERSHIP) || opt==(v6?IPV6_LEAVE_GROUP:IP_DROP_MEMBERSHIP)) {
+        op=opt==(v6?IPV6_JOIN_GROUP:IP_ADD_MEMBERSHIP)?SRV_GROUP_JOIN:SRV_GROUP_LEAVE;
+        if(v6) {
+            struct ipv6_mreq req;
+            if(len<sizeof(req)) goto invalid;
+            memcpy(&req,value,sizeof(req));
+            if(req.ipv6mr_interface>1 || !IN6_IS_ADDR_MULTICAST(&req.ipv6mr_multiaddr)) goto invalid;
+            long id=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,0,(long)&req.ipv6mr_multiaddr);
+            if(id<0) goto invalid;
+            arg=id;
+        } else {
+            struct ip_mreq req;
+            if(len<sizeof(req)) goto invalid;
+            memcpy(&req,value,sizeof(req));
+            if(req.imr_interface.s_addr) {
+                struct srv_net_status_info info;
+                if(srv_net_status_info(&info)<0 || ntohl(req.imr_interface.s_addr)!=info.local_ip) goto invalid;
+            }
+            arg=ntohl(req.imr_multiaddr.s_addr);
+            if(!IN_MULTICAST(arg)) goto invalid;
+        }
+    } else {
+        if(len>=sizeof(arg)) memcpy(&arg,value,sizeof(arg));
+        else if(!v6 && len==1) arg=*(const unsigned char *)value;
+        else goto invalid;
+        if(opt==(v6?IPV6_MULTICAST_IF:IP_MULTICAST_IF)) {
+            struct srv_net_status_info info;
+            if(!arg || (v6?arg==1:(srv_net_status_info(&info)==0 && ntohl(arg)==info.local_ip))) return 0;
+            goto invalid;
+        }
+        if(opt==(v6?IPV6_MULTICAST_LOOP:IP_MULTICAST_LOOP)) { op=SRV_GROUP_LOOP;arg=!!arg; }
+        else op=SRV_GROUP_HOPS;
+    }
+    long result=srv_syscall3(SYS_NET_IPV6,op,s->listener_fd,arg);
+    if(result==0) return 0;
+    if(result==SRV_ERR_ADDRINUSE) { errno=EADDRINUSE;return -1; }
+invalid:
+    errno=EINVAL;return -1;
+}
+
 int setsockopt(int fd, int level, int option_name, const void *option_value, socklen_t option_len) {
     struct posix_socket *socket = socket_at(fd);
+    if((level==IPPROTO_IP && (option_name==IP_MULTICAST_IF || option_name==IP_ADD_MEMBERSHIP ||
+        option_name==IP_DROP_MEMBERSHIP || option_name==IP_MULTICAST_LOOP || option_name==IP_MULTICAST_TTL)) ||
+       (level==IPPROTO_IPV6 && (option_name==IPV6_MULTICAST_IF || option_name==IPV6_JOIN_GROUP ||
+        option_name==IPV6_LEAVE_GROUP || option_name==IPV6_MULTICAST_LOOP || option_name==IPV6_MULTICAST_HOPS)))
+        return multicast_option(socket,level,option_name,option_value,option_len);
     if(level==IPPROTO_IPV6 && option_name==IPV6_V6ONLY && socket && socket->domain==AF_INET6) {
         if(!option_value || option_len<sizeof(int) || socket->listening) { errno=EINVAL;return -1; }
         int value;memcpy(&value,option_value,sizeof(value));socket->v6only=!!value;
@@ -2390,7 +2444,9 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
     bool (*accept)(const unsigned char *, size_t, void *), void *context,
     struct srv_resolver_trace *trace) {
     if (trace) trace->query_bytes = (unsigned)query_size;
-    int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    struct sockaddr_in6 server6={.sin6_family=AF_INET6,.sin6_port=htons(53)};
+    bool v6=srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,SRV_IP6_RESOLVER,(long)&server6.sin6_addr)==0;
+    int fd = socket(v6?AF_INET6:AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (fd < 0) {
         if (trace) trace->socket_error = errno;
         return -1;
@@ -2400,7 +2456,7 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
     memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET;
     address.sin_port = htons(53);
-    address.sin_addr.s_addr = resolver_server_ip();
+    address.sin_addr.s_addr = v6?0:resolver_server_ip();
     if (trace) {
         trace->socket_opened = true;
         trace->server_address = address.sin_addr.s_addr;
@@ -2414,7 +2470,8 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
     int saved_errno;
     for (unsigned attempt = 0; attempt < SRV_RESOLVER_SEND_LIMIT; attempt++) {
         ssize_t sent = sendto(fd, query, query_size, 0,
-            (const struct sockaddr *)&address, sizeof(address));
+            v6?(const struct sockaddr *)&server6:(const struct sockaddr *)&address,
+            v6?sizeof(server6):sizeof(address));
         if (trace) {
             trace->send_count++;
             trace->sends[attempt].result = sent;
@@ -2448,7 +2505,7 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
                 goto done;
             }
             if (!(pfd.revents & POLLIN)) continue;
-            struct sockaddr_in source;
+            union { struct sockaddr_in v4;struct sockaddr_in6 v6; } source;
             memset(&source, 0, sizeof(source));
             struct iovec iov = {response, response_size};
             struct msghdr message = {.msg_name = &source, .msg_namelen = sizeof(source),
@@ -2459,8 +2516,12 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
                 goto done;
             }
             if (trace) trace->replies++;
-            if (message.msg_namelen >= sizeof(source) && source.sin_family == AF_INET &&
-                source.sin_port == address.sin_port && source.sin_addr.s_addr == address.sin_addr.s_addr &&
+            bool matched=v6 ?
+                message.msg_namelen==sizeof(server6) && source.v6.sin6_family==AF_INET6 &&
+                source.v6.sin6_port==server6.sin6_port && !memcmp(&source.v6.sin6_addr,&server6.sin6_addr,16) :
+                message.msg_namelen==sizeof(address) && source.v4.sin_family==AF_INET &&
+                source.v4.sin_port==address.sin_port && source.v4.sin_addr.s_addr==address.sin_addr.s_addr;
+            if (matched &&
                 !(message.msg_flags & MSG_TRUNC) &&
                 accept(response, (size_t)count, context)) {
                 received = (int)count;
@@ -2479,6 +2540,7 @@ done:
 }
 
 struct dns_a_question {
+    struct in6_addr *v6;
     uint16_t id;
     const char *name;
     uint32_t *ip_out;
@@ -2486,12 +2548,14 @@ struct dns_a_question {
 
 static bool dns_accept_a(const unsigned char *packet, size_t size, void *context) {
     struct dns_a_question *question = context;
+    if(question->v6)
+        return srv_dns_parse_address(packet,size,question->id,question->name,28,question->v6->s6_addr)==1;
     return dns_parse_response(packet, size, question->id, question->name, question->ip_out) == 0;
 }
 
-static int resolve_dns_udp(const char *name, uint32_t *ip_out, struct srv_resolver_trace *trace) {
+static int resolve_dns_udp(const char *name, uint32_t *ip_out, struct in6_addr *v6, struct srv_resolver_trace *trace) {
     unsigned char query[512] = {0};
-    struct dns_a_question question = {.id = 0x7372, .name = name, .ip_out = ip_out};
+    struct dns_a_question question = {.v6=v6, .id = 0x7372, .name = name, .ip_out = ip_out};
     dns_write_be16(query, question.id);
     dns_write_be16(query + 2, 0x0100);
     dns_write_be16(query + 4, 1);
@@ -2500,7 +2564,7 @@ static int resolve_dns_udp(const char *name, uint32_t *ip_out, struct srv_resolv
     if (dns_encode_name(query, &offset, sizeof(query), name) < 0 || offset + 4 > sizeof(query)) {
         return -1;
     }
-    dns_write_be16(query + offset, 1);
+    dns_write_be16(query + offset, v6?28:1);
     dns_write_be16(query + offset + 2, 1);
 
     unsigned char response[512];
@@ -2677,7 +2741,10 @@ int srv_getaddrinfo_trace(const char *node,
         struct in6_addr v6;
         if(!node) v6=(hints && (hints->ai_flags&AI_PASSIVE))?in6addr_any:in6addr_loopback;
         else if(!numeric_only && (!strcasecmp(node,"localhost") || !strcasecmp(node,"localhost."))) v6=in6addr_loopback;
-        else if(inet_pton(AF_INET6,node,&v6)!=1) return EAI_NONAME;
+        else if(inet_pton(AF_INET6,node,&v6)!=1) {
+            if(numeric_only || !*node || strchr(node,':') || inet_pton(AF_INET,node,&address)==1 ||
+               resolve_dns_udp(node,NULL,&v6,trace)<0) return EAI_NONAME;
+        }
         struct addrinfo *ai=calloc(1,sizeof(*ai));
         struct sockaddr_in6 *a=calloc(1,sizeof(*a));
         if(!ai || !a) { free(ai);free(a);return EAI_MEMORY; }
@@ -2691,6 +2758,8 @@ int srv_getaddrinfo_trace(const char *node,
     if (numeric_only && hints->ai_family != AF_UNSPEC && hints->ai_family != AF_INET) {
         return EAI_FAMILY;
     }
+    bool dual_lookup=false;
+    struct addrinfo six={0};
     if (node == 0 || (!numeric_only && node[0] == '\0')) {
         address.s_addr = 0;
     } else if (!numeric_only && (!strcasecmp(node, "localhost") ||
@@ -2702,9 +2771,16 @@ int srv_getaddrinfo_trace(const char *node,
     } else if (inet_pton(AF_INET, node, &address) != 1) {
         if (numeric_only) return EAI_NONAME;
         uint32_t resolved = 0;
-        if (resolve_dns_udp(node, &resolved, trace) == 0) {
+        struct in6_addr configured;
+        dual_lookup=family==AF_UNSPEC &&
+            srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,SRV_IP6_PREFIX_ADDR,(long)&configured)==0;
+        if(hints) six=*hints;
+        six.ai_family=AF_INET6;
+        if (resolve_dns_udp(node, &resolved, NULL, trace) == 0) {
             address.s_addr = resolved;
         } else {
+            if(dual_lookup && !srv_getaddrinfo_trace(node,service,&six,res,NULL)) return 0;
+            dual_lookup=false;
             long result = srv_net_dns(node, &resolved);
             if (trace) {
                 trace->kernel_attempted = true;
@@ -2734,6 +2810,7 @@ int srv_getaddrinfo_trace(const char *node,
         : (info->ai_socktype == SOCK_DGRAM ? IPPROTO_UDP : IPPROTO_TCP);
     info->ai_addrlen = sizeof(*addr);
     info->ai_addr = (struct sockaddr *)addr;
+    if(dual_lookup) (void)srv_getaddrinfo_trace(node,service,&six,&info->ai_next,NULL);
     *res = info;
     return 0;
 }

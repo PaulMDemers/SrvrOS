@@ -80,8 +80,11 @@ static int endpoint(const struct posix_socket *s,const struct sockaddr *addr,soc
         } else {
             if(a->sin6_scope_id && a->sin6_scope_id!=1) { errno=ENODEV;return -1; }
             long id=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,0,(long)&a->sin6_addr);
-            if(id<0 || (binding && id!=SRV_IP6_LOOP && id!=SRV_IP6_LINK)) {
-                errno=EAFNOSUPPORT;return -1;
+            if(id<0) { errno=EAFNOSUPPORT;return -1; }
+            if(binding && id!=SRV_IP6_LOOP && id!=SRV_IP6_LINK) {
+                struct in6_addr current;
+                if(srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,SRV_IP6_PREFIX_ADDR,(long)&current)<0 ||
+                   memcmp(&current,&a->sin6_addr,16)) { errno=EADDRNOTAVAIL;return -1; }
             }
             *ip=id;
         }

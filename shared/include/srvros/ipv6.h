@@ -8,11 +8,20 @@
 #define SRV_IP6_INTERN 0u
 #define SRV_IP6_ADDRESS 1u
 #define SRV_IP6_UDP 2u
+/* SYS_NET_IPV6 socket options take a UDP fd and a group ID or scalar. */
+#define SRV_GROUP_JOIN 3u
+#define SRV_GROUP_LEAVE 4u
+#define SRV_GROUP_HOPS 5u
+#define SRV_GROUP_LOOP 6u
+/* Read-only address queries, never usable as transport IDs. */
+#define SRV_IP6_PREFIX_ADDR 0x7fffffffu
+#define SRV_IP6_RESOLVER 0x7ffffffeu
 /* Independent TCP listener modes 0 and 1 retain their IPv4 meaning. */
 #define SRV_LISTEN_DUAL 2u
 #define SRV_LISTEN_V6 4u
 #define SRV_LISTEN_V6_LOOP 5u
 #define SRV_LISTEN_V6_LINK 6u
+#define SRV_BIND_V6_PREFIX 7u
 #define SRV_UDP6_ONLY 1u
 #define SRV_UDP6_LOOP 3u
 #define SRV_UDP6_LINK 5u
