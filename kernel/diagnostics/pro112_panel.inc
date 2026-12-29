@@ -16,12 +16,14 @@ static void pwm112_write(void *ctx,uint32_t value) {
 }
 static int pwm112_level(unsigned value) {
     if (!pwm112_bound || !live112_pending() || !live112_pinned() || broker112.fault) return -1;
+    if (value && !live112_dim(false)) return -1;
     return backlight_pro112_percent(&broker112.token,value);
 }
 static bool pwm112_idle(bool dim) {
     if (!unified112 || !pwm112_bound || !live112_pending() || !live112_pinned() ||
         broker112.fault) return false;
-    return backlight_pro112_idle(&broker112.token,dim);
+    if (!dim && !live112_dim(false)) return false;
+    return backlight_pro112_idle(&broker112.token,dim) && (!dim || live112_dim(true));
 }
 static void pwm112_open(void) {
     uint64_t root=vmm_kernel_address_space(),actual;

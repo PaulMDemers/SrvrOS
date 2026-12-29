@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-27. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
+Updated 2026-12-29. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
@@ -13,6 +13,63 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### CPU package idle power · 29 December 2026
+
+**Sustained mode verified on this Mac.** Installed release
+`17859b8f653e0bd1` from `2572067cc` passed both Retina VM boots and
+two battery dim intervals in session `session-000663cbfb8285a8-00`.
+The operator confirmed normal brightness on pointer activity and on
+reconnecting AC, plus a smooth Text window drag. Home now releases
+graphics forcewake between verified frames throughout each dim
+interval and reacquires it before the next flip, restore or teardown.
+
+| Restore trigger | Dim interval | Battery before → dimmed | Package before → dimmed |
+| --- | ---: | ---: | ---: |
+| Pointer | 43.64 s | 22.45 → 19.66 W | 10.77 → 9.24 W |
+| AC | 28.02 s | 22.40 → 19.79 W | 10.75 → 9.34 W |
+
+For each interval compare 35 to 5 seconds before dimming with 3 to
+33 seconds after, ending at least one second before restore. These
+windows include the effects of both dimming and graphics idle. The
+fixed-brightness comparison below isolates the graphics change.
+CPU frequency, scheduler, fan and charging policy were unchanged.
+
+The wake request was released for 69.92 of 71.66 dimmed seconds
+(97.57%) across 156 gaps. Reacquisition and validation took at most
+209 µs. All 773 frames and the final restore latched. One input report
+was outside the fixed pointer profile. This short session did not test
+the ten-minute input workload. All 205 battery samples passed. Home
+synced and released USB. All four logs matched on replay and all 589
+prior files were unchanged. Recovery `b9104e58fb899f42` verified.
+Keep the earlier comparison and battery archives.
+
+**Verified a one-minute comparison on battery.** Release `622436800ff11f20`
+from `ebb926d37` passed both VM boots. Session `session-000663cbad3ff4ac-00`
+kept the internal panel dimmed during all three windows with USB and
+built-in Wi-Fi connected. The operator confirmed brightness and dimming.
+
+| Graphics wake request | Sample span | Battery | Package | CPU0 active |
+| --- | ---: | ---: | ---: | ---: |
+| Held before | 28.43 s | 22.71 W | 10.81 W | 7.52% |
+| Released between frames | 26.43 s | 20.86 W | 9.26 W | 7.34% |
+| Held again | 22.07 s | 22.69 W | 10.83 W | 7.92% |
+
+Battery draw fell 1.85 W (8.1%) and package power fell 1.55 W (14.3%)
+during the comparison. CPU0 active time changed by 0.18 percentage points.
+The third window starts three seconds after the final reacquisition
+and ends one second before input. This measures short-term draw.
+Neither full-charge runtime nor GPU sleep residency was measured.
+
+The request was released for 59.21 of 60.20 seconds across 122 gaps.
+Maximum reacquisition and validation took 208 µs. All 935 desktop frames
+and the final restore latched. The first decoder misread one completed
+drag as a lost frame. The corrected `tools/pro112_battery.py --processor`
+checks submissions, checkpoints and latches. All four snapshots matched
+on replay, all 585 prior files were unchanged, Home synced and released
+USB, and recovery `b9104e58fb899f42` verified.
+
+Base `47d672713`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `20aa037c4`.
 
 ### Battery runtime and idle dimming · 27 December 2026
 

@@ -458,13 +458,17 @@ for the first percentage in the menu bar and System → Sensors.
 
 On battery, the menu bar shows power draw while it gathers readings
 for a remaining-time estimate. After one minute idle, Home dims the
-screen. Input or AC restores the selected brightness. To repeat the
-[Pro11,2 power comparison](machines/macbookpro11-2.md#battery-runtime-and-idle-dimming--27-december-2026),
+screen and lets integrated graphics idle between frames. Input or AC
+restores the selected brightness. To repeat the
+[Pro11,2 battery idle test](machines/macbookpro11-2.md#cpu-package-idle-power--29-december-2026),
 start on AC, wait for Ping OK, set brightness near 60% and unplug power.
-Leave the Mac idle until 45 seconds after dimming. Move the pointer,
-reconnect power and wait for AC. Use Return to console and collect the
-session. Run `python3 tools/pro112_battery.py SESSION/exit.log` to compare
-battery and CPU package power across the two idle windows.
+Leave the Mac dimmed for 45 seconds. Move the pointer and drag Text.
+Let the screen dim again. Wait 15 seconds, then reconnect power without
+touching the trackpad. Check that brightness returns and AC appears.
+Use Return to console and collect the session. Run
+`python3 tools/pro112_battery.py --processor SESSION/exit.log` to check
+both intervals. Omit `--processor` to compare draw before and during
+the first dim, including both screen and graphics savings.
 
 [Pro11,2 lid sleep](machines/macbookpro11-2.md#lid-suspend-to-idle-in-unified-home--27-december-2026)
 uses suspend-to-idle. Keep the USB drive connected. For a repeat check,

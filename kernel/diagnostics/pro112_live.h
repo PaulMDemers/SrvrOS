@@ -4,6 +4,7 @@
 bool live112_pending(void);
 bool live112_pinned(void);
 #ifdef SRVROS_PRO112_INTERACTIVE
+bool live112_dim(bool dim);
 bool live112_sleep_begin(void);
 bool live112_sleep_end(void);
 #endif
