@@ -120,22 +120,44 @@ static void ec_address(void *ctx, uint8_t value) {
     if (value == EC_LID || value == EC_WAKE || value == EC_SLEEP) outb(EC_DATA, value);
 }
 
+struct source_stop {
+    const char *reason;
+    uint64_t value;
+};
+
+static bool source_failure(struct source_stop *stop, const char *reason, uint64_t value) {
+    if (stop && !stop->reason) *stop=(struct source_stop){reason,value};
+    return false;
+}
+
 /* Synchronous boot owner with SCI masked. Poll the live PM reference
  * independently of IRQ ticks. Never issue a query or consume stale OBF. */
-static bool read_field(struct ec_transport *ec, uint8_t address, uint8_t *byte) {
-    if (inw(PM_CONTROL) != 1 || (inb(EC_COMMAND_PORT) & EC_BUSY) ||
-        !ec_transport_begin(ec, false, address, 0, timer_monotonic_us(), 20000)) return false;
+static bool read_field_checked(struct ec_transport *ec, uint8_t address, uint8_t *byte,
+                               struct source_stop *stop) {
+    uint16_t control=inw(PM_CONTROL);
+    if (control!=1) return source_failure(stop,"control",control);
+    uint8_t status=inb(EC_COMMAND_PORT);
+    if (status & EC_BUSY) return source_failure(stop,"ec-busy",status);
+    if (!ec_transport_begin(ec, false, address, 0, timer_monotonic_us(), 20000))
+        return source_failure(stop,"ec-begin",ec->error);
     for (;;) {
         int rc = ec_transport_poll(ec, timer_monotonic_us());
         if (rc > 0) {
             *byte = ec->result;
-            return *byte != UINT8_MAX && !(inb(EC_COMMAND_PORT) & EC_BUSY);
+            if (*byte==UINT8_MAX) return source_failure(stop,"ec-invalid",*byte);
+            status=inb(EC_COMMAND_PORT);
+            if (status & EC_BUSY) return source_failure(stop,"ec-end-busy",status);
+            return true;
         }
         if (rc < 0 || !timer_delay_us(10)) {
             ec_transport_cancel(ec);
-            return false;
+            return source_failure(stop,rc<0 ? "ec-poll" : "ec-delay",ec->error);
         }
     }
+}
+
+static bool read_field(struct ec_transport *ec, uint8_t address, uint8_t *byte) {
+    return read_field_checked(ec,address,byte,NULL);
 }
 
 /* Ordinary binding permits only EWLO and ECSS=0. The controller trial
@@ -280,22 +302,13 @@ static bool lid_roundtrip(const struct snapshot *active, struct ec_transport *ec
 /* Only the explicit awake wake-source trial may consume inherited WAK_STS.
  * PM1_STS is write-one-to-clear. Never echo the sampled register, clear a
  * button event, touch GPE status, or write the sleep control register. */
-struct source_stop {
-    const char *reason;
-    uint32_t value;
-};
-
 struct wake_sample {
     uint32_t before, after, final;
     unsigned samples;
     bool acknowledged, paired, restored;
+    const char *phase;
     struct source_stop stop;
 };
-
-static bool source_failure(struct source_stop *stop, const char *reason, uint32_t value) {
-    if (stop) *stop=(struct source_stop){reason,value};
-    return false;
-}
 
 /* Only the isolated desktop observation window may separate a lone
  * notification from a busy EC. All commit checks require both clear. */
@@ -595,6 +608,22 @@ static bool controller_window(const struct air72_checkpoint *checkpoint,
     return pass;
 }
 
+/* Reuse each live check. Keep the first failing phase and value in RAM
+ * until arm_cycle has attempted disarm. No logging or queries in this path. */
+static bool window_idle(struct wake_sample *sample, const char *phase,
+                        const struct snapshot *active, uint32_t status) {
+    sample->phase=phase;
+    return check_sources(active,status,&sample->stop,NULL);
+}
+
+static bool window_field(struct wake_sample *sample, const char *phase, struct ec_transport *ec,
+                         uint8_t address, uint8_t mask, uint8_t expected) {
+    uint8_t value;
+    sample->phase=phase;
+    if (!read_field_checked(ec,address,&value,&sample->stop)) return false;
+    return (value & mask)==expected || source_failure(&sample->stop,"ec-value",value);
+}
+
 /* This unit enters ACPI mode with GPE 0x66 and 0x72 enabled. Change
  * only those two bits and the lid bit, preserving any foreign changes
  * during cleanup. All paths after the first write converge on rollback. */
@@ -604,28 +633,41 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
     uint8_t lid=0,sleep=255,live=0;
     bool retained=checkpoint && checkpoint->controller && checkpoint->controller->retained;
     sample->before=s3_read_status(S3_STATUS_AIR72);
-    if((sample->before!=1 && sample->before!=(WAKE|1)) || pack(active->gpe) ||
-       pack(active->gpe+8)!=(retained?0:0x0004004000000000ull) || !sources_idle(active,sample->before) ||
-       !read_field(ec,EC_SLEEP,&sleep) || sleep || !read_field(ec,EC_LID,&lid) || (lid&3)!=3 ||
-       !read_field(ec,EC_WAKE,&live) || live!=armed || !sources_idle(active,sample->before))return false;
+    sample->phase="initial";
+    if (sample->before!=1 && sample->before!=(WAKE|1))
+        return source_failure(&sample->stop,"status",sample->before);
+    uint64_t low=pack(active->gpe), high=pack(active->gpe+8);
+    if (low) return source_failure(&sample->stop,"gpe-low",low);
+    if (high!=(retained?0:0x0004004000000000ull))
+        return source_failure(&sample->stop,"gpe-high",high);
+    if (!window_idle(sample,"before-fields",active,sample->before) ||
+        !window_field(sample,"sleep",ec,EC_SLEEP,0xff,0) ||
+        !window_field(sample,"lid-ac",ec,EC_LID,3,3) ||
+        !window_field(sample,"wake",ec,EC_WAKE,0xff,armed) ||
+        !window_idle(sample,"after-fields",active,sample->before)) return false;
 
     struct snapshot isolated=*active;
     isolated.gpe[OTHER]=0;
     if(!retained)outb(GPE_ENABLE+OTHER,0);
-    bool masked_other=sources_idle(&isolated,sample->before);
+    bool masked_other=window_idle(sample,"mask-other",&isolated,sample->before);
     isolated.gpe[LID_BYTE]=0;
     if(!retained && masked_other)outb(GPE_ENABLE+LID_BYTE,0);
-    bool clean=masked_other && sources_idle(&isolated,sample->before);
+    bool clean=masked_other && window_idle(sample,"mask-lid",&isolated,sample->before);
     if(clean && (sample->before&WAKE)) {
         outw(PM_STATUS,WAKE);
         sample->acknowledged=true;
     }
     sample->after=s3_read_status(S3_STATUS_AIR72);
-    bool enable=clean && sample->after==1 && sources_idle(&isolated,1);
+    if (clean && sample->after!=1) {
+        sample->phase="after-ack";
+        source_failure(&sample->stop,"status",sample->after);
+    }
+    bool enable=clean && sample->after==1 && window_idle(sample,"before-enable",&isolated,1);
     isolated.gpe[LID_BYTE]=1;
     if(enable)outb(GPE_ENABLE+LID_BYTE,1);
-    sample->paired=enable && sources_idle(&isolated,1) &&
-        read_field(ec,EC_WAKE,&live) && live==armed;
+    sample->paired=enable && window_idle(sample,"after-enable",&isolated,1) &&
+        window_field(sample,"paired-wake",ec,EC_WAKE,0xff,armed);
+    if (sample->paired) sample->phase=NULL; /* The observation loop reports sample numbers. */
     bool desktop=checkpoint && checkpoint->controller && checkpoint->controller->desktop &&
         !checkpoint->controller->unsafe && !checkpoint->controller->resumed;
     bool held=sample->paired && watch_sources(&isolated,ec,armed,sample,desktop) &&
@@ -680,7 +722,11 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     if (checkpoint && checkpoint->controller && (ec->poisoned || (submitted && (!verified || final != original))))
         checkpoint->controller->unsafe = true;
     bool ok = paired && live == armed && cleared && !retry && restored;
-    if (sample.stop.reason)
+    if (sample.stop.reason && sample.phase)
+        console_printf("air72-source-stop: phase=%s retained=%u reason=%s value=%x sleep=0\n",
+            sample.phase,(uint64_t)(checkpoint && checkpoint->controller && checkpoint->controller->retained),
+            sample.stop.reason,sample.stop.value);
+    else if (sample.stop.reason)
         console_printf("air72-source-stop: sample=%u reason=%s value=%x sleep=0\n",
             (uint64_t)sample.samples+1,sample.stop.reason,(uint64_t)sample.stop.value);
     if(isolate)console_printf("air72-sources: before=%x ack=%u after=%x paired=%u samples=%u final=%x restored=%u pass=%u sleep=0\n",

@@ -28,7 +28,7 @@ enum fault {
     WAKE_DRIFT, WAKE_GPE, WAKE_SCI, WAKE_TIMER, WAKE_ENABLE, WAKE_CONTROL,
     WAKE_RESTORE_OTHER, WAKE_RESTORE_NEIGHBOR, WAKE_LID_CHANGE, WAKE_LOST_AC,
     CT_DECODE, CT_PAD28, CT_PAD46, CT_SCREEN, CT_PAD_DROP, CT_DELAY, CT_EARLY, CT_BUTTON, CT_DROP, CT_REJECT,
-    CT_EDGE, CT_CLEAR_RETRY, CT_CLEAR_DROP, CT_FOREIGN, CT_NEIGHBOR, CT_PAD_LOST, CT_TIMEOUT, SAMPLE_SCI, SAMPLE_READ
+    CT_EDGE, CT_CLEAR_RETRY, CT_CLEAR_DROP, CT_FOREIGN, CT_NEIGHBOR, CT_PAD_LOST, CT_TIMEOUT, SAMPLE_SCI, SAMPLE_READ, RETAINED_SCI
 };
 static struct {
     enum fault fault;
@@ -54,7 +54,10 @@ static struct {
     unsigned notice_at, queries, watch, total, notified;
     uint8_t query_code;
     bool query_answer, repeat, timeout, no_ac, button, stale;
-    const char *reason;
+    unsigned window_reads, sci_at;
+    uint8_t bad_address, bad_value;
+    bool retained;
+    const char *phase, *reason;
     uint64_t observed;
 } m;
 
@@ -75,10 +78,13 @@ void console_printf(const char *fmt, ...) {
         return;
     }
     if (!strstr(fmt,"air72-source-stop:")) return;
-    assert(!m.stopped && m.sources);
+    assert(!m.reason && m.sources);
     va_list ap;
     va_start(ap,fmt);
-    m.stopped=va_arg(ap,uint64_t);
+    if (strstr(fmt,"phase=")) {
+        m.phase=va_arg(ap,const char *);
+        m.retained=va_arg(ap,uint64_t);
+    } else m.stopped=va_arg(ap,uint64_t);
     m.reason=va_arg(ap,const char *);
     m.observed=va_arg(ap,uint64_t);
     va_end(ap);
@@ -91,6 +97,7 @@ bool console_sync(void) { return m.controller ? m.fault!=CT_SCREEN : m.prompt &&
 uint32_t s3_read_status(uint32_t ports) {
     if(m.sources) {
         assert(ports==S3_STATUS_AIR72 && m.control && !m.prompt);
+        if (m.writes==3 && !m.intervals) ++m.window_reads;
         return ((uint32_t)m.status[LID_BYTE]<<16)|m.pm1;
     }
     assert(ports==((0x188eu<<16)|0x1800u) && (m.prompt || (m.route && !m.samples && m.writes==4)));
@@ -159,12 +166,17 @@ static uint16_t inw(uint16_t port) {
 }
 static uint8_t inb(uint16_t port) {
     if (port==PAD28 || port==PAD46) {
-        assert(m.controller && m.control && (m.intervals==25 || (!m.requests && !m.intervals && !m.writes)));
+        /* Retained entry also verifies untouched pads after an early refusal. */
+        bool rolled_back=m.retained && m.phase && m.writes==4 && !m.fixed && !m.pad_writes;
+        assert(m.controller && m.control && (m.intervals==25 ||
+               (!m.requests && !m.intervals && (!m.writes || rolled_back))));
         return port==PAD28 ? m.pad28 : m.pad46;
     }
     if (port==EC_COMMAND_PORT && m.fault==CT_TIMEOUT && m.prepare) return 2;
     if (port==EC_COMMAND_PORT) {
         if (m.transient) { --m.transient; return 2; }
+        if (m.fault==RETAINED_SCI || (m.sci_at && m.window_reads==m.sci_at))
+            return EC_SCI | m.available;
         if (m.notice_at && m.intervals==m.notice_at && (!m.queries || m.repeat) && m.enables[14]==1)
             return EC_SCI | m.available | m.stale;
         if ((m.fault==ARM_TIMEOUT && m.writes) || (m.fault==CONNECT_TIMEOUT && m.ecss_writes)) return 2;
@@ -182,6 +194,10 @@ static uint8_t inb(uint16_t port) {
             return m.query_code;
         }
         ++m.reads;
+        if (m.bad_address && m.window_reads==2 && m.ec_address==m.bad_address) {
+            m.bad_address=0;
+            return m.bad_value;
+        }
         if (m.queries && m.no_ac && m.ec_address==EC_LID) return 1;
         if (m.ec_address==EC_SLEEP) {
             ++m.ecss_reads;
@@ -572,6 +588,9 @@ static void source_tests(void) {
         bool ok=roundtrip(m.facs,AIR72_WAKE);
         assert(ok==(i==1 || i==0x8001));
         assert(m.acks==(i==0x8001) && m.pm1==(i==0x8001?1:i));
+        if (ok) assert(!m.reason);
+        else assert(m.phase && !strcmp(m.phase,"initial") && !strcmp(m.reason,"status") &&
+                    m.observed==i && !m.retained);
         assert(m.intervals==(ok?25:0) && m.wake==0xa4 && !m.control && !m.fixed);
         assert(m.enables[12]==0x40 && m.enables[14]==4 && !m.prompt && !m.ecss);
     }
@@ -585,7 +604,11 @@ static void source_tests(void) {
         assert(m.enables[14]==(f==WAKE_RESTORE_NEIGHBOR?0:f==WAKE_DRIFT?0x14:4));
         if(f==WAKE_LID_CHANGE || f==WAKE_LOST_AC)assert(m.intervals==12);
         assert(m.enables[9]==(f==WAKE_ENABLE?0x40:0));
-        if (f>=WAKE_AGAIN && f<=WAKE_CONTROL) assert(m.stopped==12);
+        if (f==WAKE_DROP_OTHER) assert(!strcmp(m.phase,"mask-other") && m.observed==0xc40);
+        if (f==WAKE_DROP_NEIGHBOR) assert(!strcmp(m.phase,"mask-lid") && m.observed==0xe04);
+        if (f==WAKE_STUCK) assert(!strcmp(m.phase,"after-ack") && m.observed==0x8001);
+        if (f==WAKE_DROP_LID) assert(!strcmp(m.phase,"after-enable") && m.observed==0xe00);
+        if (f>=WAKE_AGAIN && f<=WAKE_CONTROL) assert(m.stopped==12 && !m.phase);
         if (f==WAKE_TIMER) assert(!strcmp(m.reason,"clock"));
         if (f==WAKE_LOST_AC) assert(!strcmp(m.reason,"lid-ac") && m.observed==1);
         if (f==WAKE_GPE) assert(!strcmp(m.reason,"status") && m.observed==0x10001);
@@ -781,6 +804,49 @@ static void notice_tests(void) {
     puts("air72-notice: PASS 256 query codes, fresh window, late and repeated SCI, AC, button, stale output and timeout");
 }
 
+static void retained_source_tests(void) {
+    /* Inject at the original PM1 samples. A pending SCI must still veto
+     * entry, without sending a query or touching the controller pads. */
+    static const struct {
+        unsigned sci_at;
+        uint8_t address, byte;
+        const char *phase, *reason;
+        unsigned reads;
+    } cases[] = {
+        /* SCI present from event setup, as observed on the second attempt. */
+        {0,0,EC_SCI,"before-fields","ec-status",2},
+        {2,0,EC_SCI,"before-fields","ec-status",2},
+        {3,0,EC_SCI,"after-fields","ec-status",3},
+        {4,0,EC_SCI,"mask-other","ec-status",6},
+        {5,0,EC_SCI,"mask-lid","ec-status",7},
+        {7,0,EC_SCI,"before-enable","ec-status",8},
+        {8,0,EC_SCI,"after-enable","ec-status",9},
+        {0,EC_SLEEP,3,"sleep","ec-value",2},
+        {0,EC_LID,1,"lid-ac","ec-value",2},
+        {0,EC_WAKE,0xa4,"wake","ec-value",2},
+        {0,EC_SLEEP,0xff,"sleep","ec-invalid",2},
+    };
+    for (unsigned i=0;i<sizeof cases/sizeof cases[0];++i) {
+        arm_reset(!cases[i].sci_at && !cases[i].address ? RETAINED_SCI : NORMAL);
+        m.sources=m.controller=true;
+        m.pm1=m.control=1;
+        m.enables[12]=m.enables[14]=0;
+        m.sci_at=cases[i].sci_at;
+        m.bad_address=cases[i].address;
+        m.bad_value=cases[i].byte;
+        struct air72_controller owner={.decoded=decoded,.desktop=true,.retained=true};
+        const struct air72_checkpoint check={firmware_wake_visit,&m,&owner};
+        assert(!run_events(m.facs,AIR72_WAKE,&check));
+        assert(m.retained && m.phase && !strcmp(m.phase,cases[i].phase));
+        assert(!strcmp(m.reason,cases[i].reason) && m.observed==cases[i].byte);
+        assert(m.window_reads==cases[i].reads && !m.bad_address && !m.intervals && !m.queries);
+        assert(!m.prepare && !m.visits && !m.pad_writes && !m.acks && !m.requests && !m.exits);
+        assert(!owner.resumed && !owner.unsafe && m.control==1 && !m.fixed && m.wake==0xa4);
+        assert(m.writes==4 && !pack(m.enables) && !pack(m.enables+8));
+    }
+    puts("air72-source-stop: PASS retained SCI before and after fields, EC values, masking, pairing and rollback");
+}
+
 static void controller_tests(void) {
     arm_reset(NORMAL);
     m.sources=m.controller=true;
@@ -938,6 +1004,7 @@ int main(int argc, char **argv) {
     puts("air72-route: PASS inherited 0x8001, independent EC, absent, delayed, bounce and drift");
     armed_tests();
     controller_tests();
+    retained_source_tests();
     notice_tests();
     if (argc==2) capture(argv[1]);
     puts("air72-events: PASS masked mode, read-only EC, lid enable rollback and fault injection");

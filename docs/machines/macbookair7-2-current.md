@@ -1,9 +1,24 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-27 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-29 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
+
+**December 29 wake-source diagnostics.** Repeat the attended revision 47
+trial on the December 26 integration baseline (`7a0b472bf`, Apps
+`16bacfa4`, UI `7ddcbd3e`, Ports `f50e279e`). The Air event handler
+now records the [first failed check](../air72-sleep.md#early-wake-source-diagnostics)
+before timed sampling, using the existing reads. Preserve all sleep vetoes
+and rollback. If the second attempt stops again, check the USB exit log
+for the failing phase and whether the EC notification reached the first
+idle check. Require both wake receipts for a two-cycle pass.
+
+The host model passed with an EC notification pending from event setup
+and with one arriving at each idle check before sampling. It rejected
+entry, issued no EC query and restored the borrowed enables. Air firmware
+replay, power, USB, Wi-Fi and all 447 boot image tests passed. The generic
+Q35 fixture suspended and resumed in the same boot.
 
 **December 27 physical regression.** Release `f8075f2e626cb672` from
 `ad5dc43f0` completed one of two requested S3 cycles in session

@@ -2682,6 +2682,29 @@ resumed, the workspace reopened and the trial saved `exit.log` before
 the automatic restart observed by the operator. All 13 hashes verified.
 There was no second S3 entry or wake.
 
+### Early wake-source diagnostics
+
+The December 29 build keeps the revision 47 wake receipts and entry
+rules. On an early refusal, read the first `air72-source-stop` in
+`exit.log` after the matching sleep request. The kernel saves the
+failure in memory and prints it after attempting to disarm the lid.
+This path adds no register reads, queries, retries or acknowledgments.
+
+* `retained=1` identifies the repeat attempt. `initial` checks the
+  combined status and the two banks of event enables.
+* `before-fields` and `after-fields` bracket the EC reads. A reason of
+  `ec-status` with value `0x20` means the EC still signaled a notification
+  at that check. The value does not identify the event.
+* `sleep`, `lid-ac`, `wake` and `paired-wake` identify the EC field.
+  `ec-value` reports its raw byte. Transport failures identify the read
+  step, with the status, rejected byte or transport error as applicable.
+* `mask-other`, `mask-lid`, `after-ack`, `before-enable` and
+  `after-enable` identify the masking and pairing checks. Later timed
+  refusals retain the one-based `sample` field instead of `phase`.
+
+Check the subsequent arm and event restoration lines independently.
+A successful rollback protects the workspace but cannot count as a wake.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure
