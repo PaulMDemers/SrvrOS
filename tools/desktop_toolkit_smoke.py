@@ -451,6 +451,11 @@ def exercise(serial, qmp, output, mode, transfer, out):
             return image.copy()
 
     if mode == 'diskless':
+        match = wait(rb'exfat: reserved (\d+) growth pages and (\d+) work bytes on live-ram', 100)
+        spares, work = map(int, match.groups())
+        if (spares, work) != (36, 32768):
+            raise RuntimeError(f'Unexpected live growth reservation: {spares} pages, {work} bytes')
+        print(f'Live growth reserve: {spares * 4} KiB, work buffers: {work // 1024} KiB', flush=True)
         prepared = int(wait(rb'exfat: prepared (\d+) metadata pages on live-ram', 100)[1])
         if not 0 < prepared < 65536:
             raise RuntimeError(f'Unexpected live metadata reservation: {prepared} pages')

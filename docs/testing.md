@@ -1769,6 +1769,7 @@ For live RAM reclamation, run these focused host tests from the repository root.
 
 ```sh
 tools/host-env.sh make test-posix-capture build/tests/exfat-nofat-host build/tests/exfat-driver
+tools/host-env.sh make test-vfs-time test-exfat-growth
 build/tests/exfat-nofat-host
 tools/host-env.sh python3 tools/test_installed_root_exfat.py --driver build/tests/exfat-driver --output build/review/installed-root-host
 ```
@@ -1779,6 +1780,15 @@ flags, directory entry, FAT and allocation bitmap without new allocations.
 `tools/test_installed_root_exfat.py` also exercises clean mount refusal and
 retry, including rejection before reservation on invalid media.
 
+The RAM fixture also exhausts the frame allocator, checks that ordinary
+writes cannot spend reserved frames, and verifies rollback and refill.
+The VFS test fails a multi-block reservation partway through and checks
+that existing nodes remain accessible. Separately, the file-backed
+growth tests disable heap allocation after mount, extend the root or a
+subdirectory, create a directory and repeatedly replace the metadata
+sidecar. They remount and check permissions, file contents and the
+allocation graph.
+
 The RAM fixture uses the block cache and exFAT release code with all eight
 test frames occupied and heap allocation disabled. The FAT and bitmap
 pages are already private. Releasing a five-cluster chain twice must return
@@ -1788,7 +1798,7 @@ second bitmap write. The [diskless desktop smoke](wayland.md#desktop-image)
 checks frame counts in a running guest with interleaved file writes.
 
 `make test-exfat-growth` (included in `test-core`) reuses the portable file-backed
-fault driver with nearly full root and contiguous subdirectories. It runs 161
+fault driver with nearly full root and contiguous subdirectories. It runs 143
 write/flush failure, interruption and half-write boundaries through allocation,
 zero initialization, end-marker retirement, FAT linkage, stream-length updates
 and sidecar persistence. Successful extensions remount and pass allocation

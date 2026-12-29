@@ -5,8 +5,12 @@
 #define SRVROS_EXFAT_HOST_TEST
 #include "../kernel/src/vfs.c"
 static bool fail_alloc;
-void *kcalloc(size_t n,size_t size) { return fail_alloc?NULL:calloc(n,size); }
-void kfree(void *p) { free(p); }
+static unsigned fail_after, released;
+void *kcalloc(size_t n,size_t size) {
+    if (fail_alloc || (fail_after && !--fail_after)) return NULL;
+    return calloc(n,size);
+}
+void kfree(void *p) { if (p) ++released; free(p); }
 static int64_t wall=-1;
 static unsigned notifications;
 static bool fail_notification;
@@ -173,6 +177,13 @@ int main(void) {
     assert(!vfs_view_snapshot_ready());vfs_view_write_end(inner);
     assert(!vfs_view_snapshot_ready());vfs_view_write_end(outer);assert(vfs_view_snapshot_ready());
     vfs_init();assert(vfs_count()==7);
+    uint64_t capacity=node_capacity;
+    unsigned before_release=released;
+    fail_after=3;
+    assert(!vfs_reserve_nodes(3*VFS_NODE_BLOCK));
+    assert(released==before_release+2 && node_capacity==capacity && vfs_count()==7);
+    assert(!node_blocks[1] && !node_blocks[2]);
+    check_path_index();
     const char *folders[]={"/","/etc","/share","/share/test"};
     for(unsigned i=0;i<4;i++) { struct vfs_metadata m;uint64_t type,size;
         assert(vfs_stat(folders[i],&m,&size,&type) && type==VFS_NODE_DIRECTORY && m.inode && !size && !m.mtime);

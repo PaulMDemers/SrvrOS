@@ -47,7 +47,11 @@ struct block_device {
     /* Optional private backing for existing metadata before writable mount.
      * One bit per BLOCK_PREPARE_PAGE_BYTES, low bit first. All or nothing.
      * No content changes and no retained pointer into the caller's map. */
-    bool (*prepare_metadata)(struct block_device *device, const uint8_t *map, uint64_t pages);
+    bool (*prepare_metadata)(struct block_device *device, const uint8_t *map,
+                             uint64_t pages, uint64_t spare_pages);
+    /* Back new directory or internal metadata bytes. Ordinary data writes
+     * must never consume the emergency frames reserved during admission. */
+    bool (*prepare_growth)(struct block_device *device, uint64_t offset, uint64_t length);
 };
 
 void block_init(void);

@@ -164,6 +164,11 @@ struct exfat_volume {
     bool write_blocked;
     bool mutation_written;
     unsigned mutation_depth;
+    /* Two independently leased buffers cover a directory scan plus an
+     * allocation map, or a fragmented cluster list plus its map. */
+    uint8_t *work;
+    uint64_t work_bytes;
+    bool work_busy[2];
 };
 
 struct exfat_file {
@@ -253,6 +258,39 @@ static char *path_slot(const struct exfat_mount *m,uint64_t i) {
 static struct exfat_directory *dir_slot(const struct exfat_mount *m,uint64_t i) {
     return &m->dir_blocks[i/EXFAT_NODE_BLOCK][i%EXFAT_NODE_BLOCK];
 }
+/* Only the writable live image has retained scratch. Larger or nested
+ * requests keep their own allocation and never alias a borrowed buffer. */
+static void *work_get(struct exfat_volume *v, uint64_t bytes, bool clear) {
+    uint8_t *p = NULL;
+    if (v->work && bytes <= v->work_bytes) {
+        for (unsigned i = 0; i < 2; ++i) {
+            if (v->work_busy[i]) continue;
+            v->work_busy[i] = true;
+            p = v->work + i * v->work_bytes;
+            break;
+        }
+    }
+    if (!p) p = kmalloc(bytes);
+    if (clear && p) for (uint64_t n = 0; n < bytes; ++n) p[n] = 0;
+    return p;
+}
+
+static void work_put(struct exfat_volume *v, void *p) {
+    if (v->work) {
+        for (unsigned i = 0; i < 2; ++i) {
+            if (p != v->work + i * v->work_bytes) continue;
+            v->work_busy[i] = false;
+            return;
+        }
+    }
+    kfree(p);
+}
+
+static bool prepare_growth(struct exfat_volume *v, uint64_t offset, uint64_t length) {
+    return !v->device || !v->device->prepare_growth ||
+        v->device->prepare_growth(v->device, offset, length);
+}
+
 static bool reserve_tables(struct exfat_mount *m,uint64_t files,uint64_t dirs) {
     if(files>VFS_MAX_NODES || dirs>VFS_MAX_NODES) return false;
     while(m->file_capacity<files) {
@@ -1771,7 +1809,7 @@ static enum metadata_equality metadata_equal_media(const struct exfat_file *file
         if(sidecar_stats.active)sidecar_add(&sidecar_differences.shape,1);
         return METADATA_DIFFERENT;
     }
-    uint8_t *buffer=kmalloc(16384);if(!buffer)return METADATA_UNPROVED;
+    uint8_t *buffer=work_get(file->volume, 16384, false);if(!buffer)return METADATA_UNPROVED;
     uint64_t copied=0;uint32_t cluster=file->first_cluster;
     while(copied<size) {
         uint64_t offset;if(!cluster_offset(file->volume,cluster,&offset))goto unproved;
@@ -1781,7 +1819,7 @@ static enum metadata_equality metadata_equal_media(const struct exfat_file *file
             if(!volume_read_device(file->volume,offset+n,buffer,count))goto unproved;
             for(uint64_t j=0;j<count;j++)if(buffer[j]!=expected[copied+n+j]){
                 sidecar_byte_difference(expected,copied+n+j);
-                kfree(buffer);return METADATA_DIFFERENT;
+                work_put(file->volume, buffer);return METADATA_DIFFERENT;
             }
             n+=count;
         }
@@ -1794,9 +1832,9 @@ static enum metadata_equality metadata_equal_media(const struct exfat_file *file
             if(copied<size ? cluster>=EXFAT_FAT_CHAIN_END : cluster<EXFAT_FAT_CHAIN_END)goto unproved;
         }
     }
-    kfree(buffer);return METADATA_EQUAL;
+    work_put(file->volume, buffer);return METADATA_EQUAL;
 unproved:
-    kfree(buffer);return METADATA_UNPROVED;
+    work_put(file->volume, buffer);return METADATA_UNPROVED;
 }
 #endif
 
@@ -2098,7 +2136,7 @@ static bool write_file_data_impl(struct exfat_file *file, const uint8_t *data,
         if(stream_mutation_depth && limit>SRV_FILE_STREAM_CHUNK)limit=SRV_FILE_STREAM_CHUNK;
         if(limit>cluster_size)buffer_bytes=limit-limit%cluster_size;
     }
-    uint8_t *cluster_buffer = kcalloc(buffer_bytes, 1);
+    uint8_t *cluster_buffer = work_get(file->volume, buffer_bytes, true);
     if (cluster_buffer == NULL) return false;
 
     uint64_t copied = 0;
@@ -2113,7 +2151,7 @@ static bool write_file_data_impl(struct exfat_file *file, const uint8_t *data,
         if(span-1>UINT32_MAX-cluster ||
            !cluster_offset(file->volume,cluster,&offset) ||
            !cluster_offset(file->volume,cluster+(uint32_t)span-1,&last_offset)) {
-            kfree(cluster_buffer);return false;
+            work_put(file->volume, cluster_buffer);return false;
         }
         uint64_t bytes=span*cluster_size;
         for (uint64_t j=0;j<bytes;j++)cluster_buffer[j]=0;
@@ -2132,17 +2170,18 @@ static bool write_file_data_impl(struct exfat_file *file, const uint8_t *data,
             if (sector && sector <= cluster_size && !(cluster_size % sector))
                 write_bytes = chunk + (sector - chunk % sector) % sector;
         }
-        if(!volume_write(file->volume,offset,cluster_buffer,write_bytes)) {
-            kfree(cluster_buffer);return false;
+        if ((metadata_payload && !prepare_growth(file->volume, offset, write_bytes)) ||
+            !volume_write(file->volume,offset,cluster_buffer,write_bytes)) {
+            work_put(file->volume, cluster_buffer);return false;
         }
         copied+=chunk;i+=span;
         if(copied>=size)break;
         if(file->no_fat_chain)cluster+=(uint32_t)span;
         else if(!next_cluster(file->volume,cluster,&cluster) || cluster>=EXFAT_FAT_CHAIN_END) {
-            kfree(cluster_buffer);return false;
+            work_put(file->volume, cluster_buffer);return false;
         }
     }
-    kfree(cluster_buffer);
+    work_put(file->volume, cluster_buffer);
     return true;
 }
 
@@ -2475,20 +2514,20 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
 
     uint64_t io_bytes=allocation_bitmap_io_bytes(volume);
     if(!io_bytes)return false;
-    uint8_t *bitmap = kmalloc(io_bytes);
+    uint8_t *bitmap = work_get(volume, io_bytes, false);
     if (bitmap == NULL) {
         return false;
     }
 
     if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
-        kfree(bitmap);
+        work_put(volume, bitmap);
         return false;
     }
 
     uint64_t bitmap_bytes = allocation_bitmap_bytes(volume);
     uint64_t bitmap_clusters = bitmap_bytes * 8;
     if (count > bitmap_clusters) {
-        kfree(bitmap);
+        work_put(volume, bitmap);
         return false;
     }
 
@@ -2507,11 +2546,11 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
                     !write_bitmap_span(volume,bitmap,run_start,run_start+count-1)) {
                     /* A failed write blocks further mutation, as before. The
                      * dirty volume must be recovered before it can be reused. */
-                    kfree(bitmap);
+                    work_put(volume, bitmap);
                     return false;
                 }
                 *first_cluster = (uint32_t)(run_start + 2);
-                kfree(bitmap);
+                work_put(volume, bitmap);
                 return true;
             }
         } else {
@@ -2519,7 +2558,7 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
         }
     }
 
-    kfree(bitmap);
+    work_put(volume, bitmap);
     return false;
 }
 
@@ -2562,21 +2601,21 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
     uint64_t io_bytes=allocation_bitmap_io_bytes(volume);
     if(!io_bytes)return false;
     uint64_t cluster_array_bytes = count * sizeof(uint32_t);
-    uint32_t *clusters = kmalloc(cluster_array_bytes);
-    uint8_t *bitmap = kmalloc(io_bytes);
+    uint32_t *clusters = work_get(volume, cluster_array_bytes, false);
+    uint8_t *bitmap = work_get(volume, io_bytes, false);
     if (clusters == NULL || bitmap == NULL) {
         if (clusters != NULL) {
-            kfree(clusters);
+            work_put(volume, clusters);
         }
         if (bitmap != NULL) {
-            kfree(bitmap);
+            work_put(volume, bitmap);
         }
         return false;
     }
 
     if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
-        kfree(clusters);
-        kfree(bitmap);
+        work_put(volume, clusters);
+        work_put(volume, bitmap);
         return false;
     }
 
@@ -2590,8 +2629,8 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
         }
     }
     if (found != count) {
-        kfree(clusters);
-        kfree(bitmap);
+        work_put(volume, clusters);
+        work_put(volume, bitmap);
         return false;
     }
 
@@ -2599,22 +2638,22 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
         uint32_t next = (i + 1 < count) ? clusters[i + 1] : 0xffffffffu;
         if (!write_fat_entry(volume, clusters[i], next)) {
             clear_fat_entries(volume, clusters, i);
-            kfree(clusters);
-            kfree(bitmap);
+            work_put(volume, clusters);
+            work_put(volume, bitmap);
             return false;
         }
     }
     if (!write_bitmap_span(volume,bitmap,clusters[0]-2,clusters[count-1]-2)) {
         clear_fat_entries(volume, clusters, count);
-        kfree(clusters);
-        kfree(bitmap);
+        work_put(volume, clusters);
+        work_put(volume, bitmap);
         return false;
     }
 
     *first_cluster = clusters[0];
     *no_fat_chain = false;
-    kfree(clusters);
-    kfree(bitmap);
+    work_put(volume, clusters);
+    work_put(volume, bitmap);
     return true;
 }
 
@@ -2880,7 +2919,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
         return false;
     }
 
-    uint8_t *cluster_buffer = kmalloc(volume->cluster_size);
+    uint8_t *cluster_buffer = work_get(volume, volume->cluster_size, false);
     if (cluster_buffer == NULL) {
         return false;
     }
@@ -2903,11 +2942,11 @@ static bool directory_free_offset(struct exfat_volume *volume,
         uint64_t base;
         if(!cluster_offset(volume,directory->first_cluster,&base) ||
            !volume_read(volume,base,cluster_buffer,volume->sector_size)) {
-            kfree(cluster_buffer);return false;
+            work_put(volume, cluster_buffer);return false;
         }
         uint64_t offset;
         if(scan_directory_inactive_prefix(cluster_buffer,volume->sector_size,needed_entries,&offset)) {
-            *offset_out=base+offset;kfree(cluster_buffer);return true;
+            *offset_out=base+offset;work_put(volume, cluster_buffer);return true;
         }
     }
 #endif
@@ -2920,7 +2959,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
         uint64_t cluster_base;
         if (!cluster_offset(volume, cluster, &cluster_base) ||
             !volume_read(volume, cluster_base, cluster_buffer, volume->cluster_size)) {
-            kfree(cluster_buffer);
+            work_put(volume, cluster_buffer);
             return false;
         }
 
@@ -2932,7 +2971,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
                 &free_offset)) {
             bool ok=prepare_directory_prefix(volume,directory,cluster,free_offset,needed_entries,cluster_buffer);
             if(ok)*offset_out = cluster_base + free_offset;
-            kfree(cluster_buffer);
+            work_put(volume, cluster_buffer);
             return ok;
         }
 
@@ -2946,31 +2985,32 @@ static bool directory_free_offset(struct exfat_volume *volume,
                 cluster++;
             }
         } else if (!next_cluster(volume, cluster, &cluster)) {
-            kfree(cluster_buffer);
+            work_put(volume, cluster_buffer);
             return false;
         }
     }
 
     if (previous < 2 || needed_entries * EXFAT_ENTRY_SIZE > volume->cluster_size) {
-        kfree(cluster_buffer);
+        work_put(volume, cluster_buffer);
         return false;
     }
     uint32_t new_cluster = 0;
     if (!allocate_contiguous_clusters(volume, 1, &new_cluster)) {
-        kfree(cluster_buffer);
+        work_put(volume, cluster_buffer);
         return false;
     }
     for (uint64_t i = 0; i < volume->cluster_size; i++) cluster_buffer[i] = 0;
     uint64_t new_cluster_base;
     if (!cluster_offset(volume, new_cluster, &new_cluster_base) ||
+        !prepare_growth(volume, new_cluster_base, volume->cluster_size) ||
         !volume_write(volume, new_cluster_base, cluster_buffer, volume->cluster_size) ||
         !volume_flush(volume)) {
         release_created_clusters(volume, new_cluster, 1);
-        kfree(cluster_buffer);
+        work_put(volume, cluster_buffer);
         return false;
     }
     if(!prepare_directory_prefix(volume,directory,0,0,0,cluster_buffer)) {
-        release_created_clusters(volume,new_cluster,1);kfree(cluster_buffer);return false;
+        release_created_clusters(volume,new_cluster,1);work_put(volume, cluster_buffer);return false;
     }
     /* A contiguous directory can grow into a fragmented chain. Materialize its
      * old links before publishing the stream's NoFatChain transition. */
@@ -2978,12 +3018,12 @@ static bool directory_free_offset(struct exfat_volume *volume,
         for (uint64_t i = 0; i < directory->allocated_clusters; i++) {
             uint32_t c = directory->first_cluster + i;
             uint32_t next = i + 1 == directory->allocated_clusters ? new_cluster : c + 1;
-            if (!write_fat_entry(volume, c, next)) { kfree(cluster_buffer); return false; }
+            if (!write_fat_entry(volume, c, next)) { work_put(volume, cluster_buffer); return false; }
         }
     } else if (!write_fat_entry(volume, previous, new_cluster)) {
-        kfree(cluster_buffer); return false;
+        work_put(volume, cluster_buffer); return false;
     }
-    if (!volume_flush(volume)) { kfree(cluster_buffer); return false; }
+    if (!volume_flush(volume)) { work_put(volume, cluster_buffer); return false; }
     if (directory->file_entry_offset != 0) {
         struct exfat_file descriptor = {
             .volume = volume, .first_cluster = directory->first_cluster,
@@ -2992,7 +3032,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
             .secondary_count = directory->secondary_count, .no_fat_chain = false,
         };
         if (!update_file_length(&descriptor, directory->path, directory->data_length + volume->cluster_size)) {
-            kfree(cluster_buffer); return false;
+            work_put(volume, cluster_buffer); return false;
         }
         directory->data_length += volume->cluster_size;
     }
@@ -3000,7 +3040,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
     directory->no_fat_chain = false;
 
     *offset_out = new_cluster_base;
-    kfree(cluster_buffer);
+    work_put(volume, cluster_buffer);
     return true;
 }
 
@@ -3311,7 +3351,7 @@ static bool exfat_create_directory_impl(const char *path,uint64_t mode,uint64_t 
         return false;
     }
 
-    uint8_t *empty_directory = kcalloc(mount->volume.cluster_size, 1);
+    uint8_t *empty_directory = work_get(&mount->volume, mount->volume.cluster_size, true);
     if (empty_directory == NULL) {
         release_created_clusters(&mount->volume, first_cluster, 1);
         return false;
@@ -3325,12 +3365,12 @@ static bool exfat_create_directory_impl(const char *path,uint64_t mode,uint64_t 
         .allocated_clusters = 1,
         .no_fat_chain = true,
     };
-    if (!write_file_data(&scratch, empty_directory, mount->volume.cluster_size, false)) {
-        kfree(empty_directory);
+    if (!write_file_data(&scratch, empty_directory, mount->volume.cluster_size, true)) {
+        work_put(&mount->volume, empty_directory);
         release_created_clusters(&mount->volume, first_cluster, 1);
         return false;
     }
-    kfree(empty_directory);
+    work_put(&mount->volume, empty_directory);
     if (!volume_flush(&mount->volume)) return false;
 
     uint8_t entries[EXFAT_ENTRY_SIZE * EXFAT_MAX_FILE_ENTRIES];
@@ -3394,6 +3434,7 @@ static void clear_mount(struct exfat_mount *mount) {
     if(mount->block_claim)block_claim_release(mount->block_claim);
     for(uint64_t i=0;i<mount->file_capacity/EXFAT_NODE_BLOCK;i++) kfree(mount->file_blocks[i]);
     for(uint64_t i=0;i<mount->dir_capacity/EXFAT_NODE_BLOCK;i++) kfree(mount->dir_blocks[i]);
+    if (mount->volume.work) kfree(mount->volume.work);
     kfree(mount->metadata_buffer);
     kfree(mount->metadata_nodes);
     uint8_t *bytes = (uint8_t *)mount;
@@ -4495,6 +4536,25 @@ static bool mount_image_impl(const char *mountpoint, const uint8_t *image, uint6
 static bool host_inspection_readonly;
 #endif
 
+/* Prepay a small amount of namespace growth and the sidecar serializer
+ * while admission can still fail without touching the medium. VFS slots
+ * remain shared. Each mutation rechecks capacity before dirty marking. */
+static bool reserve_live_work(struct exfat_mount *mount) {
+    struct exfat_volume *v = &mount->volume;
+    uint64_t extra = vfs_free_nodes();
+    if (extra > 16) extra = 16;
+    uint64_t bytes = v->cluster_size;
+    if (bytes < 16384) bytes = 16384;
+    if (bytes < allocation_bitmap_io_bytes(v)) bytes = allocation_bitmap_io_bytes(v);
+    if (bytes > EXFAT_READ_CACHE_BYTES) bytes = EXFAT_READ_CACHE_BYTES;
+    v->work = kmalloc(2 * bytes);
+    if (!v->work) return false;
+    v->work_bytes = bytes;
+    return reserve_tables(mount, mount->file_count + extra, mount->dir_count + extra) &&
+        reserve_metadata(mount, used_files(mount) + used_dirs(mount) + extra) &&
+        vfs_reserve_nodes(extra);
+}
+
 static bool mount_block_device(const char *mountpoint, struct block_device *device,
     uint64_t claim, enum exfat_admission admission, bool boot_image) {
     bool clean = admission != EXFAT_ADMIT_LEGACY;
@@ -4570,7 +4630,16 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     /* Clean admission never replays a sidecar. Prepare only after all
      * validation has passed and before publishing the writable mount. */
     if (metadata_pages) {
-        if (!device->prepare_metadata(device, metadata_pages, pages)) goto no_backing;
+        /* Up to 128 KiB of replacement data and two directory clusters.
+         * Bound the reserve even for unusual live volume geometries. */
+        uint64_t cluster = mount->volume.cluster_size;
+        if (cluster > EXFAT_READ_CACHE_BYTES) cluster = EXFAT_READ_CACHE_BYTES;
+        uint64_t spares = (128 * 1024 + 2 * cluster + BLOCK_PREPARE_PAGE_BYTES - 1) /
+                          BLOCK_PREPARE_PAGE_BYTES;
+        if (!reserve_live_work(mount) ||
+            !device->prepare_metadata(device, metadata_pages, pages, spares)) goto no_backing;
+        console_printf("exfat: reserved %u growth pages and %u work bytes on %s\n",
+            spares, 2 * mount->volume.work_bytes, device->name);
         console_printf("exfat: prepared %u metadata pages on %s\n",
             count_used_bitmap_bits(metadata_pages, 0, pages), device->name);
         kfree(metadata_pages);
