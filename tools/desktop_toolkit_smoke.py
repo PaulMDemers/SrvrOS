@@ -389,6 +389,27 @@ def check_live_capacity(serial, wait):
         print(f'Live pass {cycle + 1}: free {free} KiB, peak usage {peak} KiB, '
               f'general frames {initial} -> {written} -> {final}', flush=True)
 
+    # Interleave a second allocation between the two halves of a file.
+    # Keep the neighbour live through deletion and verify its contents.
+    initial = frames()
+    run(b'dd if=/dev/zero of=/fat/tmp/frag bs=16384 count=32 status=none')
+    run(b'cp /fat/bin/dd /fat/tmp/guard')
+    midway, _ = usage()
+    run(b'sh -c "/fat/bin/dd if=/dev/zero bs=16384 count=32 status=none >> /fat/tmp/frag"')
+    peak, _ = usage()
+    written = frames()
+    run(b'rm /fat/tmp/frag')
+    run(b'cmp -s /fat/bin/dd /fat/tmp/guard')
+    after, _ = usage()
+    returned = written - frames()
+    if peak - midway != 512 or peak - after != 1024 or abs(returned - 256) > 16:
+        raise RuntimeError(f'Interleaved append: KiB used {midway} -> {peak} -> {after}, '
+                           f'{returned} frames returned')
+    run(b'rm /fat/tmp/guard')
+    if usage() != (before, free) or frames() > initial + 16:
+        raise RuntimeError('Live volume failed to reclaim the interleaved files')
+    print(f'Interleaved append: returned {returned} frames, neighbour verified', flush=True)
+
 
 def exercise(serial, qmp, output, mode, transfer, out):
     consumed = 0

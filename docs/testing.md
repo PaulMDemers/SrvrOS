@@ -1765,6 +1765,21 @@ upcase tables no longer pass import. These tests do not establish native media
 recovery or certify full exFAT conformance.
 
 
+For live RAM reclamation, run these focused host tests from the repository root.
+
+```sh
+tools/host-env.sh make test-posix-capture build/tests/exfat-nofat-host
+build/tests/exfat-nofat-host
+```
+
+The RAM fixture uses the block cache and exFAT release code with all eight
+test frames occupied and heap allocation disabled. The FAT and bitmap
+pages are already private. Releasing a five-cluster chain twice must return
+the five private data frames each time and preserve a neighbouring file.
+The exFAT fixture checks the last alias, a descending chain and a failed
+second bitmap write. The [diskless desktop smoke](wayland.md#desktop-image)
+checks frame counts in a running guest with interleaved file writes.
+
 `make test-exfat-growth` (included in `test-core`) reuses the portable file-backed
 fault driver with nearly full root and contiguous subdirectories. It runs 161
 write/flush failure, interruption and half-write boundaries through allocation,

@@ -340,8 +340,10 @@ The [launcher test](../tools/desktop_toolkit_smoke.py) boots the standard
 ISO without an attached data disk. It checks the live volume geometry,
 then twice copies and compares application bytes past the former 128 MiB
 limit. After each deletion it checks filesystem space with `df` and frame
-recovery with `memstat`. It launches the toolkit apps selected by the
-image build, opens and dismisses Find in both editors and Open in
+recovery with `memstat`. It also creates a second file between two writes
+to the first, deletes the first file and verifies that the second remains
+intact. It launches the toolkit apps selected by the image build, opens
+and dismisses Find in both editors and Open in
 Image Viewer, then checks for clean bridge and client exits.
 With `--attached` it repeats the test on a disposable AHCI copy and checks
 the mount source. To test an installed system, build `make install-image`,
