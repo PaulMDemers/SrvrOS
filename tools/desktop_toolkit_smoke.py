@@ -354,24 +354,40 @@ def check_live_capacity(serial, wait):
             raise RuntimeError(f'Unexpected live volume accounting: {match.group()!r}')
         return used, available
 
+    def frames():
+        serial.sendall(b'memstat\n')
+        count = int(wait(rb'pmm: general=(\d+)').group(1))
+        wait(b'srv> ')
+        return count
+
     before, free = usage()
     source = b'/fat/apps/GtkEditor.app/Contents/bin/client'
-    copies = []
-    for n in range(4):
-        path = f'/fat/tmp/capacity-{n}'.encode()
-        run(b'cp ' + source + b' ' + path)
-        copies.append(path)
-        run(b'cmp -s ' + source + b' ' + path)
-        peak, _ = usage()
-        if peak > 128 * 1024:
-            break
-    if peak <= max(before, 128 * 1024):
-        raise RuntimeError('Live write did not exercise the additional space')
-    for path in copies:
-        run(b'rm ' + path)
-    if usage() != (before, free):
-        raise RuntimeError('Live volume failed to reclaim the temporary files')
-    print(f'Live volume free {free} KiB, peak usage {peak} KiB, copies verified and removed', flush=True)
+    # Repeat on the same paths to exercise a second allocation after reclaim.
+    for cycle in range(2):
+        initial = frames()
+        copies = []
+        for n in range(4):
+            path = f'/fat/tmp/capacity-{n}'.encode()
+            run(b'cp ' + source + b' ' + path)
+            copies.append(path)
+            run(b'cmp -s ' + source + b' ' + path)
+            peak, _ = usage()
+            if peak > 128 * 1024:
+                break
+        if peak <= max(before, 128 * 1024):
+            raise RuntimeError('Live write did not exercise the additional space')
+        written = frames()
+        for path in copies:
+            run(b'rm ' + path)
+        if usage() != (before, free):
+            raise RuntimeError('Live volume failed to reclaim the temporary files')
+        final = frames()
+        # Each frame is 4 KiB. Allow 64 KiB of metadata and runtime variation.
+        expected = (peak - before) // 4
+        if min(written - initial, written - final) < expected - 16 or final > initial + 16:
+            raise RuntimeError(f'Expected {expected} temporary frames, got {initial} -> {written} -> {final}')
+        print(f'Live pass {cycle + 1}: free {free} KiB, peak usage {peak} KiB, '
+              f'general frames {initial} -> {written} -> {final}', flush=True)
 
 
 def exercise(serial, qmp, output, mode, transfer, out):

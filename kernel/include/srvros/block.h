@@ -40,6 +40,9 @@ struct block_device {
     /* A private writable view exclusively leased from a read-only disk.
      * Include its checkpoints in global sync without granting raw writes. */
     struct block_device *sync_view;
+    /* Optional, best-effort hint for a released filesystem byte range.
+     * The provider owns cache invalidation and serialization. */
+    void (*reclaim)(struct block_device *device, uint64_t offset, uint64_t length);
 };
 
 void block_init(void);
