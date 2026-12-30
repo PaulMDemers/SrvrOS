@@ -160,6 +160,7 @@ static bool send_report(const struct report *r) {
     unsigned link=report_link(r->group);
     struct ip6_interface *nic=link==3?&interfaces[1]:ip6_iface(r->group);
     uint32_t group=v6?r->group:r->group&~SRV_GROUP_ALT4;
+    if(!v6 && !link_address(link==3)) return false;
     bool v1=!v6 && timer_ticks()<igmp1_until[link==3];
     bool legacy=v1 || timer_ticks()<legacy_until[link];
     bool leave=false;
@@ -265,6 +266,8 @@ static void mld_query(struct ip6_interface *nic,const uint8_t *ip,uint16_t n) {
         group=ip6_intern(nic,msg+8,false);
         if(!group) return;
     }
+    election(true,nic!=interfaces,ip+8,n==24?2:msg[24]&7,
+             n==24?125:response_time(msg[25],8),(ms+9)/10);
     group_query(link,group,(ms+9)/10,count?msg+28:NULL,count);
 }
 static void igmp_query(const uint8_t *ip,uint16_t header,uint16_t n,bool second) {
@@ -287,6 +290,7 @@ static void igmp_query(const uint8_t *ip,uint16_t header,uint16_t n,bool second)
             code=100; /* IGMPv1 has an implicit ten-second response interval. */
         }
     }
+    election(false,second,ip+12,n==8?2:msg[8]&7,n==8?125:response_time(msg[9],8),code*10);
     if(group && second) group|=SRV_GROUP_ALT4;
     group_query(second?3:0,group,code*10,count?msg+12:NULL,count);
 }

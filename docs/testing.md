@@ -719,9 +719,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   [`--suite platform`](node-platform.md) for the 36 additional upstream files
   and checks of link timestamps and bind semantics. For [M62.3](node-ipv6.md)
   use `--suite identity` to run as UID 1001 or `--suite ipv6` for six socket cases.
-  The [M62.7 network suite](node-mroute.md) expands `--suite network`
-  to 38 files and documents the private two-link QEMU checks for
-  interface-specific DNS and dynamic multicast forwarding. Both network
+  The [M62.8 network suite](node-routing-control.md) expands `--suite network`
+  to 48 files and documents the two-link QEMU checks for DHCP,
+  route selection, PIM and querier election. Both network
   groups run as UID 1001. Run
   `python3 tools/node_ipv6.py --kvm` separately to check Ethernet discovery,
   address conflicts, source filtering, group reports and routing. Use

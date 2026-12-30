@@ -34,7 +34,7 @@ GROUP = IPv6Address('ff02::1234').packed
 
 def send(peer, proto, body, src=PEER, dst=GUEST, alert=False, *, mac=MAC, hops=255):
     mac = b'\x33\x33' + dst[-4:] if dst[0] == 255 else mac
-    pos = {58: 2, 17: 6, 6: 16}[proto]
+    pos = {58: 2, 17: 6, 6: 16, 103: 2}[proto]
     check = checksum(src, dst, proto, body)
     body = body[:pos] + struct.pack('!H', check or 65535) + body[pos+2:]
     if alert:

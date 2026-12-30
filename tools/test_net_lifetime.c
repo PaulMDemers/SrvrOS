@@ -937,6 +937,53 @@ static void dual_stack_routes(void) {
     dynamic_multicast=false;
 }
 
+static void routing_control(void) {
+    reset();
+    static const uint8_t mac[6]={2,0,0,0,0,2};
+    second_mac=interfaces[1].mac=mac;
+    net_configure_links("srvros.eth1=10.42.7.15 srvros.pim=ssm "
+        "srvros.route4=198.51.0.0/16,10.0.2.2,10 srvros.route4=198.51.0.0/16,10.42.7.2,20 "
+        "srvros.route4=198.51.100.0/24,10.42.7.2,50 srvros.route4=192.0.2.0/33,10.42.7.2,1 "
+        "srvros.route6=2001:db8:7::/48,eth1,4 srvros.route6=2001::db8::/32,eth1,1",false);
+    multicast_router_reset();
+    assert(count4==3 && count6==1 && routes6[0].prefix[5]==7 && routes6[0].link==1);
+    assert(next_hop4(0xc633642c)==0x0a2a0702 && next_hop4(0xc633652c)==0x0a000202);
+    uint8_t low[]={10,0,2,1},high[]={10,0,2,20};
+    election(false,false,high,2,125,1000);
+    assert(!other_querier[0][0]);
+    election(false,false,low,2,125,1000);
+    assert(other_querier[0][0]==ticks+25500 && !other_querier[1][0] && !other_querier[0][1]);
+    election(false,false,high,1,1,10);
+    assert(other_querier[0][0]==ticks+25500);
+    uint8_t hello[]={0x20,0,0,0,0,1,0,2,0,30};
+    pim_input(false,false,low,hello,sizeof(hello)-1);
+    assert(!neighbors[0][0].until);
+    pim_input(false,false,low,hello,sizeof(hello));
+    assert(neighbors[0][0].until==ticks+3000);
+    uint8_t join[34]={0x23,0,0,0,1,0,10,0,2,15,0,1,0,15,
+                        1,0,0,32,232,1,2,3,0,1,0,0,1,0,4,32,10,42,7,42};
+    pim_input(false,false,low,join,sizeof(join)-1);
+    assert(!pim_downstream(false,false,join+18,join+30));
+    pim_input(false,false,low,join,sizeof(join));
+    assert(pim_downstream(false,false,join+18,join+30));
+    ticks+=1500;
+    assert(!pim_downstream(false,false,join+18,join+30));
+    pim_input(false,false,low,join,sizeof(join));
+    hello[9]=0;
+    pim_input(false,false,low,hello,sizeof(hello));
+    assert(!pim_downstream(false,false,join+18,join+30));
+    uint8_t options[250]={[240]=53,1,5,54,4,10,42,7,2,255};
+    struct lease_options o={0};
+    assert(!lease_options(options,248,&o) && lease_options(options,250,&o));
+    clients[1]=(struct link_client){.enabled=true,.phase=LINK_BOUND,.end=ticks};
+    lease_restart(true,ticks);
+    assert(!second_online() && !second_dns && next_hop4(0xc633642c)==0x0a000202);
+    clients[1].enabled=false;
+    second_mac=interfaces[1].mac=NULL;
+    boot_routes(NULL);
+    dynamic_multicast=false;
+}
+
 static void loopback_listener(void) {
     reset();
     local_ip = 0x0a00020f;
@@ -974,7 +1021,7 @@ int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"close")) final_close(false);
     else if(!strcmp(argv[1],"pending")) final_close(true);
-    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); ipv6_router(); ipv6_duplicate(); multicast_sources(); dual_stack_routes(); }
+    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); ipv6_router(); ipv6_duplicate(); multicast_sources(); dual_stack_routes(); routing_control(); }
     else if(!strcmp(argv[1],"inherited")) inherited_connection();
     else if(!strcmp(argv[1],"backlog")) inherited_backlog();
     else if(!strcmp(argv[1],"abort")) abort_controls();

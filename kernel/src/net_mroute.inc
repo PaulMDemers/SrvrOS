@@ -1,4 +1,4 @@
-/* Two directly connected segments, no upstream routing protocol. Keep
+/* Two Ethernet segments with optional PIM source-specific forwarding. Keep
  * listener state separate from this host's own UDP subscriptions and
  * permanent peer IDs. All updates and lookups run in the network worker. */
 #define ROUTE_LISTENERS 64
@@ -10,9 +10,34 @@ struct multicast_listener {
     unsigned count;
 };
 static struct multicast_listener downstream[ROUTE_LISTENERS];
-static uint64_t next_query[2][2];
+static uint64_t next_query[2][2],other_querier[2][2];
+static unsigned startup_queries[2][2];
+static void pim_reset(void);
+static void election(bool v6,bool second,const uint8_t *source,unsigned qrv,unsigned qqi,unsigned response) {
+    if(!dynamic_multicast) return;
+    const uint8_t *self=v6?interfaces[second].ip6_link:second?second_bytes:local_ip_bytes;
+    if(!v6 && (!connected4(second,read_be32(source)) ||
+       !usable_host4(read_be32(source),link_mask[second]))) return;
+    if(v6 && !ip6_scoped(source)) return;
+    unsigned i=0,width=v6?16:4;
+    while(i<width && source[i]==self[i]) i++;
+    if(i==width || source[i]>self[i]) return;
+    uint64_t interval=(uint64_t)(qrv?qrv:2)*(qqi?qqi:125)*100+response/2;
+    other_querier[second][v6]=timer_ticks()+interval;
+    next_query[second][v6]=0;
+    startup_queries[second][v6]=0;
+}
+static void query_sent(bool second,bool v6,uint64_t now) {
+    other_querier[second][v6]=0;
+    unsigned *count=&startup_queries[second][v6];
+    next_query[second][v6]=now+(*count?12500:3125);
+    if(*count<2) (*count)++;
+}
 
 static void multicast_router_reset(void) {
+    pim_reset();
+    clear_bytes((uint8_t *)other_querier,sizeof(other_querier));
+    clear_bytes((uint8_t *)startup_queries,sizeof(startup_queries));
     clear_bytes((uint8_t *)downstream,sizeof(downstream));
     clear_bytes((uint8_t *)next_query,sizeof(next_query));
 }
@@ -29,7 +54,10 @@ static unsigned route_source(const struct multicast_listener *r,const uint8_t *s
     while(i<r->count && !route_equal(r->v6,r->sources[i],src)) i++;
     return i;
 }
+static bool pim_downstream(bool,bool,const uint8_t *,const uint8_t *);
+static bool pim_upstream(bool,bool,const uint8_t *);
 static bool route_wanted(bool v6,bool second,const uint8_t *group,const uint8_t *src) {
+    if(pim_downstream(v6,second,group,src)) return true;
     uint64_t now=timer_ticks();
     for(unsigned i=0;i<ROUTE_LISTENERS;i++) {
         const struct multicast_listener *r=&downstream[i];
@@ -81,7 +109,7 @@ static void route_report(bool v6,bool second,const uint8_t *host,const uint8_t *
         if(!ip6_scoped(host) || ip6_equal(host,interfaces[second].ip6_link)) return;
     } else {
         uint32_t src=read_be32(host),self=second?second_address:local_ip;
-        if(!second_online() || ((src^self)>>8) || src==self || !host[3] || host[3]==255) return;
+        if(!connected4(second,src) || src==self || !usable_host4(src,link_mask[second])) return;
     }
     if(msg[0]!=(v6?143:0x22)) {
         bool leave=msg[0]==(v6?132:0x17);
@@ -112,7 +140,8 @@ static void route_report(bool v6,bool second,const uint8_t *host,const uint8_t *
 static void multicast_forward4(const uint8_t *ip,uint16_t n,bool second) {
     uint32_t src=read_be32(ip+12),self=second?second_address:local_ip;
     if(!second_online() || n>1500 || ip[0]!=0x45 || ip[8]<=1 || src==self ||
-       !ip[15] || ip[15]==255 || ((src^self)>>8) || !routable_group(false,ip+16) ||
+       (!(usable_host4(src,link_mask[second]) && connected4(second,src)) &&
+        !(ip[16]==232 && pim_upstream(false,second,ip+12))) || !routable_group(false,ip+16) ||
        !route_wanted(false,!second,ip+16,ip+12)) return;
     uint8_t frame[1514]={1,0,0x5e};
     copy_bytes(frame+3,ip+17,3);frame[3]&=127;
@@ -123,13 +152,16 @@ static void multicast_forward4(const uint8_t *ip,uint16_t n,bool second) {
     write_be16(frame+24,checksum_bytes(frame+14,20,0));
     (void)transmit4(!second,frame,14+n);
 }
+#include "net_pim.inc"
+
 /* General queries use QRV 2, QQI 125 seconds, response interval 10 s. */
 static void multicast_router_poll(void) {
     if(!dynamic_multicast || !interfaces[1].mac) return;
     uint64_t now=timer_ticks();
+    pim_poll(now);
     for(unsigned i=0;i<2;i++) {
         struct ip6_interface *nic=&interfaces[i];
-        if(second_online() && now>=next_query[i][0]) {
+        if(link_address(i) && now>=other_querier[i][0] && now>=next_query[i][0]) {
             uint8_t frame[50]={1,0,0x5e,0,0,1},*ip=frame+14,*msg=ip+24;
             copy_bytes(frame+6,iface_mac(nic),6);write_be16(frame+12,ETH_TYPE_IPV4);
             ip[0]=0x46;write_be16(ip+2,36);ip[8]=1;ip[9]=2;ip[20]=0x94;ip[21]=4;
@@ -137,16 +169,16 @@ static void multicast_router_poll(void) {
             write_be16(ip+10,checksum_bytes(ip,24,0));
             msg[0]=17;msg[1]=100;msg[8]=2;msg[9]=125;
             write_be16(msg+2,checksum_bytes(msg,12,0));
-            if(transmit4(i,frame,sizeof(frame))) next_query[i][0]=now+12500;
+            if(transmit4(i,frame,sizeof(frame))) query_sent(i,false,now);
         }
-        if(nic->link_probe.state==DAD_READY && now>=next_query[i][1]) {
+        if(nic->link_probe.state==DAD_READY && now>=other_querier[i][1] && now>=next_query[i][1]) {
             uint8_t frame[90]={0x33,0x33,0,0,0,1},*ip=frame+14,*msg=ip+48;
             static const uint8_t alert[8]={58,0,5,2,0,0,1,0};
             copy_bytes(frame+6,iface_mac(nic),6);write_be16(frame+12,0x86dd);
             ip6_header(ip,nic->ip6_link,all_nodes,0,36,1);copy_bytes(ip+40,alert,8);
             msg[0]=130;write_be16(msg+4,10000);msg[24]=2;msg[25]=125;
             write_be16(msg+2,ip6_sum(ip,58,msg,28));
-            if(ip6_transmit(nic,frame,sizeof(frame))) next_query[i][1]=now+12500;
+            if(ip6_transmit(nic,frame,sizeof(frame))) query_sent(i,true,now);
         }
     }
 }

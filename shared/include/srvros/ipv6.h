@@ -21,6 +21,7 @@
 /* Internal group keys use the reserved class E range for eth1. */
 #define SRV_GROUP_ALT4 0x10000000u
 /* Address queries have a 16-byte response. IPv4 fields are in wire order. */
+#define SRV_IP4_PRIMARY_INFO 0x7fff2002u
 #define SRV_IP4_ALT_INFO 0x7fff6002u
 #define SRV_IP6_ALT_RESOLVER 0x7fff6003u
 struct srv_alt_ipv4 { uint32_t address,dns,mask,reserved; };

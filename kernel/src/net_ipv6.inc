@@ -111,6 +111,16 @@ static bool ip6_use_secondary(const uint8_t *address) {
     if(ip6_equal(address,second->ip6_config.address)) return true;
     if(ip6_direct(interfaces,address)) return false;
     if(ip6_direct(second,address)) return true;
+    const struct route6_entry *best=NULL;
+    for(unsigned i=0;i<count6;i++) {
+        const struct route6_entry *r=&routes6[i];
+        if(!ip6_assigned(&interfaces[r->link]) ||
+           !ip6_valid(interfaces[r->link].ip6_config.router_until)) continue;
+        unsigned bit=0;
+        while(bit<r->bits && !((address[bit/8]^r->prefix[bit/8])&(128u>>(bit%8)))) bit++;
+        if(bit==r->bits && (!best || bit>best->bits || (bit==best->bits && r->metric<best->metric))) best=r;
+    }
+    if(best) return best->link;
     return ip6_valid(second->ip6_config.router_until) &&
         (!ip6_assigned(interfaces) || !ip6_valid(interfaces->ip6_config.router_until));
 }
@@ -125,11 +135,13 @@ int64_t net_ipv6_address(bool intern,uint32_t id,uint8_t address[16]) {
         return key?(int64_t)key:SRV_ERR_INVAL;
     }
     if(nic!=interfaces && !nic->mac) return SRV_ERR_INVAL;
-    if(id==SRV_IP4_ALT_INFO) {
-        if(!second_online()) return SRV_ERR_INVAL;
+    if(id==SRV_IP4_ALT_INFO || id==SRV_IP4_PRIMARY_INFO) {
+        bool second=id==SRV_IP4_ALT_INFO;
+        if(second?!second_online():!local_ip) return SRV_ERR_INVAL;
         clear_bytes(address,16);
-        write_be32(address,second_address);write_be32(address+4,second_dns);
-        write_be32(address+8,ipv4_link_mask);
+        write_be32(address,link_address(second));
+        write_be32(address+4,second?second_dns:configured_dns_server());
+        write_be32(address+8,link_mask[second]);
         return 0;
     }
     if(id==SRV_IP6_ALT_MAC) {
@@ -332,6 +344,10 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
         return;
     }
     if(ip6_sum(ip,ip[6],data,n)!=0) return;
+    if(ip[6]==103 && !local && ip[7]==1 && ip6_equal(dst,pim_all6)) {
+        pim_input(true,nic!=interfaces,src,data,n);
+        return;
+    }
     bool global=ip6_assigned(nic) && ip6_equal(dst,nic->ip6_config.address);
     bool unicast=ip6_equal(dst,nic->ip6_link) || global;
     bool multicast=ip6_multicast(dst) && ip[6]==IP_PROTO_UDP;
@@ -376,7 +392,8 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
     /* Two-link route. Require a connected source on ingress and
      * preserve the original IPv6 header and UDP checksum on egress. */
     if(multicast && !local && (net_ip6_mroute || dynamic_multicast) && (dst[1]&15)==14 &&
-       ip[7]>1 && ip6_global(src) && ip6_assigned(nic) && ip6_direct(nic,src)) {
+       ip[7]>1 && ip6_global(src) && ip6_assigned(nic) &&
+       (ip6_direct(nic,src) || (pim_group(true,dst) && pim_upstream(true,nic!=interfaces,src)))) {
         struct ip6_interface *out=nic==interfaces?&interfaces[1]:interfaces;
         if(iface_mac(out) && ip6_assigned(out) && !ip6_direct(out,src) &&
            (!dynamic_multicast || route_wanted(true,out!=interfaces,dst,src))) {
@@ -410,8 +427,8 @@ static void secondary_receive(const uint8_t *frame,uint16_t n) {
         uint64_t irq=bounded_connection_lock();
         ip6_receive(nic,frame,n,false);
         bounded_connection_unlock(irq);
-    } else if(second_online()) {
-        if(type==ETH_TYPE_ARP) receive_arp(frame,n,true);
+    } else if(second_online() || clients[1].enabled) {
+        if(type==ETH_TYPE_ARP && second_online()) receive_arp(frame,n,true);
         if(type==ETH_TYPE_IPV4) receive_ipv4(frame,n,true);
     }
 }

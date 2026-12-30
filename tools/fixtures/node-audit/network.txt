@@ -36,3 +36,13 @@ dgram-close-is-not-callback
 dgram-close-during-bind
 dgram-setBroadcast
 dgram-send-invalid-msg-type
+net-dns-lookup-skip
+net-dns-custom-lookup
+net-listen-invalid-port
+dgram-abort-closed
+dgram-bind-socket-close-before-lookup
+dgram-bytes-length
+dgram-close
+dgram-listen-after-bind
+dgram-send-address-types
+dgram-send-bad-arguments

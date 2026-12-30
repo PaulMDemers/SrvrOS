@@ -1,5 +1,8 @@
 # Node.js on two IPv4 networks and dynamic multicast routing (M62.7)
 
+See [M62.8](node-routing-control.md) for DHCP on both links, configured
+routes, PIM-SSM and querier election. The limits below describe M62.7.
+
 The [M62.6 profile](node-interfaces.md) introduced two IPv6 links and
 opt-in static IPv6 multicast forwarding. M62.7 adds IPv4 on eth1,
 interface-specific DNS and a separate forwarding mode that tracks

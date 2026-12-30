@@ -1,5 +1,4 @@
-/* The ordinary dual-NIC profile has two distinct connected /24s. Keep
- * the DHCP/default route on eth0. A conflicting secondary stays offline. */
+/* Boot configuration for the ordinary two-link Ethernet worker. */
 static uint32_t primary_dns;
 static uint32_t second_address=0x0a00030f,second_dns=0x0a000303;
 static uint8_t second_bytes[4];
@@ -31,19 +30,18 @@ static uint32_t boot_ipv4(const char *line,const char *key,uint32_t fallback) {
     }
     return fallback;
 }
+static uint32_t default_gateway_ip(void);
+#include "net_routes.inc"
+
 void net_configure_links(const char *line,bool dynamic) {
-    dynamic_multicast=dynamic;
+    boot_routes(line);
+    dynamic_multicast=dynamic || pim_enabled;
     primary_dns=boot_ipv4(line,"srvros.dns0=",0);
     second_address=boot_ipv4(line,"srvros.eth1=",second_address);
-    second_dns=boot_ipv4(line,"srvros.dns1=",(second_address&~255u)|3u);
+    second_dns=boot_ipv4(line,"srvros.dns1=",auto4[1]?0:(second_address&~255u)|3u);
+    if(auto4[1]) return;
     if(((second_dns^second_address)>>8)==0 && second_dns!=second_address) return;
     second_dns=0;
-}
-static bool second_online(void) {
-    return second_mac && second_address && ((second_address^local_ip)>>8);
-}
-static bool ipv4_second(uint32_t ip) {
-    return second_online() && !((ip^second_address)>>8);
 }
 static const uint8_t *ipv4_source(uint32_t ip) {
     return ipv4_second(ip)?second_bytes:local_ip_bytes;

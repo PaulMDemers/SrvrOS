@@ -4305,6 +4305,9 @@ scoped multicast sockets and opt-in forwarding between QEMU links.
 The [M62.7 audit](node-mroute.md) covers two IPv4 links, per-interface
 DNS and multicast forwarding based on IGMP and MLD reports.
 
+The [M62.8 audit](node-routing-control.md) covers DHCP on both links,
+prefix and metric selection, PIM-SSM and IGMP/MLD querier election.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

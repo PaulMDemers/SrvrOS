@@ -541,6 +541,7 @@ static bool send_ethernet(uint8_t *frame, uint16_t length) {
 }
 
 #include "net_ipv4_links.inc"
+#include "net_link_dhcp.inc"
 
 static bool send_arp_reply(const uint8_t *request,bool second) {
     uint8_t frame[42];
@@ -565,7 +566,8 @@ static bool send_arp_reply(const uint8_t *request,bool second) {
 }
 
 static bool send_arp_request(uint32_t target_ip) {
-    bool second=ipv4_second(target_ip);
+    bool second=second_online() && connected4(true,target_ip);
+    if(!target_ip) return false;
     uint8_t frame[42];
     for (uint64_t i = 0; i < 6; i++) {
         frame[i] = 0xff;
@@ -586,7 +588,7 @@ static bool send_arp_request(uint32_t target_ip) {
 }
 
 static void arp_cache_update(uint32_t ip, const uint8_t *mac) {
-    struct arp_cache_entry *cache=ipv4_second(ip)?second_arp:arp_cache;
+    struct arp_cache_entry *cache=second_online() && connected4(true,ip)?second_arp:arp_cache;
     if (ip == 0 || mac == 0) {
         return;
     }
@@ -615,7 +617,7 @@ static void arp_cache_update(uint32_t ip, const uint8_t *mac) {
 }
 
 static bool arp_cache_lookup(uint32_t ip, uint8_t *mac_out) {
-    struct arp_cache_entry *cache=ipv4_second(ip)?second_arp:arp_cache;
+    struct arp_cache_entry *cache=second_online() && connected4(true,ip)?second_arp:arp_cache;
     if (ip == 0 || mac_out == 0) {
         return false;
     }
@@ -767,15 +769,8 @@ static uint32_t default_gateway_ip(void) {
     return ((uint32_t)10 << 24) | ((uint32_t)0 << 16) | ((uint32_t)2 << 8) | 2;
 }
 
-/* Connected /24 routes precede the primary default. */
-static const uint32_t ipv4_link_mask = 0xffffff00u;
-
 static uint32_t route_next_hop(uint32_t remote_ip) {
-    if (ipv4_second(remote_ip)) return remote_ip;
-    if ((remote_ip & ipv4_link_mask) == (local_ip & ipv4_link_mask)) {
-        return remote_ip;
-    }
-    return default_gateway_ip();
+    return next_hop4(remote_ip);
 }
 
 static bool resolve_route_mac(uint32_t remote_ip, uint8_t *mac_out) {
@@ -1178,7 +1173,7 @@ static void receive_arp(const uint8_t *frame, uint16_t length,bool second) {
     }
     arp_packets++;
     uint32_t sender_ip = read_be32(arp + 14);
-    if(ipv4_second(sender_ip)!=second || (second && (!mac_equals(frame+6,arp+8) ||
+    if((second_online() && connected4(true,sender_ip))!=second || (second && (!mac_equals(frame+6,arp+8) ||
        read_be32(arp+24)!=second_address || (arp[8]&1)))) return;
     arp_cache_update(sender_ip, arp + 8);
     if (opcode == 1 && read_be32(arp + 24) == (second?second_address:local_ip)) {
@@ -1859,6 +1854,7 @@ static uint32_t tcp_receive_advance(uint8_t flags, uint16_t payload_length) {
  * them so ACKs cannot recurse into a sender before it publishes sequence
  * numbers and transmit history. A full ring applies transport backpressure. */
 static void handle_tcp(const uint8_t *,uint16_t,const uint8_t *,uint16_t,uint16_t,uint32_t);
+static uint32_t configured_dns_server(void);
 #include "net_ipv6.inc"
 
 #define TCP_LOCAL_SLOTS 32
@@ -2115,6 +2111,28 @@ static void tcp_fail_connection(struct tcp_connection *connection, uint16_t erro
     scheduler_wake_all(&write_wait_queue);
     scheduler_wake_all(&connect_wait_queue);
     process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
+}
+
+/* Invalidate the old route while the old address still identifies its
+ * connections. Never retransmit TCP data using a different lease. */
+static void lease_changed(bool second) {
+    managed_generation++;
+    uint64_t now=timer_ticks();
+    for(unsigned i=0;i<TCP_MAX_CONNECTIONS;i++) {
+        struct tcp_connection *c=&tcp_connections[i];
+        if(c->state==TCP_STATE_EMPTY || c->state==TCP_STATE_CLOSED || c->reset ||
+           c->remote_ip==TCP_LOOPBACK || SRV_IP6_KEY(c->remote_ip)) continue;
+        if(ipv4_second(c->remote_ip)==second) tcp_fail_connection(c,SRV_NETERR_RESET,now);
+    }
+    for(unsigned i=0;i<ROUTE_LISTENERS;i++) {
+        struct multicast_listener *r=&downstream[i];
+        if(!r->v6 && r->second==second) r->until=0;
+    }
+    pim_forget(second,false);
+    neighbors[second][0].hello=0;
+    other_querier[second][0]=next_query[second][0]=0;
+    startup_queries[second][0]=0;
+    igmp1_until[second]=legacy_until[second?3:0]=0;
 }
 
 static void tcp_enter_time_wait(struct tcp_connection *connection) {
@@ -2755,8 +2773,10 @@ static void receive_ipv4(const uint8_t *frame, uint16_t length,bool second) {
         length < ETH_HEADER_SIZE + total_length) {
         (void)dhcp_rx_refused(NET_DHCP_RX_IP_HEADER);return;
     }
-    if (dst_ip != (second?second_address:local_ip) && dst_ip != 0xffffffffu &&
-        !((ip[9]==IP_PROTO_UDP || ip[9]==2) && (dst_ip>>28)==14)) {
+    bool lease=clients[second].enabled && ip[9]==IP_PROTO_UDP &&
+        total_length>=header_length+8 && read_be16(ip+header_length)==67 && read_be16(ip+header_length+2)==68;
+    if (!lease && dst_ip != (second?second_address:local_ip) && dst_ip != 0xffffffffu &&
+        !((ip[9]==IP_PROTO_UDP || ip[9]==2 || ip[9]==103) && (dst_ip>>28)==14)) {
         (void)dhcp_rx_refused(NET_DHCP_RX_IP_DESTINATION);return;
     }
     if (checksum_bytes(ip, header_length, 0) != 0) {
@@ -2773,8 +2793,18 @@ static void receive_ipv4(const uint8_t *frame, uint16_t length,bool second) {
     uint16_t payload_length = total_length - header_length;
     uint32_t src_ip = read_be32(ip + 12);
 
+    if(lease) {
+        lease_receive(second,frame,ip+header_length,payload_length);
+        return;
+    }
+    if(clients[second].enabled && !link_address(second)) return;
+    if(ip[9]==103) {
+        if(ip[8]==1 && dst_ip==0xe000000du && !checksum_bytes(ip+header_length,payload_length,0))
+            pim_input(false,second,ip+12,ip+header_length,payload_length);
+        return;
+    }
     if(second_online() && (ipv4_second(src_ip)!=second || src_ip==second_address ||
-       (second && (!(src_ip&255) || (src_ip&255)==255)))) return;
+       (second && connected4(true,src_ip) && !usable_host4(src_ip,link_mask[1])))) return;
     if (ip[9]==2 && !managed_worker && !bounded_connection.started) {
         uint64_t flags=bounded_connection_lock();
         igmp_query(ip,header_length,payload_length,second);
@@ -2953,6 +2983,7 @@ static void net_worker(void *arg) {
                 discovery_poll(&interfaces[1],second==0);
                 received+=second;
             }
+            lease_poll();
             multicast_router_poll();
             multicast_poll();
         }
@@ -2999,6 +3030,7 @@ static void net_init_mode(bool quiet) {
     second_mac=interfaces[1].mac;
     write_be32(second_bytes,second_address);
     clear_bytes((uint8_t *)second_arp,sizeof(second_arp));
+    lease_init(!quiet && !managed_worker);
     multicast_router_reset();
     for(unsigned i=0;i<2;i++) {
         struct ip6_interface *nic=&interfaces[i];
@@ -3013,6 +3045,7 @@ static void net_init_mode(bool quiet) {
     initialized = true;
     if (!quiet) console_printf("net: provider=%s\n",net_device_name());
     if (!quiet && managed_worker) console_write("net: IPv4 managed by the wired link service\n");
+    else if (!quiet && clients[0].enabled) console_write("net: eth0 DHCP enabled\n");
     else if (!quiet) console_printf("net: static ipv4=%u.%u.%u.%u tcp=:80 icmp=on dhcp=available\n",
         local_ip_bytes[0],
         local_ip_bytes[1],
@@ -3070,6 +3103,7 @@ bool net_start_managed_worker(const struct net_device_ops *provider) {
 }
 
 int64_t net_dhcp_request(void) {
+    if(clients[0].enabled) return local_ip?(int64_t)local_ip:SRV_ERR_AGAIN;
     if (managed_worker) return dhcp_configured ? (int64_t)local_ip : SRV_ERR_AGAIN;
     if (dhcp_retry_active) {
         return SRV_ERR_AGAIN;
@@ -5173,7 +5207,7 @@ int64_t net_udp_send_checked(uint64_t socket_id,
     }
 
     bool second=ipv4_second(remote_ip) || (remote_ip==UINT32_MAX && second_online() && socket->bind4==second_address);
-    bool broadcast = (second && (remote_ip&255)==255) || remote_ip == UINT32_MAX || (local_ip && remote_ip == (local_ip | ~ipv4_link_mask));
+    bool broadcast = (second && remote_ip==(second_address|~link_mask[1])) || remote_ip == UINT32_MAX || (local_ip && remote_ip == (local_ip | ~link_mask[0]));
     if (broadcast && !socket->broadcast_enabled) return SRV_ERR_ACCES;
 
     if (socket->local_port == 0 && net_udp_bind(socket_id, 0) < 0) {
@@ -5501,7 +5535,7 @@ static bool connect_ready(void *arg) {
 }
 
 int64_t net_connect_try(uint32_t remote_ip, uint16_t remote_port) {
-    if (!initialized || !local_mac || !local_ip || !remote_ip || !remote_port ||
+    if (!initialized || !local_mac || (!local_ip && !second_online()) || !remote_ip || !remote_port ||
         !process_current() || process_should_exit_current()) return -1;
 
     uint8_t remote_mac[6];
