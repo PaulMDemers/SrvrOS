@@ -48,7 +48,7 @@ def stage(args, disk):
     print(check_clean_image(disk), flush=True)
 
 
-def generation(args, image, disk, logs, commits, number):
+def generation(args, image, disk, logs, commits, number, bootstrap=False):
     def build(qmp, wait, serial, evidence, output):
         usb_session(output, image)
         if number:
@@ -59,14 +59,28 @@ def generation(args, image, disk, logs, commits, number):
         command(serial, wait, 'mount exfat virtio0 /out', b'type=exfat mode=rw', 600)
         run = shell(wait, serial, output)
         run('export PATH=/fat/bin:/')
-        run('cd /out/sdk')
+        if number or not bootstrap:
+            run('cd /out/sdk')
         if not number:
-            run('sh port/gcc-install.sh', 'GCC_DISK_READY', timeout=600)
+            if not bootstrap:
+                run('sh port/gcc-install.sh', 'GCC_DISK_READY', timeout=600)
             run('dhcp', 'dhcp: 10.0.2.15')
             run('export revision=' + commits[''])
             run('git clone --revision=$revision https://github.com/PaulMDemers/SrvrOS.git /out/os',
                 timeout=14400)
             run('sh /out/os/tools/selfhost/native/fetch.sh single', 'NATIVE_FETCH_READY', timeout=28800)
+            if bootstrap:
+                report = run('sh /out/os/tools/selfhost/native/gcc-bootstrap.sh',
+                             'GCC_BOOTSTRAP_READY', timeout=86400)
+                for marker in ('GCC_PREREQUISITES_READY', 'GCC_RELEASE_VERIFIED 14.4.0',
+                               'GCC_RUNTIME_READY', 'GCC14_CONFIGURED', 'GCC14_STDCXX_BUILT',
+                               'GCC14_REBUILD_CONFIGURED', 'GCC14_REBUILD_OK', 'GCC_DISK_READY'):
+                    if marker.encode() not in report:
+                        raise RuntimeError('missing ' + marker)
+                for marker in (b'GCC14_LINKED_cc1', b'GCC14_LINKED_cc1plus'):
+                    if report.count(marker) != 2:
+                        raise RuntimeError('expected both compiler stages for ' + repr(marker))
+                run('cd /out/sdk')
         else:
             run('stage2/gcc -o limits port/limits.c', timeout=600)
             run('./limits', 'GCC_FILE_128M_PLUS_OK', timeout=1200)

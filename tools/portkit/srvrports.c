@@ -52,7 +52,12 @@ struct package {
 #include "catalog.h"
 #define COUNT (sizeof(catalog) / sizeof(catalog[0]))
 
+/* Keep the volatile /build volume free for the final USB export. */
+#ifdef PERSISTENT_BUILD
+static char build_root[] = "/out/ports-XXXXXX";
+#else
 static char build_root[] = WORK "/ports-XXXXXX";
+#endif
 struct pending {
     struct pending *previous;
     char path[];

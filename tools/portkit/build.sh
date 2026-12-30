@@ -3,12 +3,14 @@ set -e
 export PATH=/fat/bin:/
 work=/devkit
 layout=-DDUAL_WORKSPACE
+layout_arg=$1
 case "x$1" in
+    xbootstrap) work=/out; layout="-DSINGLE_WORKSPACE -DPERSISTENT_BUILD"; layout_arg=single ;;
     xsingle) work=/out; layout=-DSINGLE_WORKSPACE ;;
     x) ;;
     *) exit 2 ;;
 esac
-sh $work/os/tools/portkit/unpack/build.sh "$1"
+sh $work/os/tools/portkit/unpack/build.sh "$layout_arg"
 # Opt-in heap for parsers and compilers with many live allocations.
 cd /build
 cp $work/os/tools/devkit/heap.inc devkit_heap.inc

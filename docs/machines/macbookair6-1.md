@@ -1,5 +1,19 @@
 # MacBookAir6,1 — local bring-up
 
+## GCC bootstrap from empty storage
+
+December 29, 2026. The merged GCC pair (SrvrOS `90b3ae707` and Ports
+`95b16b6`) passed the network checkout and offline replay in Q35/KVM.
+Both 208 MiB images had SHA-256
+`ad2bd59aa3af8bc17fa4c31b1632c7c736a6b5f5817c60c0efbb95fcaac96ea6`.
+The replay still required an installed GCC toolchain.
+
+Work starts on OS `885ef1724`, Ports `20aa037`, Apps `ad5f2b9` and
+Widgets `7ddcbd3`. Scope covers bootstrap scripts, native SDK preparation
+and the QEMU guest test. The next checkpoint is to build prerequisites,
+GCC 14.4, its hosted C++ runtime and a new system image starting with a
+live USB, a Clang seed and empty writable storage. No physical staging.
+
 ## GCC integration after the December 27 rebase
 
 SrvrOS `2eb46d41b` on `214e6c7ac` pins merged Ports `95b16b6`, Apps
