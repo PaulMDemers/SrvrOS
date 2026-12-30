@@ -107,6 +107,22 @@ For a torn append on persistent exFAT media, preserve an untouched
 image before attempting repair. See [recovering a torn append](testing.md#recovering-a-torn-exfat-append)
 for the supported case and limitations.
 
+For new disposable images, [experimental exFAT undo logging](testing.md#testing-exfat-replacement-recovery)
+covers a bounded outer mutation. A marked image reserves 1 MiB before
+the FAT. The writer stages up to 512 distinct 512-byte sectors, including
+data, allocation metadata, directory entries and nested sidecar writes.
+Reads see the staged version. Each operation needs about 516 KiB of
+contiguous heap space. A staging failure leaves the disk unchanged.
+Remount after an I/O or staging error to discard tentative VFS state.
+
+The primary dirty flag selects recovery. The writer flushes a complete
+checksummed log, sets and flushes the flag, writes and flushes the home
+sectors, then clears and flushes the flag. Only then can it clear the
+log. A clean image ignores the gap even after an interrupted cleanup.
+An error near the final flush or during cleanup can leave the new version
+committed. Check the image before retrying. The guarantee applies to
+one outer mutation, so a series of writes can have multiple commits.
+
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.
 Comparing the two identifies the released clusters. This step needs no heap

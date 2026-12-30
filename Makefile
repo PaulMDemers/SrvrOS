@@ -5951,6 +5951,10 @@ test-exfat-contiguous-append: $(LIMINE_PROTOCOL_DIR)/.ready
 	$(PYTHON) -m unittest discover -s tools -p 'test_append_contiguity.py'
 	$(PYTHON) tools/test_contiguous_append.py
 test-core: test-exfat-append
+.PHONY: test-exfat-undo
+test-exfat-undo: build/tests/exfat-driver$(HOST_EXE)
+	$(PYTHON) tools/test_exfat_undo.py --driver $<
+test-core: test-exfat-undo
 .PHONY: test-linux-rc6-baseline
 test-core: test-linux-rc6-baseline
 test-linux-rc6-baseline:

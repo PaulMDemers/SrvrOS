@@ -95,7 +95,10 @@ bool block_write(struct block_device *d, uint64_t o, const void *p, uint64_t n) 
     assert(o+n <= block_device_size(d));
     if(getenv("SRVROS_TRACE_WRITES"))printf("write-trace: call=%u offset=%llu bytes=%llu\n",writes,(unsigned long long)o,(unsigned long long)n);
     if(writes==tear_at) {
-        assert(pwrite(fd,p,(n+1)/2,o)==(ssize_t)((n+1)/2));
+        const char *cut=getenv("SRVROS_TEAR_BYTES");
+        uint64_t prefix=cut?strtoull(cut,NULL,10):(n+1)/2;
+        assert(prefix && prefix<=n);
+        assert(pwrite(fd,p,prefix,o)==(ssize_t)prefix);
         assert(fsync(fd)==0);_exit(79);
     }
     if(pwrite(fd,p,n,o)!=(ssize_t)n) return false;

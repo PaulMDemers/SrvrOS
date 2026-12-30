@@ -2017,6 +2017,50 @@ with generic repair on disposable contiguous and fragmented files at
 4 KiB and 128 KiB cluster sizes. It also checks rejected candidates,
 unchanged source images and intact neighbouring files.
 
+### Testing exFAT replacement recovery
+
+A torn copy-on-write replacement can combine the new checksum and valid
+length with the old cluster pointer. On an ordinary image those fields
+cannot identify the intended replacement. Preserve that image. The
+[undo tool](../tools/exfat_undo.py) requires a log provisioned **before**
+the interrupted operation. It never attempts to infer a missing extent.
+
+Use disposable, unmounted regular files with exclusive SrvrOS ownership.
+Provisioning accepts a clean, exact-size volume with 512-byte sectors,
+one FAT starting at sector 24, zero partition offset, matching boot
+regions and unused OEM parameters. It creates a new file 1 MiB larger,
+marks both checksummed OEM sectors and shifts the FAT and heap together.
+Keep the original. Do not use a partitioned disk, the live RAM image,
+portable media, other writers or older kernels with this experiment.
+
+```sh
+tools/host-env.sh make test-exfat-undo
+tools/host-env.sh python3 tools/exfat_undo.py provision clean.exfat managed.exfat
+```
+
+SrvrOS refuses to mount a dirty marked image. Preserve its bytes before
+running any repair. Use the guest's original mountpoint for validation.
+
+```sh
+tools/host-env.sh python3 tools/exfat_undo.py recover interrupted.exfat restored.exfat --mountpoint /vol
+```
+
+Recovery verifies the boot copies, dirty state, log checksums, volume
+size and serial, record bounds and uniqueness. Each affected sector must
+match its old bytes, new bytes or a prefix of the new write followed by
+the old suffix. The tool restores the old sectors on a private copy,
+clears the log and dirty flag, and requires a clean `fsck.exfat -n` and
+SrvrOS writable admission before publishing a new file. Existing outputs
+are refused. Leave a clean image alone, even if log bytes remain.
+
+The fault test covers write and flush failures, persisted cuts, a torn
+directory pointer update, reordered sectors and conflicting records.
+It assumes a single writer, honest flushes, a readable boot sector and
+prefix tears. Checksums detect accidental damage only. Interrupted logs
+can retain file contents. There is no automatic replay or hardware
+power-loss qualification. The [writer](development.md) stages at most 512 distinct
+sectors per outer operation, including metadata.
+
 ## UDP/ICMP and datagram adapter checkpoint
 
 `make test-net-datagram test-posix-datagram` adds ten production kernel modes and
