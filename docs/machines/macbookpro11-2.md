@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-29. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
+Updated 2026-12-30. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
@@ -14,6 +14,31 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Deep core idle and coordinated clock requests · 30 December 2026
+
+**Core C6 verified in the private trial.** Release `a026d0b6dbd0fa6d`
+at `68fb6f2d3` parked all seven peers and restored the original CPU0
+request. All seven replied and stopped, with 22 µs maximum acknowledgement
+time. The three unused cores spent nearly 100% of the session in C6.
+The boot core reached 92.48% C3 then 92.69% C6 in their respective
+35-second windows. Package C3/C6 residency remained zero. In the C6
+window package draw was 6.67 W and whole-machine draw was 18.69 W,
+down from 9.28 W and 20.81 W on the CPU0-only trial. Active frequency
+was still 3666–3700 MHz. Input restored brightness, Text dragged smoothly,
+Wi-Fi answered all three gateway checks, the exit log replayed and the
+installed recovery verified.
+
+**Next trial on draft #804.** Hold the four intervals, graphics, periodic
+wake, firmware settings and source base fixed. Test whether a 1.2 GHz
+request on all eight logical CPUs lowers measured active frequency.
+Coordinate through the private AP mailbox and CPU0 policy callbacks.
+Verify local readbacks, restore on completion or cancellation and
+recheck on teardown. Scope covers the peer assembly, policy, host tests
+and log reader. No AP performance writes in virtual guests. Keep the
+same pin set for comparison, separate from exFAT and compiler work on
+main through `95e018f3f`. Retain `a026d0b6dbd0fa6d` in the local
+archive and `b9104e58fb899f42` as the boot recovery.
+
 ### CPU frequency and deeper idle · 29 December 2026
 
 **CPU0 alone had no effect.** Release `1cbff7c074e715d6` at `ae42dd891`
@@ -24,7 +49,7 @@ back. Active MHz were 3471, 3470, 3472 and 3472. Package draw was
 brightness restore and smooth dragging. The exit snapshot verified,
 Wi-Fi retired and recovery remained intact.
 
-**Next trial.** Keep the same source baseline and four phases to test
+**Previous trial design.** Keep the same source baseline and four phases to test
 whether other hardware threads block the change. Use a separate Pro11,2
 ELF using the existing ECAM MP request, private AP stacks, the existing AP entry
 and bounded mailbox protocol. Check all eight APIC IDs. Park IDs 1–7
