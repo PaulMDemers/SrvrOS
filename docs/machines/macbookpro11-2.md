@@ -16,7 +16,26 @@ Dated sections retain the bring-up history.
 
 ### CPU frequency and deeper idle · 29 December 2026
 
-**Trial pending.** On `546ec1346` with Apps `ad5f2b907`, UI `7ddcbd3e6`
+**CPU0 alone had no effect.** Release `1cbff7c074e715d6` at `ae42dd891`
+completed all four phases. The ratio request changed from 37 to 12 and
+back. Active MHz were 3471, 3470, 3472 and 3472. Package draw was
+9.33, 9.28, 9.30 and 9.28 W. C3 and C6 residency stayed at zero despite
+3491 and 3497 waits. Longest wait was 9649 µs. The operator confirmed
+brightness restore and smooth dragging. The exit snapshot verified,
+Wi-Fi retired and recovery remained intact.
+
+**Next trial.** Keep the same source baseline and four phases to test
+whether other hardware threads block the change. Use a separate Pro11,2
+ELF with a Limine MP request, private AP stacks, the existing AP entry
+and bounded mailbox protocol. Check all eight APIC IDs. Park IDs 1–7
+using monitored C6 waits, measure residency and require terminal
+acknowledgements. No scheduling or frequency writes on secondary threads.
+Use a virtual smoke test for startup and retirement. Ordinary Home
+keeps its single processor boot. Scope covers the diagnostic link,
+AP assembly, Home hooks, explicit staging and CPU log reader on PR #804.
+Upstream through `493af53cb` concerns exFAT, separate from this comparison.
+
+On `546ec1346` with Apps `ad5f2b907`, UI `7ddcbd3e6`
 and Ports `20aa037c4`, measure the effect of a lower CPU0 performance
 request and then C3 and C6 idle hints on the same dimmed desktop.
 The last build sampled about 3.47 GHz while active. On this i7-4870HQ,
