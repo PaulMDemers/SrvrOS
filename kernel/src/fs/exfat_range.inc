@@ -68,27 +68,16 @@ int64_t exfat_range(const struct vfs_node *node,struct file_cursor *cursor,
         *cursor=(struct file_cursor){0};
         goto out;
     }
-    if (existing) {
+    if (existing<count) {
+        result=stream_extend(&h,data,count,existing);
+        if (result<0) goto out;
+    } else if (existing) {
         struct mutation_scope scope;
         bool writing=op==RANGE_WRITE;
         bool retry=false;
         struct mutation_growth request={.payload=pos%v->cluster_size+existing};
-        if (writing && existing==count && v->device->begin_growth && v->device->missing_pages) {
-            /* Walk actual extents under the owner. Preserve the caller's
-             * cursor on refusal. Mixed overwrite/extend requests retain
-             * the original bound until the append is separately admitted. */
-            struct stream_lease probe=h;
-            probe.ranges=NULL;
-            for (uint64_t done=0;done<existing;) {
-                uint64_t at=pos+done,within=at%v->cluster_size,base,missing;
-                uint64_t n=v->cluster_size-within;
-                if (n>existing-done) n=existing-done;
-                uint32_t c;
-                if (!stream_cluster(&probe,at/v->cluster_size,&c) || !cluster_offset(v,c,&base) ||
-                    !v->device->missing_pages(v->device,base+within,n,&missing)) goto out;
-                request.pages+=missing;
-                done+=n;
-            }
+        if (writing && v->device->begin_growth && v->device->missing_pages) {
+            if (!stream_existing(&h,pos,existing,NULL,NULL,&request.pages)) goto out;
             request.payload=0;
         }
         if (writing && !mutation_begin_result(m,&scope,node->path,0,0,request,&retry,"range-write")) {
@@ -97,31 +86,13 @@ int64_t exfat_range(const struct vfs_node *node,struct file_cursor *cursor,
         }
         enum exfat_io_phase previous=v->io_phase;
         v->io_phase=EXFAT_IO_DATA;
-        bool ok=true;
-        for (uint64_t done=0;done<existing;) {
-            uint64_t at=pos+done,within=at%v->cluster_size,base;
-            uint64_t n=v->cluster_size-within;
-            if (n>existing-done) n=existing-done;
-            uint32_t c;
-            if (!stream_cluster(&h,at/v->cluster_size,&c) || !cluster_offset(v,c,&base) ||
-                !(writing ? volume_write(v,base+within,(uint8_t *)data+done,n)
-                          : volume_read(v,base+within,(uint8_t *)data+done,n))) {
-                ok=false;break;
-            }
-            done+=n;
-        }
+        bool ok=stream_existing(&h,pos,existing,writing?data:NULL,writing?NULL:data,NULL);
         v->io_phase=previous;
         if (writing) {
-            /* Keep the existing mtime/ctime and sidecar publication contract. */
-            if (ok && existing==count)
-                ok=volume_flush(v) && vfs_update_file_size(node->path,f->size);
+            if (ok) ok=volume_flush(v) && vfs_update_file_size(node->path,f->size);
             ok=mutation_end(&scope,ok);
         }
         if (!ok) goto out;
-    }
-    if (existing<count) {
-        result=stream_append_data(&h,(uint8_t *)data+existing,count-existing);
-        if (result<0) goto out;
     }
     cursor->index=h.cursor_index;cursor->cluster=h.cursor_cluster;
     result=0;

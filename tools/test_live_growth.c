@@ -76,8 +76,9 @@ static void verify(const char *path,const uint8_t *expected,size_t size) {
     vfs_release_data(node,data);
 }
 static bool (*original_begin)(struct block_device *,uint64_t,uint64_t);
-static uint64_t payload_pages;
+static uint64_t payload_pages, admissions;
 static bool count_begin(struct block_device *d,uint64_t payload,uint64_t metadata) {
+    ++admissions;
     payload_pages=payload;
     return original_begin(d,payload,metadata);
 }
@@ -167,10 +168,49 @@ static void imported_ranges(uint8_t *snapshot,size_t size) {
     assert(!exfat_range(node,&cursor,RANGE_WRITE,4095,pair,2) && payload_pages==0);
     memcpy(expected+4095,pair,2);
     check_clean(d);
+
+    /* Overwrite through a fragmented EOF, then extend across a fresh
+     * cluster. Both halves share the page containing the old EOF. */
+    const struct vfs_node *suffix=vfs_lookup("/vol/suffix");
+    struct file_cursor mixed={0};
+    uint8_t original[9216], extended[16386];
+    for (size_t i=0;i<sizeof(original);i++) original[i]=(uint8_t)(i*37+5);
+    original[8191]=0x4e;
+    original[8192]=0x61;
+    memcpy(extended,original,8191);
+    memset(extended+8191,0xa6,sizeof(extended)-8191);
+    before=writes;
+    held=used;
+    for (unsigned extra=0;extra<4;extra++) {
+        limit=held+extra;
+        uint64_t start=admissions;
+        assert(exfat_range(suffix,&mixed,RANGE_WRITE,8191,extended+8191,8194)==SRV_ERR_NOMEM);
+        assert(payload_pages==4 && admissions==start+1 && writes==before && used==held);
+        assert(!mixed.cluster && !mixed.index && !mixed.stride && suffix->size==sizeof(original));
+        verify("/vol/suffix",original,sizeof(original));
+        check_clean(d);
+    }
+    limit=held+4;
+    uint64_t start=admissions;
+    deny_heap=true;
+    assert(!exfat_range(suffix,&mixed,RANGE_WRITE,8191,extended+8191,8194));
+    assert(admissions==start+1 && payload_pages==4 && suffix->size==16385);
+    limit=used;
+    extended[16384]=0x1f;
+    extended[16385]=0xbc;
+    assert(!exfat_range(suffix,&mixed,RANGE_WRITE,16384,extended+16384,2));
+    assert(admissions==start+2 && payload_pages==0);
+    deny_heap=false;
+    verify("/vol/suffix",extended,sizeof(extended));
+    check_clean(d);
     limit=FRAMES;
     assert(exfat_unmount("/vol") && exfat_mount_block_device_clean("/vol",d));
     verify("/vol/gap",expected,sizeof(expected));
+    verify("/vol/suffix",extended,sizeof(extended));
+    struct exfat_check_result check={0};
+    assert(exfat_check("/vol",&check) && !check.errors && !check.leaked_clusters);
     assert(exfat_unmount("/vol"));
+    puts("live-extend: PASS one admission, no partial overwrite on refusal, shared EOF page and remount");
     kfree(d->private_data);
     puts("live-estimates: PASS immutable, mixed and fully private cross-page edits");
 }

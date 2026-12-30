@@ -2,6 +2,8 @@
 """Aligned append: independent contents, old-prefix containment and fault cuts."""
 import argparse,json,subprocess,re,struct,hashlib,os
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from recover_exfat_append import recover
 from test_storage_leases import empty_image
 from exfat_test_image import ExfatFixture,check_clean_image
 ROOT=Path(__file__).resolve().parents[1]
@@ -10,6 +12,65 @@ def run(driver,mode,*args,allowed=(0,)):
  q=subprocess.run([str(driver.resolve()),str(image),mode,*map(str,args)],capture_output=True,text=True,timeout=60,env={**os.environ,**extra_env,**({'SRVROS_TRACE_WRITES':'1'} if trace else {})})
  assert q.returncode in allowed,q.stdout+q.stderr
  return q
+
+def check_recovery(raw, expected, at, reject_only=False):
+    """Run the operator recovery path independently of the generic repair."""
+    with TemporaryDirectory(dir=out) as temp:
+        source = Path(temp) / 'torn.exfat'
+        output = Path(temp) / 'recovered.exfat'
+        digest = hashlib.sha256(expected).hexdigest()
+
+        def refuse(data, **options):
+            source.write_bytes(data)
+            try:
+                recover(source, output, '/keep.txt', a.driver, **options)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('Unexpected recovery of unsupported damage')
+            assert source.read_bytes() == data and not output.exists()
+
+        if reject_only:
+            refuse(raw)
+            return
+        refuse(raw, expected_sha256='0' * 64)
+        corrupt = bytearray(raw)
+        corrupt[at + 2] ^= 1
+        refuse(corrupt)
+        corrupt = bytearray(raw)
+        corrupt[106] = 0
+        refuse(corrupt)
+        corrupt = bytearray(raw)
+        fixture = ExfatFixture(raw)
+        # Leave an unrelated leaked cluster. A length repair alone must fail.
+        bitmap = fixture.offset(3)
+        bit = next(i for i in reversed(range(fixture.count))
+                   if not corrupt[bitmap + i // 8] & (1 << (i % 8)))
+        corrupt[bitmap + bit // 8] |= 1 << (bit % 8)
+        refuse(corrupt)
+
+        source.write_bytes(raw)
+        report = recover(source, output, '/keep.txt', a.driver, expected_sha256=digest)
+        assert report['recovered_length'] == len(expected) and report['sha256'] == digest
+        assert source.read_bytes() == raw
+        checked = bytearray(raw)
+        checked[106] = 0
+        struct.pack_into('<Q', checked, at + 56, len(expected))
+        assert output.read_bytes() == checked
+        assert output.stat().st_mode & 0o777 == 0o600
+        restored = ExfatFixture(checked)
+        assert restored.read('keep.txt') == expected
+        assert restored.read('anchor.txt') == b'unchanged'
+        check_clean_image(output)
+        try:
+            recover(source, output, '/keep.txt', a.driver)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Recovery replaced an existing destination')
+        assert output.read_bytes() == checked
+
+
 for shift in (3,8):
  image.write_bytes(empty_image(16*1024*1024,cluster_shift=shift).data)
  run(a.driver,'append-seed');seed=image.read_bytes();f=ExfatFixture(seed);old=f.read('keep.txt')
@@ -68,7 +129,7 @@ for shift in (3,8):
   # Faults leave every old payload byte and unrelated file intact. Repair is an
   # offline checker, never a kernel recovery policy; inspect both before/after.
   image.write_bytes(seed);trace=True;q=run(a.driver,'append-step');trace=False;writes,flushes=map(int,re.search(r'operation=PASS writes=(\d+) flushes=(\d+)',q.stdout).groups())
-  cuts=[];missing=[]
+  cuts=[];missing=[];recovered=[]
   entry_at=seed.find(published_entry,f.offset(f.root),f.offset(f.root)+f.cluster);assert entry_at>=0
   publication={int(m[1]) for m in re.finditer(r'write-trace: call=(\d+) offset=(\d+) bytes=(\d+)',q.stdout) if int(m[2])==entry_at}
   for kind,count in [('write-fail',writes),('write-cut',writes),('tear',writes),('flush-fail',flushes),('flush-cut',flushes)]:
@@ -78,13 +139,17 @@ for shift in (3,8):
     q=run(a.driver,'append-step',*args,allowed=(0,77,78,79));raw=image.read_bytes()
     assert all(raw[off:off+size]==seed[off:off+size] for off,size in old_extents),(kind,n,'old payload changed')
     assert ExfatFixture(raw).read('anchor.txt')==b'unchanged'
+    if kind=='tear' and n in publication:
+     check_recovery(raw,expected,entry_at)
+     recovered.append([kind,n])
     subprocess.run(['/usr/sbin/fsck.exfat','-y',str(image)],capture_output=True,text=True)
     f2=ExfatFixture(image.read_bytes())
     try:assert f2.read('keep.txt').startswith(old),(kind,n,'lost committed prefix')
     except StopIteration:missing.append([kind,n])
     assert all(image.read_bytes()[off:off+size]==seed[off:off+size] for off,size in old_extents),(kind,n,'repair changed committed payload sectors')
     assert f2.read('anchor.txt')==b'unchanged';check_clean_image(image);cuts.append([kind,n])
-  result[f'cuts-{f.cluster}-{layout}']=dict(count=len(cuts),lost_name_after_offline_repair=missing,committed_payload_sectors_preserved=True)
+  assert recovered and all(cut in recovered for cut in missing)
+  result[f'cuts-{f.cluster}-{layout}']=dict(count=len(cuts),checked_length_recovery=recovered,lost_name_after_offline_repair=missing,committed_payload_sectors_preserved=True)
   # The existing stream/checksum publication is not crash-atomic. Establish the
   # same limitation on COW rather than claiming append adds atomic directory I/O.
   if missing:
@@ -93,6 +158,7 @@ for shift in (3,8):
    image.write_bytes(seed);trace=True;base=run(a.baseline,'append-step');trace=False
    boundary=next(int(m[1]) for m in re.finditer(r'write-trace: call=(\d+) offset=(\d+) bytes=(\d+)',base.stdout) if int(m[2])==entry_at)
    image.write_bytes(seed);run(a.baseline,'append-step',0,0,0,0,boundary,allowed=(79,))
+   check_recovery(image.read_bytes(),expected,entry_at,reject_only=True)
    subprocess.run(['/usr/sbin/fsck.exfat','-y',str(image)],capture_output=True,text=True)
    try:ExfatFixture(image.read_bytes()).read('keep.txt');raise AssertionError('COW publication did not reproduce lost name')
    except StopIteration:pass

@@ -96,10 +96,16 @@ the full replacement budget. A failed comparison read stops the write.
 If the reservation fails, no disk bytes change. The volume remains writable
 and a caller can retry after reclaiming memory. An append stream keeps its
 handle on this refusal. New files and replacements initialize whole
-clusters. An edit that also extends a file keeps the conservative estimate
-for the overwrite phase and admits the append separately. Large sidecars
-and other allocations can still exceed available RAM. A real write or
-flush failure still requires recovery.
+clusters. A range write that starts inside a file and extends it reserves
+both parts together. The estimator counts the page containing the old
+end of file once, including any new data written into that page. The
+stream allocator checks space for the suffix before overwriting data.
+These checks cover resource refusal. A write or flush failure after
+admission can still leave a partial change and require recovery.
+
+For a torn append on persistent exFAT media, preserve an untouched
+image before attempting repair. See [recovering a torn append](testing.md#recovering-a-torn-exfat-append)
+for the supported case and limitations.
 
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.

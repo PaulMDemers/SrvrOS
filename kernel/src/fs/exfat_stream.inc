@@ -208,23 +208,68 @@ int64_t exfat_stream_create_owned(const char *path,uint64_t mode,uint64_t uid,ui
     result=stream_token(h);
 out: fs_leave(&access);return result;
 }
-/* Both paths hold the filesystem owner and exclude extent aliases. */
-static int64_t stream_append_data(struct stream_lease *h,const void *buffer,uint64_t length) {
+/* Traverse allocated extents identically for admission and transfer.
+ * Include the slack after EOF only when extending a fully valid tail.
+ * Estimation must not advance the caller's FAT cursor on refusal. */
+static bool stream_existing(struct stream_lease *h,uint64_t pos,uint64_t count,
+    const uint8_t *input,uint8_t *output,uint64_t *pages) {
+    struct exfat_volume *v=h->file->volume;
+    struct stream_lease probe;
+    if (pages) {
+        probe=*h;
+        probe.ranges=NULL;
+        h=&probe;
+    }
+    for (uint64_t done=0;done<count;) {
+        uint64_t at=pos+done,within=at%v->cluster_size,base;
+        uint64_t n=v->cluster_size-within;
+        if(n>count-done)n=count-done;
+        uint32_t c;
+        if(!stream_cluster(h,at/v->cluster_size,&c) || !cluster_offset(v,c,&base))return false;
+        if(pages) {
+            uint64_t missing;
+            if(!v->device->missing_pages(v->device,base+within,n,&missing))return false;
+            *pages+=missing;
+        } else if(input) {
+            if(!volume_write(v,base+within,input+done,n))return false;
+        } else if(!volume_read(v,base+within,output+done,n))return false;
+        done+=n;
+    }
+    return true;
+}
+
+/* One outer mutation covers the initial overwrite and the extension.
+ * Reserve and allocate the suffix before changing any old payload byte. */
+static int64_t stream_extend(struct stream_lease *h,const uint8_t *buffer,uint64_t length,
+                             uint64_t overwrite) {
     int64_t result;
     if(h->failed || h->mount->volume.write_blocked){h->failed=true;result=SRV_ERR_IO;goto out;}
     if(!length){result=0;goto out;}
     struct exfat_file *f=h->file;struct exfat_volume *v=f->volume;
-    if(length>UINT64_MAX-f->size){result=SRV_ERR_FBIG;goto out;}
+    if(overwrite>=length || overwrite>f->size)return SRV_ERR_INVAL;
+    uint64_t extension=length-overwrite, pos=f->size-overwrite;
+    if(extension>UINT64_MAX-f->size){result=SRV_ERR_FBIG;goto out;}
     const char *path=path_slot(h->mount,h->slot);
-    int pre=stream_preflight(h->mount,path,length,0);if(pre){result=pre;goto out;}
-    uint64_t size=f->size+length,old_clusters=f->allocated_clusters;
+    int pre=stream_preflight(h->mount,path,extension,0);if(pre){result=pre;goto out;}
+    uint64_t size=f->size+extension,old_clusters=f->allocated_clusters;
     uint64_t total=clusters_for_size(v,size),added=total-old_clusters;
     uint32_t last=0,first=0;bool contiguous=true;
-    if(old_clusters && !stream_cluster(h,old_clusters-1,&last)){result=SRV_ERR_IO;goto out;}
-    struct mutation_growth request={.payload=f->size%v->cluster_size+length};
+    uint64_t within=f->size%v->cluster_size;
+    uint64_t slack=within?v->cluster_size-within:0;
+    uint64_t mapped=overwrite+(slack<extension?slack:extension);
+    struct mutation_growth request={.payload=pos%v->cluster_size+length};
     if (v->device->begin_growth && v->device->missing_pages) {
-        if (!append_pages(f,last,length,&request.pages)) {result=SRV_ERR_IO;goto out;}
+        /* Count a page straddling EOF only once, even on a fragmented file. */
+        if (!stream_existing(h,pos,mapped,NULL,NULL,&request.pages) ||
+            !add_new_append_pages(v,length-mapped,&request.pages))return SRV_ERR_IO;
         request.payload=0;
+    }
+    if(old_clusters) {
+        /* A range cursor belongs to the caller. Keep its sparse anchors
+         * untouched until the entire request has been admitted. */
+        struct stream_lease probe=*h;
+        probe.ranges=NULL;
+        if(!stream_cluster(&probe,old_clusters-1,&last))return SRV_ERR_IO;
     }
     struct mutation_scope scope;stream_mutation_depth++;
     bool retry=false;
@@ -249,16 +294,15 @@ static int64_t stream_append_data(struct stream_lease *h,const void *buffer,uint
         ok=write_linked_fat_range(v,first,added,true);
     if(ok && added && !keep_contiguous && old_clusters && f->no_fat_chain)
         ok=link_fat_range(v,f->first_cluster,old_clusters-1);
-    uint64_t done=0,within=f->size%v->cluster_size;
-    uint32_t c=within?last:first;bool tail=within!=0;
+    uint32_t c=added?first:last;
     enum exfat_io_phase phase=v->io_phase;v->io_phase=EXFAT_IO_DATA;
-    while(ok && done<length) {
-        uint64_t base,n=v->cluster_size-within;if(n>length-done)n=length-done;
-        if(!cluster_offset(v,c,&base) || !volume_write(v,base+within,(const uint8_t *)buffer+done,n)) {ok=false;break;}
-        done+=n;within=0;
+    if(ok && mapped)ok=stream_existing(h,pos,mapped,buffer,NULL,NULL);
+    for(uint64_t done=mapped;ok && done<length;) {
+        uint64_t base,n=v->cluster_size;if(n>length-done)n=length-done;
+        if(!cluster_offset(v,c,&base) || !volume_write(v,base,buffer+done,n)) {ok=false;break;}
+        done+=n;
         if(done<length) {
-            if(tail){c=first;tail=false;}
-            else if(contiguous)c++;
+            if(contiguous)c++;
             else if(!next_cluster(v,c,&c) || c>=EXFAT_FAT_CHAIN_END)ok=false;
         }
     }
@@ -285,7 +329,7 @@ int64_t exfat_stream_append(uint64_t token,const void *buffer,uint64_t length) {
     struct fs_scope access;if(!fs_enter(&access))return SRV_ERR_BUSY;
     struct stream_lease *h=stream_get(token);int64_t result=SRV_ERR_BADF;
     if(!h || !h->output)goto out;
-    result=stream_append_data(h,buffer,length);
+    result=stream_extend(h,buffer,length,0);
 out: fs_leave(&access);return result;
 }
 int64_t exfat_stream_sync(uint64_t token) {
