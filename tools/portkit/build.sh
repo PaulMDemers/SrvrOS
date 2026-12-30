@@ -17,7 +17,7 @@ cp $work/os/tools/devkit/heap.inc devkit_heap.inc
 cp $work/os/tools/devkit/lock.h devkit_lock.h
 echo '#include "compat.h"' > live-alloc.c
 cat $work/os/userspace/lib/src/posix_alloc.c >> live-alloc.c
-cc -I. -I/out/ports/srvros/tinycc/bootstrap -DSRVROS_DEVKIT_HEAP -c -o devkit-alloc.o live-alloc.c
+cc -I. -I/out/ports/srvros/tinycc/bootstrap -DSRVROS_DEVKIT_HEAP -Dboot_cas=port_heap_cas -Dboot_exchange=port_heap_exchange -r -o devkit-alloc.o live-alloc.c $work/os/tools/portkit/heap-lock.S
 # Give large tools the developer ELF layout. Linking above the ordinary
 # stack moves it up, leaving room for the interpreter's growing heap.
 # Reuse the onboard SDK and keep the normal /fat/bin/cc unchanged.

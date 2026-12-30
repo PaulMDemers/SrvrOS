@@ -54,7 +54,7 @@ struct package {
 
 /* Keep the volatile /build volume free for the final USB export. */
 #ifdef PERSISTENT_BUILD
-static char build_root[] = "/out/ports-XXXXXX";
+static char build_root[] = "/out/sdk/ports-XXXXXX";
 #else
 static char build_root[] = WORK "/ports-XXXXXX";
 #endif

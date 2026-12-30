@@ -32,6 +32,10 @@ def copy(src, dst):
 
 
 def prepare():
+    # Bootstrap owns this newly created SDK directory. Free the disposable
+    # package build tree before allocating the compiler object directories.
+    scratch, = Path('/out/sdk').glob('ports-??????')
+    shutil.rmtree(scratch)
     PORT.mkdir()
     for src in GCC.iterdir():
         if src.suffix in ('.py', '.sh', '.h', '.hpp', '.c', '.cc', '.conf'):
