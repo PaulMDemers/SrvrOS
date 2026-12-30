@@ -3,6 +3,36 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Live write memory estimates
+
+2026-12-29. Based on OS `9901e1e36`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/live-growth-estimates`, range edits on the
+writable RAM image count missing pages under filesystem ownership.
+Stream writes and verified whole-buffer appends charge only the suffix.
+A changed prefix retains the complete replacement budget. New file
+initialization and combined overwrite/extend requests still use
+conservative estimates.
+
+The integrated test appended 512 bytes to a new 8 KiB cluster with
+one free frame, then reused the same page without another frame. An
+edit crossing a page boundary on a fresh boot snapshot needed two,
+then one, then zero frames. A changed prefix was refused without writes
+under the frame cap. Remount verified contents and permissions. The
+sustained-growth fixture still completed 32 reclamation cycles. The
+RAM and integrated fixtures passed under ASan and UBSan.
+
+All 182 simulated append fault cases preserved committed payload sectors.
+Four torn directory entry writes reproduced the existing filename loss
+after offline repair on both the append and replacement paths. These
+checks do not establish crash-atomic directory updates.
+
+The 512 MiB diskless Q35 desktop passed both large-file cycles at 306,
+then 3770, then 306 general frames. The interleaved deletion returned
+256 frames and preserved its neighbour. The AHCI viewer smoke passed
+without live RAM reservations. No physical media or native boot was
+tested.
+
 ## Sustained live filesystem growth
 
 2026-12-29. Based on OS `885ef1724`, Apps `ad5f2b9`, UI

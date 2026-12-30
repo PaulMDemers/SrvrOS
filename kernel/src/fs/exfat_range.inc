@@ -73,6 +73,24 @@ int64_t exfat_range(const struct vfs_node *node,struct file_cursor *cursor,
         bool writing=op==RANGE_WRITE;
         bool retry=false;
         struct mutation_growth request={.payload=pos%v->cluster_size+existing};
+        if (writing && existing==count && v->device->begin_growth && v->device->missing_pages) {
+            /* Walk actual extents under the owner. Preserve the caller's
+             * cursor on refusal. Mixed overwrite/extend requests retain
+             * the original bound until the append is separately admitted. */
+            struct stream_lease probe=h;
+            probe.ranges=NULL;
+            for (uint64_t done=0;done<existing;) {
+                uint64_t at=pos+done,within=at%v->cluster_size,base,missing;
+                uint64_t n=v->cluster_size-within;
+                if (n>existing-done) n=existing-done;
+                uint32_t c;
+                if (!stream_cluster(&probe,at/v->cluster_size,&c) || !cluster_offset(v,c,&base) ||
+                    !v->device->missing_pages(v->device,base+within,n,&missing)) goto out;
+                request.pages+=missing;
+                done+=n;
+            }
+            request.payload=0;
+        }
         if (writing && !mutation_begin_result(m,&scope,node->path,0,0,request,&retry,"range-write")) {
             if (retry) result=SRV_ERR_NOMEM;
             goto out;

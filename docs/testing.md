@@ -1794,12 +1794,20 @@ together on a disposable 8 KiB-cluster volume. It caps physical frames
 after mount and setup, creates directories until admission refuses, then
 checks the dirty bit and counts writes across repeated refusals. Deleting
 a directory must permit another creation with the heap disabled. The test
-repeats that cycle 32 times. It restores frame availability and retries
-a file creation, a stream append and an in-place edit. Long names
+repeats that cycle 32 times. It also edits an already-private byte at
+the frame cap, restores frame availability and retries a file creation
+and a stream append. Long names
 force directory and sidecar growth across clusters. The test also denies
 heap allocation during table expansion, retries, then remounts and checks
 the contents and allocation graph. An injected failure of the dirty marker
 must still block writes and release unused temporary frames.
+
+The same test checks the requested payload pages. It appends to a
+partially private tail, crosses a cluster boundary with only one new
+frame, and refuses a changed prefix without writing. A fresh overlay
+mounts a snapshot as immutable boot data. A two-byte edit spanning a
+page boundary first needs two frames, then one, then zero as the pages
+become private. Remounts verify the resulting file contents.
 
 The RAM fixture uses the block cache and exFAT release code with all eight
 test frames occupied and heap allocation disabled. The FAT and bitmap

@@ -87,11 +87,17 @@ static void live_volume(void) {
     reset();
     struct block_device *dev=block_register_boot_ram("live",source,size);
     assert(dev && dev->block_count==524288 && dev->block_size==512 && !used);
+    uint64_t missing;
+    assert(dev->missing_pages && dev->missing_pages(dev,size,0,&missing) && !missing);
+    assert(!dev->missing_pages(dev,size-1,2,&missing));
+    assert(!dev->missing_pages(dev,0,1,NULL));
+    assert(dev->missing_pages(dev,boundary-1,2,&missing) && missing==2 && !used);
     assert(dev->read(dev,boundary-2,out,4) && !memcmp(out,source+boundary-2,4));
     assert(!dev->write(dev,size-1,data,2) && !dev->read(dev,UINT64_MAX,out,2));
     assert(!dev->write(dev,1,data,UINT64_MAX) && !dev->read(dev,0,NULL,1));
     assert(dev->write(dev,size-1,data,0) && !used);
     assert(dev->write(dev,boundary-1,data,1) && used==1);
+    assert(dev->missing_pages(dev,boundary-1,2,&missing) && missing==1 && used==1);
     assert(dev->read(dev,boundary-2,out,4) && out[0]==0x17 && out[1]==0xa7 && out[2]==0 && out[3]==0x31);
     /* Fail the third new page after reserving two. The existing private
      * byte and both untouched source pages must survive the failed write. */
@@ -115,6 +121,7 @@ static void live_volume(void) {
     assert(used==5 && irq_enabled);
     dev->reclaim(dev,boundary-1,sizeof(data));
     assert(used==3 && irq_enabled);
+    assert(dev->missing_pages(dev,boundary-1,sizeof(data),&missing) && missing==2);
     dev->reclaim(dev,boundary-1,sizeof(data));
     assert(used==3 && block_read(dev,boundary-1,out,sizeof(out)));
     assert(out[0]==0x55 && out[sizeof(out)-1]==0xa7);

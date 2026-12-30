@@ -75,13 +75,116 @@ static void verify(const char *path,const uint8_t *expected,size_t size) {
     assert(len==size && !memcmp(data,expected,len));
     vfs_release_data(node,data);
 }
+static bool (*original_begin)(struct block_device *,uint64_t,uint64_t);
+static uint64_t payload_pages;
+static bool count_begin(struct block_device *d,uint64_t payload,uint64_t metadata) {
+    payload_pages=payload;
+    return original_begin(d,payload,metadata);
+}
+
+static void estimate_writes(struct block_device *d,uint8_t *snapshot,size_t length) {
+    static uint8_t bytes[8192+1024];
+    for (size_t i=0;i<sizeof(bytes);i++) bytes[i]=(uint8_t)(i*37+5);
+    int64_t handle=exfat_stream_create("/vol/suffix",0600);
+    assert(handle>=0);
+    /* Each fresh cluster has two pages, but a partial append writes only
+     * the bytes up to EOF. The next chunk shares the private first page. */
+    limit=used+1;
+    assert(exfat_stream_append(handle,bytes,512)==512 && payload_pages==1);
+    limit=used;
+    assert(exfat_stream_append(handle,bytes+512,512)==512 && payload_pages==0);
+    assert(exfat_stream_close(handle)==0);
+    verify("/vol/suffix",bytes,1024);
+
+    unsigned before=writes;
+    bool retry=false;
+    bytes[1023]^=1;
+    assert(!exfat_write_file_retryable("/vol/suffix",bytes,4096,&retry) && retry);
+    assert(payload_pages==2 && writes==before);
+    bytes[1023]^=1;
+    verify("/vol/suffix",bytes,1024);
+    assert(exfat_write_file_retryable("/vol/suffix",bytes,4096,&retry) && !retry);
+    assert(payload_pages==0);
+    before=writes;
+    assert(!exfat_write_file_retryable("/vol/suffix",bytes,8192,&retry) && retry);
+    assert(payload_pages==1 && writes==before);
+    verify("/vol/suffix",bytes,4096);
+    limit=used+1;
+    assert(exfat_write_file("/vol/suffix",bytes,8192) && payload_pages==1);
+
+    /* Force a gap before the new extent, then append from a FAT-backed
+     * tail. The previous extent must never be charged a second time. */
+    limit=FRAMES;
+    assert(exfat_write_file("/vol/gap",bytes,8192));
+    limit=used+1;
+    assert(exfat_write_file("/vol/suffix",bytes,8704) && payload_pages==1);
+    limit=used;
+    assert(exfat_write_file("/vol/suffix",bytes,sizeof(bytes)) && payload_pages==0);
+    struct file_cursor cursor={0};
+    uint8_t patch[2]={0x4e,0x61};
+    assert(!exfat_range(vfs_lookup("/vol/suffix"),&cursor,RANGE_WRITE,8191,patch,2));
+    assert(payload_pages==0);
+    memcpy(bytes+8191,patch,2);
+    verify("/vol/suffix",bytes,sizeof(bytes));
+    check_clean(d);
+    limit=FRAMES;
+    assert(exfat_unmount("/vol"));
+    assert(exfat_mount_block_device_clean("/vol",d));
+    verify("/vol/suffix",bytes,sizeof(bytes));
+    bytes[8191]=(uint8_t)(8191*37+5);
+    verify("/vol/gap",bytes,8192);
+    assert(block_read(d,0,snapshot,length));
+    assert(exfat_delete_file("/vol/suffix") && exfat_delete_file("/vol/gap"));
+    puts("live-estimates: PASS private edits, tail reuse, one-page growth and changed-prefix refusal");
+}
+/* Treat the earlier disk snapshot as a fresh immutable boot image. */
+static void imported_ranges(uint8_t *snapshot,size_t size) {
+    block_init();
+    memset(occupied,0,sizeof(occupied));
+    used=0;
+    limit=FRAMES;
+    fail_write=false;
+    struct block_device *d=block_register_boot_ram("import",snapshot,size);
+    assert(d && d->begin_growth==original_begin && d->write==original_write);
+    d->begin_growth=count_begin;
+    d->write=count_write;
+    assert(exfat_mount_block_device_clean("/vol",d));
+    const struct vfs_node *node=vfs_lookup("/vol/gap");
+    struct file_cursor cursor={0};
+    uint8_t pair[2]={17,42},expected[8192];
+    for (size_t i=0;i<sizeof(expected);i++) expected[i]=(uint8_t)(i*37+5);
+
+    unsigned before=writes, held=used;
+    limit=used+1;
+    assert(exfat_range(node,&cursor,RANGE_WRITE,4095,pair,2)==SRV_ERR_NOMEM);
+    assert(payload_pages==2 && writes==before && used==held);
+    check_clean(d);
+    verify("/vol/gap",expected,sizeof(expected));
+    assert(!exfat_range(node,&cursor,RANGE_WRITE,4095,pair,1) && payload_pages==1);
+    limit=used+1;
+    assert(!exfat_range(node,&cursor,RANGE_WRITE,4095,pair,2) && payload_pages==1);
+    limit=used;
+    assert(!exfat_range(node,&cursor,RANGE_WRITE,4095,pair,2) && payload_pages==0);
+    memcpy(expected+4095,pair,2);
+    check_clean(d);
+    limit=FRAMES;
+    assert(exfat_unmount("/vol") && exfat_mount_block_device_clean("/vol",d));
+    verify("/vol/gap",expected,sizeof(expected));
+    assert(exfat_unmount("/vol"));
+    kfree(d->private_data);
+    puts("live-estimates: PASS immutable, mixed and fully private cross-page edits");
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);
     /* Pad the small synthetic volume to exercise the lazy boot disk. */
     size_t size=129u*1024*1024;
     uint8_t *image=calloc(1,size);
     FILE *in=fopen(argv[1],"rb");
-    assert(image && in && fread(image,1,size,in)>0 && feof(in));
+    uint8_t *snapshot=calloc(1,size);
+    assert(snapshot && image && in);
+    size_t length=fread(image,1,size,in);
+    assert(length && feof(in));
     fclose(in);
     block_init();
     static char other[225][32];
@@ -91,9 +194,12 @@ int main(int argc,char **argv) {
     }
     struct block_device *d=block_register_boot_ram("pressure",image,size);
     assert(d && d->begin_growth && d->end_growth);
+    original_begin=d->begin_growth;
+    d->begin_growth=count_begin;
     original_write=d->write;
     d->write=count_write;
     assert(exfat_mount_block_device_clean("/vol",d));
+    estimate_writes(d,snapshot,length);
     static const uint8_t anchor[]="unchanged", payload[8192]={42};
     assert(exfat_write_file("/vol/anchor",anchor,sizeof(anchor)));
     assert(exfat_write_file("/vol/release",payload,sizeof(payload)));
@@ -121,10 +227,13 @@ int main(int argc,char **argv) {
         bool retry=false;
         assert(!exfat_write_file_retryable("/vol/new",payload,sizeof(payload),&retry) && retry);
         assert(exfat_stream_append(token,payload,sizeof(payload))==SRV_ERR_NOMEM);
-        assert(exfat_range(vfs_lookup("/vol/anchor"),&cursor,RANGE_WRITE,0,&changed,1)==SRV_ERR_NOMEM);
         assert(writes==before && used==held && !vfs_lookup("/vol/new"));
     }
     check_clean(d);
+    /* Existing private backing permits an edit even at the frame cap. */
+    assert(!exfat_range(vfs_lookup("/vol/anchor"),&cursor,RANGE_WRITE,0,&changed,1));
+    assert(payload_pages==0 && used==held);
+    verify("/vol/anchor",(const uint8_t *)"Unchanged",sizeof(anchor));
     /* Reclamation refills the reserve even with no heap or PMM headroom. */
     deny_heap=true;
     assert(vfs_chmod("/vol/anchor",0600));
@@ -149,8 +258,6 @@ int main(int argc,char **argv) {
     assert(exfat_write_file_retryable("/vol/new",payload,sizeof(payload),&retry) && !retry);
     assert(exfat_stream_append(token,payload,sizeof(payload))==sizeof(payload));
     assert(exfat_stream_close(token)==0);
-    verify("/vol/anchor",anchor,sizeof(anchor));
-    assert(exfat_range(vfs_lookup("/vol/anchor"),&cursor,RANGE_WRITE,0,&changed,1)==0);
     /* Cross VFS block, parent directory and sidecar cluster boundaries.
      * Retry the first heap refusal with memory available. */
     char long_path[192];
@@ -189,5 +296,7 @@ int main(int argc,char **argv) {
     assert(exfat_unmount("/vol"));
     kfree(d->private_data);
     free(image);
+    imported_ranges(snapshot,size);
+    free(snapshot);
     printf("live-growth: PASS %u directories, clean refusal, deletion, retry and remount\n",made);
 }

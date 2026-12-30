@@ -76,20 +76,30 @@ shared VFS capacity for up to 16 more nodes. Other mounts can use the
 VFS slots. Later requests recheck and grow these tables before writing.
 
 Before setting the dirty bit, the live filesystem estimates the frames
-needed for the outer operation. It counts touched payload clusters, a
-possible directory extension, and the current serialized metadata plus
-space for changed records. Growth also budgets another sidecar replacement
+needed for the outer operation. It counts payload pages, a possible
+directory extension, and the current serialized metadata plus space for
+changed records. Growth also budgets another sidecar replacement
 to leave room for deletion. The RAM disk temporarily allocates payload
 frames and any shortfall in the metadata reserve. Nested sidecar work
 shares the outer reservation. Unused temporary frames return to the
 allocator at the end of the operation.
 
+For edits inside an existing file, exFAT follows the actual extents and
+charges only the touched pages that still need private backing. Both
+immutable image bytes and reclaimed zero pages need a frame on first
+write. Stream appends count the existing tail and the new suffix. For a
+whole-buffer write with a block-aligned old length, exFAT can use that
+same estimate after comparing the entire old prefix with the source
+under filesystem ownership. A mismatch or an ineligible extent keeps
+the full replacement budget. A failed comparison read stops the write.
+
 If the reservation fails, no disk bytes change. The volume remains writable
 and a caller can retry after reclaiming memory. An append stream keeps its
-handle on this refusal. The estimate is conservative. For example, a
-whole-file rewrite budgets the complete replacement even when the eventual
-write can reuse a prefix. Large sidecars and other allocations can still
-exceed available RAM. A real write or flush failure still requires recovery.
+handle on this refusal. New files and replacements initialize whole
+clusters. An edit that also extends a file keeps the conservative estimate
+for the overwrite phase and admits the append separately. Large sidecars
+and other allocations can still exceed available RAM. A real write or
+flush failure still requires recovery.
 
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.
