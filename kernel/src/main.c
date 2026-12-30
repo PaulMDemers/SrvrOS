@@ -4114,6 +4114,7 @@ void kmain(void) {
     const bool defer_radio = air61_wifi;
 #endif
     if (!defer_radio && !ehci_display && !ehci_ethernet_desktop && !bcm_wifi_desktop && !ehci_s3_regular) e1000_init();
+    net_ip6_mroute=cmdline_has_token(cmdline,"srvros.ip6-mroute=on");
     if(virtio_baseline) {
         virtio_net_init();
         virtio_net_print_status();

@@ -14,6 +14,7 @@ struct net_device_link { bool up, full_duplex, duplex_known;uint16_t speed_mbps;
  * ownership. poll delivers complete frames through net_handle_ethernet_frame and must
  * tolerate a send callback during delivery. USB providers must use asynchronous
  * DMA, never their synchronous control/storage transaction path here. */
+typedef void (*net_receive_fn)(const uint8_t *,uint16_t);
 struct net_device_ops {
     const char *name;
     void *context;
@@ -27,7 +28,12 @@ struct net_device_ops {
      * progress without net_worker polling. False/absent keeps one-tick polling.
      * A bounded recovery poll remains even when notifications are available. */
     bool (*rx_wake_ready)(void *context);
+    /* Opt into secondary operation. Deliver only to the supplied receiver. */
+    uint64_t (*poll_scoped)(void *context,uint64_t budget,net_receive_fn receive);
 };
+const uint8_t *net_device_secondary_mac(void);
+bool net_device_secondary_send(const uint8_t *frame,uint16_t length);
+uint64_t net_device_secondary_poll(uint64_t budget,net_receive_fn receive);
 bool net_device_register(const struct net_device_ops *ops);
 bool net_device_select(void);
 /* Callback-free registry proof. Caller keeps IF0 through its use; even a

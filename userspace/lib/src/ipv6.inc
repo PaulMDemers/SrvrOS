@@ -78,12 +78,16 @@ static int endpoint(const struct posix_socket *s,const struct sockaddr *addr,soc
             *ip=ntohl(v4);
             if(SRV_IP6_KEY(*ip)) { errno=EINVAL;return -1; }
         } else {
-            if(a->sin6_scope_id && a->sin6_scope_id!=1) { errno=ENODEV;return -1; }
-            long id=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,0,(long)&a->sin6_addr);
+            unsigned scope=a->sin6_scope_id;
+            if(!scope && IN6_IS_ADDR_MULTICAST(&a->sin6_addr)) scope=s->multicast_if;
+            if(!scope && SRV_IP6_KEY(s->bind_ip) && s->bind_ip!=SRV_IP6_LOOP)
+                scope=SRV_IP6_SECOND(s->bind_ip)?3:1;
+            if(scope && scope!=1 && (scope!=3 || !secondary_interface())) { errno=ENODEV;return -1; }
+            long id=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,scope,(long)&a->sin6_addr);
             if(id<0) { errno=EAFNOSUPPORT;return -1; }
-            if(binding && id!=SRV_IP6_LOOP && id!=SRV_IP6_LINK) {
+            if(binding && id!=SRV_IP6_LOOP && (id&~SRV_IP6_ALT)!=SRV_IP6_LINK) {
                 struct in6_addr current;
-                if(srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,SRV_IP6_PREFIX_ADDR,(long)&current)<0 ||
+                if(srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,SRV_IP6_SECOND(id)?SRV_IP6_ALT_PREFIX:SRV_IP6_PREFIX_ADDR,(long)&current)<0 ||
                    memcmp(&current,&a->sin6_addr,16)) { errno=EADDRNOTAVAIL;return -1; }
             }
             *ip=id;
@@ -106,7 +110,7 @@ static int fill_endpoint(int family,uint32_t ip,uint16_t port,struct sockaddr *o
         if(srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,ip,(long)&a.sin6_addr)<0) {
             errno=EINVAL;return -1;
         }
-        if(IN6_IS_ADDR_LINKLOCAL(&a.sin6_addr)) a.sin6_scope_id=1;
+        if(IN6_IS_ADDR_LINKLOCAL(&a.sin6_addr)) a.sin6_scope_id=SRV_IP6_SECOND(ip)?3:1;
     } else if(ip) {
         a.sin6_addr.s6_addr[10]=a.sin6_addr.s6_addr[11]=255;
         uint32_t v4=htonl(ip);memcpy(a.sin6_addr.s6_addr+12,&v4,4);

@@ -799,26 +799,26 @@ static void ephemeral_listeners(void) {
 static void ipv6_ethernet(void) {
     reset();
     uint8_t peer[16]={0xfe,0x80,[15]=2},frame[128]={0};
-    ip6_link[0]=0xfe;ip6_link[1]=0x80;ip6_link[15]=1;
+    interfaces[0].ip6_link[0]=0xfe;interfaces[0].ip6_link[1]=0x80;interfaces[0].ip6_link[15]=1;
     uint8_t *ip=frame+14,*msg=ip+40;
     memcpy(frame,local_mac,6);frame[6]=2;frame[11]=2;write_be16(frame+12,0x86dd);
-    ip6_header(ip,peer,ip6_link,58,8,64);
+    ip6_header(ip,peer,interfaces[0].ip6_link,58,8,64);
     msg[0]=128;write_be16(msg+2,ip6_sum(ip,58,msg,8));
-    ip6_receive(frame,62,false);
+    ip6_receive(interfaces,frame,62,false);
     assert(frames==1 && last_length==62 && last_frame[54]==129);
     assert(ip6_equal(last_frame+38,peer) && ip6_sum(last_frame+14,58,last_frame+54,8)==0);
-    msg[5]^=1;ip6_receive(frame,62,false);
+    msg[5]^=1;ip6_receive(interfaces,frame,62,false);
     assert(frames==1);
     memset(msg,0,32);
-    ip6_header(ip,peer,ip6_link,58,24,255);
-    msg[0]=135;memcpy(msg+8,ip6_link,16);write_be16(msg+2,ip6_sum(ip,58,msg,24));
-    ip6_receive(frame,78,false);
+    ip6_header(ip,peer,interfaces[0].ip6_link,58,24,255);
+    msg[0]=135;memcpy(msg+8,interfaces[0].ip6_link,16);write_be16(msg+2,ip6_sum(ip,58,msg,24));
+    ip6_receive(interfaces,frame,78,false);
     assert(frames==2 && last_frame[54]==136 && !memcmp(last_frame+80,local_mac,6));
-    ip[7]=254;ip6_receive(frame,78,false);
+    ip[7]=254;ip6_receive(interfaces,frame,78,false);
     assert(frames==2);
-    ip6_header(ip,ip6_loop,ip6_link,58,8,64);
+    ip6_header(ip,ip6_loop,interfaces[0].ip6_link,58,8,64);
     msg[0]=128;write_be16(msg+2,0);write_be16(msg+2,ip6_sum(ip,58,msg,8));
-    ip6_receive(frame,62,false);
+    ip6_receive(interfaces,frame,62,false);
     assert(frames==2);
 }
 
@@ -829,19 +829,19 @@ static void ipv6_router(void) {
     uint8_t ra[72]={134,[7]=2,[16]=3,4,64,192,[23]=3,[27]=2,
                     [32]=0x20,1,0xd,0xb8,0,1,[48]=25,3,[55]=1};
     memcpy(ra+56,src,16);
-    uint32_t id=ip6_intern(remote,true);
+    uint32_t id=ip6_intern(interfaces,remote,true);
     assert(id && ip6_route(id,out,true)<0);
-    ip6_advert(src,mac,ra,sizeof(ra)-1);
+    ip6_advert(interfaces,src,mac,ra,sizeof(ra)-1);
     assert(ip6_route(id,out,true)<0);
-    ip6_advert(src,mac,ra,sizeof(ra));
+    ip6_advert(interfaces,src,mac,ra,sizeof(ra));
     assert(ip6_route(id,out,true)<0);
     assert(net_ipv6_address(false,SRV_IP6_PREFIX_ADDR,out)<0);
-    discovery_poll(true);
-    assert(prefix_probe.state==DAD_WAIT);
+    discovery_poll(interfaces,true);
+    assert(interfaces[0].prefix_probe.state==DAD_WAIT);
     ticks+=100;
-    discovery_poll(true);
+    discovery_poll(interfaces,true);
     assert(!ip6_route(id,out,true) && !memcmp(out,mac,6));
-    assert(prefix_probe.state==DAD_READY);
+    assert(interfaces[0].prefix_probe.state==DAD_READY);
     assert(net_ipv6_address(false,SRV_IP6_RESOLVER,out)<0);
     assert(!ip6_route(id,out,true));
     ticks+=100;
@@ -853,20 +853,20 @@ static void ipv6_router(void) {
 
 static void ipv6_duplicate(void) {
     reset();
-    link_probe.state=DAD_PENDING;
+    interfaces[0].link_probe.state=DAD_PENDING;
     uint8_t out[16],ns[24]={135},ip[40]={0};
-    discovery_poll(true);
-    assert(link_probe.state==DAD_WAIT && net_ipv6_address(false,SRV_IP6_LINK,out)<0);
-    memcpy(ns+8,ip6_link,16);
-    solicited_node(ip+24,ip6_link);
+    discovery_poll(interfaces,true);
+    assert(interfaces[0].link_probe.state==DAD_WAIT && net_ipv6_address(false,SRV_IP6_LINK,out)<0);
+    memcpy(ns+8,interfaces[0].ip6_link,16);
+    solicited_node(ip+24,interfaces[0].ip6_link);
     ip[7]=254;
-    assert(!dad_input(ip,ns,24) && link_probe.state==DAD_WAIT);
+    assert(!dad_input(interfaces,ip,ns,24) && interfaces[0].link_probe.state==DAD_WAIT);
     ip[7]=255;
-    assert(dad_input(ip,ns,24));
+    assert(dad_input(interfaces,ip,ns,24));
     ticks+=101;
-    discovery_poll(true);
-    assert(link_probe.state==DAD_DUPLICATE && net_ipv6_address(false,SRV_IP6_LINK,out)<0);
-    link_probe.state=DAD_READY;
+    discovery_poll(interfaces,true);
+    assert(interfaces[0].link_probe.state==DAD_DUPLICATE && net_ipv6_address(false,SRV_IP6_LINK,out)<0);
+    interfaces[0].link_probe.state=DAD_READY;
 }
 static void multicast_sources(void) {
     reset();
@@ -884,6 +884,19 @@ static void multicast_sources(void) {
     group_state(group,&m);assert(m.any);
     assert(!net_group_option(second,SRV_GROUP_LEAVE,group,0));
     group_state(group,&m);assert(!m.any && m.count==2);
+    assert(response_time(127,8)==127 && response_time(128,8)==128);
+    assert(response_time(255,8)==31744 && response_time(0xffff,16)==8387584);
+    clear_bytes((uint8_t *)reports,sizeof(reports));
+    uint8_t sources[12];
+    write_be32(sources,src+2);write_be32(sources+4,src+1);write_be32(sources+8,src);
+    group_query(0,group,10,sources,1);
+    assert(!report_pending());
+    group_query(0,group,10,sources,2);
+    assert(reports[0].queried==1 && reports[0].due<ticks+10);
+    group_query(0,group,1,sources,3);
+    assert(reports[0].queried==2 && reports[0].due==ticks && !reports[1].remaining);
+    group_query(0,group,20,NULL,0);
+    assert(!reports[0].queried && reports[0].list.count==2 && reports[0].due==ticks);
     assert(!net_group_option(first,SRV_GROUP_DROP_SOURCE,group,src));
     assert(!udp_member(s,group,src) && udp_member(s,group,src+1));
 }

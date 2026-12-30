@@ -34,6 +34,7 @@ ssize_t __posix_write_with_socket_error(int fd, const void *buffer, size_t lengt
 
 struct posix_socket {
     int v6only;
+    unsigned multicast_if;
     int used;
     int domain;
     int type;
@@ -142,6 +143,10 @@ static int fill_sockaddr(uint32_t ip,
     return 0;
 }
 
+static bool secondary_interface(void) {
+    unsigned char mac[16];
+    return !srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,SRV_IP6_ALT_MAC,(long)mac);
+}
 #include "ipv6.inc"
 
 static int fill_sockaddr_un(const char *path, struct sockaddr *addr, socklen_t *addrlen) {
@@ -740,6 +745,7 @@ int socket(int domain, int type, int protocol) {
             sockets[object].used = 1;
             sockets[object].domain = domain;
             sockets[object].v6only = 0;
+            sockets[object].multicast_if = 0;
             sockets[object].type = base_type;
             sockets[object].protocol = protocol;
             sockets[object].port = 0;
@@ -834,8 +840,9 @@ int bind(int fd, const struct sockaddr *addr, socklen_t addrlen) {
     uint16_t port;
     if(endpoint(socket,addr,addrlen,&ip,&port,1)<0) return -1;
     if(socket->type==SOCK_DGRAM && socket->domain==AF_INET6) {
-        unsigned mode=ip==SRV_IP6_LOOP ? SRV_UDP6_LOOP : ip==SRV_IP6_LINK ? SRV_UDP6_LINK :
+        unsigned mode=ip==SRV_IP6_LOOP ? SRV_UDP6_LOOP : (ip&~SRV_IP6_ALT)==SRV_IP6_LINK ? SRV_UDP6_LINK :
                       SRV_IP6_KEY(ip) ? SRV_BIND_V6_PREFIX : socket->v6only ? SRV_UDP6_ONLY : 0;
+        if(SRV_IP6_SECOND(ip)) mode|=SRV_BIND_ALT;
         if(srv_syscall3(SYS_NET_IPV6,SRV_IP6_UDP,socket->listener_fd,mode)<0) { errno=EINVAL;return -1; }
     }
     if (socket->type == SOCK_DGRAM) {
@@ -890,9 +897,10 @@ int listen(int fd, int backlog) {
     int ttl = socket->ipv4_ttl_preference;
     int scoped = socket->loopback;
     if(socket->domain==AF_INET6 && (!socket->bind_ip || SRV_IP6_KEY(socket->bind_ip)))
-        scoped = socket->bind_ip==SRV_IP6_LINK ? SRV_LISTEN_V6_LINK :
+        scoped = (socket->bind_ip&~SRV_IP6_ALT)==SRV_IP6_LINK ? SRV_LISTEN_V6_LINK :
                  socket->loopback ? SRV_LISTEN_V6_LOOP :
                  socket->bind_ip ? SRV_BIND_V6_PREFIX : socket->v6only ? SRV_LISTEN_V6 : SRV_LISTEN_DUAL;
+    if(SRV_IP6_SECOND(socket->bind_ip)) scoped|=SRV_BIND_ALT;
     long listener = ipv4_ttl_call(SRV_NET_TTL_LISTEN_NEW, socket->port, ttl, scoped, 0);
     if (!socket_connect_completion_current(fd, generation, -1, listener, socket, object_generation)) return -1;
     socket->connecting = 0;
@@ -1825,12 +1833,15 @@ static int multicast_option(struct posix_socket *s,int level,int opt,const void 
             memcpy(&req,value,sizeof(req));
             memcpy(&group,&req.gsr_group,sizeof(group));
             memcpy(&from,&req.gsr_source,sizeof(from));
-            if(req.gsr_interface>1 || group.sin6_family!=AF_INET6 || from.sin6_family!=AF_INET6 ||
-               group.sin6_scope_id>1 || from.sin6_scope_id>1 ||
+            unsigned index=req.gsr_interface?req.gsr_interface:
+                group.sin6_scope_id?group.sin6_scope_id:from.sin6_scope_id?from.sin6_scope_id:s->multicast_if;
+            if(group.sin6_family!=AF_INET6 || from.sin6_family!=AF_INET6 ||
+               (group.sin6_scope_id && group.sin6_scope_id!=index) ||
+               (from.sin6_scope_id && from.sin6_scope_id!=index) ||
                !IN6_IS_ADDR_MULTICAST(&group.sin6_addr) || IN6_IS_ADDR_MULTICAST(&from.sin6_addr) ||
                IN6_IS_ADDR_UNSPECIFIED(&from.sin6_addr)) goto invalid;
-            long g=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,0,(long)&group.sin6_addr);
-            long a=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,0,(long)&from.sin6_addr);
+            long g=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,index?index:1,(long)&group.sin6_addr);
+            long a=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,index?index:1,(long)&from.sin6_addr);
             if(g<0 || a<0) goto invalid;
             arg=g;source=a;
         } else {
@@ -1850,8 +1861,9 @@ static int multicast_option(struct posix_socket *s,int level,int opt,const void 
             struct ipv6_mreq req;
             if(len<sizeof(req)) goto invalid;
             memcpy(&req,value,sizeof(req));
-            if(req.ipv6mr_interface>1 || !IN6_IS_ADDR_MULTICAST(&req.ipv6mr_multiaddr)) goto invalid;
-            long id=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,0,(long)&req.ipv6mr_multiaddr);
+            if(!IN6_IS_ADDR_MULTICAST(&req.ipv6mr_multiaddr)) goto invalid;
+            long id=srv_syscall3(SYS_NET_IPV6,SRV_IP6_INTERN,
+                                 req.ipv6mr_interface?req.ipv6mr_interface:s->multicast_if,(long)&req.ipv6mr_multiaddr);
             if(id<0) goto invalid;
             arg=id;
         } else {
@@ -1871,7 +1883,12 @@ static int multicast_option(struct posix_socket *s,int level,int opt,const void 
         else goto invalid;
         if(opt==(v6?IPV6_MULTICAST_IF:IP_MULTICAST_IF)) {
             struct srv_net_status_info info;
-            if(!arg || (v6?arg==1:(srv_net_status_info(&info)==0 && ntohl(arg)==info.local_ip))) return 0;
+            if(v6) {
+                if(arg && arg!=1 && (arg!=3 || !secondary_interface())) goto invalid;
+                s->multicast_if=arg;
+                return 0;
+            }
+            if(!arg || (srv_net_status_info(&info)==0 && ntohl(arg)==info.local_ip)) return 0;
             goto invalid;
         }
         if(opt==(v6?IPV6_MULTICAST_LOOP:IP_MULTICAST_LOOP)) { op=SRV_GROUP_LOOP;arg=!!arg; }
@@ -2017,6 +2034,13 @@ int getsockopt(int fd, int level, int option_name, void *option_value, socklen_t
     if(level==IPPROTO_IPV6 && option_name==IPV6_V6ONLY && socket && socket->domain==AF_INET6) {
         if(!option_value || !option_len || *option_len<sizeof(int)) { errno=EINVAL;return -1; }
         memcpy(option_value,&socket->v6only,sizeof(int));*option_len=sizeof(int);
+        return 0;
+    }
+    if(level==IPPROTO_IPV6 && option_name==IPV6_MULTICAST_IF && socket &&
+       socket->domain==AF_INET6 && socket->type==SOCK_DGRAM) {
+        if(!option_value || !option_len || *option_len<sizeof(unsigned)) { errno=EINVAL;return -1; }
+        memcpy(option_value,&socket->multicast_if,sizeof(unsigned));
+        *option_len=sizeof(unsigned);
         return 0;
     }
     if (level == SOL_SOCKET && option_name == SO_BROADCAST) {
@@ -2972,10 +2996,12 @@ int getservbyport_r(int port,
 }
 
 unsigned int if_nametoindex(const char *ifname) {
+    if(ifname && !strcmp(ifname,"eth1") && secondary_interface()) return 3;
     return !ifname?0u:!strcmp(ifname,"eth0")?1u:!strcmp(ifname,"lo")?2u:0u;
 }
 
 char *if_indextoname(unsigned int ifindex, char *ifname) {
+    if(ifindex==3 && ifname && secondary_interface()) { strcpy(ifname,"eth1");return ifname; }
     if(ifindex==2 && ifname) { strcpy(ifname,"lo");return ifname; }
     if (ifindex != 1 || ifname == 0) {
         errno = ENODEV;

@@ -7,13 +7,14 @@ import tempfile
 from displayd_resolution_smoke import build_iso
 
 
-def main(target, clean=False):
+def main(target, clean=False, multicast_router=False):
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         iso = build_iso(os.getcwd(), tmp, 1280, 800, os.environ.copy(),
-                        cmdline="srvros.virtio=on" + (" srvros.exfat=clean" if clean else ""))
+                        cmdline="srvros.virtio=on" + (" srvros.exfat=clean" if clean else "") +
+                        (" srvros.ip6-mroute=on" if multicast_router else ""))
         os.replace(iso, target)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), "--clean" in sys.argv[2:])
+    main(Path(sys.argv[1]), "--clean" in sys.argv[2:], "--multicast-router" in sys.argv[2:])

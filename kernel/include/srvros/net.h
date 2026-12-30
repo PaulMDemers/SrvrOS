@@ -63,6 +63,7 @@ int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl);
 /* Serialized with native UDP descriptor lookup and option updates on CPU0. */
 int64_t net_udp_broadcast(uint64_t handle, bool set, bool enabled);
 
+extern bool net_ip6_mroute;
 void net_init(void);
 /* Explicit one-shot native probe:register the secured provider first. Refuses
  * an initialized stack,worker or DHCP owner. Suppresses startup and DHCP ACK

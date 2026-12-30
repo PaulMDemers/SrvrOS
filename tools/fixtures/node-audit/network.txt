@@ -16,3 +16,13 @@ dgram-send-callback-buffer-length
 dgram-send-callback-multi-buffer
 dgram-connect-send-multi-string-array
 dgram-setTTL
+dgram-close-in-listening
+dgram-connect-send-callback-buffer
+dgram-connect-send-callback-buffer-length
+dgram-connect-send-callback-multi-buffer
+dgram-connect-send-multi-buffer-copy
+dgram-custom-lookup
+dgram-send-callback-buffer
+dgram-send-callback-recursive
+dgram-send-empty-array
+dgram-send-multi-string-array

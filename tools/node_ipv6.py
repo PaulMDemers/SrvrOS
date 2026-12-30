@@ -32,15 +32,15 @@ REMOTE = IPv6Address('2001:db8:2::99').packed
 GROUP = IPv6Address('ff02::1234').packed
 
 
-def send(peer, proto, body, src=PEER, dst=GUEST, alert=False):
-    mac = b'\x33\x33' + dst[-4:] if dst[0] == 255 else MAC
+def send(peer, proto, body, src=PEER, dst=GUEST, alert=False, *, mac=MAC, hops=255):
+    mac = b'\x33\x33' + dst[-4:] if dst[0] == 255 else mac
     pos = {58: 2, 17: 6, 6: 16}[proto]
     check = checksum(src, dst, proto, body)
     body = body[:pos] + struct.pack('!H', check or 65535) + body[pos+2:]
     if alert:
-        body = ALERT + body
+        body = (ALERT if alert is True else alert) + body
     packet = mac + HOST + struct.pack('!HIHBB', 0x86dd, 6 << 28, len(body),
-                                      0 if alert else proto, 1 if alert else 255)
+                                      0 if alert else proto, 1 if alert else hops)
     packet += src + dst + body
     peer.sendall(struct.pack('!I', len(packet)) + packet)
 
@@ -67,15 +67,15 @@ SOURCE4 = bytes([10, 0, 2, 2])
 GROUP4 = bytes([232, 1, 2, 3])
 
 
-def ethernet(peer):
+def ethernet(peer, mac=MAC):
     size, = struct.unpack('!I', read(peer, 4))
     assert 14 <= size <= 65535
     frame = read(peer, size)
-    assert frame[6:12] == MAC
+    assert frame[6:12] == mac
     return frame
 
 
-def report(frame):
+def report(frame, guest_addr=GUEST):
     v6 = frame[12:14] == b'\x86\xdd'
     if v6:
         if frame[20] != 0:
@@ -83,23 +83,23 @@ def report(frame):
         if frame[62] in (131, 132):
             dst = frame[38:54]
             body = frame[62:86]
-            assert frame[21] == 1 and frame[22:38] == GUEST and frame[54:62] == ALERT
-            assert checksum(GUEST, dst, 58, body) == 0
+            assert frame[21] == 1 and frame[22:38] == guest_addr and frame[54:62] == ALERT
+            assert checksum(guest_addr, dst, 58, body) == 0
             assert dst == (body[8:] if body[0] == 131 else IPv6Address('ff02::2').packed)
             return body[0], body[8:], b''
         assert frame[:6] == bytes.fromhex('333300000016')
-        assert frame[21] == 1 and frame[22:38] == GUEST
+        assert frame[21] == 1 and frame[22:38] == guest_addr
         assert frame[38:54] == IPv6Address('ff02::16').packed and frame[54:62] == ALERT
         body = frame[62:54 + int.from_bytes(frame[18:20], 'big')]
-        assert body[0] == 143 and checksum(GUEST, frame[38:54], 58, body) == 0
+        assert body[0] == 143 and checksum(guest_addr, frame[38:54], 58, body) == 0
     else:
         if frame[12:14] != b'\x08\x00' or frame[23] != 2:
             return None
-        if frame[38] in (0x16, 0x17):
+        if frame[38] in (0x12, 0x16, 0x17):
             body = frame[38:46]
             assert frame[22] == 1 and frame[34:38] == bytes.fromhex('94040000')
             assert checksum(b'', b'', 0, body, raw=True) == 0
-            assert frame[30:34] == (body[4:] if body[0] == 22 else bytes([224, 0, 0, 2]))
+            assert frame[30:34] == (body[4:] if body[0] in (18, 22) else bytes([224, 0, 0, 2]))
             return body[0], body[4:], b''
         assert frame[:6] == bytes.fromhex('01005e000016')
         assert frame[14] == 0x46 and frame[22] == 1 and frame[30:38] == bytes.fromhex('e000001694040000')
@@ -113,9 +113,9 @@ def report(frame):
     return body[8], body[12:12+width], body[12+width:]
 
 
-def expect_report(peer, kind, group, source=b''):
+def expect_report(peer, kind, group, source=b'', *, mac=MAC, guest_addr=GUEST):
     for _ in range(32):
-        record = report(ethernet(peer))
+        record = report(ethernet(peer, mac), guest_addr)
         if record == (kind, group, source):
             print('MLD' if len(group) == 16 else 'IGMP', 'record', kind, group.hex(), source.hex() or 'any', flush=True)
             return
@@ -150,14 +150,14 @@ def expect_dad(peer, target):
     print('DAD', IPv6Address(target), flush=True)
 
 
-def receive(peer, src=GUEST, dst=None):
+def receive(peer, src=GUEST, dst=None, *, mac=MAC, guest_addr=GUEST):
     while True:
-        frame = ethernet(peer)
-        if report(frame) or frame[12:14] != b'\x86\xdd':
+        frame = ethernet(peer, mac)
+        if report(frame, guest_addr) or frame[12:14] != b'\x86\xdd':
             continue
         if frame[20] == 58 and frame[54] in (133, 135, 136):
             assert frame[21] == 255
-        assert frame[6:12] == MAC and frame[22:38] == src
+        assert frame[6:12] == mac and frame[22:38] == src
         if dst:
             assert frame[38:54] == dst
             assert frame[:6] == (b'\x33\x33' + dst[-4:] if dst[0] == 255 else HOST)
@@ -169,8 +169,8 @@ def receive(peer, src=GUEST, dst=None):
         return proto, body
 
 
-def routed_http(peer):
-    proto, syn = receive(peer, GLOBAL, REMOTE)
+def routed_http(peer, local=GLOBAL, **link):
+    proto, syn = receive(peer, local, REMOTE, **link)
     client, port, initial = struct.unpack('!HHI', syn[:8])
     assert proto == 6 and port == 8080 and syn[13] == 2
     expected = (initial + 1) & 0xffffffff
@@ -178,13 +178,13 @@ def routed_http(peer):
 
     def respond(flags, data=b''):
         header = struct.pack('!HHIIBBHHH', port, client, seq, expected, 80, flags, 8192, 0, 0)
-        send(peer, 6, header + data, REMOTE, GLOBAL)
+        send(peer, 6, header + data, REMOTE, local, mac=link.get("mac", MAC))
 
     respond(0x12)
     seq += 1
     request = bytearray()
     for _ in range(12):
-        proto, segment = receive(peer, GLOBAL, REMOTE)
+        proto, segment = receive(peer, local, REMOTE, **link)
         sport, dport, number, ack = struct.unpack('!HHII', segment[:12])
         assert proto == 6 and (sport, dport) == (client, port)
         assert number == expected and ack == seq
@@ -200,7 +200,7 @@ def routed_http(peer):
     respond(0x19, data)
     seq += len(data) + 1
     for _ in range(6):
-        proto, segment = receive(peer, GLOBAL, REMOTE)
+        proto, segment = receive(peer, local, REMOTE, **link)
         assert proto == 6 and struct.unpack('!I', segment[8:12])[0] == seq
         if segment[13] & 1:
             expected = (expected + 1) & 0xffffffff
@@ -289,6 +289,11 @@ def main():
             query4 = query4[:2] + struct.pack('!H', checksum(b'', b'', 0, query4, raw=True)) + query4[4:]
             ipv4(peer, bytes([224, 0, 0, 1]), 2, query4)
             expect_report(peer, 1, GROUP4, SOURCE4)
+            # A group-and-source query should never expose unrelated listeners.
+            query4 = bytes([17, 2, 0, 0]) + GROUP4 + struct.pack('!I', 2) + SOURCE4 + bytes([10, 0, 2, 7])
+            query4 = query4[:2] + struct.pack('!H', checksum(b'', b'', 0, query4, raw=True)) + query4[4:]
+            ipv4(peer, GROUP4, 2, query4)
+            expect_report(peer, 1, GROUP4, SOURCE4)
             udp4(peer, b'wrong4', bytes([10, 0, 2, 3]))
             udp4(peer, b'allowed4')
             app.wait(b'source4 left', timeout=15)
@@ -306,8 +311,15 @@ def main():
             expect_report(peer, 132, GROUP)
             udp4(peer, b'close4', dst=bytes([10, 0, 2, 15]))
             expect_report(peer, 23, bytes([239, 1, 2, 3]))
+            app.wait(b'v1 joined', timeout=15)
+            query4 = bytes([17]) + bytes(7)
+            query4 = query4[:2] + struct.pack('!H', checksum(b'', b'', 0, query4, raw=True)) + query4[4:]
+            ipv4(peer, bytes([224, 0, 0, 1]), 2, query4)
+            peer.settimeout(15)
+            expect_report(peer, 18, bytes([239, 1, 2, 4]))
+            udp4(peer, b'done', dst=bytes([10, 0, 2, 15]))
             app.finish(0, 'wire passed')
-            print('UID 1001 HTTP, ICMPv6, NDP, IGMPv2/v3, MLDv1/v2, SSM, RS, DAD, RA, AAAA, routed UDP and HTTP passed')
+            print('UID 1001 HTTP, ICMPv6, NDP, IGMPv1/v2/v3, MLDv1/v2, SSM, RS, DAD, RA, AAAA, routed UDP and HTTP passed')
 
 
 if __name__ == '__main__':

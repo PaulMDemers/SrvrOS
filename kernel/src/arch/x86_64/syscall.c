@@ -3650,7 +3650,8 @@ static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_
     if (op == SRV_NET_TTL_LISTEN || op == SRV_NET_TTL_LOOPBACK || op == SRV_NET_TTL_LISTEN_NEW) {
         bool independent = op == SRV_NET_TTL_LISTEN_NEW;
         if (a > UINT16_MAX || (!b && op == SRV_NET_TTL_LISTEN) || b > UINT8_MAX ||
-            c == 3 || c > (independent ? SRV_BIND_V6_PREFIX : 0u) || d) return SRV_ERR_INVAL;
+            c == 3 || (c > (independent ? SRV_BIND_V6_PREFIX : 0u) &&
+            !(independent && (c==(SRV_BIND_ALT|SRV_LISTEN_V6_LINK) || c==(SRV_BIND_ALT|SRV_BIND_V6_PREFIX)))) || d) return SRV_ERR_INVAL;
         uint64_t irq = irq_save();
         handle = c>=SRV_LISTEN_DUAL ? net_listen6(a,b,c) : independent ? net_listen_new((uint16_t)a, (uint8_t)b, c != 0) :
             net_listen_scoped((uint16_t)a, (uint8_t)b, op == SRV_NET_TTL_LOOPBACK);

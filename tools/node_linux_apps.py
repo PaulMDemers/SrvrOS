@@ -108,7 +108,7 @@ def serving(server):
 
 @contextmanager
 def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=False, workspace=None,
-          network=True, link=None):
+          network=True, link=None, second_link=None):
     monitor = disk.with_suffix(".qmp")
     serial, console = socket.socketpair()
     with serial, console:
@@ -120,6 +120,9 @@ def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=F
                "-drive", f"if=none,id=apps,file={disk},format=raw"]
         if link is not None:
             cmd += ["-netdev", f"socket,id=lan,fd={link.fileno()}", "-device", "e1000,netdev=lan,mac=52:54:00:12:34:56"]
+            if second_link is not None:
+                cmd += ["-netdev", f"socket,id=lan2,fd={second_link.fileno()}",
+                        "-device", "virtio-net-pci,disable-legacy=on,netdev=lan2,mac=52:54:00:12:34:57"]
         elif network:
             cmd += ["-netdev", "user,id=lan", "-device", "e1000,netdev=lan"]
         else:
@@ -140,6 +143,8 @@ def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=F
             cmd += ["-object", "rng-random,id=rng0,filename=/dev/urandom",
                     "-device", "virtio-rng-pci,rng=rng0,disable-legacy=on"]
         fds = [console.fileno()] if link is None else [console.fileno(), link.fileno()]
+        if second_link is not None:
+            fds.append(second_link.fileno())
         with subprocess.Popen(cmd, pass_fds=fds) as vm:
             console.close()
             try:

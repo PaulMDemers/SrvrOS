@@ -2,6 +2,10 @@
 #include <srvros/dhcp_identity5.h>
 #include <srvros/console.h>
 #include <srvros/net_device.h>
+/* Single-provider test and recovery builds omit the secondary registry. */
+#pragma weak net_device_secondary_mac
+#pragma weak net_device_secondary_send
+#pragma weak net_device_secondary_poll
 #include <srvros/heap.h>
 #include <srvros/net.h>
 #include <srvros/process.h>
@@ -91,6 +95,7 @@ struct net_listener {
     bool loopback;
     bool link_only;
     bool prefix_only;
+    bool secondary;
     bool used;
     uint64_t id;
     uint32_t refs;
@@ -174,6 +179,7 @@ struct udp_socket {
     bool local_only;
     bool link_only;
     bool prefix_only;
+    bool secondary;
     bool used, link_lost;
     uint64_t id;
     uint32_t refs;
@@ -1306,6 +1312,7 @@ static void udp_deliver(uint16_t dst_port,
     uint16_t length) {
     struct udp_socket *socket = find_udp_family(dst_port,SRV_IP6_KEY(remote_ip)?SRV_IP6_ONLY:SRV_IP4_ONLY);
     if(socket && ((socket->local_only && remote_ip!=SRV_IP6_LOOP) ||
+                  ((socket->prefix_only || socket->link_only) && socket->secondary!=SRV_IP6_SECOND(remote_ip)) ||
                   (socket->prefix_only && !ip6_routed_key(remote_ip)) ||
                   (socket->link_only && (remote_ip==SRV_IP6_LOOP || ip6_routed_key(remote_ip))))) return;
     if (socket == 0) {
@@ -1468,6 +1475,7 @@ static struct tcp_connection *alloc_connection(uint16_t local_port,
     const uint8_t *remote_mac) {
     struct net_listener *listener = find_listener_for_port(local_port);
     if (!listener || !(listener->families & (SRV_IP6_KEY(remote_ip)?SRV_IP6_ONLY:SRV_IP4_ONLY)) ||
+        ((listener->prefix_only || listener->link_only) && listener->secondary!=SRV_IP6_SECOND(remote_ip)) ||
         (listener->prefix_only && !ip6_routed_key(remote_ip)) ||
         (listener->link_only && (remote_ip == SRV_IP6_LOOP || ip6_routed_key(remote_ip))) ||
         (listener->loopback && remote_ip != TCP_LOOPBACK && remote_ip != SRV_IP6_LOOP)) {
@@ -1829,7 +1837,7 @@ static void handle_tcp(const uint8_t *,uint16_t,const uint8_t *,uint16_t,uint16_
 #define TCP_LOCAL_SLOTS 32
 struct local_segment {
     uint16_t length;
-    bool ipv6;
+    bool ipv6,secondary;
     uint8_t bytes[ETH_HEADER_SIZE + 40 + 1500];
 };
 static struct local_segment local_segments[TCP_LOCAL_SLOTS];
@@ -1838,7 +1846,7 @@ static unsigned local_head, local_count;
 static bool transmit_tcp(const uint8_t *mac, uint32_t dst, uint8_t *segment,
                          uint16_t length, uint8_t ttl) {
     if(SRV_IP6_KEY(dst) && !ip6_local(dst))
-        return ip6_emit(mac,ip6_address(dst),IP_PROTO_TCP,segment,length,ttl);
+        return ip6_emit(ip6_iface(dst),mac,ip6_address(dst),IP_PROTO_TCP,segment,length,ttl);
     if (dst != TCP_LOOPBACK && !ip6_local(dst)) {
         write_be16(segment + 16, tcp_checksum(local_ip, dst, segment, length));
         return send_ipv4_packet_from(mac, local_ip_bytes, dst, IP_PROTO_TCP, segment, length, ttl);
@@ -1851,6 +1859,7 @@ static bool transmit_tcp(const uint8_t *mac, uint32_t dst, uint8_t *segment,
     struct local_segment *slot = &local_segments[(local_head + local_count) % TCP_LOCAL_SLOTS];
     uint8_t *ip = slot->bytes + ETH_HEADER_SIZE;
     slot->ipv6=ip6_local(dst);
+    slot->secondary=SRV_IP6_SECOND(dst);
     if(slot->ipv6) {
         ip6_header(ip,ip6_address(dst),ip6_address(dst),IP_PROTO_TCP,length,ttl);
         write_be16(segment+16,ip6_sum(ip,IP_PROTO_TCP,segment,length));
@@ -2774,7 +2783,7 @@ void net_handle_ethernet_frame(const uint8_t *frame, uint16_t length) {
     uint16_t ethertype = read_be16(frame + 12);
     if (ethertype == 0x86dd) {
         uint64_t irq=bounded_connection_lock();
-        ip6_receive(frame,length,false);
+        ip6_receive(interfaces,frame,length,false);
         bounded_connection_unlock(irq);
     } else if (ethertype == ETH_TYPE_ARP) {
         handle_arp(frame, length);
@@ -2871,7 +2880,7 @@ static void drain_local_tcp(void) {
             break;
         }
         struct local_segment *slot = &local_segments[local_head];
-        if(slot->ipv6) ip6_receive(slot->bytes,54+slot->length,true);
+        if(slot->ipv6) ip6_receive(&interfaces[slot->secondary],slot->bytes,54+slot->length,true);
         else handle_tcp(slot->bytes, ETH_HEADER_SIZE + 20 + slot->length,
                    slot->bytes + ETH_HEADER_SIZE, 20, slot->length, TCP_LOOPBACK);
         local_head = (local_head + 1) % TCP_LOCAL_SLOTS;
@@ -2904,7 +2913,12 @@ static void net_worker(void *arg) {
             if(!live)continue;
         } else received=probe_worker_device_poll(32,false);
         if(initialized && !managed_worker && !normal_worker_connection && !probe_worker.attempted) {
-            discovery_poll(received==0);
+            discovery_poll(interfaces,received==0);
+            if(interfaces[1].mac) {
+                uint64_t second=net_device_secondary_poll(32,secondary_receive);
+                discovery_poll(&interfaces[1],second==0);
+                received+=second;
+            }
             multicast_poll();
         }
         rx_worker_polls++;
@@ -2921,7 +2935,7 @@ static void net_worker(void *arg) {
          * Check the pre-poll generation under the scheduler lock to avoid a
          * notification lost between the empty poll and blocking. */
         uint64_t now=timer_ticks();
-        uint64_t interval=net_device_rx_wake_ready()?NET_RX_RECOVERY_TICKS:quiet?3:1;
+        uint64_t interval=interfaces[1].mac || report_pending()?1:net_device_rx_wake_ready()?NET_RX_RECOVERY_TICKS:quiet?3:1;
         uint64_t deadline=now>UINT64_MAX-interval?UINT64_MAX:now+interval;
         if(!scheduler_wait_timeout(&rx_wait_queue,rx_signaled,&generation,deadline)) scheduler_yield();
     }
@@ -2940,16 +2954,23 @@ static void net_init_mode(bool quiet) {
         return;
     }
 
-    clear_bytes((uint8_t *)&ip6_config,sizeof(ip6_config));
+    clear_bytes((uint8_t *)interfaces,sizeof(interfaces));
     clear_bytes((uint8_t *)reports,sizeof(reports));
-    legacy_until[0]=legacy_until[1]=0;
-    link_probe.state=DAD_PENDING;
-    prefix_probe.state=DAD_PENDING;
-    rs_sent=0;
-    next_rs=0;
-    ip6_link[0]=0xfe;ip6_link[1]=0x80;
-    copy_bytes(ip6_link+8,local_mac,3);ip6_link[8]^=2;
-    ip6_link[11]=0xff;ip6_link[12]=0xfe;copy_bytes(ip6_link+13,local_mac+3,3);
+    igmp1_until=0;
+    clear_bytes((uint8_t *)legacy_until,sizeof(legacy_until));
+    if(!quiet && !managed_worker && net_device_secondary_mac &&
+       net_device_secondary_poll && net_device_secondary_send)
+        interfaces[1].mac=net_device_secondary_mac();
+    for(unsigned i=0;i<2;i++) {
+        struct ip6_interface *nic=&interfaces[i];
+        const uint8_t *mac=iface_mac(nic);
+        if(!mac) continue;
+        nic->link_probe.state=nic->prefix_probe.state=DAD_PENDING;
+        uint8_t *link=nic->ip6_link;
+        link[0]=0xfe;link[1]=0x80;
+        copy_bytes(link+8,mac,3);link[8]^=2;
+        link[11]=0xff;link[12]=0xfe;copy_bytes(link+13,mac+3,3);
+    }
     initialized = true;
     if (!quiet) console_printf("net: provider=%s\n",net_device_name());
     if (!quiet && managed_worker) console_write("net: IPv4 managed by the wired link service\n");
@@ -4931,8 +4952,12 @@ static int64_t listen_tcp(uint16_t port, uint8_t ttl, bool loopback, bool allow_
 }
 
 int64_t net_listen6(uint16_t port,uint8_t ttl,unsigned mode) {
+    bool secondary=(mode&SRV_BIND_ALT)!=0;
+    if(secondary && !interfaces[1].mac) return SRV_ERR_INVAL;
+    mode&=~SRV_BIND_ALT;
     int64_t handle=listen_tcp(port,ttl,mode==SRV_LISTEN_V6_LOOP,false,
                               mode==SRV_LISTEN_DUAL?SRV_IP_DUAL:SRV_IP6_ONLY);
+    if(handle>=0) find_listener(handle)->secondary=secondary;
     if(handle>=0 && mode==SRV_BIND_V6_PREFIX) find_listener(handle)->prefix_only=true;
     if(handle>=0 && mode==SRV_LISTEN_V6_LINK) find_listener(handle)->link_only=true;
     return handle;
@@ -4997,7 +5022,7 @@ int64_t net_group_option(uint64_t handle,unsigned op,uint32_t value,uint32_t sou
     if(source) {
         if(SRV_IP6_KEY(value)) {
             const uint8_t *a=ip6_address(source);
-            if(!a || a[0]==0xff) return SRV_ERR_INVAL;
+            if(!a || a[0]==0xff || ip6_iface(value)!=ip6_iface(source)) return SRV_ERR_INVAL;
         } else if(SRV_IP6_KEY(source) || source>=0xe0000000u) return SRV_ERR_INVAL;
     }
     if(SRV_IP6_KEY(value)) {
@@ -5025,10 +5050,15 @@ int64_t net_group_option(uint64_t handle,unsigned op,uint32_t value,uint32_t sou
 int64_t net_udp6(uint64_t handle,unsigned mode) {
     struct udp_socket *socket=find_udp_socket(handle);
     if(!socket || socket->local_port) return SRV_ERR_INVAL;
+    bool secondary=(mode&SRV_BIND_ALT)!=0;
+    mode&=~SRV_BIND_ALT;
+    if(secondary && (!interfaces[1].mac || (mode!=SRV_UDP6_LINK && mode!=SRV_BIND_V6_PREFIX)))
+        return SRV_ERR_INVAL;
     if(mode && mode!=SRV_UDP6_ONLY && mode!=SRV_UDP6_LOOP && mode!=SRV_UDP6_LINK && mode!=SRV_BIND_V6_PREFIX)
         return SRV_ERR_INVAL;
     socket->families=mode?SRV_IP6_ONLY:SRV_IP_DUAL;
     socket->local_only=mode==SRV_UDP6_LOOP;
+    socket->secondary=secondary;
     socket->link_only=mode==SRV_UDP6_LINK;
     socket->prefix_only=mode==SRV_BIND_V6_PREFIX;
     return 0;
@@ -5103,6 +5133,7 @@ int64_t net_udp_send_checked(uint64_t socket_id,
         if(!(socket->families&SRV_IP6_ONLY) || length>1452) return SRV_ERR_INVAL;
         uint8_t mac[6];
         uint16_t source=socket->local_port;
+        struct ip6_interface *nic=ip6_iface(remote_ip);
         int64_t rc=ip6_route(remote_ip,mac,dontwait);
         if(rc) return rc;
         if(!transfer_current(transfer) || find_udp_socket(socket_id)!=socket ||
@@ -5113,19 +5144,22 @@ int64_t net_udp_send_checked(uint64_t socket_id,
         copy_bytes(udp+8,buffer,length);
         const uint8_t *dst=ip6_address(remote_ip);
         if(dst[0]==0xff) {
-            if(socket->group_hops && !ip6_emit(mac,dst,IP_PROTO_UDP,udp,length+8,socket->group_hops))
+            if(socket->group_hops && !ip6_emit(nic,mac,dst,IP_PROTO_UDP,udp,length+8,socket->group_hops))
                 return -1;
-            if(socket->group_loop && udp_member(find_udp_family(remote_port,SRV_IP6_ONLY),remote_ip,SRV_IP6_LINK))
-                udp_deliver(remote_port,SRV_IP6_LINK,source,buffer,length);
+            if(socket->group_loop) {
+                uint32_t self=ip6_intern(nic,ip6_wide(dst)?nic->ip6_config.address:nic->ip6_link,true);
+                if(self && udp_member(find_udp_family(remote_port,SRV_IP6_ONLY),remote_ip,self))
+                    udp_deliver(remote_port,self,source,buffer,length);
+            }
             return length;
         }
         if(!ip6_local(remote_ip))
-            return ip6_emit(mac,dst,IP_PROTO_UDP,udp,length+8,64)?(int64_t)length:-1;
+            return ip6_emit(nic,mac,dst,IP_PROTO_UDP,udp,length+8,64)?(int64_t)length:-1;
         ip6_header(ip,dst,dst,IP_PROTO_UDP,length+8,64);
         uint16_t sum=ip6_sum(ip,IP_PROTO_UDP,udp,length+8);
         write_be16(udp+6,sum?sum:0xffff);
         uint64_t irq=bounded_connection_lock();
-        ip6_receive(frame,62+length,true);
+        ip6_receive(nic,frame,62+length,true);
         bounded_connection_unlock(irq);
         return length;
     }
@@ -5269,7 +5303,9 @@ int64_t net_sockname(uint64_t handle, uint32_t *ip_out, uint16_t *port_out) {
         }
         *ip_out = SRV_IP6_KEY(connection->remote_ip) ?
             (connection->remote_ip==SRV_IP6_LOOP?SRV_IP6_LOOP:
-             ip6_global(ip6_address(connection->remote_ip))?SRV_IP6_PREFIX_ADDR:SRV_IP6_LINK) :
+             ip6_global(ip6_address(connection->remote_ip))?
+             (SRV_IP6_SECOND(connection->remote_ip)?SRV_IP6_ALT_PREFIX:SRV_IP6_PREFIX_ADDR):
+             (SRV_IP6_LINK|(connection->remote_ip&SRV_IP6_ALT))) :
             connection->remote_ip == TCP_LOOPBACK ? TCP_LOOPBACK : local_ip;
         *port_out = connection->local_port;
         return 0;
@@ -5403,7 +5439,7 @@ int64_t net_connect_try(uint32_t remote_ip, uint16_t remote_port) {
     if(SRV_IP6_KEY(remote_ip)) {
         struct ip6_peer *peer=ip6_peer(remote_ip);
         if(peer && peer->address[0]==0xff) return SRV_ERR_INVAL;
-        if(peer && !ip6_local(remote_ip) && (!ip6_global(peer->address) || ip6_direct(peer->address)) &&
+        if(peer && !ip6_local(remote_ip) && (!ip6_global(peer->address) || ip6_direct(ip6_iface(remote_ip),peer->address)) &&
            !__atomic_load_n(&peer->resolved,__ATOMIC_ACQUIRE)) return SRV_ERR_AGAIN;
         if(ip6_route(remote_ip,remote_mac,true)) return -1;
     } else if ((remote_ip >> 24) == 127 && remote_ip != TCP_LOOPBACK) return -1;

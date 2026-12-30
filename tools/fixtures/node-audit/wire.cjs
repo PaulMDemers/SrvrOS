@@ -114,6 +114,10 @@ async function main () {
   assert.equal((await once(four, 'message'))[0].toString(), 'close6')
   legacy.close()
   assert.equal((await once(four, 'message'))[0].toString(), 'close4')
+  four.dropMembership('239.1.2.3')
+  four.addMembership('239.1.2.4')
+  console.log('v1 joined')
+  assert.equal((await once(four, 'message'))[0].toString(), 'done')
   four.close()
   console.log('wire passed')
 }

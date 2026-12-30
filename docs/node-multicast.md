@@ -1,5 +1,8 @@
 # Node.js address discovery and multicast (M62.5)
 
+See [M62.6](node-interfaces.md) for the subsequent two-link implementation
+and updated query behavior. The limits below describe the M62.5 build.
+
 The [M62.4 audit](node-routing.md) used unsolicited router advertisements
 and application-level membership filtering. M62.5 adds active router
 discovery, tentative address checks, membership reports and source-specific

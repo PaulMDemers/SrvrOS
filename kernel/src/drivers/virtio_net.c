@@ -98,6 +98,7 @@ static bool reap_tx(void) {
 static bool provider_send(void *context,const uint8_t *frame,uint16_t length) {
     (void)context; return virtio_net_send_frame(frame,length);
 }
+static uint64_t poll_frames(void *context,uint64_t budget,net_receive_fn receive);
 static uint64_t provider_poll(void *context,uint64_t budget,bool verbose) {
     (void)context; return virtio_net_poll(budget,verbose);
 }
@@ -138,7 +139,7 @@ bool virtio_net_init(void) {
     }
     if(!virtio_pci_start(device)) { fail(); return false; }
     struct net_device_ops ops={.name="virtio-net",.priority=90,.send=provider_send,
-        .poll=provider_poll,.link=provider_link};
+        .poll=provider_poll,.poll_scoped=poll_frames,.link=provider_link};
     for(unsigned i=0;i<6;i++) ops.mac[i]=mac[i];
     __atomic_store_n(&ready,true,__ATOMIC_RELEASE);
     if(!net_device_register(&ops)) { fail(); return false; }
@@ -173,6 +174,10 @@ out:
 }
 uint64_t virtio_net_poll(uint64_t budget,bool verbose) {
     (void)verbose;
+    return poll_frames(NULL,budget,net_handle_ethernet_frame);
+}
+static uint64_t poll_frames(void *context,uint64_t budget,net_receive_fn receive) {
+    (void)context;
     if(!budget || __atomic_test_and_set(&polling,__ATOMIC_ACQUIRE)) return 0;
     if(budget>SLOTS) budget=SLOTS;
     uint64_t count=0;
@@ -198,7 +203,7 @@ uint64_t virtio_net_poll(uint64_t budget,bool verbose) {
         if(!post_rx(s)) { fail(); release(); access_end(scope); break; }
         release(); access_end(scope);
         count++;
-        if(length) net_handle_ethernet_frame(packet,length);
+        if(length) receive(packet,length);
     }
     __atomic_clear(&polling,__ATOMIC_RELEASE);
     return count;
