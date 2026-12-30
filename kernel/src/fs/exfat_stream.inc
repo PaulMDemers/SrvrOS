@@ -123,11 +123,11 @@ static int stream_preflight(struct exfat_mount *m,const char *path,uint64_t payl
     if(!v->cluster_size || v->cluster_size>STREAM_MAX_CLUSTER)return SRV_ERR_NOTSUP;
     if(!reserve_mutation(m,path,files,0))return SRV_ERR_NOMEM;
     uint64_t io_bytes=allocation_bitmap_io_bytes(v);if(!io_bytes)return SRV_ERR_IO;
-    uint8_t *bits=kmalloc(io_bytes);if(!bits)return SRV_ERR_NOMEM;
-    if(!bitmap_transfer(v,bits,NULL,0,io_bytes)){kfree(bits);return SRV_ERR_IO;}
+    uint8_t *bits=work_get(v,io_bytes,false);if(!bits)return SRV_ERR_NOMEM;
+    if(!bitmap_transfer(v,bits,NULL,0,io_bytes)){work_put(v,bits);return SRV_ERR_IO;}
     uint64_t max=allocation_bitmap_bytes(v)*8;if(max>v->cluster_count)max=v->cluster_count;
     uint64_t free=0;for(uint64_t i=0;i<max;i++)if(!bitmap_bit_is_set(bits,i))free++;
-    kfree(bits);
+    work_put(v,bits);
     /* reserve_mutation sized this mount's serialization buffer for the
      * pending change. Portable mounts have no sidecar. The VFS-wide limit
      * can exceed the entire capacity of a small volume. */
@@ -194,13 +194,15 @@ int64_t exfat_stream_create_owned(const char *path,uint64_t mode,uint64_t uid,ui
     struct stream_lease *h=stream_reserve();if(!h){result=SRV_ERR_NFILE;goto out;}
     int pre=stream_preflight(m,path,0,1);if(pre){result=pre;h->active=false;goto out;}
     struct mutation_scope scope;stream_mutation_depth++;
-    bool begun=mutation_begin(m,&scope,path,1,0,"stream-create"),ok=false;
+    bool retry=false;
+    bool begun=mutation_begin_result(m,&scope,path,1,0,(struct mutation_growth){0},
+                                     &retry,"stream-create"),ok=false;
     if(begun) {
         ok=create_file(path,NULL,0,mode,uid,gid) && !m->volume.write_blocked && exfat_sync_mount_metadata(m);
         ok=mutation_end(&scope,ok);
     }
     stream_mutation_depth--;
-    if(!ok){h->active=false;result=SRV_ERR_IO;goto out;}
+    if(!ok){h->active=false;result=retry?SRV_ERR_NOMEM:SRV_ERR_IO;goto out;}
     uint64_t i;struct exfat_mount *actual=find_mount_and_index_for_file(path,&i);
     if(actual!=m || !stream_bind(h,m,i,true)){h->active=false;result=SRV_ERR_IO;goto out;}
     result=stream_token(h);
@@ -220,8 +222,13 @@ static int64_t stream_append_data(struct stream_lease *h,const void *buffer,uint
     uint32_t last=0,first=0;bool contiguous=true;
     if(old_clusters && !stream_cluster(h,old_clusters-1,&last)){result=SRV_ERR_IO;goto out;}
     struct mutation_scope scope;stream_mutation_depth++;
-    if(!mutation_begin(h->mount,&scope,path,0,0,"stream-append")) {
-        stream_mutation_depth--;h->failed=true;result=SRV_ERR_IO;goto out;
+    bool retry=false;
+    struct mutation_growth request={.payload=f->size%v->cluster_size+length};
+    if(!mutation_begin_result(h->mount,&scope,path,0,0,request,&retry,"stream-append")) {
+        stream_mutation_depth--;
+        if (!retry) h->failed=true;
+        result=retry?SRV_ERR_NOMEM:SRV_ERR_IO;
+        goto out;
     }
     bool ok=true;
     if(added && !allocate_clusters(v,added,&first,&contiguous))ok=false;

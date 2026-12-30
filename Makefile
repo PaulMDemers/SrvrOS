@@ -2773,6 +2773,16 @@ test-exfat-crash: build/tests/exfat-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_crash.py --driver $<
 test-core: test-exfat-crash
 
+LIVE_GROWTH_SOURCES := tools/test_live_growth.c kernel/src/block_ram.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c
+build/tests/live-growth$(HOST_EXE): $(LIVE_GROWTH_SOURCES) $(FS_HEADERS) $(KERNEL_HEADERS) kernel/src/fs/exfat_stream.inc kernel/src/fs/exfat_range.inc kernel/src/fs/sidecar_audit.inc $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_EXFAT_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(LIVE_GROWTH_SOURCES) -Wl,--gc-sections -o $@
+.PHONY: test-live-growth
+test-live-growth: build/tests/live-growth$(HOST_EXE)
+	$(PYTHON) -c "import sys; sys.path.insert(0,'tools'); from test_storage_leases import empty_image; from pathlib import Path; Path('build/tests/live-growth.exfat').write_bytes(empty_image(4*1024*1024,cluster_shift=4).data)"
+	$< build/tests/live-growth.exfat
+test-core: test-live-growth
+
 .PHONY: test-exfat-growth
 test-exfat-growth: build/tests/exfat-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_crash.py --driver $< --growth --output build/review/allocation-growth/crash

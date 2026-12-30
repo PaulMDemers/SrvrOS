@@ -1769,7 +1769,7 @@ For live RAM reclamation, run these focused host tests from the repository root.
 
 ```sh
 tools/host-env.sh make test-posix-capture build/tests/exfat-nofat-host build/tests/exfat-driver
-tools/host-env.sh make test-vfs-time test-exfat-growth
+tools/host-env.sh make test-vfs-time test-exfat-growth test-live-growth
 build/tests/exfat-nofat-host
 tools/host-env.sh python3 tools/test_installed_root_exfat.py --driver build/tests/exfat-driver --output build/review/installed-root-host
 ```
@@ -1788,6 +1788,18 @@ growth tests disable heap allocation after mount, extend the root or a
 subdirectory, create a directory and repeatedly replace the metadata
 sidecar. They remount and check permissions, file contents and the
 allocation graph.
+
+`make test-live-growth` runs the RAM overlay, block cache, exFAT and VFS
+together on a disposable 8 KiB-cluster volume. It caps physical frames
+after mount and setup, creates directories until admission refuses, then
+checks the dirty bit and counts writes across repeated refusals. Deleting
+a directory must permit another creation with the heap disabled. The test
+repeats that cycle 32 times. It restores frame availability and retries
+a file creation, a stream append and an in-place edit. Long names
+force directory and sidecar growth across clusters. The test also denies
+heap allocation during table expansion, retries, then remounts and checks
+the contents and allocation graph. An injected failure of the dirty marker
+must still block writes and release unused temporary frames.
 
 The RAM fixture uses the block cache and exFAT release code with all eight
 test frames occupied and heap allocation disabled. The FAT and bitmap

@@ -49,6 +49,13 @@ struct block_device {
      * No content changes and no retained pointer into the caller's map. */
     bool (*prepare_metadata)(struct block_device *device, const uint8_t *map,
                              uint64_t pages, uint64_t spare_pages);
+    /* Optional paired callbacks under exclusive filesystem ownership.
+     * Before dirty marking, hold fresh frames for ordinary payloads and
+     * supplement the protected metadata reserve. Release unused frames
+     * on every outer exit, including a failed dirty marker. */
+    bool (*begin_growth)(struct block_device *device, uint64_t payload_pages,
+                         uint64_t metadata_pages);
+    void (*end_growth)(struct block_device *device);
     /* Back new directory or internal metadata bytes. Ordinary data writes
      * must never consume the emergency frames reserved during admission. */
     bool (*prepare_growth)(struct block_device *device, uint64_t offset, uint64_t length);

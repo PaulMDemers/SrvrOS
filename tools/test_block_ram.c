@@ -291,8 +291,28 @@ static void growth_pressure(void) {
         d->reclaim(d,at,span);
         assert(used==6 && irq_enabled);
     }
-    /* Mix a normal allocation and borrowed pages in a failed reservation. */
+    /* A transaction can top up the reserve, but the two budgets must
+     * remain isolated even after a failed multi-page transfer. */
     limit=8;
+    assert(d->begin_growth && d->end_growth);
+    assert(!d->begin_growth(d,UINT64_MAX,1) && !d->begin_growth(d,1,UINT64_MAX));
+    assert(!d->begin_growth(d,2,5) && used==6);
+    assert(d->begin_growth(d,1,5) && used==8);
+    assert(!d->begin_growth(d,0,0));
+    uint8_t pair[2]={1,2};
+    assert(!d->write(d,at-1,pair,2)); /* return the payload credit */
+    assert(!d->prepare_growth(d,at,span+PMM_FRAME_SIZE+1));
+    assert(d->prepare_growth(d,at,span+PMM_FRAME_SIZE));
+    assert(!d->prepare_growth(d,at-1,1)); /* payload credit is protected */
+    assert(d->write(d,at-1,&byte,1));
+    d->end_growth(d);
+    assert(used==8);
+    d->reclaim(d,at-PMM_FRAME_SIZE,span+2*PMM_FRAME_SIZE);
+    assert(used==6);
+    assert(d->begin_growth(d,2,4) && used==8);
+    d->end_growth(d);
+    assert(used==6 && irq_enabled);
+    /* Mix a normal allocation and borrowed pages in a failed reservation. */
     assert(!d->prepare_growth(d,at,span+2*PMM_FRAME_SIZE+1) && used==6);
     assert(d->prepare_growth(d,at,span+2*PMM_FRAME_SIZE) && used==8);
     d->reclaim(d,at,span+2*PMM_FRAME_SIZE);
