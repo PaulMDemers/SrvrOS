@@ -1676,15 +1676,61 @@ static bool write_volume_flags(struct exfat_volume *volume, uint16_t flags) {
     return volume_flush(volume);
 }
 static bool reserve_mutation(struct exfat_mount *,const char *,uint64_t,uint64_t);
+struct mutation_growth {
+    uint64_t payload; /* Full replacement or range including the first cluster offset. */
+    bool relocate;
+};
+
+/* Size the COW sidecar from the current namespace while the outer owner
+ * excludes changes. Allow a full new/replaced record and a parent update.
+ * Its scratch buffer is overwritten by the real serialization later.
+ * Growth leaves room for another replacement so that deletion can still
+ * make progress even if the old sidecar came from the immutable image. */
+static bool begin_live_growth(struct exfat_mount *m, uint64_t files, uint64_t dirs,
+                              struct mutation_growth request) {
+    struct exfat_volume *v = &m->volume;
+    struct block_device *device = v->device;
+    if (!device->begin_growth) return true;
+    if (!device->end_growth || !device->prepare_growth || !v->cluster_size) return false;
+    uint64_t page = BLOCK_PREPARE_PAGE_BYTES;
+    uint64_t per_cluster = (v->cluster_size + page - 1) / page;
+    if (v->cluster_size > page ? v->cluster_heap_offset_bytes % page :
+        v->cluster_heap_offset_bytes % v->cluster_size) ++per_cluster;
+    uint64_t data = clusters_for_size(v, request.payload);
+    if (data > v->cluster_count) return false;
+    bool new_entry = files || dirs || request.relocate;
+    uint64_t growth = dirs + new_entry; /* new directory contents and parent extension */
+    if (!m->portable) {
+        uint64_t bytes = 16;
+        for (uint64_t i = 0; i < vfs_count(); ++i) {
+            const struct vfs_node *node = vfs_node_at(i);
+            if (!node || !path_under_mount(m, node->path) ||
+                metadata_path_is_internal(m, node->path)) continue;
+            if (!serialize_metadata_record(m->metadata_buffer, m->metadata_capacity,
+                                           &bytes, node)) return false;
+        }
+        bytes += 2 * (EXFAT_MAX_PATH + 8 * 21 + 1);
+        uint64_t replace = clusters_for_size(v, bytes) + 1; /* possible meta.tmp directory extension */
+        growth += replace;
+        if (new_entry || data) growth += replace;
+        char directory[EXFAT_MAX_PATH];
+        if (!metadata_directory_path(m, directory, sizeof(directory))) return false;
+        if (!vfs_lookup(directory)) growth += 2; /* .srvros and its parent */
+    }
+    return device->begin_growth(device, data * per_cluster, growth * per_cluster);
+}
+
 static bool mutation_begin_result(struct exfat_mount *mount, struct mutation_scope *scope,
-    const char *path,uint64_t files,uint64_t dirs,bool *retryable,const char *operation) {
+    const char *path,uint64_t files,uint64_t dirs,struct mutation_growth request,
+    bool *retryable,const char *operation) {
     if(!fs_enter(&scope->access))return false;
     if(!mount || !mount->used)goto denied;
     struct exfat_volume *volume = &mount->volume;
     struct block_device *parent = block_parent(volume->device);
     if (volume->image || !block_device_online(volume->device) || !volume->device->write ||
         !parent || !parent->flush || volume->write_blocked) goto denied;
-    if(!reserve_mutation(mount,path,files,dirs)) {
+    if(!reserve_mutation(mount,path,files,dirs) ||
+       (!volume->mutation_depth && !begin_live_growth(mount,files,dirs,request))) {
         /* Capacity/heap reservation has no media effects. Only an admitted,
          * clean outer operation can promise this before dirty marking. */
         if(retryable && !volume->mutation_depth && !(volume->flags & 2u)) *retryable=true;
@@ -1699,6 +1745,7 @@ static bool mutation_begin_result(struct exfat_mount *mount, struct mutation_sco
         if (!write_volume_flags(volume, (volume->flags | 2u) & ~8u)) {
             volume->write_blocked = true;
             cost_end(&volume->cost,false);
+            if (volume->device->begin_growth) volume->device->end_growth(volume->device);
             goto denied;
         }
     }
@@ -1710,7 +1757,7 @@ denied:
 }
 static bool mutation_begin(struct exfat_mount *mount, struct mutation_scope *scope,
     const char *path,uint64_t files,uint64_t dirs,const char *operation) {
-    return mutation_begin_result(mount,scope,path,files,dirs,NULL,operation);
+    return mutation_begin_result(mount,scope,path,files,dirs,(struct mutation_growth){0},NULL,operation);
 }
 static bool mutation_end_result(struct mutation_scope *scope, bool ok, bool *retryable) {
     struct exfat_volume *volume = scope->volume;
@@ -1729,7 +1776,11 @@ static bool mutation_end_result(struct mutation_scope *scope, bool ok, bool *ret
     if (retryable) *retryable = !ok && !volume->mutation_depth &&
         !volume->mutation_written && !volume->write_blocked && !(volume->flags & 2u) &&
         block_device_online(volume->device);
-    if(!volume->mutation_depth) { mutation_reads_reset(NULL);cost_end(&volume->cost,ok); }
+    if (!volume->mutation_depth) {
+        mutation_reads_reset(NULL);
+        cost_end(&volume->cost,ok);
+        if (volume->device->begin_growth) volume->device->end_growth(volume->device);
+    }
     fs_leave(&scope->access);
     return ok;
 }
@@ -2265,26 +2316,26 @@ static enum append_result append_file(struct exfat_file *file,const char *path,
             struct exfat_file *other=file_slot(&mounts[m],i);
             if(other!=file && path_slot(&mounts[m],i)[0] && other->first_cluster==file->first_cluster)return APPEND_FALLBACK;
         }
-    uint8_t *buffer=kmalloc(16384);if(!buffer)return APPEND_FAILED;
+    uint8_t *buffer=work_get(v,16384,false);if(!buffer)return APPEND_FAILED;
     uint64_t checked=0;uint32_t last=file->first_cluster;
     while(checked<file->size) {
-        uint64_t base;if(!cluster_offset(v,last,&base)){kfree(buffer);return APPEND_FAILED;}
+        uint64_t base;if(!cluster_offset(v,last,&base)){work_put(v,buffer);return APPEND_FAILED;}
         uint64_t bytes=file->size-checked;if(bytes>v->cluster_size)bytes=v->cluster_size;
         for(uint64_t n=0;n<bytes;) {
             uint64_t count=bytes-n;if(count>16384)count=16384;
             bool proof_saved=sync_prefix_proof;sync_prefix_proof=!metadata_syncing;
             bool read_ok=volume_read(v,base+n,buffer,count);sync_prefix_proof=proof_saved;
-            if(!read_ok){kfree(buffer);return APPEND_FAILED;}
-            for(uint64_t j=0;j<count;j++)if(buffer[j]!=data[checked+n+j]){kfree(buffer);return APPEND_FALLBACK;}
+            if(!read_ok){work_put(v,buffer);return APPEND_FAILED;}
+            for(uint64_t j=0;j<count;j++)if(buffer[j]!=data[checked+n+j]){work_put(v,buffer);return APPEND_FALLBACK;}
             n+=count;
         }
         checked+=bytes;
         if(checked<file->size) {
             if(file->no_fat_chain)last++;
-            else if(!next_cluster(v,last,&last) || last>=EXFAT_FAT_CHAIN_END){kfree(buffer);return APPEND_FAILED;}
+            else if(!next_cluster(v,last,&last) || last>=EXFAT_FAT_CHAIN_END){work_put(v,buffer);return APPEND_FAILED;}
         }
     }
-    kfree(buffer);
+    work_put(v,buffer);
     if(v->cost.active && !metadata_syncing)v->cost.operation="append";
     uint64_t clusters=clusters_for_size(v,size),added=clusters-file->allocated_clusters;
     uint32_t first=0;bool contiguous=true;
@@ -4733,7 +4784,8 @@ static bool write_file_mode_result(const char *path, const uint8_t *data, uint64
     if (!valid_ascii_basename(path) || !mutation_shape(path,size) || (!data && size) ||
         (!find_file(path) && vfs_ascii_name_conflicts(path, NULL))) return false;
     struct mutation_scope scope;
-    if (!mutation_begin_result(find_mount_for_path(path), &scope, path, find_file(path)?0:1, 0, retryable,"write")) return false;
+    if (!mutation_begin_result(find_mount_for_path(path), &scope, path, find_file(path)?0:1, 0,
+        (struct mutation_growth){.payload=size}, retryable,"write")) return false;
     return mutation_end_result(&scope, mutation_capacity(find_mount_for_path(path), path,
         find_file(path) ? 0 : 1, 0) && exfat_write_file_impl(path, data, size,mode,uid,gid), retryable);
 }
@@ -4782,7 +4834,8 @@ bool exfat_rename(const char *old_path, const char *new_path) {
     if (!old_path || !valid_ascii_basename(new_path) || !mutation_shape(new_path,0) || vfs_ascii_name_conflicts(new_path, old_path) ||
         exfat_stream_busy(old_path,true) || exfat_stream_busy(new_path,true)) return false;
     struct mutation_scope scope;
-    if (!mutation_begin(find_mount_for_path(old_path), &scope, old_path, 0, 0,"rename")) return false;
+    if (!mutation_begin_result(find_mount_for_path(old_path), &scope, old_path, 0, 0,
+        (struct mutation_growth){.relocate=true}, NULL,"rename")) return false;
     return mutation_end(&scope, mutation_capacity(find_mount_for_path(old_path), old_path, 0, 0) &&
         exfat_rename_impl(old_path, new_path));
 }

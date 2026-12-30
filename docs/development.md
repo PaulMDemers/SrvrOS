@@ -73,8 +73,23 @@ refill the reserve before returning to the frame allocator.
 Two reusable 16 KiB buffers cover common allocation and directory work.
 The mount prepares file and directory tables, serialization buffers and
 shared VFS capacity for up to 16 more nodes. Other mounts can use the
-VFS slots. Larger operations, repeated growth without reclamation and
-requests beyond this capacity can still run out of memory.
+VFS slots. Later requests recheck and grow these tables before writing.
+
+Before setting the dirty bit, the live filesystem estimates the frames
+needed for the outer operation. It counts touched payload clusters, a
+possible directory extension, and the current serialized metadata plus
+space for changed records. Growth also budgets another sidecar replacement
+to leave room for deletion. The RAM disk temporarily allocates payload
+frames and any shortfall in the metadata reserve. Nested sidecar work
+shares the outer reservation. Unused temporary frames return to the
+allocator at the end of the operation.
+
+If the reservation fails, no disk bytes change. The volume remains writable
+and a caller can retry after reclaiming memory. An append stream keeps its
+handle on this refusal. The estimate is conservative. For example, a
+whole-file rewrite budgets the complete replacement even when the eventual
+write can reuse a prefix. Large sidecars and other allocations can still
+exceed available RAM. A real write or flush failure still requires recovery.
 
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.

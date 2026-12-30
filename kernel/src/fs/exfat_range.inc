@@ -71,7 +71,12 @@ int64_t exfat_range(const struct vfs_node *node,struct file_cursor *cursor,
     if (existing) {
         struct mutation_scope scope;
         bool writing=op==RANGE_WRITE;
-        if (writing && !mutation_begin(m,&scope,node->path,0,0,"range-write")) goto out;
+        bool retry=false;
+        struct mutation_growth request={.payload=pos%v->cluster_size+existing};
+        if (writing && !mutation_begin_result(m,&scope,node->path,0,0,request,&retry,"range-write")) {
+            if (retry) result=SRV_ERR_NOMEM;
+            goto out;
+        }
         enum exfat_io_phase previous=v->io_phase;
         v->io_phase=EXFAT_IO_DATA;
         bool ok=true;

@@ -15,6 +15,10 @@ struct ram_copy {
     uint64_t size;
     union { uint8_t *bytes; const uint8_t *base; };
     uint64_t spare_head, spare_count, spare_target;
+    /* Temporary frames belong to one outer mutation. Only the payload
+     * allowance may be spent by ordinary writes. */
+    uint64_t pending_head, pending_count, payload_left;
+    bool growth_active;
     /* Zero selects the boot image. Reclaimed pages read as zeros even
      * when the boot image held file data at the same offset. */
     uint64_t pages[];
@@ -72,32 +76,81 @@ static bool needs_page(const struct ram_copy *ram, const uint8_t *map, uint64_t 
 }
 /* A free frame stores its own link. No extra heap operation is needed on
  * exhaustion. Releasing a sidecar replenishes the next replacement. */
+static void push_frame(uint64_t *head, uint64_t frame) {
+    *(uint64_t *)pmm_phys_to_virt(frame) = *head;
+    *head = frame;
+}
+static uint64_t pop_frame(uint64_t *head) {
+    uint64_t frame = *head;
+    *head = *(uint64_t *)pmm_phys_to_virt(frame);
+    return frame;
+}
 static void park_frame(struct ram_copy *ram, uint64_t frame) {
-    *(uint64_t *)pmm_phys_to_virt(frame) = ram->spare_head;
-    ram->spare_head = frame;
+    push_frame(&ram->spare_head, frame);
     ++ram->spare_count;
 }
 static uint64_t take_frame(struct ram_copy *ram) {
-    uint64_t frame = ram->spare_head;
-    ram->spare_head = *(uint64_t *)pmm_phys_to_virt(frame);
     --ram->spare_count;
-    return frame;
+    return pop_frame(&ram->spare_head);
 }
+
+/* The mount owns this overlay across begin/end. Build the temporary list
+ * privately so a large payload never requires one long IRQ-off interval.
+ * Each PMM call serializes its own frame. */
+static bool overlay_begin_growth(struct block_device *device, uint64_t payload, uint64_t metadata) {
+    if (!range(device, 0, 0) || device->offline) return false;
+    struct ram_copy *ram = device->private_data;
+    uint64_t pages = (ram->size + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
+    if (ram->growth_active || metadata > pages || payload > pages - metadata) return false;
+    uint64_t need = payload + (metadata > ram->spare_count ? metadata - ram->spare_count : 0);
+    uint64_t head = 0;
+    for (uint64_t i = 0; i < need; ++i) {
+        uint64_t frame = pmm_alloc_frames(1);
+        if (!frame) {
+            while (head) pmm_free_frame_range(pop_frame(&head), 1);
+            return false;
+        }
+        push_frame(&head, frame);
+    }
+    ram->pending_head = head;
+    ram->pending_count = need;
+    ram->payload_left = payload;
+    ram->growth_active = true;
+    return true;
+}
+static void overlay_end_growth(struct block_device *device) {
+    struct ram_copy *ram = device->private_data;
+    uint64_t head = ram->pending_head;
+    ram->pending_head = ram->pending_count = ram->payload_left = 0;
+    ram->growth_active = false;
+    while (head) pmm_free_frame_range(pop_frame(&head), 1);
+}
+
 static bool reserve_pages(struct ram_copy *ram, uint64_t first, uint64_t end,
                           const uint8_t *map, bool growth) {
     uint64_t initial_spares = ram->spare_count;
+    uint64_t initial_pending = ram->pending_count, initial_payload = ram->payload_left;
     uint64_t pending = 0;
     for (uint64_t i = first; i < end; ++i) {
         if (!needs_page(ram, map, i)) continue;
-        uint64_t frame = pmm_alloc_frames(1);
+        uint64_t frame;
+        if (growth ? ram->pending_count > ram->payload_left : ram->payload_left != 0) {
+            frame = pop_frame(&ram->pending_head);
+            --ram->pending_count;
+            if (!growth) --ram->payload_left;
+        } else frame = pmm_alloc_frames(1);
         if (!frame && growth && ram->spare_count) frame = take_frame(ram);
         if (!frame) {
             while (pending) {
                 uint64_t next = *(uint64_t *)pmm_phys_to_virt(pending);
                 if (ram->spare_count < initial_spares) park_frame(ram, pending);
-                else pmm_free_frame_range(pending, 1);
+                else if (ram->pending_count < initial_pending) {
+                    push_frame(&ram->pending_head, pending);
+                    ++ram->pending_count;
+                } else pmm_free_frame_range(pending, 1);
                 pending = next;
             }
+            ram->payload_left = initial_payload;
             return false;
         }
         *(uint64_t *)pmm_phys_to_virt(frame) = pending;
@@ -217,6 +270,8 @@ struct block_device *block_register_boot_ram(const char *name, const uint8_t *da
     struct ram_copy *ram = kmalloc(sizeof(*ram) + pages * sizeof(*ram->pages));
     if (!ram) return NULL;
     ram->spare_head = ram->spare_count = ram->spare_target = 0;
+    ram->pending_head = ram->pending_count = ram->payload_left = 0;
+    ram->growth_active = false;
     ram->base = data;
     ram->size = size;
     for (uint64_t i = 0; i < pages; ++i) ram->pages[i] = 0;
@@ -225,6 +280,8 @@ struct block_device *block_register_boot_ram(const char *name, const uint8_t *da
     device->flush = ram_flush;
     device->reclaim = overlay_reclaim;
     device->prepare_metadata = overlay_prepare_metadata;
+    device->begin_growth = overlay_begin_growth;
+    device->end_growth = overlay_end_growth;
     device->prepare_growth = overlay_prepare_growth;
     return device;
 }

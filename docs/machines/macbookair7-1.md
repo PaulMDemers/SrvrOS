@@ -3,6 +3,32 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Sustained live filesystem growth
+
+2026-12-29. Based on OS `885ef1724`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/live-growth-admission`, live exFAT holds payload
+frames separately from metadata backing before marking the disk dirty.
+A failed reservation leaves the writable mount clean. A genuine marker
+failure still quarantines it. Whole-file admission budgets the entire
+replacement, so a prefix-preserving append may be refused early.
+
+With physical frame availability capped after setup, the host RAM overlay
+created 13 directories before a clean refusal. After deletion it completed
+32 more create/delete cycles with the heap disabled. It retried a file
+creation, stream append and in-place edit, recovered from a refused table
+expansion, and added 56 long names across directory and sidecar cluster
+boundaries. Remount verified the contents, permissions and allocation
+graph. RAM and combined address and undefined-behavior sanitizer checks
+passed, along with stream allocation tests and 493 simulated exFAT
+growth, retirement and recovery fault cases.
+
+The 512 MiB diskless Q35 guest passed the desktop smoke. Both large-file
+cycles used 306, then 3770, then 306 general frames. The interleaved delete
+returned 256 frames with the neighbouring file intact. The AHCI viewer
+test mounted the attached disk without RAM reservations and passed.
+No physical media or native boot was tested.
+
 ## Live directory growth and metadata replacement
 
 2026-12-29. Based on OS `546ec1346`, Apps `ad5f2b9`, UI `7ddcbd3e6`
