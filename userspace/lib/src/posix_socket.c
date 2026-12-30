@@ -143,6 +143,9 @@ static int fill_sockaddr(uint32_t ip,
     return 0;
 }
 
+static bool secondary_ipv4(struct srv_alt_ipv4 *info) {
+    return !srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,SRV_IP4_ALT_INFO,(long)info) && info->address;
+}
 static bool secondary_interface(void) {
     unsigned char mac[16];
     return !srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,SRV_IP6_ALT_MAC,(long)mac);
@@ -846,6 +849,10 @@ int bind(int fd, const struct sockaddr *addr, socklen_t addrlen) {
         if(srv_syscall3(SYS_NET_IPV6,SRV_IP6_UDP,socket->listener_fd,mode)<0) { errno=EINVAL;return -1; }
     }
     if (socket->type == SOCK_DGRAM) {
+        if(socket->domain==AF_INET && ip && ip!=INADDR_LOOPBACK && !IN_MULTICAST(ip) &&
+           ip!=UINT32_MAX && srv_syscall3(SYS_NET_IPV6,SRV_IP4_BIND,socket->listener_fd,ip)<0) {
+            errno=EADDRNOTAVAIL;return -1;
+        }
         long result = socket->listener_fd < 0 ? -1 : srv_net_udp_bind(socket->listener_fd, port);
         if (result < 0) {
             errno = result == SRV_ERR_ACCES ? EACCES : EADDRINUSE;
@@ -901,6 +908,11 @@ int listen(int fd, int backlog) {
                  socket->loopback ? SRV_LISTEN_V6_LOOP :
                  socket->bind_ip ? SRV_BIND_V6_PREFIX : socket->v6only ? SRV_LISTEN_V6 : SRV_LISTEN_DUAL;
     if(SRV_IP6_SECOND(socket->bind_ip)) scoped|=SRV_BIND_ALT;
+    if(socket->domain==AF_INET && !socket->loopback && socket->bind_ip) {
+        struct srv_alt_ipv4 alt;
+        if(secondary_ipv4(&alt))
+            scoped=htonl(socket->bind_ip)==alt.address?SRV_LISTEN_V4_SECOND:SRV_LISTEN_V4_PRIMARY;
+    }
     long listener = ipv4_ttl_call(SRV_NET_TTL_LISTEN_NEW, socket->port, ttl, scoped, 0);
     if (!socket_connect_completion_current(fd, generation, -1, listener, socket, object_generation)) return -1;
     socket->connecting = 0;
@@ -1814,6 +1826,13 @@ static int ipv4_tos_default(int fd, struct posix_socket *socket) {
     return 0;
 }
 
+static int multicast_index4(uint32_t address) {
+    if(!address) return 0;
+    struct srv_net_status_info info;
+    if(!srv_net_status_info(&info) && ntohl(address)==info.local_ip) return 1;
+    struct srv_alt_ipv4 alt;
+    return secondary_ipv4(&alt) && alt.address==address?3:-1;
+}
 static int multicast_option(struct posix_socket *s,int level,int opt,const void *value,socklen_t len) {
     bool v6=level==IPPROTO_IPV6;
     if(!s) { errno=EBADF;return -1; }
@@ -1821,6 +1840,7 @@ static int multicast_option(struct posix_socket *s,int level,int opt,const void 
         errno=EINVAL;return -1;
     }
     unsigned op;
+    int index4=0;
     uint32_t arg=0,source=0;
     if(opt==(v6?MCAST_JOIN_SOURCE_GROUP:IP_ADD_SOURCE_MEMBERSHIP) ||
        opt==(v6?MCAST_LEAVE_SOURCE_GROUP:IP_DROP_SOURCE_MEMBERSHIP)) {
@@ -1848,9 +1868,7 @@ static int multicast_option(struct posix_socket *s,int level,int opt,const void 
             struct ip_mreq_source req;
             if(len<sizeof(req)) goto invalid;
             memcpy(&req,value,sizeof(req));
-            struct srv_net_status_info info;
-            if(req.imr_interface.s_addr && (srv_net_status_info(&info)<0 ||
-               ntohl(req.imr_interface.s_addr)!=info.local_ip)) goto invalid;
+            index4=multicast_index4(req.imr_interface.s_addr);
             arg=ntohl(req.imr_multiaddr.s_addr);
             source=ntohl(req.imr_sourceaddr.s_addr);
             if(!IN_MULTICAST(arg) || !source || source>=0xe0000000u || SRV_IP6_KEY(source)) goto invalid;
@@ -1870,10 +1888,7 @@ static int multicast_option(struct posix_socket *s,int level,int opt,const void 
             struct ip_mreq req;
             if(len<sizeof(req)) goto invalid;
             memcpy(&req,value,sizeof(req));
-            if(req.imr_interface.s_addr) {
-                struct srv_net_status_info info;
-                if(srv_net_status_info(&info)<0 || ntohl(req.imr_interface.s_addr)!=info.local_ip) goto invalid;
-            }
+            index4=multicast_index4(req.imr_interface.s_addr);
             arg=ntohl(req.imr_multiaddr.s_addr);
             if(!IN_MULTICAST(arg)) goto invalid;
         }
@@ -1882,18 +1897,21 @@ static int multicast_option(struct posix_socket *s,int level,int opt,const void 
         else if(!v6 && len==1) arg=*(const unsigned char *)value;
         else goto invalid;
         if(opt==(v6?IPV6_MULTICAST_IF:IP_MULTICAST_IF)) {
-            struct srv_net_status_info info;
             if(v6) {
                 if(arg && arg!=1 && (arg!=3 || !secondary_interface())) goto invalid;
                 s->multicast_if=arg;
                 return 0;
             }
-            if(!arg || (srv_net_status_info(&info)==0 && ntohl(arg)==info.local_ip)) return 0;
-            goto invalid;
+            int index=multicast_index4(arg);
+            if(index<0 || srv_syscall3(SYS_NET_IPV6,SRV_GROUP_IP4_IF,s->listener_fd,index)<0) goto invalid;
+            s->multicast_if=arg;
+            return 0;
         }
         if(opt==(v6?IPV6_MULTICAST_LOOP:IP_MULTICAST_LOOP)) { op=SRV_GROUP_LOOP;arg=!!arg; }
         else op=SRV_GROUP_HOPS;
     }
+    if(index4<0) goto invalid;
+    if(index4==3) arg|=SRV_GROUP_ALT4;
     long result=source?srv_syscall5(SYS_NET_IPV6,op,s->listener_fd,arg,source,0):
                        srv_syscall3(SYS_NET_IPV6,op,s->listener_fd,arg);
     if(result==0) return 0;
@@ -2036,8 +2054,9 @@ int getsockopt(int fd, int level, int option_name, void *option_value, socklen_t
         memcpy(option_value,&socket->v6only,sizeof(int));*option_len=sizeof(int);
         return 0;
     }
-    if(level==IPPROTO_IPV6 && option_name==IPV6_MULTICAST_IF && socket &&
-       socket->domain==AF_INET6 && socket->type==SOCK_DGRAM) {
+    if(socket && socket->type==SOCK_DGRAM &&
+       ((level==IPPROTO_IPV6 && option_name==IPV6_MULTICAST_IF && socket->domain==AF_INET6) ||
+        (level==IPPROTO_IP && option_name==IP_MULTICAST_IF && socket->domain==AF_INET))) {
         if(!option_value || !option_len || *option_len<sizeof(unsigned)) { errno=EINVAL;return -1; }
         memcpy(option_value,&socket->multicast_if,sizeof(unsigned));
         *option_len=sizeof(unsigned);
@@ -2502,7 +2521,16 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
     struct srv_resolver_trace *trace) {
     if (trace) trace->query_bytes = (unsigned)query_size;
     struct sockaddr_in6 server6={.sin6_family=AF_INET6,.sin6_port=htons(53)};
-    bool v6=srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,SRV_IP6_RESOLVER,(long)&server6.sin6_addr)==0;
+    /* Pin both address families to the requested link. Never fall back to
+     * another network when an explicit resolver interface is unavailable. */
+    const char *name=getenv("DNS_INTERFACE");
+    bool second=name && !strcmp(name,"eth1");
+    if(name && *name && !second && strcmp(name,"eth0")) { errno=ENODEV;return -1; }
+    struct srv_alt_ipv4 alt={0};
+    bool v6=!srv_syscall3(SYS_NET_IPV6,SRV_IP6_ADDRESS,
+                          second?SRV_IP6_ALT_RESOLVER:SRV_IP6_RESOLVER,(long)&server6.sin6_addr);
+    if(v6) server6.sin6_scope_id=second?3:1;
+    if(second && !v6 && (!secondary_ipv4(&alt) || !alt.dns)) { errno=ENODEV;return -1; }
     int fd = socket(v6?AF_INET6:AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (fd < 0) {
         if (trace) trace->socket_error = errno;
@@ -2513,7 +2541,7 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
     memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET;
     address.sin_port = htons(53);
-    address.sin_addr.s_addr = v6?0:resolver_server_ip();
+    address.sin_addr.s_addr = v6?0:second?alt.dns:resolver_server_ip();
     if (trace) {
         trace->socket_opened = true;
         trace->server_address = address.sin_addr.s_addr;
@@ -2575,7 +2603,8 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
             if (trace) trace->replies++;
             bool matched=v6 ?
                 message.msg_namelen==sizeof(server6) && source.v6.sin6_family==AF_INET6 &&
-                source.v6.sin6_port==server6.sin6_port && !memcmp(&source.v6.sin6_addr,&server6.sin6_addr,16) :
+                source.v6.sin6_port==server6.sin6_port &&
+                (!IN6_IS_ADDR_LINKLOCAL(&server6.sin6_addr) || source.v6.sin6_scope_id==server6.sin6_scope_id) && !memcmp(&source.v6.sin6_addr,&server6.sin6_addr,16) :
                 message.msg_namelen==sizeof(address) && source.v4.sin_family==AF_INET &&
                 source.v4.sin_port==address.sin_port && source.v4.sin_addr.s_addr==address.sin_addr.s_addr;
             if (matched &&

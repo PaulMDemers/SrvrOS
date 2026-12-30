@@ -1,5 +1,8 @@
 # Node.js on two IPv6 links (M62.6)
 
+See [M62.7](node-mroute.md) for IPv4 on both interfaces, scoped DNS
+and listener-driven forwarding. The limits below describe M62.6.
+
 The [M62.5 audit](node-multicast.md) tested a single Ethernet segment.
 M62.6 adds a second IPv6 link and an opt-in static multicast route.
 Normal boots keep forwarding off.

@@ -16,6 +16,14 @@
 /* Source operations take a group ID in rdx and source ID in rcx. */
 #define SRV_GROUP_ADD_SOURCE 7u
 #define SRV_GROUP_DROP_SOURCE 8u
+#define SRV_GROUP_IP4_IF 9u
+#define SRV_IP4_BIND 10u
+/* Internal group keys use the reserved class E range for eth1. */
+#define SRV_GROUP_ALT4 0x10000000u
+/* Address queries have a 16-byte response. IPv4 fields are in wire order. */
+#define SRV_IP4_ALT_INFO 0x7fff6002u
+#define SRV_IP6_ALT_RESOLVER 0x7fff6003u
+struct srv_alt_ipv4 { uint32_t address,dns,mask,reserved; };
 /* Read-only address queries, never usable as transport IDs. */
 #define SRV_IP6_PREFIX_ADDR 0x7fffffffu
 /* Scoped keys distinguish identical addresses on different links. INTERN
@@ -25,6 +33,8 @@
 #define SRV_IP6_ALT_PREFIX 0x7fff6000u
 #define SRV_IP6_ALT_MAC 0x7fff6001u
 #define SRV_BIND_ALT 8u
+#define SRV_LISTEN_V4_PRIMARY 16u
+#define SRV_LISTEN_V4_SECOND 17u
 #define SRV_IP6_RESOLVER 0x7ffffffeu
 /* Independent TCP listener modes 0 and 1 retain their IPv4 meaning. */
 #define SRV_LISTEN_DUAL 2u

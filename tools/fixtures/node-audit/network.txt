@@ -26,3 +26,13 @@ dgram-send-callback-buffer
 dgram-send-callback-recursive
 dgram-send-empty-array
 dgram-send-multi-string-array
+dgram-send-callback-buffer-empty-address
+dgram-send-callback-buffer-length-empty-address
+dgram-send-callback-multi-buffer-empty-address
+dgram-send-empty-buffer
+dgram-connect-send-empty-array
+dgram-connect-send-empty-packet
+dgram-close-is-not-callback
+dgram-close-during-bind
+dgram-setBroadcast
+dgram-send-invalid-msg-type

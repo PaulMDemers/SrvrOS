@@ -40,7 +40,7 @@ shutdown; it is not the full upstream libuv implementation or test suite.
 | Signals and time | Thread/process pending masks, supported dispositions at libc checkpoints, interrupted sleeps, absolute deadlines, CPU accounting | No general asynchronous signal frames, altstack or siginfo; stop/continue and unsupported flags fail explicitly |
 | [SrvrOS events](#persistent-events-and-file-completions) | Persistent level-triggered readiness, child exits, ordered async file completions | 128 native descriptors per process, 64 events per batch, 16 requests per file queue |
 | Readiness | Native poll and select masks, invalid-FD/error handling, interruption and checked timeouts | At most 64 poll interests; select FD_SETSIZE=1024; separate native GUI wait accepts up to eight nonblocking pipe/PTY interests; GUI is not a POSIX descriptor |
-| Sockets | Selected IPv4 TCP/UDP, [two-link IPv6](node-interfaces.md) and [UDP source filtering](node-multicast.md), and local stream/socketpair operations | One prefix and router per IPv6 link. IPv4 uses eth0. pseudo-socket inheritance and duplicate operations remain restricted |
+| Sockets | Selected [two-link IPv4 and DNS](node-mroute.md), [IPv6](node-interfaces.md) and [UDP source filtering](node-multicast.md), and local stream/socketpair operations | One prefix and router per IPv6 link. IPv4 uses two distinct /24s with the default route on eth0. pseudo-socket inheritance and duplicate operations remain restricted |
 | Limits | sysconf/pathconf report selected actual bounds; file-size limits are enforced | Unsupported finite resource/scheduler policies fail; not a multi-user permission model |
 
 Public compile-time bounds include PATH_MAX=1024 (resolved absolute path,

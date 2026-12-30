@@ -4,6 +4,7 @@
 #define SRVROS_NET_PREPARED_WORKER_HOST_TEST 1
 #include "../kernel/src/net.c"
 static jmp_buf done;
+void console_printf(const char *fmt,...) { (void)fmt;assert(0); }
 static unsigned polls,waits;
 static bool fallback,wake_ready,missed,adaptive;
 static bool allow_wait(void) { return true; }

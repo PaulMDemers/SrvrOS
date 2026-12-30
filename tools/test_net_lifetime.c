@@ -65,6 +65,7 @@ bool net_device_send(const uint8_t *frame,uint16_t length) {
     return !fail_send;
 }
 static void reset(void) {
+    local_ip=read_be32(local_ip_bytes); /* Match net_init_mode before checking wire checksums. */
     for(unsigned i=0;i<TCP_MAX_CONNECTIONS;i++) if(tcp_connections[i].state) close_connection(&tcp_connections[i]);
     memset(tcp_connections,0,sizeof(tcp_connections));memset(listeners,0,sizeof(listeners));
     memset(listener_by_port,0,sizeof(listener_by_port));
@@ -901,6 +902,41 @@ static void multicast_sources(void) {
     assert(!udp_member(s,group,src) && udp_member(s,group,src+1));
 }
 
+static void dual_stack_routes(void) {
+    reset();
+    assert(boot_ipv4("x srvros.eth1=10.42.7.15 y","srvros.eth1=",0)==0x0a2a070f);
+    assert(!boot_ipv4("srvros.eth1=10.0.7.256","srvros.eth1=",1));
+    assert(!boot_ipv4("srvros.eth1=10.0.7.15x","srvros.eth1=",1));
+    static const uint8_t mac[6]={2,0,0,0,0,2};
+    local_ip=0x0a00020f;
+    net_configure_links("srvros.eth1=10.42.7.15 srvros.dns1=10.42.7.53",true);
+    second_mac=interfaces[1].mac=mac;
+    multicast_router_reset();
+    assert(second_online() && second_dns==0x0a2a0735 && route_next_hop(second_dns)==second_dns);
+    assert(route_next_hop(0x08080808)==0x0a000202);
+    uint8_t host[]={10,0,2,42},dst[]={224,0,0,22},source[]={10,42,7,53},other[]={10,42,7,99};
+    uint8_t msg[20]={0x22,0,0,0,0,0,0,1,2,0,0,1,232,1,2,3,10,42,7,53};
+    uint8_t *group=msg+12;
+    /* A truncated second record cannot publish the first. */
+    msg[7]=2;
+    route_report(false,false,host,dst,msg,sizeof(msg));
+    assert(!route_wanted(false,false,group,other));
+    msg[7]=1;
+    route_report(false,false,host,dst,msg,sizeof(msg));
+    assert(!route_wanted(false,false,group,source) && route_wanted(false,false,group,other));
+    assert(!route_wanted(false,true,group,other));
+    ticks+=25999;
+    assert(route_wanted(false,false,group,other));
+    ticks++;
+    assert(!route_wanted(false,false,group,other));
+    uint64_t listener=net_listen6(9000,0,SRV_LISTEN_V4_SECOND);
+    assert((int64_t)listener>=0 && !alloc_connection(9000,0x0a000202,4567,mac));
+    assert(alloc_connection(9000,second_dns,4567,mac));
+    reset();
+    second_mac=interfaces[1].mac=NULL;
+    dynamic_multicast=false;
+}
+
 static void loopback_listener(void) {
     reset();
     local_ip = 0x0a00020f;
@@ -938,7 +974,7 @@ int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"close")) final_close(false);
     else if(!strcmp(argv[1],"pending")) final_close(true);
-    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); ipv6_router(); ipv6_duplicate(); multicast_sources(); }
+    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); ipv6_router(); ipv6_duplicate(); multicast_sources(); dual_stack_routes(); }
     else if(!strcmp(argv[1],"inherited")) inherited_connection();
     else if(!strcmp(argv[1],"backlog")) inherited_backlog();
     else if(!strcmp(argv[1],"abort")) abort_controls();

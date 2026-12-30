@@ -34,11 +34,11 @@ struct report {
 };
 static struct report reports[2*GROUP_LIMIT];
 /* Older-version querier timeout: robustness 2, 125 s interval, 10 s response. */
-static uint64_t legacy_until[3],igmp1_until;
+static uint64_t legacy_until[4],igmp1_until[2];
 
 static void report_queue(uint32_t group,uint8_t type,const struct membership *m) {
     if(!worker_started || managed_worker || bounded_connection.started ||
-       group==0xe0000001u || (SRV_IP6_KEY(group) && ip6_equal(ip6_address(group),all_nodes))) return;
+       (group&~SRV_GROUP_ALT4)==0xe0000001u || (SRV_IP6_KEY(group) && ip6_equal(ip6_address(group),all_nodes))) return;
     struct report *slot=NULL;
     for(unsigned i=0;i<2*GROUP_LIMIT;i++) {
         struct report *r=&reports[i];
@@ -74,7 +74,7 @@ static void group_remove(struct udp_socket *s,unsigned i) {
     group_change(group,source,false,!source);
 }
 static unsigned report_link(uint32_t group) {
-    return !SRV_IP6_KEY(group)?0:SRV_IP6_SECOND(group)?2:1;
+    return !SRV_IP6_KEY(group)?((group>>28)==15?3:0):SRV_IP6_SECOND(group)?2:1;
 }
 static bool report_pending(void) {
     for(unsigned i=0;i<2*GROUP_LIMIT;i++) if(reports[i].remaining) return true;
@@ -90,7 +90,7 @@ static unsigned response_time(unsigned code,unsigned bits) {
 static void query_response(uint32_t group,const struct membership *m,unsigned ticks,
                            const uint8_t *sources,unsigned count) {
     bool v6=SRV_IP6_KEY(group);
-    if(group==0xe0000001u || (v6 && ip6_equal(ip6_address(group),all_nodes))) return;
+    if((group&~SRV_GROUP_ALT4)==0xe0000001u || (v6 && ip6_equal(ip6_address(group),all_nodes))) return;
     uint32_t seed=(uint32_t)timer_monotonic_us()^group;
     seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
     uint64_t due=timer_ticks()+(ticks?seed%ticks:0);
@@ -157,9 +157,10 @@ static bool send_report(const struct report *r) {
     bool v6=SRV_IP6_KEY(r->group);
     unsigned width=v6?16:4;
     uint8_t frame[1514]={0},*ip=frame+14,*body=ip+(v6?48:24);
-    struct ip6_interface *nic=ip6_iface(r->group);
     unsigned link=report_link(r->group);
-    bool v1=!v6 && timer_ticks()<igmp1_until;
+    struct ip6_interface *nic=link==3?&interfaces[1]:ip6_iface(r->group);
+    uint32_t group=v6?r->group:r->group&~SRV_GROUP_ALT4;
+    bool v1=!v6 && timer_ticks()<igmp1_until[link==3];
     bool legacy=v1 || timer_ticks()<legacy_until[link];
     bool leave=false;
     if(legacy) {
@@ -175,11 +176,11 @@ static bool send_report(const struct report *r) {
     copy_bytes(frame+6,iface_mac(nic),6);
     if(legacy) {
         body[0]=v6?(leave?132:131):v1?0x12:(leave?0x17:0x16);
-        report_address(body+(v6?8:4),r->group,v6);
+        report_address(body+(v6?8:4),group,v6);
     } else {
         body[0]=v6?143:0x22;body[7]=1;body[8]=r->queried?1:r->type;
         write_be16(body+10,count);
-        report_address(body+12,r->group,v6);
+        report_address(body+12,group,v6);
         for(unsigned i=0;i<count;i++) {
             uint8_t *out=body+12+width*(i+1);
             if(r->queried) copy_bytes(out,r->addresses[i],width);
@@ -197,11 +198,11 @@ static bool send_report(const struct report *r) {
         copy_bytes(ip+40,alert,8);
         write_be16(body+2,ip6_sum(ip,58,body,n));
     } else {
-        uint32_t dst=legacy?(leave?0xe0000002u:r->group):0xe0000016u;
+        uint32_t dst=legacy?(leave?0xe0000002u:group):0xe0000016u;
         frame[0]=1;frame[2]=0x5e;frame[3]=(dst>>16)&127;frame[4]=dst>>8;frame[5]=dst;
         write_be16(frame+12,ETH_TYPE_IPV4);
         ip[0]=0x46;ip[1]=0xc0;write_be16(ip+2,24+n);ip[8]=1;ip[9]=2;
-        write_be32(ip+12,local_ip);write_be32(ip+16,dst);
+        write_be32(ip+12,link==3?second_address:local_ip);write_be32(ip+16,dst);
         ip[20]=0x94;ip[21]=4;
         write_be16(ip+10,checksum_bytes(ip,24,0));
         write_be16(body+2,checksum_bytes(body,n,0));
@@ -227,9 +228,9 @@ static void multicast_poll(void) {
 
 /* Accept padded Router Alert options and skip unknown skippable TLVs. */
 static void mld_query(struct ip6_interface *nic,const uint8_t *ip,uint16_t n) {
-    if(n<32 || ip[7]!=1 || !ip6_scoped(ip+8) || ip[40]!=58) return;
+    if(n<16 || ip[7]!=1 || !ip6_scoped(ip+8) || ip[40]!=58) return;
     unsigned len=8u*(ip[41]+1);
-    if(len+24>n) return;
+    if(len+8>n) return;
     bool alert=false;
     const uint8_t *hop=ip+40;
     for(unsigned i=2;i<len;) {
@@ -246,8 +247,12 @@ static void mld_query(struct ip6_interface *nic,const uint8_t *ip,uint16_t n) {
     }
     const uint8_t *msg=hop+len;
     n-=len;
-    if(!alert || msg[0]!=130 || msg[1] || ip6_sum(ip,58,msg,n) ||
-       (n!=24 && (n<28 || n!=28u+16u*read_be16(msg+26)))) return;
+    if(!alert || msg[1] || ip6_sum(ip,58,msg,n)) return;
+    if(msg[0]!=130) {
+        route_report(true,nic!=interfaces,ip+8,ip+24,msg,n);
+        return;
+    }
+    if((n!=24 && (n<28 || n!=28u+16u*read_be16(msg+26)))) return;
     unsigned link=nic==interfaces?1:2,count=n==24?0:read_be16(msg+26);
     unsigned ms=read_be16(msg+4);
     if(n!=24) ms=response_time(ms,16);
@@ -262,21 +267,26 @@ static void mld_query(struct ip6_interface *nic,const uint8_t *ip,uint16_t n) {
     }
     group_query(link,group,(ms+9)/10,count?msg+28:NULL,count);
 }
-static void igmp_query(const uint8_t *ip,uint16_t header,uint16_t n) {
+static void igmp_query(const uint8_t *ip,uint16_t header,uint16_t n,bool second) {
     const uint8_t *msg=ip+header;
-    if(ip[8]!=1 || n<8 || msg[0]!=0x11 || checksum_bytes(msg,n,0) ||
-       (n!=8 && (n<12 || n!=12u+4u*read_be16(msg+10)))) return;
+    if(ip[8]!=1 || n<8 || checksum_bytes(msg,n,0)) return;
+    if(msg[0]!=0x11) {
+        route_report(false,second,ip+12,ip+16,msg,n);
+        return;
+    }
+    if((n!=8 && (n<12 || n!=12u+4u*read_be16(msg+10)))) return;
     uint32_t group=read_be32(msg+4);
     unsigned count=n==8?0:read_be16(msg+10);
     if((!group && count) || (group && (group>>28)!=14) ||
        read_be32(ip+16)!=(group?group:0xe0000001u)) return;
     unsigned code=n==8?msg[1]:response_time(msg[1],8);
     if(n==8 && !group) {
-        if(code) legacy_until[0]=timer_ticks()+26000;
+        if(code) legacy_until[second?3:0]=timer_ticks()+26000;
         else {
-            igmp1_until=timer_ticks()+26000;
+            igmp1_until[second]=timer_ticks()+26000;
             code=100; /* IGMPv1 has an implicit ten-second response interval. */
         }
     }
-    group_query(0,group,code*10,count?msg+12:NULL,count);
+    if(group && second) group|=SRV_GROUP_ALT4;
+    group_query(second?3:0,group,code*10,count?msg+12:NULL,count);
 }

@@ -3651,7 +3651,8 @@ static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_
         bool independent = op == SRV_NET_TTL_LISTEN_NEW;
         if (a > UINT16_MAX || (!b && op == SRV_NET_TTL_LISTEN) || b > UINT8_MAX ||
             c == 3 || (c > (independent ? SRV_BIND_V6_PREFIX : 0u) &&
-            !(independent && (c==(SRV_BIND_ALT|SRV_LISTEN_V6_LINK) || c==(SRV_BIND_ALT|SRV_BIND_V6_PREFIX)))) || d) return SRV_ERR_INVAL;
+            !(independent && (c==SRV_LISTEN_V4_PRIMARY || c==SRV_LISTEN_V4_SECOND ||
+                              c==(SRV_BIND_ALT|SRV_LISTEN_V6_LINK) || c==(SRV_BIND_ALT|SRV_BIND_V6_PREFIX)))) || d) return SRV_ERR_INVAL;
         uint64_t irq = irq_save();
         handle = c>=SRV_LISTEN_DUAL ? net_listen6(a,b,c) : independent ? net_listen_new((uint16_t)a, (uint8_t)b, c != 0) :
             net_listen_scoped((uint16_t)a, (uint8_t)b, op == SRV_NET_TTL_LOOPBACK);
@@ -4690,17 +4691,17 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_NET_IPV6: {
         uint8_t address[16];
         void *user=(void *)frame->rdx;
-        if(frame->rdi>=SRV_IP6_UDP && frame->rdi<=SRV_GROUP_DROP_SOURCE) {
+        if(frame->rdi>=SRV_IP6_UDP && frame->rdi<=SRV_IP4_BIND) {
             uint64_t irq=irq_save();
             struct process_file *file=process_file_at(process_current(),frame->rsi);
             if(!file || file->type!=PROCESS_FILE_NET_UDP || frame->rdx>UINT32_MAX)
                 frame->rax=SRV_ERR_INVAL;
             else if(frame->rdi==SRV_IP6_UDP)
                 frame->rax=net_udp6(file->handle,frame->rdx);
-            else if(frame->rdi>=SRV_GROUP_ADD_SOURCE && frame->rcx>UINT32_MAX)
+            else if(frame->rdi>=SRV_GROUP_ADD_SOURCE && frame->rdi<=SRV_GROUP_DROP_SOURCE && frame->rcx>UINT32_MAX)
                 frame->rax=SRV_ERR_INVAL;
             else frame->rax=net_group_option(file->handle,frame->rdi,frame->rdx,
-                frame->rdi>=SRV_GROUP_ADD_SOURCE?frame->rcx:0);
+                frame->rdi>=SRV_GROUP_ADD_SOURCE && frame->rdi<=SRV_GROUP_DROP_SOURCE?frame->rcx:0);
             irq_restore(irq);
             return;
         }
@@ -5326,6 +5327,7 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
         return !process_fd_is_console(process_current(),frame->rdi,true);
     case SYS_NET_ACCEPT: case SYS_NET_CONNECT: case SYS_NET_UDP_OPEN:
     case SYS_NET_UDP_SENDTO: case SYS_NET_UDP_RECVFROM: case SYS_NET_IPV6:
+    case SYS_NET_UDP_BROADCAST: /* Only affects a UDP descriptor held by this process. */
     case SYS_NET_STATUS_INFO: case SYS_NET_SOCKNAME: case SYS_NET_PEERNAME:
     case SYS_NET_SHUTDOWN: case SYS_NET_ERROR: case SYS_NET_PEEK:
     case SYS_SOCKET_TRY_IO:

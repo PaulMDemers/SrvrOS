@@ -122,13 +122,13 @@ def expect_report(peer, kind, group, source=b'', *, mac=MAC, guest_addr=GUEST):
     raise AssertionError('missing listener report')
 
 
-def ipv4(peer, dst, proto, body, src=SOURCE4):
+def ipv4(peer, dst, proto, body, src=SOURCE4, *, mac=MAC, ttl=1):
     alert = bytes.fromhex('94040000') if proto == 2 else b''
     header = struct.pack('!BBHHHBBH', 0x46 if alert else 0x45, 0, 20+len(alert)+len(body),
-                         1, 0, 1, proto, 0) + src + dst + alert
+                         1, 0, ttl, proto, 0) + src + dst + alert
     check = checksum(b'', b'', 0, header, raw=True)
     header = header[:10] + struct.pack('!H', check) + header[12:]
-    mac = b'\x01\x00\x5e' + dst[1:] if dst[0] >= 224 else MAC
+    mac = b'\x01\x00\x5e' + bytes([dst[1] & 127]) + dst[2:] if dst[0] >= 224 else mac
     packet = mac + HOST + b'\x08\x00' + header + body
     peer.sendall(struct.pack('!I', len(packet)) + packet)
 
@@ -170,7 +170,14 @@ def receive(peer, src=GUEST, dst=None, *, mac=MAC, guest_addr=GUEST):
 
 
 def routed_http(peer, local=GLOBAL, **link):
-    proto, syn = receive(peer, local, REMOTE, **link)
+    def send_tcp(body):
+        send(peer, 6, body, REMOTE, local, mac=link.get("mac", MAC))
+
+    http_exchange(lambda: receive(peer, local, REMOTE, **link), send_tcp)
+
+
+def http_exchange(receive_tcp, send_tcp):
+    proto, syn = receive_tcp()
     client, port, initial = struct.unpack('!HHI', syn[:8])
     assert proto == 6 and port == 8080 and syn[13] == 2
     expected = (initial + 1) & 0xffffffff
@@ -178,16 +185,16 @@ def routed_http(peer, local=GLOBAL, **link):
 
     def respond(flags, data=b''):
         header = struct.pack('!HHIIBBHHH', port, client, seq, expected, 80, flags, 8192, 0, 0)
-        send(peer, 6, header + data, REMOTE, local, mac=link.get("mac", MAC))
+        send_tcp(header + data)
 
     respond(0x12)
     seq += 1
     request = bytearray()
     for _ in range(12):
-        proto, segment = receive(peer, local, REMOTE, **link)
+        proto, segment = receive_tcp()
         sport, dport, number, ack = struct.unpack('!HHII', segment[:12])
         assert proto == 6 and (sport, dport) == (client, port)
-        assert number == expected and ack == seq
+        assert number == expected and ack == seq, (number, expected, ack, seq, segment[13])
         chunk = segment[(segment[12] >> 4)*4:]
         request.extend(chunk)
         expected = (expected + len(chunk)) & 0xffffffff
@@ -200,7 +207,7 @@ def routed_http(peer, local=GLOBAL, **link):
     respond(0x19, data)
     seq += len(data) + 1
     for _ in range(6):
-        proto, segment = receive(peer, local, REMOTE, **link)
+        proto, segment = receive_tcp()
         assert proto == 6 and struct.unpack('!I', segment[8:12])[0] == seq
         if segment[13] & 1:
             expected = (expected + 1) & 0xffffffff
