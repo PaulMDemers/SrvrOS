@@ -299,6 +299,11 @@ static void initramfs(void) {
     member("./srvros.exfat",NULL,0644);
 #ifdef SRVROS_SELFHOST
     member("./build.exfat.prefix",NULL,0644);
+#ifdef SRVROS_SYSTEM_GCC
+    /* Propagate the optional local C++ compiler seed for the next bootstrap. */
+    if (!access("/clang.tar.xz", F_OK))
+        member("./clang.tar.xz","/clang.tar.xz",0444);
+#endif
 #endif
     reserve(1024,512);
 }

@@ -117,8 +117,27 @@ static void boot_image_identity_regression(void) {
     assert(fs_is_writable("/fat") && vfs_lookup("/fat")->metadata.inode == home_root.inode);
     assert(fs_mount_block(fs_driver_named("exfat"), "/work", &device, FS_NORMAL));
     assert(!fs_is_writable("/work") && fs_unmount("/work") && fs_unmount("/fat"));
+    /* The compiler USB also uses writable RAM. Changes to the set of
+     * boot files (including newly created logs) must not consume saved IDs. */
+    uint8_t *ram_image = malloc(BYTES);
+    assert(ram_image);
+    system_bytes = memcpy(ram_image, boot_image, BYTES);
+    vfs_init();
+    assert(fs_mount_block(fs_driver_named("exfat"), "/fat", &boot, FS_VOLATILE_BOOT));
+    assert(fs_is_writable("/fat") && fs_write_file("/fat/log", NULL, 0));
+    assert(vfs_lookup("/fat")->metadata.inode >> 63);
+    assert(vfs_lookup("/fat/source")->metadata.inode >> 63);
+    assert(vfs_lookup("/fat/log")->metadata.inode >> 63);
+    assert(fs_mount_block(fs_driver_named("exfat"), "/work", &device, FS_NORMAL));
+    assert(fs_is_writable("/work"));
+    assert(!memcmp(&vfs_lookup("/work")->metadata, &home_root, sizeof home_root));
+    assert(!memcmp(&vfs_lookup("/work/source")->metadata, &home_file, sizeof home_file));
+    assert(fs_unmount("/work") && fs_unmount("/fat"));
+    system_bytes = boot_image;
+    free(ram_image);
     boot.write = NULL;
     boot.flush = NULL;
+    assert(!fs_mount_block(fs_driver_named("exfat"), "/fat", &boot, FS_VOLATILE_BOOT));
 
     vfs_init();
     assert(fs_mount_block(fs_driver_named("exfat"), "/fat", &boot, FS_NORMAL));

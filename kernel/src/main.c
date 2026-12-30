@@ -822,7 +822,7 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_ima
             if (!ram || !fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_NORMAL)) console_write("exfat: fallback block mount failed\n");
             return;
         }
-        if (ram && fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_CLEAN)) {
+        if (ram && fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_VOLATILE_BOOT)) {
             console_write("storage: writable RAM system volume; changes are volatile\n");
             return;
         }
@@ -4221,7 +4221,7 @@ void kmain(void) {
         struct block_device *work = NULL;
         if (sources && vfs_read_all(sources,&prefix,&length))
             work = block_register_build_ram(prefix,length);
-        if (work && fs_mount_block(fs_driver_named("exfat"),"/build",work,FS_CLEAN))
+        if (work && fs_mount_block(fs_driver_named("exfat"),"/build",work,FS_VOLATILE_BOOT))
             console_write("selfhost: volatile build workspace ready at /build\n");
         else
             console_write("selfhost: build workspace unavailable\n");
