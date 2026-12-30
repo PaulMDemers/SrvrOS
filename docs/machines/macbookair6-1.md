@@ -14,6 +14,13 @@ and the QEMU guest test. The next checkpoint is to build prerequisites,
 GCC 14.4, its hosted C++ runtime and a new system image starting with a
 live USB, a Clang seed and empty writable storage. No physical staging.
 
+December 30. The diagnostic session booted a new UEFI system, but
+the additional live files overlapped low inode numbers on the saved
+work volume. Scope now includes exFAT admission for the two volatile
+boot volumes in main.c, the filesystem policy enum and the boot inode
+regression test. Ordinary disk admission and collision rejection stay
+unchanged.
+
 ## GCC integration after the December 27 rebase
 
 SrvrOS `2eb46d41b` on `214e6c7ac` pins merged Ports `95b16b6`, Apps

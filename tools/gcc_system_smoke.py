@@ -57,6 +57,8 @@ def generation(args, image, disk, logs, commits, number, bootstrap=False):
                 if marker not in output:
                     raise RuntimeError('missing ' + repr(marker))
         command(serial, wait, 'mount exfat virtio0 /out', b'type=exfat mode=rw', 600)
+        if bootstrap and b'exfat: mounted /out from virtio0 files=0 ' not in output:
+            raise RuntimeError('expected an empty bootstrap volume')
         run = shell(wait, serial, output)
         run('export PATH=/fat/bin:/')
         if number or not bootstrap:
@@ -73,11 +75,13 @@ def generation(args, image, disk, logs, commits, number, bootstrap=False):
                 report = run('sh /out/os/tools/selfhost/native/gcc-bootstrap.sh',
                              'GCC_BOOTSTRAP_READY', timeout=86400)
                 for marker in ('GCC_PREREQUISITES_READY', 'GCC_RELEASE_VERIFIED 14.4.0',
-                               'GCC_RUNTIME_READY', 'GCC14_CONFIGURED', 'GCC14_STDCXX_BUILT',
-                               'GCC14_REBUILD_CONFIGURED', 'GCC14_REBUILD_OK', 'GCC_DISK_READY'):
+                               'GCC_RUNTIME_READY', 'GCC14_CONFIGURED', 'GCC14_LINKER_OK',
+                               'GCC14_UNWIND_BUILT', 'GCC14_STDCXX_BUILT', 'GCC14_REBUILD_CONFIGURED',
+                               'GCC14_REBUILD_OK', 'GCC_DISK_READY'):
                     if marker.encode() not in report:
                         raise RuntimeError('missing ' + marker)
-                for marker in (b'GCC14_LINKED_cc1', b'GCC14_LINKED_cc1plus'):
+                for marker in (b'GCC14_GENERATORS_OK', b'GCC14_LINKED_cc1',
+                               b'GCC14_LINKED_cc1plus', b'GCC14_NATIVE_OK'):
                     if report.count(marker) != 2:
                         raise RuntimeError('expected both compiler stages for ' + repr(marker))
                 run('cd /out/sdk')

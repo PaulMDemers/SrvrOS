@@ -53,8 +53,8 @@ struct package {
 #define COUNT (sizeof(catalog) / sizeof(catalog[0]))
 
 /* Keep the volatile /build volume free for the final USB export. */
-#ifdef PERSISTENT_BUILD
-static char build_root[] = "/out/sdk/ports-XXXXXX";
+#ifdef GCC_BOOTSTRAP
+static const char build_root[] = "/out/sdk/prerequisites";
 #else
 static char build_root[] = WORK "/ports-XXXXXX";
 #endif
@@ -298,7 +298,11 @@ static void build(const struct package *p, char *dest)
     char recipe[PATH_MAX], script[PATH_MAX];
     static int started;
     if (!started) {
+#ifdef GCC_BOOTSTRAP
+        if (mkdir(build_root, 0700)) fail("cannot create build directory", build_root);
+#else
         if (!mkdtemp(build_root)) fail("cannot create build directory", WORK);
+#endif
         if (setenv("PATH", TOOLPATH, 1)) fail("cannot set PATH", TOOLPATH);
         if (setenv("SRVROS_OS", OS_ROOT, 1)) fail("cannot set SRVROS_OS", OS_ROOT);
         started = 1;

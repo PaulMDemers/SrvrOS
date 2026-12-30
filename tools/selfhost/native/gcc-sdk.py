@@ -16,7 +16,7 @@ def verify():
     sys.path.insert(0, str(GCC))
     from target import SHA512, VERSION
     digest = sha512()
-    with Path('../distfiles/gcc-' + VERSION + '.tar.xz').open('rb') as src:
+    with Path('gcc-' + VERSION + '.tar.xz').open('rb') as src:
         for block in iter(lambda: src.read(65536), b''):
             digest.update(block)
     if digest.hexdigest() != SHA512:
@@ -34,11 +34,11 @@ def copy(src, dst):
 def prepare():
     # Bootstrap owns this newly created SDK directory. Free the disposable
     # package build tree before allocating the compiler object directories.
-    scratch, = Path('/out/sdk').glob('ports-??????')
-    shutil.rmtree(scratch)
     PORT.mkdir()
+    shutil.rmtree('/out/sdk/prerequisites')
     for src in GCC.iterdir():
-        if src.suffix in ('.py', '.sh', '.h', '.hpp', '.c', '.cc', '.conf'):
+        if src.suffix in ('.sh', '.h', '.hpp', '.c', '.cc', '.conf') or src.name in (
+                'configure.py', 'recognizer.py', 'stdcxx.py', 'target.py'):
             copy(src, PORT / src.name)
     for name in ('config.h', 'scripts.h', 'srvros.patch', 'sources', 'live.c'):
         copy(PORTS / 'binutils' / name, PORT / name)
@@ -49,7 +49,7 @@ def prepare():
     for name in ('limits.c', 'gcc-install.sh'):
         copy(OS / 'tools/developer' / name, PORT / name)
     for name in ('va_list.c', 'libtcc1.c'):
-        copy(Path('/build/sdk/bootstrap/tinycc') / name, PORT / name)
+        copy(Path('tinycc/lib') / name, PORT / name)
     copy(PORTS / 'gcc/driver.c', PORT / 'driver.c')
     copy(PORTS / 'gcc/support.c', PORT / 'cxx.c')
     copy(PORTS / 'clang/math.hpp', SDK / 'math.hpp')

@@ -5,7 +5,7 @@ work=/devkit
 layout=-DDUAL_WORKSPACE
 layout_arg=$1
 case "x$1" in
-    xbootstrap) work=/out; layout="-DSINGLE_WORKSPACE -DPERSISTENT_BUILD"; layout_arg=single ;;
+    xbootstrap) work=/out; layout="-DSINGLE_WORKSPACE -DGCC_BOOTSTRAP"; layout_arg=single ;;
     xsingle) work=/out; layout=-DSINGLE_WORKSPACE ;;
     x) ;;
     *) exit 2 ;;
