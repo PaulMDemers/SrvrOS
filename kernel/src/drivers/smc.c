@@ -602,7 +602,7 @@ static bool signal_wake_code(unsigned code) {
      * 2,1,2,1 for the original repeated PCI failure with no detail. */
     unsigned prefix=code/100, first=code/10%10, second=code%10;
     if (prefix && (prefix!=21 || code%100==21)) return false;
-    return first && first<=4 && second && second<=4 &&
+    return first && first<=(prefix ? 5u : 4u) && second && second<=4 &&
         (!prefix || (signal_wake_pattern(2) && signal_wake_pattern(1))) &&
         signal_wake_pattern(first) && signal_wake_pattern(second);
 }

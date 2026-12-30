@@ -14,9 +14,18 @@ static bool clock_failed,home_test;
 static unsigned switch_ready_at;
 static unsigned root_reads,root_writes,root_fences,decode_writes;
 static unsigned usb_fault, usb_commands, assignments, probes, revocations, upper_writes;
-enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p) {
+static bool expect_retained_wake;
+static enum xhci_air72_reset_result retained_result;
+enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p,bool retained_wake,unsigned *waits) {
     assert(p==dev+3 && (cfg[3][1]&0xfbff)==2 && cfg[3][4]==AIR_USB_BAR && !cfg[3][5]);
     assert(!probes++);
+    assert(retained_wake==expect_retained_wake);
+    if (retained_wake) {
+        assert(waits==&air_reset_waits);
+        if (retained_result==XHCI_AIR_RESET_OK) *waits=101;
+        return retained_result;
+    }
+    if (waits) *waits=0;
     if (usb_fault==28) cfg[3][1]|=4;
     if (usb_fault==11 || usb_fault==37 || usb_fault==12 || usb_fault==36) return XHCI_AIR_RESET_REFUSED;
     if (usb_fault>=78 && usb_fault<86) return (enum xhci_air72_reset_result)(usb_fault-78);
@@ -353,6 +362,24 @@ static void setup_retained_root(void) {
  * decode or bus master permission. A displaced BAR alone is repairable.
  * New access at the same time must still stop the plan before writes. */
 static void test_retained_repair(void) {
+    expect_retained_wake=true;
+    static const struct {
+        enum xhci_air72_reset_result result;
+        unsigned signal;
+    } failures[]={
+        {XHCI_AIR_TIMEOUT,2141}, {XHCI_AIR_QUIET_DELAY,2151}, {XHCI_AIR_POLL_DELAY,2152},
+        {XHCI_AIR_CMD_ABSENT,2153}, {XHCI_AIR_CMD_CHANGED,2154},
+    };
+    for (unsigned i=0;i<sizeof failures/sizeof *failures;i++) {
+        setup_retained_root();
+        struct air_routes routes={.retained=true};
+        assert(air_routes_check(&routes,true) && air_routes_check(&routes,false));
+        cfg[2][4]=4;
+        retained_result=failures[i].result;
+        assert(air_wake_pci(&routes)==failures[i].signal);
+        assert(probes==1 && !root_fences && !root_writes);
+    }
+    retained_result=XHCI_AIR_RESET_OK;
     for (unsigned access=0;access<=7;access++) {
         setup_retained_root();
         cfg[2][1]=0;
@@ -362,10 +389,11 @@ static void test_retained_repair(void) {
         cfg[2][4]=4;
         cfg[2][1]=access;
         assert(air_wake_pci(&routes)==(access ? 2144 : AIR_ENDPOINT_RESTORED));
-        assert(probes==1 && !root_fences && root_writes==!access);
+        assert(probes==1 && air_reset_waits==101 && !root_fences && root_writes==!access);
         assert(cfg[2][4]==(access ? 4 : dev[2].bar[0]) && cfg[2][1]==access);
     }
-    puts("air72-retained: PASS displaced BAR, newly enabled decode or bus master, no unsafe repair");
+    expect_retained_wake=false;
+    puts("air72-retained: PASS reset waits and failures, displaced BAR, newly enabled decode or bus master, no unsafe repair");
 }
 
 static void test_retained_paths(void) {

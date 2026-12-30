@@ -53,7 +53,7 @@ static bool air_abort_rebuild(struct air_routes *s,struct air_peer_hold *hold) {
     if (!s->retained || !hold->retained || !hold->wlan_parked || !scheduler_s3_parked() ||
         !lapic_periodic_timer_paused() || !air_dma_ready() || !air_peers_check(hold,false) ||
         !air_routes_check(s,false) || !air_usb_recheck(s,2) ||
-        xhci_air72_reset(p)!=XHCI_AIR_RESET_OK || !air_dma_ready() ||
+        xhci_air72_reset(p,false,NULL)!=XHCI_AIR_RESET_OK || !air_dma_ready() ||
         !air_peers_check(hold,false) || !air_routes_check(s,false)) return false;
     return !air_command_probe(s);
 }

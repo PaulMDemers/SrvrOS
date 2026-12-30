@@ -142,6 +142,7 @@ static enum { SLEEP_OK,STOP_SLOT,STOP_STATE,REJECT_U3,REJECT_U0,NO_PLC,READ_FAIL
               SAVE_ERROR,SAVE_TIMEOUT,RESTORE_ERROR,RESTORE_TIMEOUT,NO_USB2_RESUME,STOP_KEYBOARD } sleep_fault;
 static bool air_wake_active,air_reset_active;
 static unsigned air_reset_fault,air_reset_count,air_os_requests,air_smi_writes,air_reset_delay;
+static unsigned air_reset_polls,air_reset_change_at;
 static unsigned air_wake_fault,air_wake_headers,air_wake_status,air_wake_features;
 static uint32_t xhci_test_read32(uint64_t offset) {
     if (air_reset_active) assert(air_reset_count==air_reset_delay);
@@ -223,6 +224,17 @@ static bool air_reset_wait(uint64_t us) {
     assert(us==10000);
     if (air_reset_fault==1) *(uint32_t *)(registers+0x8000)&=~XHCI_LEGACY_BIOS_OWNED;
     if (air_reset_fault==20) registers[xhci.op_base]=0;
+    if (air_reset_count && ++air_reset_polls==air_reset_change_at) {
+        uint32_t *cmd=(void *)(registers+xhci.op_base);
+        switch (air_reset_fault) {
+        case 22: *cmd=0; break;
+        case 23: return false;
+        case 24: *cmd=UINT32_MAX; break;
+        case 25: *cmd=XHCI_USBCMD_HCRST|XHCI_USBCMD_RUN; break;
+        case 26: pci_command=6; break;
+        case 27: *cmd=0; registers[xhci.op_base+XHCI_OP_CONFIG]=1; break;
+        }
+    }
     return true;
 }
 bool timer_delay_us(uint64_t us) { if(air_reset_active)return air_reset_wait(us);if(rtl_test_clock){if(rtl_test_delay)return rtl_test_delay(us);assert(us==100 || us==1000);return true;}if(tune_test_device)return tune_test_delay(us);if(mac_cycle_model)return xhci_test_mac_delay(us);assert(us==(rf_wait_expected_delay?rf_wait_expected_delay:10000)); return recovery_delay_ok; }
@@ -278,7 +290,7 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
             if (air_reset_fault==4) return;
         } else {
             assert(offset==xhci.op_base && value==XHCI_USBCMD_HCRST && !air_reset_count++);
-            if (air_reset_fault!=5 && air_reset_fault!=20) value=0;
+            if (air_reset_fault!=5 && air_reset_fault!=20 && air_reset_fault<22) value=0;
         }
         *(uint32_t *)(registers+offset)=value;
         return;
@@ -10762,7 +10774,7 @@ static void test_air72_command(void) {
         assert(xhci_air72_command(xhci.pci,air_test_translation)==XHCI_AIR_BIND);
         air_reset_active=true;
         air_reset_fault=air_reset_count=air_reset_delay=0;
-        assert(xhci_air72_reset(xhci.pci)==XHCI_AIR_RESET_OK);
+        assert(xhci_air72_reset(xhci.pci,false,NULL)==XHCI_AIR_RESET_OK);
         air_reset_active=false;
         air_command_active=true;
         air_command_fault=f;
@@ -10783,10 +10795,49 @@ static void test_air72_command(void) {
     puts("xhci-air-command: PASS fresh rings, exact completion, port events, faults, halt and DMA withdrawal");
 }
 
+static void test_air72_reset_wait(void) {
+    static const struct {
+        bool retained;
+        unsigned fault, change_at, polls;
+        enum xhci_air72_reset_result result;
+    } cases[]={
+        {false,22,100,100,XHCI_AIR_RESET_OK},
+        {false,22,101,100,XHCI_AIR_TIMEOUT},
+        {true,22,101,101,XHCI_AIR_RESET_OK},
+        {true,22,1000,1000,XHCI_AIR_RESET_OK},
+        {true,22,1001,1000,XHCI_AIR_TIMEOUT},
+        {true,23,1,1,XHCI_AIR_POLL_DELAY},
+        {true,23,1000,1000,XHCI_AIR_POLL_DELAY},
+        {true,24,1,1,XHCI_AIR_CMD_ABSENT},
+        {true,24,1000,1000,XHCI_AIR_CMD_ABSENT},
+        {true,25,101,101,XHCI_AIR_CMD_CHANGED},
+        {true,25,1000,1000,XHCI_AIR_CMD_CHANGED},
+        {true,26,101,101,XHCI_AIR_POST_RESET},
+        {true,27,999,999,XHCI_AIR_STALE},
+    };
+    for (unsigned n=0;n<sizeof cases/sizeof *cases;n++) {
+        air72_fixture();
+        air72_reset_clean=false;
+        air_reset_fault=cases[n].fault;
+        air_reset_change_at=cases[n].change_at;
+        air_reset_count=air_reset_delay=air_reset_polls=0;
+        air_reset_active=true;
+        unsigned waits=UINT32_MAX;
+        assert(xhci_air72_reset(xhci.pci,cases[n].retained,&waits)==cases[n].result);
+        assert(air72_reset_clean==(cases[n].result==XHCI_AIR_RESET_OK));
+        assert(waits==(air72_reset_clean ? cases[n].polls : UINT32_MAX));
+        assert(xhci_air72_reset(xhci.pci,true,NULL)==XHCI_AIR_RESET_REFUSED);
+        assert(air_reset_count==1 && air_reset_delay==1 && air_reset_polls==cases[n].polls);
+        air_reset_active=false;
+    }
+    air_reset_change_at=0;
+    puts("xhci-air-wait: PASS first and retained limits, late completion, delay faults, command drift, DMA and stale state");
+}
+
 static void test_air72_reset(void) {
     static const enum xhci_air72_reset_result expected[]={
         XHCI_AIR_RESET_OK, XHCI_AIR_RESET_OK, XHCI_AIR_LEGACY, XHCI_AIR_BIOS, XHCI_AIR_SMI,
-        XHCI_AIR_TIMEOUT, XHCI_AIR_TIMEOUT, XHCI_AIR_POST_RESET, XHCI_AIR_POST_RESET,
+        XHCI_AIR_TIMEOUT, XHCI_AIR_QUIET_DELAY, XHCI_AIR_POST_RESET, XHCI_AIR_POST_RESET,
         XHCI_AIR_STALE, XHCI_AIR_STALE, XHCI_AIR_STALE, XHCI_AIR_STALE, XHCI_AIR_STALE,
         XHCI_AIR_STALE, XHCI_AIR_STALE, XHCI_AIR_RESET_REFUSED, XHCI_AIR_RESET_REFUSED,
         XHCI_AIR_LEGACY, XHCI_AIR_SMI, XHCI_AIR_RESET_OK, XHCI_AIR_POST_RESET
@@ -10815,14 +10866,17 @@ static void test_air72_reset(void) {
         air_reset_fault=f;
         air_reset_active=true;
         air_reset_count=air_os_requests=air_smi_writes=air_reset_delay=0;
-        assert(xhci_air72_reset(xhci.pci)==expected[f]);
-        assert(xhci_air72_reset(xhci.pci)==XHCI_AIR_RESET_REFUSED);
+        unsigned waits=UINT32_MAX;
+        assert(xhci_air72_reset(xhci.pci,false,&waits)==expected[f]);
+        assert(waits==(expected[f]==XHCI_AIR_RESET_OK ? (unsigned)(f==20) : UINT32_MAX));
+        assert(xhci_air72_reset(xhci.pci,false,NULL)==XHCI_AIR_RESET_REFUSED);
         assert(air_os_requests==(f==1 || f==3));
         assert(air_smi_writes==(f==1 || f==4));
         assert(air_reset_count==(f<=1 || (f>=5 && f<=15) || f>=20));
         assert(air_reset_delay==air_reset_count);
         air_reset_active=false;
     }
+    test_air72_reset_wait();
     workspace_only=false;
     puts("xhci-air-reset: PASS handoff, bounded waits, SMI, halted reset, DMA fence and stale bindings");
 }

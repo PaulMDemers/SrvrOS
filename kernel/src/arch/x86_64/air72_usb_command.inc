@@ -51,6 +51,7 @@ static bool air_record_workspace(struct block_device *parent) {
     if (air_abort_ticket)
         return air_online && !air_saved_ticket && workspace_sleep_parked(air_abort_ticket) &&
             block_parent(workspace_parked_device())==parent;
+    console_printf("air72-reset: waits_10ms=%u\n",(uint64_t)air_reset_waits);
     console_printf("air72-wake: revision=47 pm1=%x lid=%x context=1 vector_retired=1 timer=1 usb=1 workspace=1\n",
         (uint64_t)s3_resume_pm1_status,(uint64_t)s3_resume_lid_status);
     if (air_saved_ticket) return false;

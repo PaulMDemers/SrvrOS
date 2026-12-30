@@ -75,7 +75,7 @@ static bool timer_delay_us(uint64_t t) {
 }
 static bool smc_air72_signal_finish(unsigned n) {
     assert((n<=44 || (fault==31 && n/100==21 && n%100!=21)) &&
-           n/10%10>=1 && n/10%10<=4 && n%10>=1 && n%10<=4);
+           n/10%10>=1 && n/10%10<=(n/100==21 ? 5u : 4u) && n%10>=1 && n%10<=4);
     assert(disarmed==(n!=11 || fault==29 || fault==30 || fault==33) && !flashes && !writes);
     flashes=n;
     return true;
@@ -185,7 +185,7 @@ int main(void) {
     for(fault=0;fault<=47;fault++)run();
     fault=31;
     const unsigned failures[]={12,13,14,2111,2112,2113,2114,2122,2123,2124,
-                               2131,2132,2133,2134,2141,2142,2143,2144};
+                               2131,2132,2133,2134,2141,2142,2143,2144,2151,2152,2153,2154};
     for(unsigned i=0;i<sizeof failures/sizeof *failures;i++) {
         pci_failure=failures[i];
         run();

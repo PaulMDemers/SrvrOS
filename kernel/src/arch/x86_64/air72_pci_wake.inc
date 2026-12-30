@@ -479,6 +479,10 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
     return changed?AIR_BOTH_RESTORED:AIR_ROOT_SAME;
 }
 
+/* Saved only after a verified reset. Report it when USB can write the
+ * corresponding wake receipt, never in the controller reset loop. */
+static unsigned air_reset_waits;
+
 static unsigned air_wake_pci(struct air_routes *s) {
     const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
     if (!air_usb_identity(p)) return AIR_USB_IDENTITY;
@@ -513,7 +517,7 @@ static unsigned air_wake_pci(struct air_routes *s) {
     unsigned result=air_usb_window(s);
     if (!result) {
         if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
-        switch (xhci_air72_reset(p)) {
+        switch (xhci_air72_reset(p,s->retained,&air_reset_waits)) {
         case XHCI_AIR_RESET_REFUSED: result=AIR_USB_PROBE; break;
         case XHCI_AIR_LEGACY: result=AIR_USB_LEGACY; break;
         case XHCI_AIR_BIOS: result=AIR_USB_BIOS; break;
@@ -521,6 +525,10 @@ static unsigned air_wake_pci(struct air_routes *s) {
         case XHCI_AIR_TIMEOUT: result=AIR_USB_TIMEOUT; break;
         case XHCI_AIR_POST_RESET: result=AIR_USB_POST_RESET; break;
         case XHCI_AIR_STALE: result=AIR_USB_STALE; break;
+        case XHCI_AIR_QUIET_DELAY: result=AIR_USB_QUIET_DELAY; break;
+        case XHCI_AIR_POLL_DELAY: result=AIR_USB_POLL_DELAY; break;
+        case XHCI_AIR_CMD_ABSENT: result=AIR_USB_CMD_ABSENT; break;
+        case XHCI_AIR_CMD_CHANGED: result=AIR_USB_CMD_CHANGED; break;
         case XHCI_AIR_RESET_OK:
             if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
             result=air_restore_root(s,fenced|2);

@@ -20,6 +20,9 @@ class ConnectedPower(unittest.TestCase):
             pair = divmod(code, 10)
             groups = (2, 1, *pair)
             once = wake_observation(47, *groups, pci_detail=True)
+            self.assertEqual(wake_observation(47, *groups, pci_detail=1), once)
+            if code != 41:
+                self.assertEqual(wake_observation(47, *groups, pci_detail=2), once)
             self.assertEqual((once["short"], once["detail"], once["repeat_confirmed"]), (groups, pair, False))
             self.assertIn(reason, once["meaning"])
             self.assertEqual(wake_observation(47, *groups, *groups, pci_detail=True),
@@ -34,6 +37,34 @@ class ConnectedPower(unittest.TestCase):
                 wake_observation(47, 2, 1, *tail, pci_detail=True)
         with self.assertRaises(ValueError):
             wake_observation(46, 2, 1, 4, 4, pci_detail=True)
+
+    def test_xhci_reset_signal_detail(self):
+        self.assertEqual(wake_observation(47, 2, 1, pci_detail=2),
+                         wake_observation(47, 2, 1, pci_detail=True))
+        for code, reason in ((41, "HCRST still set at the poll limit"), (51, "initial 1 ms quiet delay"),
+                             (52, "10 ms polling delay"), (53, "USBCMD read returned all ones"),
+                             (54, "unexpected nonzero value")):
+            groups = (2, 1, *divmod(code, 10))
+            once = wake_observation(47, *groups, pci_detail=2)
+            self.assertIn(reason, once["meaning"])
+            self.assertFalse(once["repeat_confirmed"])
+            self.assertEqual(wake_observation(47, *groups, *groups, pci_detail=2),
+                             dict(once, repeat_confirmed=True))
+            if code == 41:
+                self.assertIn("100 × 10 ms", once["meaning"])
+                self.assertIn("1000 × 10 ms", once["meaning"])
+            else:
+                for version in (False, True, 1):
+                    with self.assertRaises(ValueError):
+                        wake_observation(47, *groups, pci_detail=version)
+        for counts in ((5, 1), (2, 5), (2, 1, 5), (2, 1, 5, 0), (2, 1, 5, 5),
+                       (2, 1, 4, 5), (2, 1, 6, 1), (2, 1, 2, 1), (2, 1, 5, 1, 5, 1),
+                       (2, 1, 5, 1, 2, 1, 5, 2), (2, 1, 4, 1, 2, 1, 5, 1)):
+            with self.assertRaises(ValueError):
+                wake_observation(47, *counts, pci_detail=2)
+        for revision, version in ((46, 2), (47, 3), (47, "2"), (47, -1)):
+            with self.assertRaises(ValueError):
+                wake_observation(revision, 2, 1, 4, 1, pci_detail=version)
 
     def test_air_sleep_inventory(self):
         log = ("air72-s3-memory: facs=0x8ad06000 nvs=1 mapped=1 layout=1 clear=1 low=0x1000 root=0x800000 sole=1 cpu=1\n"
@@ -832,9 +863,13 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             signal = b"air72-signal: pci-detail=1\n"
             marked = start47.replace(b"air72-entry:", signal+b"air72-entry:")
             startup = verify_entry_start(marked.decode())
-            self.assertEqual(startup, dict(verify_entry_start(start47.decode()), pci_detail=True))
+            self.assertEqual(startup, dict(verify_entry_start(start47.decode()), pci_detail=1))
             self.assertFalse(startup["sleep_verified"] or startup["wake_verified"])
+            version2 = marked.replace(b"pci-detail=1", b"pci-detail=2")
+            self.assertEqual(verify_entry_start(version2.decode()), dict(startup, pci_detail=2))
             for bad in (marked.replace(signal, signal*2), signal+start47, marked.replace(signal, signal+b"\n"),
+                        signal+version2, version2.replace(b"pci-detail=2", b"pci-detail=02"),
+                        version2.replace(b"pci-detail=2", b"pci-detail=3"), version2.replace(b"revision=47", b"revision=46"),
                         marked.replace(b"pci-detail=1", b"pci-detail=0"), marked.replace(b"revision=47", b"revision=46")):
                 with self.assertRaisesRegex(ValueError, "PCI signal marker"):
                     verify_entry_start(bad.decode())
@@ -843,6 +878,20 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             marked_wake = marked + wake47[len(start47):].replace(
                 f"startup_bytes={len(start47)}".encode(), f"startup_bytes={len(marked)}".encode())
             self.assertTrue(verify_wake_receipt(marked, marked_wake, session)["wake_verified"])
+            def reset_line(n):
+                return f"air72-reset: waits_10ms={n}\n".encode()
+            def first_receipt(row):
+                return version2 + marked_wake[len(marked):].replace(b"air72-wake:", row+b"air72-wake:")
+            for n in (0, 1, 100):
+                proof = verify_wake_receipt(version2, first_receipt(reset_line(n)), session)
+                self.assertEqual(proof["reset_waits_10ms"], n)
+            for row in (b"", reset_line(0)*2, reset_line(0)+b"\n", reset_line("01"),
+                        reset_line(-1), reset_line("0x1"), reset_line(101), reset_line(1000)):
+                with self.assertRaisesRegex(ValueError, "reset wait count"):
+                    verify_wake_receipt(version2, first_receipt(row), session)
+            for old, wake in ((marked, marked_wake), (start47, wake47)):
+                with self.assertRaisesRegex(ValueError, "Unexpected Air xHCI"):
+                    verify_wake_receipt(old, wake.replace(b"air72-wake:", reset_line(1)+b"air72-wake:"), session)
             with self.assertRaises(ValueError):
                 verify_kernel_return(start47, wake47, final47, session, logs)
             marker = b"air72-rearm: pid=9 ready=1\n"
@@ -857,6 +906,23 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             partial = {k:v for k,v in logs.items() if k not in repeated}
             self.assertEqual(verify_home_progress(wake47, partial)[-1], marker.decode().strip())
             self.assertEqual(verify_kernel_return(start47, wake47, final47, session, logs)["cycles"], 2)
+            # Rebase all checkpoints on the longer startup and first receipt.
+            def reset_return(row):
+                first = first_receipt(reset_line(100))
+                link = len(logs["link.log"])
+                def update(data):
+                    tail = data[len(wake47):].replace(b"air72-wake:", row+b"air72-wake:")
+                    return first + tail.replace(f"startup_bytes={link}".encode(),
+                                                f"startup_bytes={link+len(first)-len(wake47)}".encode())
+                return verify_kernel_return(version2, first, update(final47), session,
+                                            {k: update(v) for k,v in logs.items()})
+            for n in (0, 101, 1000):
+                result = reset_return(reset_line(n))
+                self.assertEqual(result["first_wake"]["reset_waits_10ms"], 100)
+                self.assertEqual(result["reset_waits_10ms"], n)
+            for row in (b"", reset_line(1)*2, reset_line(2)+b"\n", reset_line(1001)):
+                with self.assertRaisesRegex(ValueError, "reset wait count"):
+                    reset_return(row)
             # Preserve the first cycle's timed notification. Replace only the
             # second interval, including every checkpoint that extends it.
             arm = (b"air72-arm: cycle=1 ready=1 wrote=1 checked=1 paired=1 "

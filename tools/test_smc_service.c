@@ -25,7 +25,7 @@ bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8
     return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
 }
 bool display_profile_is_pro81(void) { return false; }
-static uint64_t signal_waits[80]; /* 2,1,4,4 twice and four half-second waits */
+static uint64_t signal_waits[84]; /* 2,1,5,4 twice and four half-second waits */
 static unsigned signal_count,signal_fail_at;
 bool timer_delay_us(uint64_t us) {
     assert(us==8 || us==400000 || us==450000 || us==500000 || us==1200000);
@@ -131,21 +131,21 @@ static void battery_sample(const uint16_t words[AC_END+1]) {
     }
 }
 static void test_wake_detail(void) {
-    const unsigned invalid[]={211,1111,2211,12111,UINT32_MAX};
+    const unsigned invalid[]={54,211,1111,2211,2254,12111,UINT32_MAX};
     signal_count=light_commands=0;
     for (unsigned i=0;i<sizeof invalid/sizeof *invalid;i++)
         assert(!signal_wake_repeat(invalid[i]) && !signal_count && !light_commands);
     for (unsigned detail=0;detail<100;detail++) {
         signal_count=light_commands=0;
         unsigned a=detail/10,b=detail%10;
-        if (!a || a>4 || !b || b>4 || detail==21) {
+        if (!a || a>5 || !b || b>4 || detail==21) {
             assert(!signal_wake_repeat(2100+detail) && !signal_count && !light_commands);
             continue;
         }
-        /* Each copy must match the original pair timings back to back. */
-        assert(signal_wake_code(21) && signal_wake_code(detail));
+        /* Five short pulses are valid only in the third group. */
+        assert(signal_wake_code(21) && signal_wake_pattern(a) && signal_wake_pattern(b));
         unsigned n=signal_count;
-        uint64_t copy[38];
+        uint64_t copy[40];
         assert(n==22+2*(a+b));
         memcpy(copy,signal_waits,n*sizeof *copy);
         signal_count=light_commands=0;
@@ -155,9 +155,9 @@ static void test_wake_detail(void) {
         for (unsigned i=n;i<n+4;i++) assert(signal_waits[i]==500000);
         assert(!memcmp(copy,signal_waits+n+4,n*sizeof *copy));
     }
-    for (signal_fail_at=1;signal_fail_at<=80;signal_fail_at++) {
+    for (signal_fail_at=1;signal_fail_at<=sizeof signal_waits/sizeof *signal_waits;signal_fail_at++) {
         signal_count=light_commands=0;
-        assert(!signal_wake_repeat(2144) && signal_count==signal_fail_at && !light_wire[5]);
+        assert(!signal_wake_repeat(2154) && signal_count==signal_fail_at && !light_wire[5]);
     }
     signal_fail_at=0;
 }

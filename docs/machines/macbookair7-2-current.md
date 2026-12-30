@@ -5,6 +5,28 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
+**December 29 repeated xHCI reset failure.** Release `9fd7ec52df59ffea`
+from `8daf1c5bc` saved sessions `000663d1af7d531d-00` and
+`000663d1b77a2f2e-00`. Both first wakes reopened port 13, restored
+Home PID 2, advanced four frames and reconnected Wi-Fi. Both second
+park snapshots report EC status zero and all retained checks passing.
+Neither session has a second wake receipt or an exit. All 21 archive
+hashes, Ubuntu return and recovery `ae7b5048c0683033` verified.
+
+The operator reported **2–1–4–1 on both runs**. With `pci-detail=1`
+this places the second failure after issuing xHCI HCRST and before PCI
+root repair. A delay failure, an unexpected command register or reset
+still asserted at the last poll all give that code. The logs cannot
+distinguish them.
+
+**Next experiment.** Keep the #778 desktop and matched pins. Extend
+the [xHCI reset wait](../air72-sleep.md#second-wake-controller-reset-wait)
+only on a retained firmware return with HCRST alone still asserted.
+Report successful waits and split the failure codes. Preserve the
+single reset, DMA exclusion, ownership and post-reset checks. Require
+two physical wake receipts, the same Home, three Wi-Fi connections
+and a clean exit before accepting two-cycle resume.
+
 **December 29 second firmware return.** Release `2ef7d8b64a398faf`
 from `0ddad206e`, session `000663cc4b585f6e-00`, advanced past the
 repeat entry refusal. The first power-button wake reopened the workspace
@@ -20,12 +42,6 @@ during xHCI reset or PCI root repair and deliberately resets. The repeat
 of the light pattern was not reported. The EC reply and exact failing
 check are unknown. All 12 archive hashes, Ubuntu return and recovery
 `ae7b5048c0683033` verified. Two-cycle resume remains incomplete.
-
-**Next experiment.** Keep the #778 desktop and matched pins. Distinguish
-the [second wake failures](../air72-sleep.md#second-wake-after-the-retained-notification-change)
-using the existing PCI and xHCI results, keyboard light and host decoder.
-Preserve all entry, DMA, resource and reset checks. Require two physical
-wake receipts, the same Home, three Wi-Fi connections and a clean exit.
 
 **December 29 repeat entry.** Release `ed149dd3bb0d2223` from
 `152351f05` returned twice. Session `000663cbc0e1e023-00` saved startup

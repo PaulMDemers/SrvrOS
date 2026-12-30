@@ -293,9 +293,13 @@ bool xhci_air72_baseline(void);
 enum xhci_air72_result xhci_air72_wake(const struct pci_device *device);
 enum xhci_air72_reset_result {
     XHCI_AIR_RESET_REFUSED, XHCI_AIR_LEGACY, XHCI_AIR_BIOS, XHCI_AIR_SMI,
-    XHCI_AIR_TIMEOUT, XHCI_AIR_POST_RESET, XHCI_AIR_STALE, XHCI_AIR_RESET_OK
+    XHCI_AIR_TIMEOUT, XHCI_AIR_POST_RESET, XHCI_AIR_STALE, XHCI_AIR_RESET_OK,
+    XHCI_AIR_QUIET_DELAY, XHCI_AIR_POLL_DELAY, XHCI_AIR_CMD_ABSENT, XHCI_AIR_CMD_CHANGED
 };
-enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *device);
+/* Only a retained firmware wake gets the longer wait. On success report
+ * the number of 10 ms polling intervals, excluding the initial quiet time. */
+enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *device,
+                                             bool retained_wake, unsigned *waits);
 bool xhci_air72_reserve(struct xhci_sleep_ops ops);
 enum xhci_air72_command_result {
     XHCI_AIR_BIND, XHCI_AIR_RUN, XHCI_AIR_COMPLETION, XHCI_AIR_STOP, XHCI_AIR_DONE,

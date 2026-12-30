@@ -6304,7 +6304,8 @@ static bool air72_bindings_clear(void) {
         !(sleep_read_pair(intr+XHCI_INTR_ERDP)&~15ull);
 }
 
-enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p) {
+enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p,
+                                             bool retained_wake, unsigned *waits) {
     if (!air72_reset_armed || air72_reset_attempted) return XHCI_AIR_RESET_REFUSED;
     air72_reset_attempted=true;
     if (!air72_legacy_offset || xhci.rt_base!=0x2000 ||
@@ -6329,17 +6330,25 @@ enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p) {
     /* Intel requires a quiet interval after HCRST. Never issue a second
      * reset, even on a timer failure or an inaccessible command. */
     op_write32(XHCI_OP_USBCMD,XHCI_USBCMD_HCRST);
-    if (!timer_delay_us(1000)) return XHCI_AIR_TIMEOUT;
-    for (unsigned i=0;;i++) {
+    if (!timer_delay_us(1000)) return XHCI_AIR_QUIET_DELAY;
+    /* Only an unchanged HCRST with DMA still off may use the extra
+     * time on repeat wake. Keep first wake and awake rollback at 1 s. */
+    const unsigned limit=retained_wake ? 1000 : 100;
+    unsigned i=0;
+    for (;;i++) {
         if (!air72_usb_owner(p,false)) return XHCI_AIR_POST_RESET;
         uint32_t cmd=op_read32(XHCI_OP_USBCMD);
         if (!cmd) break;
-        if (cmd!=XHCI_USBCMD_HCRST || i==100 || !timer_delay_us(10000)) return XHCI_AIR_TIMEOUT;
+        if (cmd==UINT32_MAX) return XHCI_AIR_CMD_ABSENT;
+        if (cmd!=XHCI_USBCMD_HCRST) return XHCI_AIR_CMD_CHANGED;
+        if (i==limit) return XHCI_AIR_TIMEOUT;
+        if (!timer_delay_us(10000)) return XHCI_AIR_POLL_DELAY;
     }
     if (xhci_air72_wake(p)!=XHCI_AIR_MATCH || !air72_legacy_quiet() ||
         op_read32(XHCI_OP_PAGESIZE)!=xhci.page_size) return XHCI_AIR_POST_RESET;
     if (!air72_bindings_clear() || !air72_bindings_clear()) return XHCI_AIR_STALE;
     if (!air72_usb_owner(p,false) || !air72_legacy_quiet()) return XHCI_AIR_POST_RESET;
+    if (waits) *waits=i;
     air72_reset_clean=true;
     return XHCI_AIR_RESET_OK;
 }

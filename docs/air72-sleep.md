@@ -2802,6 +2802,57 @@ if seen. An isolated 2–1 leaves the detail unknown. The decoder reserves
 substitute for wake receipts. Run `make test-air72-peers test-smc
 test-air72-power-report` for the simulated failures, pulses and decoder.
 
+### Second wake controller reset wait
+
+Release `9fd7ec52df59ffea` (`8daf1c5bc`, `pci-detail=1`) produced two
+December 29 sessions. The operator reported **2–1–4–1 on both runs**.
+Each first wake recorded PM1 `0x8100`, lid zero, USB workspace port 13,
+six Home checkpoints and Wi-Fi reconnection. Home PID 2 advanced from
+five to nine frames in `000663d1af7d531d-00` and from six to ten in
+`000663d1b77a2f2e-00`. Both second park snapshots end with EC status
+zero, the retained checks passing and rearm ready. Neither has a
+second wake receipt or an exit snapshot.
+
+The signal identifies the wait after the single HCRST write. The
+controller identity, halted state, legacy handoff and SMI checks had
+passed. PCI root repair had yet to start. On this build both delay
+failures, a nonzero unexpected command and a reset still asserted at
+the last poll all returned `XHCI_AIR_TIMEOUT`. A stuck bit remains a
+hypothesis.
+
+The next trial marks startup with `air72-signal: pci-detail=2`. Keep
+the initial 1 ms quiet period, then check PCI ownership and disabled
+bus mastering before each USBCMD read. Only HCRST alone permits
+another 10 ms wait. Allow 100 waits for first wake and awake rollback,
+and 1000 for the retained firmware wake. The latter uses the same
+ten-second bound as the [Linux xHCI long reset](https://codebrowser.dev/linux/linux/drivers/usb/host/xhci.h.html#151)
+used during [resume after power loss](https://codebrowser.dev/linux/linux/drivers/usb/host/xhci.c.html#1175).
+This is an experimental bound for this Air. Never retry the write.
+After USBCMD clears, require all the original halt, page size,
+ownership and stale binding checks.
+
+With `pci-detail=2` only, replace the previous 4–1 detail and add
+four more outcomes. All other signals retain their meanings.
+
+| Full pattern | Observation |
+| --- | --- |
+| 2–1–4–1 | HCRST alone was still set on the last allowed poll |
+| 2–1–5–1 | Initial 1 ms quiet delay failed |
+| 2–1–5–2 | A 10 ms polling delay failed |
+| 2–1–5–3 | USBCMD read back as all ones |
+| 2–1–5–4 | Another unexpected nonzero USBCMD value |
+
+Count short flashes before each long light. The third count may be
+five. Record the whole sequence and the repeat. After a successful
+reset, the wake receipt records `air72-reset: waits_10ms=N` immediately
+before `air72-wake`. A second count above 100 establishes that the
+extra time was used. The count excludes the initial quiet delay and
+register access time. Require both receipts and clean Home exit.
+
+Exercise the actual reset loop with `make build/tests/xhci-host` and
+`build/tests/xhci-host --integration-lifecycle`. Test the signal and
+receipt paths with `make test-air72-peers test-smc test-air72-power-report`.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure
