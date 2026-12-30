@@ -108,12 +108,18 @@ image before attempting repair. See [recovering a torn append](testing.md#recove
 for the supported case and limitations.
 
 For new disposable images, [experimental exFAT undo logging](testing.md#testing-exfat-replacement-recovery)
-covers a bounded outer mutation. A marked image reserves 1 MiB before
-the FAT. The writer stages up to 512 distinct 512-byte sectors, including
-data, allocation metadata, directory entries and nested sidecar writes.
-Reads see the staged version. Each operation needs about 516 KiB of
-contiguous heap space. A staging failure leaves the disk unchanged.
-Remount after an I/O or staging error to discard tentative VFS state.
+covers one outer mutation, including data, allocation metadata,
+directory entries and nested sidecar writes. The original 1 MiB log
+holds 512 distinct 512-byte records. The optional 8 MiB log holds
+4096 records (2 MiB of changed data including metadata). Both use
+the same OEM marker. The larger format adds version 2 in the next
+four bytes and reserves the gap immediately after the boot regions.
+Older journal-aware kernels refuse writes on the larger geometry.
+
+The driver allocates memory in batches of 64 records (64.5 KiB per
+batch) and keeps both the old and intended bytes. Reads see staged
+changes. A staging failure leaves the disk unchanged. Remount after
+an I/O or staging error to discard tentative VFS state.
 
 The primary dirty flag selects recovery. The writer flushes a complete
 checksummed log, sets and flushes the flag, writes and flushes the home
@@ -122,6 +128,14 @@ log. A clean image ignores the gap even after an interrupted cleanup.
 An error near the final flush or during cleanup can leave the new version
 committed. Check the image before retrying. The guarantee applies to
 one outer mutation, so a series of writes can have multiple commits.
+
+During a normal writable mount, the exclusive owner validates a dirty
+log, overlays the old bytes for the directory scan, checks allocations
+and validates the metadata sidecar before writing. Restoring the old
+sectors uses the same flush, clean and erase sequence as committing.
+A crash before clean publication leaves the log available for another
+attempt. Clean-only, authenticated, read-only and removable mounts
+refuse dirty journaled volumes. No format conversion happens on mount.
 
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.
