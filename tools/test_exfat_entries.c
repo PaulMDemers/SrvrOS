@@ -4,6 +4,7 @@
 #include <string.h>
 #define SRVROS_SYNC_CONTENT_DISABLED_HOST_TEST /* Direct fixture has no sync runtime. */
 #include "../kernel/src/fs/exfat.c"
+#include "exfat_no_heap.h"
 uint64_t timer_monotonic_us(void) { return 0; }
 static uint8_t disk[4096];
 static bool reject_write;

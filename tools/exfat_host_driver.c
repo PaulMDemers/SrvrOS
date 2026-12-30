@@ -19,6 +19,9 @@
 #include <srvros/exfat.h>
 #include <srvros/vfs.h>
 #include <srvros/autotest_storage.h>
+
+/* Inspectors must never trigger automatic rollback. */
+extern bool exfat_host_probe_mount(const char *,struct block_device *);
 /* Exercise real shared VFS exhaustion without tens of thousands of
  * sidecar rewrites. Hold the other slots throughout mount and retry. */
 static void occupy_other_slots(unsigned keep) {
@@ -264,7 +267,7 @@ int main(int argc, char **argv) {
     }
     if(check_only) {
         if(explicit_mountpoint)printf("inspection-mountpoint: %s\n",mountpoint);
-        if(!exfat_mount_block_device(mountpoint,&d)) {
+        if(!exfat_host_probe_mount(mountpoint,&d)) {
             fputs("allocation-check: unsupported or invalid filesystem; NOT CHECKED\n",stderr);
             if(explicit_mountpoint)inspection_io_report(true);
             close(fd);return 2;
@@ -327,8 +330,24 @@ int main(int argc, char **argv) {
     if(argc>5) fail_flush_at=strtoul(argv[5],0,10);
     if(argc>6) crash_flush_at=strtoul(argv[6],0,10);
     if(argc>7) tear_at=strtoul(argv[7],0,10);
+    if(!strcmp(argv[2],"mount-replay") || !strcmp(argv[2],"mount-portable") ||
+       !strcmp(argv[2],"mount-auth") || !strcmp(argv[2],"mount-readonly")) {
+        if(!strcmp(argv[2],"mount-readonly"))d.write=NULL;
+        bool mounted=!strcmp(argv[2],"mount-portable")?exfat_mount_removable("/vol",&d):
+                     !strcmp(argv[2],"mount-auth")?exfat_mount_block_device_auth("/vol",&d):
+                     exfat_mount_block_device("/vol",&d);
+        if(mounted) {
+            struct exfat_check_result result={0};
+            assert(exfat_is_writable("/vol") && exfat_check("/vol",&result));
+            assert(exfat_unmount("/vol"));
+        }
+        assert(!vfs_count());
+        printf("mount-replay: %s writes=%u flushes=%u\n",mounted?"PASS":"REFUSED",writes,flushes);
+        close(fd);
+        return mounted?0:1;
+    }
     if(!strcmp(argv[2],"inspect-cut")) {
-        bool mounted=exfat_mount_block_device("/vol",&d);
+        bool mounted=exfat_host_probe_mount("/vol",&d);
         assert(!writes && !flushes);
         if(mounted) {
             equal("/vol/anchor.txt",(const uint8_t *)"unchanged",9);
@@ -372,7 +391,16 @@ int main(int argc, char **argv) {
         assert(!exfat_mount_block_device("/vol",&d) && !writes && !flushes && !vfs_count());
         foreign=false;
     }
-    assert(exfat_mount_block_device("/vol",&d));
+    /* Metadata records use absolute guest paths. Prepare boot fixtures at
+     * their real guest mountpoint, including the operation before the cut. */
+    bool desktop=!strcmp(argv[2],"desktop-append-seed") || !strcmp(argv[2],"desktop-append-changed");
+    if(desktop) {
+        /* vfs_init reserves the first persistent inode for / before /fat.
+         * The remaining boot nodes have their own inode range. */
+        assert(vfs_register_directory("/"));
+        mountpoint="/fat";
+    }
+    assert(exfat_mount_block_device(mountpoint,&d));
 #ifdef SRVROS_SYNC_CONTENT_HOST_TEST
     if(!strncmp(argv[2],"sync-content-",13)) {
         test_sync_content_case(argv[2],&d);
@@ -403,27 +431,29 @@ int main(int argc, char **argv) {
         }
         assert(fsync(fd)==0);close(fd);return 0;
     }
-    if(!strcmp(argv[2],"append-seed") || !strcmp(argv[2],"append-step") || !strcmp(argv[2],"append-repeat") || !strcmp(argv[2],"append-changed")) {
-        struct fs_info info;assert(exfat_statfs("/vol",&info));
+    const char *append_mode=desktop?argv[2]+sizeof("desktop-")-1:argv[2];
+    if(!strcmp(append_mode,"append-seed") || !strcmp(append_mode,"append-step") || !strcmp(append_mode,"append-repeat") || !strcmp(append_mode,"append-changed")) {
+        const char *keep=desktop?"/fat/keep.txt":"/vol/keep.txt";
+        struct fs_info info;assert(exfat_statfs(mountpoint,&info));
         uint64_t initial=info.block_size*2,maximum=initial+info.block_size*3+512;
         uint8_t *data=malloc(maximum);assert(data);
         for(uint64_t i=0;i<maximum;i++)data[i]=(uint8_t)(i*17+37);
-        if(!strcmp(argv[2],"append-seed")) {
-            assert(exfat_write_file("/vol/keep.txt",data,initial));
-            assert(exfat_write_file("/vol/anchor.txt",(const uint8_t *)"unchanged",9));
-        } else if(!strcmp(argv[2],"append-step") || !strcmp(argv[2],"append-changed")) {
-            if(!strcmp(argv[2],"append-changed"))data[0]^=1;
-            bool ok=exfat_write_file("/vol/keep.txt",data,maximum);
+        if(!strcmp(append_mode,"append-seed")) {
+            assert(exfat_write_file(keep,data,initial));
+            assert(exfat_write_file(desktop?"/fat/anchor.txt":"/vol/anchor.txt",(const uint8_t *)"unchanged",9));
+        } else if(!strcmp(append_mode,"append-step") || !strcmp(append_mode,"append-changed")) {
+            if(!strcmp(append_mode,"append-changed"))data[0]^=1;
+            bool ok=exfat_write_file(keep,data,maximum);
             printf("operation=%s writes=%u flushes=%u\n",ok?"PASS":"FAIL",writes,flushes);
-            if(failed) {unsigned before=writes;assert(!exfat_write_file("/vol/forbidden",data,1)&&before==writes);}
+            if(failed) {unsigned before=writes;assert(!exfat_write_file(desktop?"/fat/forbidden":"/vol/forbidden",data,1)&&before==writes);}
         } else {
             uint64_t step=info.block_size<16384?512:16384;
             for(uint64_t n=initial;n<maximum;) {
                 n+=maximum-n<step?maximum-n:step;
-                assert(exfat_write_file("/vol/keep.txt",data,n));equal("/vol/keep.txt",data,n);
+                assert(exfat_write_file(keep,data,n));equal(keep,data,n);
             }
             assert(exfat_unmount("/vol") && exfat_mount_block_device("/vol",&d));
-            equal("/vol/keep.txt",data,maximum);
+            equal(keep,data,maximum);
         }
         free(data);assert(fsync(fd)==0);close(fd);
         printf("driver: write_bytes=%llu\n",(unsigned long long)write_bytes);

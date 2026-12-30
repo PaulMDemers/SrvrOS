@@ -3,6 +3,42 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Managed exFAT mount recovery
+
+2026-12-30. Based on OS `668e7c539`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/exfat-mount-replay`, a managed writable mount
+checks a private view of the previous filesystem before rolling back.
+The host tests passed 179 update interruptions and 57 interruptions
+during recovery. Repeated tears recovered both automatically and
+offline. Invalid records and a damaged allocation graph were refused
+without writes. Clean, authenticated, portable and read-only admission
+also refused replay.
+
+The [larger log](../testing.md#testing-exfat-replacement-recovery)
+handled 770 records directly and 3842 through the production block
+cache with padded FATs and 512-byte and 4096-byte device blocks.
+A 2 MiB payload plus metadata exceeded the 4096-record limit without
+writing. The legacy 512-record limit remains in force on existing logs.
+
+The rebuilt Q35 guest rolled back a dirty AHCI copy of the desktop
+before mounting `/fat` writable. GTK Editor, Qt Editor and Image Viewer
+exited cleanly. The guest reported no leaks or allocation errors.
+The post-run check verified the original and neighbouring files,
+exfatprogs and SrvrOS writable admission. Early fixtures used the
+wrong metadata prefix and then a conflicting root inode. The final
+fixture matches the guest's root and mountpoint. The launcher check
+now waits for asynchronous bundle discovery. The standard diskless
+desktop passed both live growth cycles, each returning to 306 general
+frames, and reclaimed 256 frames in the interleaved deletion check.
+
+Live growth, boot checks, inspection, the direct I/O fixtures and all
+three populated save comparisons passed. In the unjournaled contiguous
+append comparison, generic repair left allocation errors in 81 of 131
+injected cuts. The comparison matched those gaps against the eager FAT
+writer. This remains a limitation on ordinary media. No physical disk
+or native power-cut test was used.
+
 ## exFAT replacement recovery
 
 2026-12-29. Based on OS `32a1cae1d` with Apps `ad5f2b9`, UI

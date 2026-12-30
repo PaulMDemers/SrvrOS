@@ -13,6 +13,7 @@ SECTOR = 512
 START = 24 * SECTOR
 GAP = 1024 * 1024
 FAT = START + GAP
+LARGE_GAP = 8 * GAP
 ENTRY = struct.Struct('<Q512s512s')
 HEADER = struct.Struct('<8sIIQII')
 
@@ -25,47 +26,69 @@ def validate(path, driver, mountpoint):
 def boot_region(src, dirty):
     size = src.seek(0, 2)
     src.seek(0)
-    boot = bytearray(src.read(START))
-    if (len(boot) != START or boot[3:11] != b'EXFAT   ' or boot[108] != 9 or boot[110] != 1
+    first = src.read(SECTOR)
+    if len(first) != SECTOR or not 9 <= first[108] <= 12:
+        raise ValueError('Expected a 512 to 4096-byte logical sector')
+    sector = 1 << first[108]
+    boot = bytearray(first + src.read(24 * sector - SECTOR))
+    if (len(boot) != 24 * sector or boot[3:11] != b'EXFAT   ' or boot[110] != 1
             or struct.unpack_from('<Q', boot, 64)[0] != 0
-            or struct.unpack_from('<Q', boot, 72)[0] * SECTOR != size
-            or struct.unpack_from('<I', boot, 80)[0] * SECTOR != (FAT if dirty else START)
+            or struct.unpack_from('<Q', boot, 72)[0] * sector != size
             or struct.unpack_from('<H', boot, 106)[0] != (2 if dirty else 0)):
-        raise ValueError('Expected an exact-size standalone 512-byte single-FAT image in the correct state')
+        raise ValueError('Expected an exact-size standalone single-FAT image in the correct state')
     boot[106] = 0
     expected = bytearray(boot)
     write_boot_regions(expected)
     if expected != boot:
         raise ValueError('Damaged or mismatched boot regions')
-    return boot, size
+    fat = struct.unpack_from('<I', boot, 80)[0] * sector
+    if not len(boot) <= fat < size:
+        raise ValueError('Invalid FAT offset')
+    return boot, size, sector, fat
 
 
-def provision(src, dst):
-    boot, size = boot_region(src, False)
-    if any(boot[9 * SECTOR:10 * SECTOR]):
+def provision(src, dst, large):
+    boot, size, sector, fat = boot_region(src, False)
+    if not large and (sector != SECTOR or fat != START):
+        raise ValueError('Use --large for larger sectors or a padded FAT')
+    oem = 9 * sector
+    if any(boot[oem:oem + sector]):
         raise ValueError('OEM parameters already in use')
+    gap = LARGE_GAP if large else GAP
     heap, = struct.unpack_from('<I', boot, 88)
-    boot[9 * SECTOR:9 * SECTOR + 16] = UNDO_GUID
-    struct.pack_into('<QI', boot, 72, (size + GAP) // SECTOR, FAT // SECTOR)
-    struct.pack_into('<I', boot, 88, heap + GAP // SECTOR)
+    struct.pack_into('<16sI', boot, oem, UNDO_GUID, 2 if large else 0)
+    struct.pack_into('<QI', boot, 72, (size + gap) // sector, (fat + gap) // sector)
+    struct.pack_into('<I', boot, 88, heap + gap // sector)
     write_boot_regions(boot)
     dst.write(boot)
-    dst.seek(FAT)
+    dst.seek(len(boot) + gap)
     shutil.copyfileobj(src, dst, GAP)
 
 
-def prefix_tear(home, before, after):
-    # A torn sector may contain a prefix of the new write and the old suffix.
-    cut = next((i for i, (a, b) in enumerate(zip(home, after)) if a != b), SECTOR)
-    return home[cut:] == before[cut:]
+def replay_matches(home, before, after):
+    # An interrupted rollback can replace the start of a torn new prefix.
+    first = 0
+    end = SECTOR
+    while first < end and home[first] == before[first]:
+        first += 1
+    while end > first and home[end-1] == before[end-1]:
+        end -= 1
+    return home[first:end] == after[first:end]
 
 
 def rollback(src, dst):
-    boot, size = boot_region(src, True)
+    boot, size, sector, fat = boot_region(src, True)
+    marker, version = struct.unpack_from('<16sI', boot, 9 * sector)
+    if version == 2 and fat >= len(boot) + LARGE_GAP:
+        gap, limit = LARGE_GAP, 4096
+    elif version == 0 and sector == SECTOR and fat == FAT:
+        gap, limit = GAP, 512
+    else:
+        raise ValueError('Unknown undo geometry')
     header = src.read(SECTOR)
     magic, count, crc, volume_size, serial, checksum = HEADER.unpack_from(header)
-    if (boot[9 * SECTOR:9 * SECTOR + 16] != UNDO_GUID or magic != b'SRVLOG01'
-            or not 1 <= count <= 512 or volume_size != size
+    if (marker != UNDO_GUID or magic != b'SRVLOG01'
+            or not 1 <= count <= limit or volume_size != size
             or serial != struct.unpack_from('<I', boot, 100)[0]
             or checksum != zlib.crc32(header[:28]) or any(header[HEADER.size:])):
         raise ValueError('Invalid undo header or wrong volume')
@@ -74,22 +97,22 @@ def rollback(src, dst):
         raise ValueError('Incomplete or corrupt undo records')
     seen = set()
     for offset, before, after in ENTRY.iter_unpack(body):
-        if offset in seen or offset % SECTOR or not FAT <= offset <= size - SECTOR:
+        if offset in seen or offset % SECTOR or not fat <= offset <= size - SECTOR:
             raise ValueError('Invalid undo sector')
         seen.add(offset)
         src.seek(offset)
-        if not prefix_tear(src.read(SECTOR), before, after):
+        if not replay_matches(src.read(SECTOR), before, after):
             raise ValueError('Current sector conflicts with transaction')
     dst.write(boot)
-    dst.seek(FAT)
-    src.seek(FAT)
+    dst.seek(len(boot) + gap)
+    src.seek(len(boot) + gap)
     shutil.copyfileobj(src, dst, GAP)
     for offset, before, _ in ENTRY.iter_unpack(body):
         dst.seek(offset)
         dst.write(before)
 
 
-def transform(action, source, output, driver=DRIVER, mountpoint='/vol'):
+def transform(action, source, output, driver=DRIVER, mountpoint='/vol', *, large=False):
     with candidate(source, output) as (src, dst, work):
         snapshot_path = work.with_name('source.exfat')
         with snapshot_path.open('x+b') as snapshot:
@@ -97,11 +120,11 @@ def transform(action, source, output, driver=DRIVER, mountpoint='/vol'):
             snapshot.flush()
             if action == 'provision':
                 validate(snapshot_path, driver, mountpoint)
-                provision(snapshot, dst)
-            elif action == 'recover':
+                provision(snapshot, dst, large)
+            elif action == 'recover' and not large:
                 rollback(snapshot, dst)
             else:
-                raise ValueError('Unknown action')
+                raise ValueError('Expected provision [--large] or recover')
         dst.flush()
         validate(work, driver, mountpoint)
 
@@ -112,9 +135,10 @@ def main():
     parser.add_argument('source', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--mountpoint', default='/vol')
+    parser.add_argument('--large', action='store_true', help='Provision an 8 MiB log for up to 4096 records')
     args = parser.parse_args()
     try:
-        transform(args.action, args.source, args.output, mountpoint=args.mountpoint)
+        transform(args.action, args.source, args.output, mountpoint=args.mountpoint, large=args.large)
     except (OSError, ValueError, struct.error) as error:
         parser.error(str(error))
 

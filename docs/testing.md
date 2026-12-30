@@ -2026,40 +2026,65 @@ cannot identify the intended replacement. Preserve that image. The
 the interrupted operation. It never attempts to infer a missing extent.
 
 Use disposable, unmounted regular files with exclusive SrvrOS ownership.
-Provisioning accepts a clean, exact-size volume with 512-byte sectors,
-one FAT starting at sector 24, zero partition offset, matching boot
-regions and unused OEM parameters. It creates a new file 1 MiB larger,
-marks both checksummed OEM sectors and shifts the FAT and heap together.
-Keep the original. Do not use a partitioned disk, the live RAM image,
-portable media, other writers or older kernels with this experiment.
+Both formats require a clean, exact-size standalone volume, one FAT,
+zero partition offset, matching boot regions and unused OEM parameters.
+Provisioning creates a new file, marks both OEM sectors and shifts the
+FAT and heap together. Keep the original. Do not use a partitioned disk,
+the live RAM image, portable media, other writers or older kernels.
+
+| Provisioning option | Image growth | Logical sector | FAT before provisioning | Maximum changed 512-byte records |
+| --- | --- | --- | --- | --- |
+| Default | 1 MiB | 512 bytes | Sector 24 | 512 |
+| `--large` | 8 MiB | 512 to 4096 bytes | Sector 24 or later | 4096 |
 
 ```sh
-tools/host-env.sh make test-exfat-undo
+tools/host-env.sh make test-exfat-undo test-exfat-replay
 tools/host-env.sh python3 tools/exfat_undo.py provision clean.exfat managed.exfat
+tools/host-env.sh python3 tools/exfat_undo.py provision --large clean.exfat large.exfat
 ```
 
-SrvrOS refuses to mount a dirty marked image. Preserve its bytes before
-running any repair. Use the guest's original mountpoint for validation.
+**A normal writable mount now changes a dirty journaled image.**
+Preserve a copy before mounting if you need the interrupted state.
+SrvrOS validates the log and reconstructed filesystem before restoring
+the pre-update bytes. It refuses the mount on validation or I/O failure.
+The device must support writes and durable flushes. The filesystem
+sector must be a multiple of the device block size (at least 512 bytes).
+Installed-root clean and authenticated checks, removable mounts and
+diagnostic inspection never replay the journal.
+
+To recover offline, use the original guest mountpoint for validation.
+The tool detects both log sizes automatically.
 
 ```sh
 tools/host-env.sh python3 tools/exfat_undo.py recover interrupted.exfat restored.exfat --mountpoint /vol
 ```
 
 Recovery verifies the boot copies, dirty state, log checksums, volume
-size and serial, record bounds and uniqueness. Each affected sector must
-match its old bytes, new bytes or a prefix of the new write followed by
-the old suffix. The tool restores the old sectors on a private copy,
-clears the log and dirty flag, and requires a clean `fsck.exfat -n` and
-SrvrOS writable admission before publishing a new file. Existing outputs
-are refused. Leave a clean image alone, even if log bytes remain.
+size and serial, record bounds and uniqueness. Each changed record can
+contain a single interval of new bytes surrounded by old bytes. This
+covers a torn forward write followed by a torn rollback. The offline
+tool restores the old sectors on a private copy, clears the log and
+dirty flag, then requires a clean `fsck.exfat -n` and SrvrOS writable
+admission before publishing. Existing outputs are refused. Leave a clean
+image alone even if an interrupted cleanup left log bytes behind.
 
-The fault test covers write and flush failures, persisted cuts, a torn
-directory pointer update, reordered sectors and conflicting records.
-It assumes a single writer, honest flushes, a readable boot sector and
-prefix tears. Checksums detect accidental damage only. Interrupted logs
-can retain file contents. There is no automatic replay or hardware
-power-loss qualification. The [writer](development.md) stages at most 512 distinct
-sectors per outer operation, including metadata.
+To check the kernel boot path on a disposable Q35 AHCI disk, build the
+standard desktop and host driver, then run the replay smoke test.
+
+```sh
+tools/host-env.sh make all build/tests/exfat-driver
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --replay
+```
+
+The test makes a private large-format copy, interrupts a replacement
+after the data flush, requires the recovery message before the AHCI
+mount, exercises the desktop, then checks the restored file, its
+neighbour and the filesystem. The original disk stays unchanged.
+
+Fault tests exercise both commit and recovery. They assume a single
+writer, honest flushes, readable boot regions and prefix tears.
+Checksums detect accidental damage only. Interrupted logs can retain
+file contents. Real hardware power loss remains untested.
 
 ## UDP/ICMP and datagram adapter checkpoint
 
