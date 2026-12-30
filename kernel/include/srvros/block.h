@@ -49,6 +49,10 @@ struct block_device {
      * No content changes and no retained pointer into the caller's map. */
     bool (*prepare_metadata)(struct block_device *device, const uint8_t *map,
                              uint64_t pages, uint64_t spare_pages);
+    /* Count unbacked pages of an existing byte range without modifying it.
+     * Valid only under exclusive filesystem ownership. */
+    bool (*missing_pages)(struct block_device *device, uint64_t offset, uint64_t length,
+                          uint64_t *count);
     /* Optional paired callbacks under exclusive filesystem ownership.
      * Before dirty marking, hold fresh frames for ordinary payloads and
      * supplement the protected metadata reserve. Release unused frames

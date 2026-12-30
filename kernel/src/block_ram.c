@@ -94,6 +94,22 @@ static uint64_t take_frame(struct ram_copy *ram) {
     return pop_frame(&ram->spare_head);
 }
 
+/* The filesystem owner holds the mappings stable through admission.
+ * Both immutable boot bytes and reclaimed zero pages still need a frame. */
+static bool overlay_missing_pages(struct block_device *device, uint64_t offset, uint64_t length,
+                                  uint64_t *count) {
+    if (!count || !range(device, offset, length) || device->offline) return false;
+    struct ram_copy *ram = device->private_data;
+    uint64_t missing = 0;
+    if (length) {
+        uint64_t end = (offset + length + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
+        for (uint64_t i = offset / PMM_FRAME_SIZE; i < end; ++i)
+            missing += !private_frame(ram->pages[i]);
+    }
+    *count = missing;
+    return true;
+}
+
 /* The mount owns this overlay across begin/end. Build the temporary list
  * privately so a large payload never requires one long IRQ-off interval.
  * Each PMM call serializes its own frame. */
@@ -280,6 +296,7 @@ struct block_device *block_register_boot_ram(const char *name, const uint8_t *da
     device->flush = ram_flush;
     device->reclaim = overlay_reclaim;
     device->prepare_metadata = overlay_prepare_metadata;
+    device->missing_pages = overlay_missing_pages;
     device->begin_growth = overlay_begin_growth;
     device->end_growth = overlay_end_growth;
     device->prepare_growth = overlay_prepare_growth;

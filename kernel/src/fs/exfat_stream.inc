@@ -221,9 +221,13 @@ static int64_t stream_append_data(struct stream_lease *h,const void *buffer,uint
     uint64_t total=clusters_for_size(v,size),added=total-old_clusters;
     uint32_t last=0,first=0;bool contiguous=true;
     if(old_clusters && !stream_cluster(h,old_clusters-1,&last)){result=SRV_ERR_IO;goto out;}
+    struct mutation_growth request={.payload=f->size%v->cluster_size+length};
+    if (v->device->begin_growth && v->device->missing_pages) {
+        if (!append_pages(f,last,length,&request.pages)) {result=SRV_ERR_IO;goto out;}
+        request.payload=0;
+    }
     struct mutation_scope scope;stream_mutation_depth++;
     bool retry=false;
-    struct mutation_growth request={.payload=f->size%v->cluster_size+length};
     if(!mutation_begin_result(h->mount,&scope,path,0,0,request,&retry,"stream-append")) {
         stream_mutation_depth--;
         if (!retry) h->failed=true;
