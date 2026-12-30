@@ -3,6 +3,34 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Combined writes and exFAT filename recovery
+
+2026-12-29. Based on OS `493af53cb`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/live-extend-repair`, exFAT admits a mixed
+overwrite and extension in one operation. The integrated RAM fixture
+verified no writes, length change or cursor movement at zero through
+three available frames. At four frames the request succeeded with
+heap allocation disabled. A second extension reused an existing page.
+Remount verified both files and the allocation graph. The RAM and
+combined fixtures passed under ASan and UBSan. Stream checks passed
+through 67,174,424 bytes, including fragmented range and fault tests.
+
+The 182 append fault cases reproduced four filename losses after
+generic offline repair. The [copy-only recovery tool](../testing.md#recovering-a-torn-exfat-append)
+restored all four from the untouched torn images. The complete file
+and neighbouring bytes matched on contiguous and fragmented layouts
+at both 4 KiB and 128 KiB cluster sizes. The tool refused torn
+copy-on-write replacements, bad checksums, allocation leaks and digest
+mismatches. It cannot reconstruct a name after generic repair removes
+it.
+
+The 512 MiB diskless Q35 desktop passed. Both large file cycles used
+306, then 3770, then 306 general frames. The interleaved deletion
+returned 256 frames with its neighbour intact. The AHCI viewer test
+passed without a live RAM reservation. No physical media or native
+boot was tested.
+
 ## Live write memory estimates
 
 2026-12-29. Based on OS `9901e1e36`, Apps `ad5f2b9`, UI

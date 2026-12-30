@@ -1699,10 +1699,22 @@ static uint64_t pages_per_cluster(const struct exfat_volume *v) {
     return (v->cluster_size + page - 1) / page + (v->cluster_heap_offset_bytes % alignment != 0);
 }
 
-/* Appends write just the suffix. Its old tail has a known location.
- * New clusters may be fragmented, but each starts at the same page
+/* New clusters may be fragmented, but each starts at the same page
  * offset when clusters are at least a page. Count the final partial
  * cluster by bytes and retain a whole-cluster bound on smaller media. */
+static bool add_new_append_pages(struct exfat_volume *v,uint64_t length,uint64_t *pages) {
+    uint64_t clusters = length / v->cluster_size, tail = length % v->cluster_size;
+    if (clusters > v->cluster_count) return false;
+    *pages += clusters * pages_per_cluster(v);
+    if (tail) {
+        uint64_t page = BLOCK_PREPARE_PAGE_BYTES;
+        *pages += v->cluster_size < page ? pages_per_cluster(v) :
+            (v->cluster_heap_offset_bytes % page + tail + page - 1) / page;
+    }
+    return true;
+}
+
+/* A whole-buffer append writes just the suffix. Its old tail has a known location. */
 static bool append_pages(struct exfat_file *f, uint32_t last, uint64_t length, uint64_t *pages) {
     struct exfat_volume *v = f->volume;
     uint64_t within = f->size % v->cluster_size;
@@ -1714,16 +1726,8 @@ static bool append_pages(struct exfat_file *f, uint32_t last, uint64_t length, u
             !v->device->missing_pages(v->device,base+within,n,&missing)) return false;
         length -= n;
     }
-    uint64_t clusters = length / v->cluster_size, tail = length % v->cluster_size;
-    if (clusters > v->cluster_count) return false;
-    missing += clusters * pages_per_cluster(v);
-    if (tail) {
-        uint64_t page = BLOCK_PREPARE_PAGE_BYTES;
-        missing += v->cluster_size < page ? pages_per_cluster(v) :
-            (v->cluster_heap_offset_bytes % page + tail + page - 1) / page;
-    }
     *pages = missing;
-    return true;
+    return add_new_append_pages(v,length,pages);
 }
 
 /* Size the COW sidecar from the current namespace while the outer owner

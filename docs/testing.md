@@ -1796,8 +1796,8 @@ checks the dirty bit and counts writes across repeated refusals. Deleting
 a directory must permit another creation with the heap disabled. The test
 repeats that cycle 32 times. It also edits an already-private byte at
 the frame cap, restores frame availability and retries a file creation
-and a stream append. Long names
-force directory and sidecar growth across clusters. The test also denies
+and a stream append. Long names force directory and sidecar growth across
+clusters. The test also denies
 heap allocation during table expansion, retries, then remounts and checks
 the contents and allocation graph. An injected failure of the dirty marker
 must still block writes and release unused temporary frames.
@@ -1807,7 +1807,10 @@ partially private tail, crosses a cluster boundary with only one new
 frame, and refuses a changed prefix without writing. A fresh overlay
 mounts a snapshot as immutable boot data. A two-byte edit spanning a
 page boundary first needs two frames, then one, then zero as the pages
-become private. Remounts verify the resulting file contents.
+become private. A mixed overwrite and extension needs four frames.
+With zero to three available it must leave the old bytes, file length,
+dirty flag and cursor unchanged. With four frames the entire operation
+must complete in one admission. Remounts verify contents and allocation.
 
 The RAM fixture uses the block cache and exFAT release code with all eight
 test frames occupied and heap allocation disabled. The FAT and bitmap
@@ -1976,6 +1979,43 @@ All 46 modes pass normally and under ASan/UBSan, and eight matched-image VM
 gates pass, including segmented web traffic. Exact results and limits are in the
 TCP audit and host record.
 
+
+### Recovering a torn exFAT append
+
+A power cut can leave a stream with the new valid length and checksum
+but the previous data length. Generic repair can delete the file entry
+in this state. Preserve an untouched, exact-size image of the unmounted
+volume **before** running a modifying checker. Work on a regular file.
+The [append recovery tool](../tools/recover_exfat_append.py) refuses
+devices, symlinks and existing destinations.
+
+For example, if the guest mounted the volume at `/vol` and the affected
+file was `/vol/keep.txt`, run the following from the repository root.
+
+```sh
+tools/host-env.sh make build/tests/exfat-driver
+tools/host-env.sh python3 tools/recover_exfat_append.py torn.exfat recovered.exfat --path /keep.txt --mountpoint /vol
+```
+
+Supply `--expected-sha256` with the digest of the **complete appended
+file** when independently available. The tool reports the resulting
+digest. An exFAT directory checksum alone cannot verify payload bytes.
+
+The tool handles a single named file on a dirty, one-FAT image with a
+canonical ASCII path and supported directory layout. It accepts the
+new length only if that one change matches the stored checksum. It
+checks the allocation graph and runs `fsck.exfat -n` on a private copy
+before clearing the dirty flag. It verifies that only the length and
+dirty flag changed and requires both a clean check and SrvrOS writable
+admission before publishing. Confirm the file contents independently.
+If recovery refuses, keep the source for further analysis. It cannot
+recreate deleted names, infer a replacement's new first cluster or
+provide crash-atomic writes.
+
+`tools/host-env.sh make test-exfat-append` compares the copy-only path
+with generic repair on disposable contiguous and fragmented files at
+4 KiB and 128 KiB cluster sizes. It also checks rejected candidates,
+unchanged source images and intact neighbouring files.
 
 ## UDP/ICMP and datagram adapter checkpoint
 
