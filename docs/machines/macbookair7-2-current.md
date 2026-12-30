@@ -1,9 +1,29 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-29 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-30 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
+
+**December 30 reset still asserted.** Release `2e918f955e2edb63` from
+`2cb932896` saved session `000663e09c076877-00`. The first wake read
+HCRST clear immediately after the 1 ms quiet period. USB port 13,
+Home PID 2 (five to nine frames), input and Wi-Fi recovered. The
+second park recorded EC status zero and all retained checks passing.
+The operator reported **2–1–4–1**. Under `pci-detail=2` that means
+HCRST alone on all 1001 reads, including the last after 1000 successful
+10 ms waits. Increasing the wait did not restore the second wake.
+The second wake receipt and exit are absent. All 12 hashes, Ubuntu
+return and fallback `ae7b5048c0683033` verified.
+
+**Next experiment.** The empty reader's port 14 showed Compliance
+mode after wake one in all three runs with the four-count failure.
+Check it again during [retained rearm](../air72-sleep.md#retained-reader-connection-change).
+Test one connection-change acknowledgement only on the two observed
+images. Save the readback before sleep. Leave the reader unassigned.
+Keep the same controller reset, power, PCI, DMA and recovery rules.
+Require the same Home, two verified wakes, three Wi-Fi connections
+and clean exit. The earlier desktop and submodule pins remain fixed.
 
 **December 29 repeated xHCI reset failure.** Release `9fd7ec52df59ffea`
 from `8daf1c5bc` saved sessions `000663d1af7d531d-00` and
@@ -19,13 +39,10 @@ root repair. A delay failure, an unexpected command register or reset
 still asserted at the last poll all give that code. The logs cannot
 distinguish them.
 
-**Next experiment.** Keep the #778 desktop and matched pins. Extend
-the [xHCI reset wait](../air72-sleep.md#second-wake-controller-reset-wait)
-only on a retained firmware return with HCRST alone still asserted.
-Report successful waits and split the failure codes. Preserve the
-single reset, DMA exclusion, ownership and post-reset checks. Require
-two physical wake receipts, the same Home, three Wi-Fi connections
-and a clean exit before accepting two-cycle resume.
+The [xHCI reset wait](../air72-sleep.md#second-wake-controller-reset-wait)
+was extended only on a retained firmware return with HCRST alone still
+asserted. The updated build records successful waits and separates
+command, timing and reset failures.
 
 **December 29 second firmware return.** Release `2ef7d8b64a398faf`
 from `0ddad206e`, session `000663cc4b585f6e-00`, advanced past the

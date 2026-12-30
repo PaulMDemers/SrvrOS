@@ -135,6 +135,8 @@ static enum { READER_STABLE,READER_REJOIN,READER_GONE,READER_CHANGED,READER_CONF
               READER_CSC,READER_RESET,READER_DISABLE,READER_DISK,READER_OTHER } reader_fault;
 static unsigned reader_tick,reader_disabled,reader_requests;
 static bool forbid_reader_writes;
+static bool air_reader_model;
+static unsigned air_reader_writes,air_reader_reads,air_reader_fault;
 static unsigned disk_lost_tick;
 static const uint8_t reader_device[18]={18,1,0,3,0,0,0,9,0xac,5,6,0x84,1,0,0,0,0,1};
 static const uint8_t reader_config[18]={9,2,18,0,1,1,0,128,1,9,4,0,0,0,8,6,80,0};
@@ -145,6 +147,10 @@ static unsigned air_reset_fault,air_reset_count,air_os_requests,air_smi_writes,a
 static unsigned air_reset_polls,air_reset_change_at;
 static unsigned air_wake_fault,air_wake_headers,air_wake_status,air_wake_features;
 static uint32_t xhci_test_read32(uint64_t offset) {
+    if (air_reader_model && offset==xhci.op_base+port_offset(13)) {
+        ++air_reader_reads;
+        if (air_reader_fault==1 && air_reader_reads==3) return 0x201203;
+    }
     if (air_reset_active) assert(air_reset_count==air_reset_delay);
     if (air_wake_active) {
         assert(offset<=24 || offset==xhci.op_base || offset==xhci.op_base+XHCI_OP_USBSTS);
@@ -279,6 +285,17 @@ static void air_command_write(uint64_t offset,uint32_t value) {
     *(uint32_t *)(registers+offset)=value;
 }
 static void xhci_test_write32(uint64_t offset, uint32_t value) {
+    if (air_reader_model) {
+        assert(offset==0x550 && !air_reader_writes++);
+        uint32_t *status=(void *)(registers+offset);
+        assert((*status==0x201343 && value==0x21341) ||
+               (*status==0x220340 && value==0x20340));
+        if (air_reader_fault!=2) *status&=~XHCI_PORTSC_CSC;
+        if (air_reader_fault==3) *status&=~XHCI_PORTSC_PRC;
+        if (air_reader_fault==4) *status|=XHCI_PORTSC_CSC;
+        if (air_reader_fault==5) pci_command=2;
+        return;
+    }
     assert(!air_wake_active);
     if (air_command_active) {air_command_write(offset,value);return;}
     if (air_reset_active) {
@@ -10592,6 +10609,82 @@ static uint32_t *air72_fixture(void) {
     return status;
 }
 
+static bool sleep_never_write(struct block_device *,uint64_t,const void *,uint64_t);
+static bool sleep_never_flush(struct block_device *);
+
+/* Start with the real parked HID pair. Use the Air operational offset
+ * and model the reader PORTSC write-one-to-clear fields independently. */
+static void test_air72_reader_prepare(struct xhci_device *drive) {
+    struct block_device *parent=drive->storage.block;
+    parent->write=sleep_never_write;
+    parent->flush=sleep_never_flush;
+    assert(xhci.op_base==0x100);
+    memmove(registers+0x80,registers+xhci.op_base,0x500);
+    xhci.op_base=xhci.cap_length=0x80;
+    xhci.mmio_phys=0xc1600000;
+    resume_pci_id=0x9cb18086;
+    resume_pci_bar[0]=0xc1600004;
+    resume_pci_bar[1]=0;
+    air72_legacy_offset=0x8000;
+    air72_legacy_id=0x401;
+    *(uint32_t *)(registers+0x8000)=0x401|XHCI_LEGACY_OS_OWNED;
+    *(uint32_t *)(registers+0x8004)=0;
+    sleep_input.attempted=air72_reset_attempted=air72_reset_armed=true;
+    sleep_input.disk=drive;
+    air72_reset_clean=false;
+    air_arena=xhci.dcbaa_phys;
+    assert(air72_parked_pair(drive));
+    uint32_t *port=(void *)(registers+0x550);
+    air_reader_model=true;
+    for (unsigned i=0;i<2;i++) {
+        *port=i ? 0x220340 : 0x201343;
+        air_reader_reads=air_reader_writes=0;
+        assert(air72_prepare_reader(drive) && air_reader_writes==1);
+        assert(*port==(i ? 0x200340u : 0x201343u));
+    }
+    /* No other image, including a one-bit deviation, gets a write. */
+    air_reader_writes=0;
+    for (unsigned i=0;i<32;i++) {
+        *port=0x201343u^(1u<<i);
+        (void)air72_prepare_reader(drive);
+        *port=0x220340u^(1u<<i);
+        (void)air72_prepare_reader(drive);
+    }
+    *port=0x201203;
+    assert(air72_prepare_reader(drive));
+    *port=0x220340;
+    air_had_lan=true;
+    assert(air72_prepare_reader(drive));
+    air_had_lan=false;
+    xhci.dcbaa[4]=4096;
+    assert(!air72_prepare_reader(drive));
+    xhci.dcbaa[4]=0;
+    xhci_poll_worker_started=true;
+    assert(!air72_prepare_reader(drive));
+    xhci_poll_worker_started=false;
+    air_recovered=false;
+    assert(!air72_prepare_reader(drive));
+    air_recovered=true;
+    pci_command=2;
+    assert(!air72_prepare_reader(drive) && !air_reader_writes);
+    pci_command=0x406;
+    for (air_reader_fault=1;air_reader_fault<=5;air_reader_fault++) {
+        *port=0x220340;
+        air_reader_reads=air_reader_writes=0;
+        assert(!air72_prepare_reader(drive));
+        assert(air_reader_writes==(air_reader_fault!=1));
+        pci_command=0x406;
+    }
+    air_reader_model=false;
+    air_reader_fault=0;
+    *port=0x201343;
+    air_arena=0;
+    memset(&sleep_input,0,sizeof sleep_input);
+    parent->write=NULL;
+    parent->flush=NULL;
+    puts("xhci-air-reader: PASS Compliance images, isolated CSC, drift, ownership, slot and readback refusals");
+}
+
 static void test_sleep_active_input(void) {
     for(unsigned fault=0;fault<5;fault++) {
         struct block_device *disk=sleep_air_fixture();
@@ -10640,6 +10733,7 @@ static void test_sleep_active_input(void) {
             op_write32(port_offset(2),0x206e1);
             op_write32(port_offset(13),0x201343);
             assert(sleep_topology(drive,XHCI_SLEEP_AIR72,0));
+            test_air72_reader_prepare(drive);
             op_write32(port_offset(11),0x201203);
             assert(!sleep_topology(drive,XHCI_SLEEP_AIR72,0));
             air_had_lan=true;

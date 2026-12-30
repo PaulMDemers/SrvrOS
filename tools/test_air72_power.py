@@ -562,7 +562,7 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                        wake26.replace(readback+ticks,ticks+readback)):
             with self.assertRaises(ValueError):
                 verify_wake_receipt(start26,broken,session)
-        from air72_power import HOME_STAGES, verify_home_progress
+        from air72_power import HOME_STAGES, verify_home_checkpoints, verify_home_progress
         start27 = start26.replace(b"revision=26",b"revision=27")
         wake27 = wake26.replace(b"revision=26",b"revision=27")
         hid = b"air72-input: keyboard_trackpad=1\n"
@@ -907,22 +907,90 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             self.assertEqual(verify_home_progress(wake47, partial)[-1], marker.decode().strip())
             self.assertEqual(verify_kernel_return(start47, wake47, final47, session, logs)["cycles"], 2)
             # Rebase all checkpoints on the longer startup and first receipt.
-            def reset_return(row):
+            def reset_records(row):
                 first = first_receipt(reset_line(100))
                 link = len(logs["link.log"])
                 def update(data):
                     tail = data[len(wake47):].replace(b"air72-wake:", row+b"air72-wake:")
                     return first + tail.replace(f"startup_bytes={link}".encode(),
                                                 f"startup_bytes={link+len(first)-len(wake47)}".encode())
-                return verify_kernel_return(version2, first, update(final47), session,
-                                            {k: update(v) for k,v in logs.items()})
+                return version2, first, update(final47), session, {k: update(v) for k,v in logs.items()}
             for n in (0, 101, 1000):
-                result = reset_return(reset_line(n))
+                result = verify_kernel_return(*reset_records(reset_line(n)))
                 self.assertEqual(result["first_wake"]["reset_waits_10ms"], 100)
                 self.assertEqual(result["reset_waits_10ms"], n)
+                self.assertNotIn("reader", result)
             for row in (b"", reset_line(1)*2, reset_line(2)+b"\n", reset_line(1001)):
                 with self.assertRaisesRegex(ValueError, "reset wait count"):
-                    reset_return(row)
+                    verify_kernel_return(*reset_records(row))
+
+            policy = b"air72-reader-policy: port=14 csc=1\n"
+            def reader_row(before, csc, after):
+                return (f"air72-reader: port=14 before=0x{before:016x} csc={csc} "
+                        f"after=0x{after:016x} verified=1\n").encode()
+            def reader_records(row, *, preamble=policy, deferred=False, alternate=False):
+                boot, wake, end, _, files = reset_records(reset_line(0))
+                start = boot.replace(b"air72-signal:", preamble+b"air72-signal:")
+                if alternate:
+                    start = start.replace(b"port=13", b"port=12")
+                first = start + wake[len(boot):].replace(
+                    f"startup_bytes={len(boot)}".encode(), f"startup_bytes={len(start)}".encode())
+                if not deferred:
+                    first = first.replace(lan, none).replace(five, four)
+                link = len(files["link.log"])
+                def update(data):
+                    tail = data[len(wake):].replace(b"air72-retained:", row+b"air72-retained:")
+                    if alternate:
+                        tail = tail.replace(b"disk=13 input=5 connected=0x3814 enabled=0x1010",
+                                            b"disk=12 input=5 connected=0x2814 enabled=0x0810")
+                    elif not deferred:
+                        tail = tail.replace(b"connected=0x3814", b"connected=0x3014")
+                    return first + tail.replace(f"startup_bytes={link}".encode(),
+                                                f"startup_bytes={link+len(first)-len(wake)}".encode())
+                return start, first, update(end), session, {k: update(v) for k,v in files.items()}
+            def reader_park(records):
+                return verify_home_checkpoints(records[1], {k:records[4][k] for k in partial})
+            for before, csc, after, topology in (
+                    (0x201343, 1, 0x201343, {}), (0x220340, 1, 0x200340, {}),
+                    (0x201203, 0, 0x201203, {}), (0x200340, 0, 0x200340, {}),
+                    (0x220340, 0, 0x220340, dict(deferred=True)),
+                    (0x201343, 0, 0x201343, dict(alternate=True))):
+                records = reader_records(reader_row(before, csc, after), **topology)
+                self.assertTrue(verify_entry_start(records[0].decode())["reader_csc"])
+                expected = dict(port=14, before=before, csc=bool(csc), after=after, verified=True)
+                progress, sample = reader_park(records)
+                self.assertEqual(progress[-1], marker.decode().strip())
+                self.assertEqual(sample, expected)
+                self.assertEqual(verify_kernel_return(*records)["reader"], expected)
+            clear = reader_row(0x220340, 1, 0x200340)
+            for bad in (b"", clear*2, clear+b"\n", clear.replace(b"port=14", b"port=13"),
+                        clear.replace(b"verified=1", b"verified=0"), clear.replace(b"0x0000", b"0x"),
+                        reader_row(0x220340, 1, 0x220340), reader_row(0x201343, 1, 0x201342),
+                        reader_row(0x201343, 0, 0x201343), reader_row(0x220340, 0, 0x220340),
+                        reader_row(0x201203, 1, 0x201203), reader_row(0x201203, 0, 0x201343),
+                        reader_row(0x200342, 0, 0x200342), reader_row(0x201213, 0, 0x201213),
+                        reader_row(0x200e03, 0, 0x200e03), reader_row(0xffffffff, 0, 0xffffffff)):
+                records = reader_records(bad)
+                with self.assertRaises(ValueError):
+                    reader_park(records)
+                with self.assertRaises(ValueError):
+                    verify_kernel_return(*records)
+            for options in (dict(preamble=b""), dict(deferred=True), dict(alternate=True)):
+                with self.assertRaises(ValueError):
+                    reader_park(reader_records(clear, **options))
+            start, first, end, _, stages = reader_records(clear)
+            for bad in (start.replace(policy, policy*2), start.replace(policy, clear),
+                        start.replace(policy, policy+b"\n"), start.replace(b"pci-detail=2", b"pci-detail=1"),
+                        start.replace(b"port=14 csc=1", b"port=13 csc=1")):
+                with self.assertRaises(ValueError):
+                    verify_entry_start(bad.decode())
+            with self.assertRaises(ValueError):
+                verify_wake_receipt(start, first.replace(b"air72-reset:", clear+b"air72-reset:"), session)
+            for location in (b"air72-link:", b"air72-repeat:", b"air72-step: 1", b"workspace-log: snapshot=exit.log"):
+                def misplaced(data):
+                    return first + data[len(first):].replace(location, clear+location)
+                with self.assertRaises(ValueError):
+                    verify_kernel_return(start, first, misplaced(end), session, {k:misplaced(v) for k,v in stages.items()})
             # Preserve the first cycle's timed notification. Replace only the
             # second interval, including every checkpoint that extends it.
             arm = (b"air72-arm: cycle=1 ready=1 wrote=1 checked=1 paired=1 "

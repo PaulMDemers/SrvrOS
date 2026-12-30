@@ -243,6 +243,19 @@ def check_window_stop(log):
     raise ValueError("Refused before S3. " + stops[0])
 
 
+def _reader_policy(lines):
+    indexes = [i for i, line in enumerate(lines) if line.startswith("air72-reader")]
+    if not indexes:
+        return False
+    i = indexes[0]
+    if len(indexes) != 1 or lines[i:i+3] != [
+            "air72-reader-policy: port=14 csc=1",
+            "air72-signal: pci-detail=2",
+            "air72-entry: reset=1 signal=1 attended=1 revision=47 sleep=0"]:
+        raise ValueError("Invalid or misplaced Air reader policy")
+    return True
+
+
 def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
@@ -353,6 +366,8 @@ def verify_entry_start(log):
                   revision=revision, ready=True, sleep_verified=False, wake_verified=False)
     if marker:
         result["pci_detail"] = int(marker[1])
+    if _reader_policy(lines):
+        result["reader_csc"] = True
     return result
 
 
@@ -416,7 +431,7 @@ def _wake_cycle(startup, report, session, entry, cycle):
                          r"context=1 vector_retired=1 timer=1 usb=1 workspace=1", wake[0]) if len(wake)==1 else None
     if (not match or not body.endswith(expected+"\n") or body.count("s3-receipt:") != 1 or
             "air72-source-stop:" in body or "workspace-log: snapshot=" in body or
-            "air72-entry:" in body or "air72-signal:" in body):
+            "air72-entry:" in body or "air72-signal:" in body or (not repeat and "air72-reader" in body)):
         raise ValueError("Missing or conflicting Air wake evidence")
     pm1, lid = (int(value, 16) for value in match.groups())
     if not (pm1 < 0xffff and pm1 & 0x8100 == 0x8100 and lid < 0xff and not lid & 1):
@@ -606,11 +621,39 @@ SECOND_PARK = "00000002-park.log"
 SECOND_STAGES = (SECOND_PARK, SECOND_WAKE) + tuple("00000002-" + name for name in HOME_STAGES)
 
 
+def _park_reader(receipt, row):
+    match = re.fullmatch(rb"air72-reader: port=14 before=(0x[0-9a-f]{16}) csc=([01]) "
+                         rb"after=(0x[0-9a-f]{16}) verified=1", row)
+    if not match:
+        raise ValueError("Missing or invalid Air reader report")
+    before, csc, after = int(match[1], 16), bool(int(match[2])), int(match[3], 16)
+    # The retained desktop has no new USB inventory. Bind the decision
+    # to the workspace and deferred Ethernet in the first receipt.
+    lan = [line for line in receipt.splitlines() if line.startswith("xhci-air72:")]
+    port = verify_workspace_link(receipt)["workspace_port"]
+    if lan != ["xhci-air72: lan_port=0 deferred=0"] and not (
+            port == 13 and lan == ["xhci-air72: lan_port=12 deferred=1"]):
+        raise ValueError("Unknown first-wake Air reader topology")
+    eligible = port == 13 and lan == ["xhci-air72: lan_port=0 deferred=0"] and before in (0x201343, 0x220340)
+    if (not valid_isolated_reader(before) or csc != eligible or
+            after != (before & ~(1 << 17) if csc else before)):
+        raise ValueError("Inconsistent Air reader state or CSC acknowledgement")
+    return dict(port=14, before=before, csc=csc, after=after, verified=True)
+
+
 def verify_home_progress(receipt, stages, final=None):
+    return verify_home_checkpoints(receipt, stages, final)[0]
+
+
+def verify_home_checkpoints(receipt, stages, final=None):
+    """Return the ordered progress markers and any verified second-park reader sample."""
+    header = receipt.decode(errors="replace")
+    policy = _reader_policy(header.splitlines())
+    reader = None
     first = {name: data for name, data in stages.items() if name in HOME_STAGES}
     markers = _home_progress(receipt, first, final)
     if len(first) == len(stages):
-        return markers
+        return markers, reader
     revision = re.search(rb"^air72-wake: revision=4([567]) ", receipt, re.M)
     if not revision or "link.log" not in first or set(stages) - set(HOME_STAGES + SECOND_STAGES):
         raise ValueError("Unexpected second resume checkpoint")
@@ -619,23 +662,29 @@ def verify_home_progress(receipt, stages, final=None):
         parked = stages.get(SECOND_PARK, b"")
         rows = parked[len(previous):].splitlines()
         repeat = rb"air72-repeat: peers=1 windows=1 checked=2 bus=0 pm=0x[0-9a-f]+ ec=0x[0-9a-f]+"
-        if (not parked.startswith(previous) or not parked.endswith(b"\n") or len(rows) < 4 or
+        count = 4 if policy else 3
+        if (not parked.startswith(previous) or not parked.endswith(b"\n") or len(rows) <= count or
                 rows.count(b"air72-check: sleep requested cycle=2") != 1 or
-                not re.fullmatch(repeat, rows[-3]) or rows[-2] != b"air72-retained: dma=1 acpi=1 paths=1 usb=1" or
+                any(row.startswith((b"air72-repeat", b"air72-reader", b"air72-retained", b"air72-rearm"))
+                    for row in rows[:-count]) or
+                not re.fullmatch(repeat, rows[-count]) or rows[-2] != b"air72-retained: dma=1 acpi=1 paths=1 usb=1" or
                 not re.fullmatch(rb"air72-rearm: pid=[1-9][0-9]* ready=1", rows[-1]) or
                 any(row.startswith((b"air72-wake:", b"air72-display-park:", b"air72-step:")) for row in rows) or
                 (final is not None and not final.startswith(parked))):
             raise ValueError("Missing or invalid second sleep preparation")
+        if policy:
+            reader = _park_reader(header, rows[-3])
         previous = parked
         if len(stages) == len(first) + 1:
-            return markers + [rows[-1].decode()]
+            return markers + [rows[-1].decode()], reader
     elif SECOND_PARK in stages:
         raise ValueError("Unexpected second sleep preparation")
     second = stages.get(SECOND_WAKE, b"")
-    if not second.startswith(previous) or len(second) == len(previous):
+    if (not second.startswith(previous) or len(second) == len(previous) or
+            b"air72-reader" in second[len(previous):]):
         raise ValueError("Second wake does not continue the suspended session")
     later = {name: stages["00000002-"+name] for name in HOME_STAGES if "00000002-"+name in stages}
-    return markers + _home_progress(second, later, final)
+    return markers + _home_progress(second, later, final), reader
 
 
 def _home_progress(receipt, stages, final=None):
@@ -655,6 +704,8 @@ def _home_progress(receipt, stages, final=None):
             break
         data = stages[name]
         rows = data[len(previous):].splitlines()
+        if any(row.startswith(b"air72-reader") for row in rows):
+            raise ValueError("Misplaced Air reader record in " + name)
         # The connected worker and Home may log between its notification
         # and the foreground snapshot. Only this checkpoint permits a tail.
         if name == "link.log":
@@ -679,7 +730,8 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
     if not 22 <= revision <= 47 or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     if revision >= 45:
-        if not stages or len(verify_home_progress(receipt, stages, final)) != 12:
+        markers, reader = verify_home_checkpoints(receipt, stages or {}, final)
+        if len(markers) != 12:
             raise ValueError("Incomplete double wake")
         entry = verify_entry_start(startup.decode(errors="replace"))
         link, second = stages["link.log"], stages[SECOND_WAKE]
@@ -702,6 +754,8 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
         first.pop("automatic")  # Only the final return has an exit acknowledgement.
         if "early_ec_notification" in resumed:
             result["early_ec_notification"] = resumed["early_ec_notification"]
+        if reader is not None:
+            result["reader"] = reader
         return dict(result, cycles=2, first_wake=first)
     if revision >= 27 and (not stages or len(verify_home_progress(receipt, stages, final)) < (5 if revision >= 34 else 4)):
         raise ValueError("Incomplete Home recovery checkpoints")
@@ -723,7 +777,7 @@ def _kernel_cycle(startup, receipt, final, session, revision, proof, continuatio
             or any(s in tail for s in ("air72-home-park:", "air72-display-park:", "air72-sci:",
                                        "air72-sci-readback:", "air72-dispatch:", "s3-runtime:", "air72-wake:",
                                        "s3-receipt:", "air72-step:", "air72-notice:", "air72-watch:",
-                                       "air72-reset:", "air72-signal:",
+                                       "air72-reset:", "air72-signal:", "air72-reader",
                                        "exception:", "xhci-sleep: failed="))):
         raise ValueError("Missing or conflicting Air kernel continuation")
     result = dict(session=session, timer=True, scheduler=True, workspace=True, keyboard_trackpad_queued=True, desktop=False)
@@ -2086,7 +2140,9 @@ if __name__ == "__main__":
                     path = args.log.parent / name
                     if path.is_file():
                         stages[name] = path.read_bytes()
-                result["progress"] = verify_home_progress(receipt, stages)
+                result["progress"], reader = verify_home_checkpoints(receipt, stages)
+                if reader is not None:
+                    result["reader"] = reader
             if args.resume_log:
                 result["continuation"] = verify_kernel_return(args.log.read_bytes(), receipt,
                                                             args.resume_log.read_bytes(), args.log.parent.name, stages)

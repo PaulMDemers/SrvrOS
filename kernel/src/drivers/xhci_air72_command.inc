@@ -15,17 +15,42 @@ bool xhci_air72_reserve(struct xhci_sleep_ops ops) {
     return true;
 }
 
-/* Only a fully adopted and parked pair can authorize another HCRST.
- * The live DCBAA and transfer buffers stay pinned across both cycles. */
-bool xhci_air72_rearm(void) {
-    uint64_t flags=event_irq_save();
-    struct xhci_device *d=sleep_input.disk;
-    bool ok=air_recovered && sleep_input.attempted && d && !sleep_source.old &&
+static bool air72_parked_pair(struct xhci_device *d) {
+    return air_recovered && sleep_input.attempted && d && !sleep_source.old &&
         !sleep_private && !sleep_pool && air_arena && xhci.dcbaa_phys==air_arena &&
         air72_reset_attempted && !air72_reset_clean && air72_reset_armed &&
         xhci.operational && air72_usb_owner(xhci.pci,true) && air72_legacy_quiet() &&
         d->storage.block && sleep_idle_check(d->storage.block,NULL,d->storage.block) &&
         sleep_topology(d,XHCI_SLEEP_AIR72,0);
+}
+
+/* Broadwell S3 experiment on the unassigned internal reader. The two
+ * captured Compliance images both have PRC latched. Preserve it and
+ * acknowledge only CSC, including when CSC already reads zero. Never
+ * strobe a link change, disable a port, reset or address the reader. */
+static bool air72_prepare_reader(struct xhci_device *disk) {
+    if (!air72_parked_pair(disk)) return false;
+    const uint64_t offset=port_offset(13); /* one-based port 14 */
+    uint32_t before=op_read32(offset);
+    bool selected=disk->port_id==13 && !air_had_lan &&
+        (before==0x201343 || before==0x220340);
+    bool stable=sleep_unassigned_port(before) && air72_usb_owner(xhci.pci,true) &&
+        air72_legacy_quiet() && op_read32(offset)==before;
+    bool csc=stable && selected;
+    if (csc) op_write32(offset,portsc_neutral(before)|XHCI_PORTSC_CSC);
+    uint32_t after=stable ? op_read32(offset) : UINT32_MAX;
+    bool verified=stable && after==(csc ? before&~XHCI_PORTSC_CSC : before) &&
+        air72_parked_pair(disk) && op_read32(offset)==after;
+    console_printf("air72-reader: port=14 before=%x csc=%u after=%x verified=%u\n",
+        (uint64_t)before,(uint64_t)csc,(uint64_t)after,(uint64_t)verified);
+    return verified;
+}
+
+/* Only a fully adopted and parked pair can authorize another HCRST.
+ * The live DCBAA and transfer buffers stay pinned across both cycles. */
+bool xhci_air72_rearm(void) {
+    uint64_t flags=event_irq_save();
+    bool ok=air72_prepare_reader(sleep_input.disk);
     uint64_t next=ok?pmm_alloc_frames_tagged(AIR_PAGES,PMM_FRAME_DMA):0;
     if(next) {
         air_arena=next;

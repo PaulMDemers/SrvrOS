@@ -2853,6 +2853,51 @@ Exercise the actual reset loop with `make build/tests/xhci-host` and
 `build/tests/xhci-host --integration-lifecycle`. Test the signal and
 receipt paths with `make test-air72-peers test-smc test-air72-power-report`.
 
+### Retained reader connection change
+
+On December 30, release `2e918f955e2edb63` recorded zero 10 ms waits
+on the first wake. Home PID 2 advanced from five to nine frames and
+reconnected. The second park succeeded. With `pci-detail=2` the
+reported 2–1–4–1 places HCRST alone in USBCMD through all 1000 waits
+on the second firmware return. There is no second receipt or exit.
+The former `pci-detail=1` failures remain ambiguous.
+
+All three 2–1–4–1 sessions sampled the empty internal SD reader on
+SuperSpeed port 14 in Compliance mode after the first wake. The
+first two read `0x201343`, the latest `0x220340`. These samples predate
+the second sleep request. [Coreboot's Broadwell S3 workaround](https://github.com/coreboot/coreboot/blob/main/src/southbridge/intel/wildcatpoint/usb_xhci.c#L156-L164)
+mentions acknowledging Connect Status Change (CSC) even when it reads
+clear. Coreboot clears multiple change bits across SuperSpeed ports.
+The Air trial tests CSC alone on one port. Whether the reader state
+affects the subsequent controller reset is unknown.
+
+Keep AC connected, lid open, SD slot empty and only the direct
+workspace drive attached. The trial marks startup with
+`air72-reader-policy: port=14 csc=1`. After the first wake, park the
+workspace and input pair and verify ownership, topology and an idle
+controller before rearming. Read port 14 again. Permit a single CSC
+acknowledgement only with the workspace on port 13, no deferred
+Ethernet and one of the two stable reader values below. Preserve the
+port reset change bit. Do not change link state, assign a reader slot
+or issue any transfer to the reader. Keep reset limits, DMA isolation,
+PCI recovery and awake rollback unchanged.
+
+The second park file must include one `air72-reader` row between
+`air72-repeat` and `air72-retained` with port 14 and `verified=1`.
+The `csc` field reports whether the kernel issued a write.
+
+| Before | csc | Required readback |
+| --- | --- | --- |
+| `0x201343` | 1 | `0x201343` |
+| `0x220340` | 1 | `0x200340` |
+| Other valid stable state or ineligible workspace configuration | 0 | Unchanged |
+
+Refuse repeat sleep on instability, loss of ownership, invalid
+topology or a readback mismatch. A skipped write leaves the CSC
+hypothesis untested. Require both wake receipts with reset counts,
+both sets of Home checkpoints, fresh frames in the same Home process,
+three Wi-Fi connections and a clean exit before accepting two cycles.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure
