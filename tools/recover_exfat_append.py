@@ -11,15 +11,10 @@ import json
 import os
 from pathlib import Path
 import shutil
-import stat
 import struct
-import subprocess
-import tempfile
 
+from exfat_candidate import candidate, check, DRIVER, UNDO_GUID
 from inspect_hardware_test import Reader, checksum
-
-ROOT = Path(__file__).resolve().parents[1]
-DRIVER = ROOT / 'build/tests/exfat-driver'
 
 
 def locate(stream, path):
@@ -31,8 +26,13 @@ def locate(stream, path):
         raise ValueError('Expected a canonical ASCII file path outside .srvros')
     stream.seek(0)
     boot = stream.read(512)
-    if len(boot) != 512 or boot[110] != 1 or struct.unpack_from('<H', boot, 106)[0] != 2:
+    if (len(boot) != 512 or not 9 <= boot[108] <= 12 or boot[110] != 1
+            or struct.unpack_from('<H', boot, 106)[0] != 2):
         raise ValueError('Expected one FAT and only the volume dirty flag')
+    for sector in (9, 21):
+        stream.seek(sector * (1 << boot[108]))
+        if stream.read(16) == UNDO_GUID:
+            raise ValueError('Use exfat_undo.py for a journaled volume')
     serial = struct.unpack_from('<I', boot, 100)[0]
     reader = Reader(stream, f'{serial:08x}')
     if reader.size != os.fstat(stream.fileno()).st_size:
@@ -68,13 +68,6 @@ def locate(stream, path):
     return reader, offset + 56, size, valid, first, contiguous
 
 
-def check(command, required):
-    result = subprocess.run(command, capture_output=True, text=True, env=dict(os.environ, LC_ALL='C'))
-    output = result.stdout + result.stderr
-    if result.returncode or required not in output or 'ERROR' in output or 'corrupted' in output:
-        raise ValueError(f'Validation failed for {command[0]}: {output[-512:]}')
-
-
 def verify_changes(source, candidate, at, length):
     """Permit exactly the declared length and clean flag on the copy."""
     source.seek(0)
@@ -94,48 +87,28 @@ def verify_changes(source, candidate, at, length):
 
 
 def recover(source, output, path, driver=DRIVER, mountpoint='/vol', expected_sha256=None):
-    source = Path(source)
-    output = Path(output).absolute()
     fsck = shutil.which('fsck.exfat') or '/usr/sbin/fsck.exfat'
-    if not stat.S_ISREG(source.lstat().st_mode):
-        raise ValueError('Input must be a regular image, never a device or symlink')
-    if os.path.lexists(output):
-        raise ValueError('Output already exists')
-    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as src, \
-            tempfile.TemporaryDirectory(dir=output.parent) as directory:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-            raise ValueError('Input changed type')
-        work = Path(directory) / 'candidate.exfat'
-        with work.open('x+b') as dst:
-            os.fchmod(dst.fileno(), 0o600)
-            shutil.copyfileobj(src, dst, 1024 * 1024)
-            reader, at, old, new, first, contiguous = locate(dst, path)
-            dst.seek(at)
-            dst.write(struct.pack('<Q', new))
-            dst.flush()
-            # Do not allow a generic repair to discard a name, guess an
-            # extent or rewrite the bitmap. Check the dirty candidate first.
-            check([driver, work, 'allocation-check', '--mountpoint', mountpoint], 'allocation-check: PASS')
-            check([fsck, '-n', work], ': clean.')
-            digest = hashlib.sha256()
-            for _, chunk in reader.chunks(first, new, contiguous, limit=reader.size):
-                digest.update(chunk)
-            if expected_sha256 is not None and digest.hexdigest() != expected_sha256.lower():
-                raise ValueError('Recovered payload does not match the expected SHA-256')
-            dst.seek(106)
-            dst.write(b'\0')
-            dst.flush()
-            os.fsync(dst.fileno())
-            verify_changes(src, dst, at, new)
-            check([fsck, '-n', work], ': clean.')
-            check([driver, work, 'writable-check', '--mountpoint', mountpoint], 'writable-check: PASS')
-        # The candidate is complete. A concurrent creator must not be replaced.
-        os.link(work, output)
-        parent = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(parent)
-        finally:
-            os.close(parent)
+    with candidate(source, output) as (src, dst, work):
+        shutil.copyfileobj(src, dst, 1024 * 1024)
+        reader, at, old, new, first, contiguous = locate(dst, path)
+        dst.seek(at)
+        dst.write(struct.pack('<Q', new))
+        dst.flush()
+        # Do not allow a generic repair to discard a name, guess an
+        # extent or rewrite the bitmap. Check the dirty candidate first.
+        check([driver, work, 'allocation-check', '--mountpoint', mountpoint], 'allocation-check: PASS')
+        check([fsck, '-n', work], ': clean.')
+        digest = hashlib.sha256()
+        for _, chunk in reader.chunks(first, new, contiguous, limit=reader.size):
+            digest.update(chunk)
+        if expected_sha256 is not None and digest.hexdigest() != expected_sha256.lower():
+            raise ValueError('Recovered payload does not match the expected SHA-256')
+        dst.seek(106)
+        dst.write(b'\0')
+        dst.flush()
+        verify_changes(src, dst, at, new)
+        check([fsck, '-n', work], ': clean.')
+        check([driver, work, 'writable-check', '--mountpoint', mountpoint], 'writable-check: PASS')
     return dict(path=path, previous_length=old, recovered_length=new,
                 length_offset=at, sha256=digest.hexdigest(), output=str(output))
 

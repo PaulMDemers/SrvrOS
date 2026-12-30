@@ -3,6 +3,28 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## exFAT replacement recovery
+
+2026-12-29. Based on OS `32a1cae1d` with Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/exfat-cow-recovery`, a torn directory write
+published a new valid length with the old cluster pointer. The
+[opt-in undo log](../testing.md#testing-exfat-replacement-recovery)
+restored the complete pre-update image in this case. Of 179 host
+interruptions, nine retained the old filesystem, 158 rolled back
+and 12 had committed the new filesystem. Reordered sectors, a second
+update and a replacement with permissions also recovered. A write
+beyond the 512-sector staging limit produced no writes or flushes.
+
+Ordinary exFAT images passed the live growth, entry, crash and append
+tests. The rebuilt diskless desktop passed both large-file cycles
+(306 to 3770 to 306 general frames) and the interleaved deletion
+returned 256 frames with its neighbour intact. The AHCI viewer passed
+on the second run. The first displayed the dropped image and retired
+the window but timed out waiting for the child exit. The journal
+tests used disposable host images. There was no native boot or physical
+power-cut test.
+
 ## Combined writes and exFAT filename recovery
 
 2026-12-29. Based on OS `493af53cb`, Apps `ad5f2b9`, UI
