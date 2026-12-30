@@ -8,18 +8,31 @@ Both 208 MiB images had SHA-256
 `ad2bd59aa3af8bc17fa4c31b1632c7c736a6b5f5817c60c0efbb95fcaac96ea6`.
 The replay still required an installed GCC toolchain.
 
-Work starts on OS `885ef1724`, Ports `20aa037`, Apps `ad5f2b9` and
-Widgets `7ddcbd3`. Scope covers bootstrap scripts, native SDK preparation
-and the QEMU guest test. The next checkpoint is to build prerequisites,
-GCC 14.4, its hosted C++ runtime and a new system image starting with a
-live USB, a Clang seed and empty writable storage. No physical staging.
+On December 30, the [empty-volume bootstrap](../developer-usb.md#bootstrap-gcc-144-from-empty-storage)
+passed on SrvrOS `3d6fbfd41` (base `885ef1724`), Ports `2aed31c`, Apps
+`ad5f2b9` and Widgets `7ddcbd3`. The 4 GiB Q35/KVM session started with
+a Clang-enabled copy of the December 29 USB and an empty 4 GiB exFAT
+work volume. SrvrOS cloned the required checkouts, fetched the GNU
+archives, built nine prerequisites, verified the GCC release, compiled
+the SDK runtime and bootstrapped both front ends. The first GCC built
+libgcc, static hosted libstdc++ and the second GCC. The second GCC
+built the complete USB in the same session. The image retains the local
+Clang archive for another bootstrap. No binaries were published.
 
-December 30. The diagnostic session booted a new UEFI system, but
-the additional live files overlapped low inode numbers on the saved
-work volume. Scope now includes exFAT admission for the two volatile
-boot volumes in main.c, the filesystem policy enum and the boot inode
-regression test. Ordinary disk admission and collision rejection stay
-unchanged.
+The 6 h 18 min run verified 12,778 checked-out blobs, 3,712 onboard
+inputs, 255 kernel units, 133 userspace commands and 14 application
+bundles. The 208 MiB output SHA-256 was
+`e643f734e056765389b5795199b8881c426417fc864adce3eda6863e4729e70f`.
+The offline boot remounted the workspace read/write, passed the
+compiler and hosted runtime checks, opened Terminal and Sketch and
+passed fsck. Another boot with no data disk cloned cJSON and verified
+curl TLS. This is VM evidence only.
+
+The diagnostic run exposed an inode collision between files on the
+volatile boot volumes and saved workspace metadata. The private RAM
+copies now use the reserved boot inode range with clean admission.
+The exFAT regression covers both the original refusal and writable
+remount with exact metadata. Ordinary disk collision checks still apply.
 
 ## GCC integration after the December 27 rebase
 
