@@ -37,7 +37,20 @@ def phase(a, b, rows):
                 battery_seconds=sample['seconds'])
 
 
-def peer_report(text, native=True):
+def ratio_report(text):
+    rows = records(text, 'pro112-ratio')
+    if [p['id'] for p in rows] != list(range(1, 8)):
+        raise ValueError('Incomplete per-thread frequency settings')
+    for p in rows:
+        before = p['original']
+        if (not 8 <= (before >> 8) & 255 <= 37 or not p['misc'] & 0x10000
+                or p['low'] != ((before & ~0xff00) | 0xc00) or p['owned']
+                or p['restored'] != before or p['final'] != before):
+            raise ValueError(f"Frequency request or restore failed on APIC {p['id']}")
+    return {str(p['id']): (p['original'] >> 8) & 255 for p in rows}
+
+
+def peer_report(text, native=True, require_ratios=False):
     summary, = records(text, 'pro112-peers')
     rows = records(text, 'pro112-peer')
     if (summary['native'] != int(native) or not 0 <= summary['max_us'] <= 20_000
@@ -54,10 +67,13 @@ def peer_report(text, native=True):
             residency[str(p['id'])] = round(100*p['c6']/p['tsc'], 2)
         elif p['waits'] or p['tsc'] or p['c6']:
             raise ValueError('Native counters in virtual rehearsal')
-    return dict(max_ack_us=summary['max_us'], core_c6_pct_by_apic_id=residency)
+    report = dict(max_ack_us=summary['max_us'], core_c6_pct_by_apic_id=residency)
+    if require_ratios or 'pro112-ratio:' in text:
+        report['restored_ratios'] = ratio_report(text)
+    return report
 
 
-def analyze(text, require_peers=False):
+def analyze(text, require_peers=False, require_ratios=False):
     result, = records(text, 'pro112-cpu')
     points = records(text, 'pro112-cpu-point')
     if result['fault'] or result['count'] != 5 or [p['i'] for p in points] != list(range(5)):
@@ -85,8 +101,8 @@ def analyze(text, require_peers=False):
     report = dict(phases=phases, restored=True, requested_mhz=1200,
                 c3_waits=result['c3'], c6_waits=result['c6'],
                 longest_wait_us=max(result['max3'], result['max6']))
-    if require_peers or 'pro112-peer' in text:
-        report['peers'] = peer_report(text)
+    if require_peers or require_ratios or 'pro112-peer' in text:
+        report['peers'] = peer_report(text, require_ratios=require_ratios)
     return report
 
 

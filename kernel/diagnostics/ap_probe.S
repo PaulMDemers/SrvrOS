@@ -44,8 +44,8 @@ ap_probe_entry:
     je .peer_caps_done /* VM uses PAUSE, no MSR or MONITOR. */
     cmp $0x40661, %eax
     jne .bad
-    and $0x80000008, %ecx
-    cmp $8, %ecx
+    and $0x80000088, %ecx
+    cmp $0x88, %ecx
     jne .bad
     mov $5, %eax
     xor %ecx, %ecx
@@ -147,8 +147,10 @@ ap_probe_entry:
 .park_wait:
 #endif
 #ifdef SRVROS_PRO112_PEERS
-    cmp $1, %r13
-    jne .peer_wait
+    test %r13, %r13
+    jz .peer_wait
+    cmp $4, %r13
+    jae .peer_wait
     inc %r15
     cmp $1000000, %r15
     ja .bad
@@ -161,6 +163,17 @@ ap_probe_entry:
     pause
     jmp .loop
 .command:
+#ifdef SRVROS_PRO112_PEERS
+    /* Early exit can skip scaling. An interrupted lower command may
+     * be overtaken by restore. Never skip forward into a write. */
+    cmp $4, %r14
+    je .peer_command
+    cmp $3, %r14
+    jne .peer_sequence
+    cmp $1, %r13
+    je .peer_command
+.peer_sequence:
+#endif
     cmp $32, %r13
     jae .deep_command
     lea 1(%r13), %rax
@@ -169,16 +182,8 @@ ap_probe_entry:
     cmp $32, %r14
     ja .bad
 #ifdef SRVROS_PRO112_PEERS
-    cmpq $0, 104(%r12)
-    je .peer_ack
-    /* Save opening counters at 1 and replace with deltas at 2. */
-    read_msr 0x10,%r8
-    read_msr 0x3fd,%r9
-    sub 208(%r12), %r8
-    sub 216(%r12), %r9
-    mov %r8, 208(%r12)
-    mov %r9, 216(%r12)
-.peer_ack:
+.peer_command:
+#include "pro112_ratio.inc"
 #endif
     mov %r14, %r13
     mov %r14, 64(%r12)
@@ -490,6 +495,9 @@ ap_probe_entry:
     movq $2, 80(%r12)
     jmp .fault_park
 .retire:
+#ifdef SRVROS_PRO112_PEERS
+    call .peer_undo
+#endif
 #ifdef SRVROS_AIR71_C7S
     mov 64(%r12), %rax
     mov %rax, 296(%r12)

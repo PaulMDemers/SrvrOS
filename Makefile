@@ -12994,7 +12994,7 @@ pro112-home-wifi: pro112-wifi
 	@install -d -m 700 "$(PRO112_LOCAL)"
 	@install -m 600 "$(BCM4360_DIR)/sta.o" "$(PRO112_LOCAL)/wlc_hybrid.o_amd64"
 # Only this peer image dispatches APs from the existing ECAM MP response.
-build/pro112-peers/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+build/pro112-peers/entry.o: kernel/diagnostics/ap_probe.S kernel/diagnostics/pro112_ratio.inc $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_PEERS -c $< -o $@
 build/pro112-peers/peers.o: kernel/diagnostics/pro112_peers.c kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)

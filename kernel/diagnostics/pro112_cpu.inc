@@ -86,6 +86,13 @@ static void pc_snapshot(uint64_t us) {
     s->pc6=pc_read(0x3f9);
     s->ctl=pc_read(0x199);
 }
+static bool pc_scale_peers(bool lower) {
+#ifdef PRO112_CPU_HOST
+    return pc_test_peers(lower);
+#else
+    return !pro112_peers_scale || pro112_peers_scale(lower);
+#endif
+}
 static void pc_stop(unsigned reason) {
     pc112.running=false;
     pc112.fault=reason;
@@ -93,6 +100,7 @@ static void pc_stop(unsigned reason) {
         /* Only replace the ratio field we changed, even on readback drift. */
         uint64_t ctl=pc_read(0x199);
         pc_ratio_write((ctl&~0xff00ull)|(pc112.original&0xff00));
+        if (!pc_scale_peers(false)) pc112.fault=PC_RESTORE;
         pc112.owned=false;
     }
     pc112.final=pc_read(0x199);
@@ -123,6 +131,7 @@ static bool pc_idle_step(void) {
         if (++pc112.step==PC_STEPS) { pc_stop(PC_OK);return false; }
         if (pc112.step==1) {
             pc112.owned=true;
+            if (!pc_scale_peers(true)) { pc_stop(PC_CONTROL);return false; }
             pc_ratio_write(pc112.target);
             if (pc_read(0x199)!=pc112.target) { pc_stop(PC_CONTROL);return false; }
         }

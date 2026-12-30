@@ -80,3 +80,19 @@ class CpuPolicyTest(unittest.TestCase):
         self.assertEqual(peer_report(vm, False)['max_ack_us'], 81)
         with self.assertRaises(ValueError):
             peer_report(vm)
+
+    def test_all_thread_request(self):
+        from pro112_cpu import ratio_report
+        lines = []
+        for i in range(1, 8):
+            old = 0x100002500 | i
+            low = 0x100000c00 | i
+            lines.append(f'pro112-ratio: id={i} original={old} low={low} restored={old} '
+                         f'final={old} owned=0 misc=327680')
+        s = '\n'.join(lines)
+        self.assertEqual(ratio_report(s), {str(i): 37 for i in range(1, 8)})
+        for bad in (s.replace('id=1 ', 'id=2 '), '\n'.join(lines[:-1]), s.replace('owned=0', 'owned=1'),
+                    s.replace('low=', 'low=1'), s.replace('restored=', 'restored=1'),
+                    s.replace('final=', 'final=1'), s.replace('misc=327680', 'misc=0')):
+            with self.assertRaises(ValueError):
+                ratio_report(bad)

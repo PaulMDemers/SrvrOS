@@ -1,6 +1,11 @@
 /* Private eight-thread CPU power trial. Use the existing AP ABI, private
  * descriptors, static stacks and bounded mailbox waits. No AP runs C. */
+#define SRVROS_PRO112_PEERS
 #include "ap_probe.c"
+_Static_assert(offsetof(struct slot,original)==248 && offsetof(struct slot,reduced)==256 &&
+               offsetof(struct slot,restored)==264 && offsetof(struct slot,final)==272 &&
+               offsetof(struct slot,owned)==280 && offsetof(struct slot,misc)==288 &&
+               offsetof(struct slot,shadow)==296,"Peer control layout");
 _Static_assert(offsetof(struct limine_mp_info,extra_argument)==24,"AP entry");
 _Static_assert(offsetof(struct slot,tsc_delta)==208 && offsetof(struct slot,c3_delta)==216,
                "Peer TSC and residency scratch");
@@ -35,13 +40,31 @@ static bool inventory112(bool native,unsigned *sig) {
     return timer_reference_ready() && timer_delay_us(10);
 }
 
+/* Publish all commands before waiting, including on rollback. Each
+ * waiting AP observes its own cache line, with a separate ack line. */
+bool pro112_peers_scale(bool lower) {
+    if (finished112 || started112!=254) return false;
+    unsigned command=lower?2:3;
+    for (unsigned i=1;i<THREADS112;i++) put(&peers[i].command,command);
+    bool ok=true;
+    for (unsigned i=1;i<THREADS112;i++) {
+        struct slot *s=&peers[i];
+        if (!wait_value(s,false,command,&longest112,NULL,false)) { ok=false; continue; }
+        uint64_t original=get(&s->original);
+        if (lower) {
+            if (!get(&s->owned) || get(&s->reduced)!=((original&~0xff00ull)|0xc00)) ok=false;
+        } else if (get(&s->owned) || get(&s->restored)!=original) ok=false;
+    }
+    return ok;
+}
+
 bool pro112_peers_end(void) {
     if (!attempted112) return true;
     if (finished112) return false;
     finished112=true;
     uint64_t sampled=0,stopped=0;
     for (unsigned i=1;i<THREADS112;i++) {
-        if ((started112&(1u<<i)) && wait_value(&peers[i],false,2,&longest112,NULL,true))
+        if ((started112&(1u<<i)) && wait_value(&peers[i],false,4,&longest112,NULL,true))
             sampled|=1u<<i;
     }
     for (unsigned i=1;i<THREADS112;i++)
@@ -51,6 +74,9 @@ bool pro112_peers_end(void) {
         if (!(published112&(1u<<i))) continue;
         if (wait_value(s,true,2,&longest112,NULL,false) && get(&s->ack)==AP_PROBE_STOP &&
             !get(&s->fault)) stopped|=1u<<i;
+        console_printf("pro112-ratio: id=%u original=%u low=%u restored=%u final=%u owned=%u misc=%u\n",
+            (uint64_t)i,get(&s->original),get(&s->reduced),get(&s->restored),get(&s->final),
+            get(&s->owned),get(&s->misc));
         console_printf("pro112-peer: id=%u waits=%u tsc=%u c6=%u fault=%u\n",
             (uint64_t)i,get(&s->waits),get(&s->tsc_delta),get(&s->c3_delta),get(&s->fault));
     }
@@ -68,6 +94,10 @@ bool pro112_peers_begin(bool native) {
     for (unsigned i=1;i<THREADS112;i++) {
         struct slot *s=&peers[i];
         prepare(s,native,0);
+        if (!native) {
+            s->shadow=0x100002500ull|i;
+            s->misc=0x50000;
+        }
         cpus112[i]->extra_argument=(uintptr_t)s;
         published112|=1u<<i;
         if (!wait_value(s,true,1,&longest112,cpus112[i],false) || get(&s->apic)!=i ||
@@ -86,5 +116,9 @@ bool pro112_peers_rehearse(void) {
     cpuid(1,&a,&b,&c,&d);
     if (!(c>>31)) return true;
     bool ok=pro112_peers_begin(false);
+    if (ok) {
+        ok=pro112_peers_scale(true);
+        if (!pro112_peers_scale(false)) ok=false;
+    }
     return pro112_peers_end() && ok;
 }

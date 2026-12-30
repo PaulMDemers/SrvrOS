@@ -6,6 +6,12 @@
 static uint64_t now,ctl,misc,platform,delay;
 static unsigned current_thread,signature,features,substates,reads,writes,hint,dispatches;
 static bool timer_ok,runnable,ignore;
+static bool peer_fail,restore_fail,peers_low;
+static bool pc_test_peers(bool lower) {
+    assert(lower != peers_low);
+    peers_low=lower;
+    return lower ? !peer_fail : !restore_fail;
+}
 static uint64_t irq_save(void) { return 0; }
 static void irq_restore(uint64_t flags) { assert(!flags); }
 static bool timer_idle_wakeup_ready(void) { return timer_ok; }
@@ -40,7 +46,7 @@ static uint64_t pc_read(unsigned reg) {
 #define INITIAL 0x100002500ull
 #define LOW 0x100000c00ull
 static void pc_ratio_write(uint64_t value) {
-    assert(value==(writes ? INITIAL : LOW)); writes++;
+    assert(value==(writes || peer_fail ? INITIAL : LOW)); writes++;
     if (!ignore) ctl=value;
 }
 static void pc_monitor(void) { assert(ctl==LOW); }
@@ -50,6 +56,8 @@ static void pc_dispatch(void) { dispatches++; }
 static void printf_ignore(const char *s,...) { assert(s); }
 #include "../kernel/diagnostics/pro112_cpu.inc"
 static void reset(void) {
+    assert(!peers_low);
+    peer_fail=restore_fail=false;
     memset(&pc112,0,sizeof pc112);
     now=100000; signature=0x40661; features=0x7ffafbff; substates=0x42120;
     timer_ok=true; runnable=ignore=false; platform=0x80838f3011900ull;
@@ -95,5 +103,9 @@ int main(void) {
     start();ignore=true;pro112_cpu_dim(false);assert(pc112.fault==PC_RESTORE);
     reset();ignore=true;pro112_cpu_arm();pro112_cpu_dim(true);now+=PC_STEP_US;
     assert(!pc_idle_step() && pc112.fault==PC_CONTROL && ctl==INITIAL);
+    reset();pro112_cpu_arm();pro112_cpu_dim(true);peer_fail=true;now+=PC_STEP_US;
+    assert(!pc_idle_step() && pc112.fault==PC_CONTROL && ctl==INITIAL && !peers_low);
+    start();restore_fail=true;pro112_cpu_dim(false);
+    assert(pc112.fault==PC_RESTORE && ctl==INITIAL && !peers_low);
     puts("Pro11,2 CPU: PASS profile, ratio preservation, HLT/C3/C6, pending work, timeout, cancel, restore");
 }
