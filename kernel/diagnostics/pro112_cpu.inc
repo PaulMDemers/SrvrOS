@@ -66,6 +66,9 @@ void pro112_cpu_arm(void) {
     if (!pc112.armed) {
         pc112.armed=true;
         if (!pc_supported()) pc112.fault=PC_UNSUPPORTED;
+#ifndef PRO112_CPU_HOST
+        else if (pro112_peers_begin && !pro112_peers_begin(true)) pc112.fault=PC_WAKE;
+#endif
     }
     irq_restore(flags);
 }

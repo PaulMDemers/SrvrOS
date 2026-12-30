@@ -3509,6 +3509,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 if os.environ.get("SRVROS_PRO112_" + key.upper()) == "1"]
     battery_profiles = [key for key in ("info", "values", "desktop")
                         if os.environ.get("SRVROS_PRO112_BATTERY_" + key.upper()) == "1"]
+    peers112 = os.environ.get("SRVROS_PRO112_PEERS") == "1"
+    if peers112 and (profiles != ["unified"] or battery_profiles or not pro112_wifi_home()):
+        raise ValueError("Pro11,2 peers require explicit Unified Home with the local Wi-Fi package")
     wifi112 = os.environ.get("SRVROS_PRO112_WIFI") == "1"
     if wifi112 and (profiles != ["unified"] or battery_profiles):
         raise ValueError("Pro11,2 Wi-Fi requires Unified Home without battery diagnostics")
@@ -3532,6 +3535,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if profiles == ["unified"]:
             # Keep the metadata-only and bounded value builds explicit.
             profile = "wifi" if wifi112 else "battery-" + (battery_profiles[0] if battery_profiles else "desktop")
+            if peers112:
+                profile = "peers"
         sources["srvros.elf"] = ROOT / "build" / ("pro112-" + profile) / "srvros.elf"
     elif pro121_wake or pro121_auto:
         image = ROOT / ("build/pro121-auto" if pro121_auto else "build/pro121-wake")

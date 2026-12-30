@@ -61,3 +61,22 @@ class CpuPolicyTest(unittest.TestCase):
         s = '\n'.join(line for line in example().splitlines() if not line.startswith('pro112-drain: us=11'))
         with self.assertRaises(ValueError):
             analyze(s)
+
+    def test_peers(self):
+        from pro112_cpu import peer_report
+        header = 'pro112-peers: native=1 launched=254 ready=254 started=254 sampled=254 stopped=254 max_us=81'
+        rows = [f'pro112-peer: id={i} waits=4 tsc=400000000000 c6=300000000000 fault=0' for i in range(1, 8)]
+        text = '\n'.join([example(), header, *rows])
+        self.assertEqual(analyze(text, True)['peers']['core_c6_pct_by_apic_id']['7'], 75)
+        with self.assertRaises(ValueError):
+            analyze(example(), True)
+        for bad in (text.replace('id=7', 'id=6'), text.replace('fault=0', 'fault=1'),
+                    text.replace('stopped=254', 'stopped=252'), text.replace('max_us=81', 'max_us=20001'),
+                    text.replace('c6=300000000000', 'c6=500000000000')):
+            with self.assertRaises(ValueError):
+                peer_report(bad)
+        vm = text.replace('native=1', 'native=0').replace('waits=4 tsc=400000000000 c6=300000000000',
+                                                           'waits=0 tsc=0 c6=0')
+        self.assertEqual(peer_report(vm, False)['max_ack_us'], 81)
+        with self.assertRaises(ValueError):
+            peer_report(vm)

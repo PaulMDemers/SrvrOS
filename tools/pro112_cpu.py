@@ -37,7 +37,27 @@ def phase(a, b, rows):
                 battery_seconds=sample['seconds'])
 
 
-def analyze(text):
+def peer_report(text, native=True):
+    summary, = records(text, 'pro112-peers')
+    rows = records(text, 'pro112-peer')
+    if (summary['native'] != int(native) or not 0 <= summary['max_us'] <= 20_000
+            or any(summary[k] != 254 for k in ('launched', 'ready', 'started', 'sampled', 'stopped'))
+            or [p['id'] for p in rows] != list(range(1, 8))):
+        raise ValueError('Incomplete eight-thread handoff')
+    residency = {}
+    for p in rows:
+        if p['fault']:
+            raise ValueError('Secondary processor fault')
+        if native:
+            if p['waits'] <= 0 or not 0 <= p['c6'] <= p['tsc'] or p['tsc'] < 140*2_475_000_000:
+                raise ValueError('Invalid peer counters')
+            residency[str(p['id'])] = round(100*p['c6']/p['tsc'], 2)
+        elif p['waits'] or p['tsc'] or p['c6']:
+            raise ValueError('Native counters in virtual rehearsal')
+    return dict(max_ack_us=summary['max_us'], core_c6_pct_by_apic_id=residency)
+
+
+def analyze(text, require_peers=False):
     result, = records(text, 'pro112-cpu')
     points = records(text, 'pro112-cpu-point')
     if result['fault'] or result['count'] != 5 or [p['i'] for p in points] != list(range(5)):
@@ -62,9 +82,12 @@ def analyze(text):
     rows = readings(text)
     names = ('original_hlt', 'scaled_hlt', 'scaled_c3', 'scaled_c6')
     phases = {name: phase(a, b, rows) for name, a, b in zip(names, points, points[1:])}
-    return dict(phases=phases, restored=True, requested_mhz=1200,
+    report = dict(phases=phases, restored=True, requested_mhz=1200,
                 c3_waits=result['c3'], c6_waits=result['c6'],
                 longest_wait_us=max(result['max3'], result['max6']))
+    if require_peers or 'pro112-peer' in text:
+        report['peers'] = peer_report(text)
+    return report
 
 
 if __name__ == '__main__':

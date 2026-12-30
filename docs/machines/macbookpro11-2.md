@@ -26,12 +26,12 @@ Wi-Fi retired and recovery remained intact.
 
 **Next trial.** Keep the same source baseline and four phases to test
 whether other hardware threads block the change. Use a separate Pro11,2
-ELF with a Limine MP request, private AP stacks, the existing AP entry
+ELF using the existing ECAM MP request, private AP stacks, the existing AP entry
 and bounded mailbox protocol. Check all eight APIC IDs. Park IDs 1–7
 using monitored C6 waits, measure residency and require terminal
 acknowledgements. No scheduling or frequency writes on secondary threads.
 Use a virtual smoke test for startup and retirement. Ordinary Home
-keeps its single processor boot. Scope covers the diagnostic link,
+keeps its existing AP startup behavior. Scope covers the diagnostic link,
 AP assembly, Home hooks, explicit staging and CPU log reader on PR #804.
 Upstream through `493af53cb` concerns exFAT, separate from this comparison.
 

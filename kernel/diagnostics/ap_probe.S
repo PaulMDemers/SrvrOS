@@ -39,6 +39,27 @@ ap_probe_entry:
     mov %rax, 96(%r12)
     shr $24, %ebx
     mov %rbx, 88(%r12)
+#ifdef SRVROS_PRO112_PEERS
+    cmpq $0, 104(%r12)
+    je .peer_caps_done /* VM uses PAUSE, no MSR or MONITOR. */
+    cmp $0x40661, %eax
+    jne .bad
+    and $0x80000008, %ecx
+    cmp $8, %ecx
+    jne .bad
+    mov $5, %eax
+    xor %ecx, %ecx
+    cpuid
+    cmp $0x42120, %edx
+    jne .bad
+    cmp $3, %ecx
+    jne .bad
+    cmp $64, %eax
+    jne .bad
+    cmp $64, %ebx
+    jne .bad
+.peer_caps_done:
+#endif
     xor %r13d, %r13d
     xor %r15d, %r15d
     cmpq $0, 168(%r12)
@@ -125,6 +146,15 @@ ap_probe_entry:
     mov $0x10, %eax
 .park_wait:
 #endif
+#ifdef SRVROS_PRO112_PEERS
+    cmp $1, %r13
+    jne .peer_wait
+    inc %r15
+    cmp $1000000, %r15
+    ja .bad
+    mov $0x20, %eax
+.peer_wait:
+#endif
     mwait /* Monitored BSP store is the wake source. IF remains clear. */
     jmp .loop
 .pause:
@@ -138,6 +168,18 @@ ap_probe_entry:
     jne .bad
     cmp $32, %r14
     ja .bad
+#ifdef SRVROS_PRO112_PEERS
+    cmpq $0, 104(%r12)
+    je .peer_ack
+    /* Save opening counters at 1 and replace with deltas at 2. */
+    read_msr 0x10,%r8
+    read_msr 0x3fd,%r9
+    sub 208(%r12), %r8
+    sub 216(%r12), %r9
+    mov %r8, 208(%r12)
+    mov %r9, 216(%r12)
+.peer_ack:
+#endif
     mov %r14, %r13
     mov %r14, 64(%r12)
     jmp .loop
