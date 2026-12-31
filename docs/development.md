@@ -154,6 +154,13 @@ validate the old metadata before rollback. The authenticated policy
 requires a complete sidecar. Ext4 uses its existing clean admission for
 both policies. A failed mount never falls back to normal admission.
 
+Managed exFAT volumes omit their own `.srvros` metadata subtree from the
+sidecar. Its directory, current file and temporary replacements use
+boot-local inode numbers. Otherwise a change in the root scan order can
+assign a sidecar node an identity already recorded on `/work`. Saved
+file identities still restore exactly. A conflict with another live
+node still prevents writable admission.
+
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.
 Comparing the two identifies the released clusters. This step needs no heap

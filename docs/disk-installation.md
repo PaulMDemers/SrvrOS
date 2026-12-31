@@ -105,6 +105,12 @@ add `--legacy` to the smoke test. Add `--legacy --replay` to interrupt an
 update between boots. This also checks that a changed root identity and
 a corrupted log leave both disks unchanged.
 
+Use `--legacy --offline-additions` to add two files to the system
+partition after the first boot has saved the workspace metadata. The
+second boot must mount `/work` writable, reopen the saved document and
+preserve the workspace inode numbers, modes and ownership. Append
+`--replay` to interrupt a replacement of one of the added files as well.
+
 The [MacBookAir7,2 hardware trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
 used a separately prepared external USB disk with USB writes enabled and
 AHCI disabled. It verified persistence across two boots. The commands

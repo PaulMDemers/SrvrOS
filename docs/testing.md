@@ -2092,6 +2092,13 @@ Add `--replay` to interrupt a replacement after the first boot, check
 refusal on a wrong identity and on log damage, then reverse disk order
 and verify rollback before startup, file contents and offline admission.
 
+Run `tools/host-env.sh make test-exfat-metadata-restore` to check that
+growing one volume while its paired workspace is absent does not change
+the workspace's saved identities or force it read-only. The fixture checks
+both volumes for unexpected mount writes before writing a new workspace file.
+The [installed disk test](disk-installation.md#testing-installed-disks)
+covers clean offline additions and additions followed by rollback.
+
 The replay tests count host write calls and bytes on 512-byte and 4 KiB
 devices. They check that unchanged padding is absent, combined writes
 stay within a device block and a rollback immediately after dirty

@@ -926,6 +926,16 @@ static bool mount_has_file_slot(const struct exfat_mount *mount) {
     return false;
 }
 
+static bool metadata_path_is_internal(const struct exfat_mount *mount, const char *path);
+
+/* The sidecar omits its own subtree. Its provisional IDs would otherwise
+ * survive restore and could occupy saved IDs on another volume simply
+ * because the directory scan order changed. Use the boot-local allocator
+ * on both import and creation, including replacement metadata files. */
+static bool boot_local_inode(const struct exfat_mount *mount, const char *path) {
+    return mount->boot_image || (!mount->portable && metadata_path_is_internal(mount, path));
+}
+
 static bool register_file(struct exfat_mount *mount,
     const char *parent,
     const struct exfat_file_entry *file_entry,
@@ -963,7 +973,7 @@ static bool register_file(struct exfat_mount *mount,
 
     struct exfat_file *file = file_slot(mount, index);
     const char *path = path_slot(mount, index);
-    bool registered = mount->boot_image
+    bool registered = boot_local_inode(mount, path)
         ? vfs_register_boot_file(path, file->size, file, exfat_read_all, exfat_release_data)
         : vfs_register_file_with_release(path, file->size, file, exfat_read_all, exfat_release_data);
     if (!registered) {
@@ -1009,8 +1019,9 @@ static bool register_directory(struct exfat_mount *mount,
     dir_slot(mount, index)->file_entry_offset = file_entry_offset;
     dir_slot(mount, index)->secondary_count = secondary_count;
     const char *registered_path = dir_slot(mount, index)->path;
-    bool registered = mount->boot_image ? vfs_register_boot_directory(registered_path)
-                                        : vfs_register_directory(registered_path);
+    bool registered = boot_local_inode(mount, registered_path)
+        ? vfs_register_boot_directory(registered_path)
+        : vfs_register_directory(registered_path);
     if (!registered) {
         dir_slot(mount,index)->path[0]=0;return false;
     }

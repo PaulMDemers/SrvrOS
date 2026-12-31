@@ -178,6 +178,68 @@ static void boot_image_identity_regression(void) {
     puts("exfat-boot-inodes: PASS legacy collision, dual-mount exact restore, live collision refusal, USB bytes unchanged");
 }
 
+static void paired_sidecar_regression(void) {
+    outside_nodes(1);
+    fixture(1100, true);
+    struct block_device parent = device, system = device;
+    parent.block_count++;
+    system.backing = &parent;
+    system.backing_offset = SECTOR;
+    system.name = "system";
+    system_backend = &system;
+    system_bytes = malloc(BYTES);
+    uint8_t *saved = malloc(BYTES);
+    assert(system_bytes && saved);
+    memcpy(system_bytes, disk, BYTES);
+    const struct fs_driver *driver = fs_driver_named("exfat");
+    assert(fs_mount_block(driver, "/fat", &system, FS_INSTALLED));
+    assert(fs_mount_block(driver, "/work", &device, FS_NORMAL));
+    assert(fs_is_writable("/work"));
+    const struct vfs_metadata root = vfs_lookup("/work")->metadata;
+    const struct vfs_metadata file = vfs_lookup("/work/source")->metadata;
+    assert(exfat_sync_mount_metadata(find_mount_for_path("/work")));
+    assert(fs_unmount("/work"));
+    memcpy(saved, disk, BYTES);
+
+    /* Grow the system while the paired workspace is absent. The new file
+     * has its own saved ID, but the sidecar directory and file have none. */
+    assert(fs_write_file("/fat/added", (const uint8_t *)"new", 3));
+    const struct vfs_metadata added = vfs_lookup("/fat/added")->metadata;
+    assert(vfs_lookup("/fat/.srvros")->metadata.inode >> 63);
+    assert(vfs_lookup("/fat/.srvros/meta")->metadata.inode >> 63);
+    assert(added.inode != root.inode && added.inode != file.inode);
+    assert(fs_unmount("/fat"));
+    unsigned wr = writes, fl = flushes, sw = system_writes, sf = system_flushes;
+    vfs_init();
+    assert(fs_mount_block(driver, "/fat", &system, FS_INSTALLED_AUTH));
+    assert(fs_mount_block(driver, "/work", &device, FS_NORMAL));
+    assert(fs_is_writable("/work"));
+    assert(!memcmp(&root, &vfs_lookup("/work")->metadata, sizeof root));
+    assert(!memcmp(&file, &vfs_lookup("/work/source")->metadata, sizeof file));
+    assert(!memcmp(&added, &vfs_lookup("/fat/added")->metadata, sizeof added));
+    assert(vfs_lookup("/fat/.srvros")->metadata.inode >> 63);
+    assert(vfs_lookup("/fat/.srvros/meta")->metadata.inode >> 63);
+    assert(!(added.inode >> 63));
+    assert(wr == writes && fl == flushes && sw == system_writes && sf == system_flushes);
+    assert(!memcmp(saved, disk, BYTES));
+    /* An ordinary prefix lookalike must keep a persistent ID. Updating the
+     * sidecar through meta.tmp must leave a boot-local replacement. */
+    assert(fs_write_file("/work/.srvros-other", (const uint8_t *)"ok", 2));
+    uint64_t new_id = vfs_lookup("/work/.srvros-other")->metadata.inode;
+    assert(new_id && !(new_id >> 63));
+    assert(vfs_lookup("/work/.srvros/meta")->metadata.inode >> 63);
+    assert(!vfs_lookup("/work/.srvros/meta.tmp"));
+    assert(fs_unmount("/work"));
+    assert(fs_mount_block(driver, "/work", &device, FS_NORMAL) && fs_is_writable("/work"));
+    assert(vfs_lookup("/work/.srvros-other")->metadata.inode == new_id);
+    assert(fs_unmount("/work") && fs_unmount("/fat"));
+    free(saved);
+    free(system_bytes);
+    system_backend = NULL;
+    system_bytes = NULL;
+    puts("exfat-paired: PASS system growth, exact workspace IDs and writable remount");
+}
+
 static void driver_regression(void) {
  outside_nodes(1);fixture(1100,true);
  unsigned wr=writes,fl=flushes;
@@ -208,6 +270,7 @@ static void driver_regression(void) {
 int main(void){
  driver_regression();
  boot_image_identity_regression();
+ paired_sidecar_regression();
  snapshot_regression();
  auth_metadata_refusal(NULL);
  auth_metadata_refusal("SRVROSMETA1\n/vol\t60000\t16877\t2\t0\t0\t1\t2\t3\n");
