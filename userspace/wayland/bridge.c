@@ -15,6 +15,7 @@
 #include <srvros/desktop_pointer.h>
 #include <srvros/desk_application.h>
 #include "document_drop.h"
+#include "startup.h"
 #include <srvros/profile_session.h>
 #ifdef __SRVROS__
 #include "dialog_service.h"
@@ -1227,7 +1228,7 @@ static int start_client(const char *path, char *document) {
     if (err) {
         close(pair[0]);
         errno = err;
-        return -1;
+        return err == ENOMEM ? WAYLAND_STARTUP_NOMEM : -1;
     }
     if (runtime_record(&host.runtime, host.child)) {
         close(pair[0]);
@@ -1286,7 +1287,9 @@ static int run(const char *path, char *document) {
         if (!wl_global_create(host.display, globals[i], version, (void *)globals[i], bind_global)) return -1;
     }
     if (!wl_global_create(host.display, &wl_data_device_manager_interface, 3, NULL, clipboard_bind)) return -1;
-    if (wl_display_init_shm(host.display) || start_client(path, document)) return -1;
+    if (wl_display_init_shm(host.display)) return -1;
+    int launched = start_client(path, document);
+    if (launched) return launched;
     signal(SIGPIPE, SIG_IGN);
     struct wl_event_loop *loop = wl_display_get_event_loop(host.display);
     while (!host.done) {
@@ -1357,7 +1360,8 @@ int main(int argc, char **argv) {
     desk_connection_init(&host.connection);
     host.display = wl_display_create();
     int result = host.display ? run(client, document) : -1;
-    if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
+    if (result == WAYLAND_STARTUP_NOMEM) desk_log("wayland: client launch refused, insufficient memory\n");
+    else if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
     if (host.drop_fd >= 0) close(host.drop_fd);
     if (host.size_fd >= 0) close(host.size_fd);
 #ifdef __SRVROS__
@@ -1373,10 +1377,11 @@ int main(int argc, char **argv) {
         result = -1;
     }
     FOR_VIEWS(v) { free(v->image); free(v->cache); free(v->bitmap); }
-    if (reap_child()) result = -1;
+    /* A refused spawn has no child. Keep the launch error through cleanup. */
+    if (host.child > 0 && reap_child()) result = -1;
     if (runtime_remove(&host.runtime)) {
         desk_log("wayland: private runtime cleanup failed\n");
         result = -1;
     }
-    return result != 0;
+    return result == WAYLAND_STARTUP_NOMEM ? result : result != 0;
 }

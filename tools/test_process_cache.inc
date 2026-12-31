@@ -42,11 +42,17 @@ static void cache_regression(void) {
     fail_alloc=false;
     assert(process_file_read(&subject,reader,b,1)==1 && b[0]==1);
     assert(process_file_pread(&subject,reader,b,1,0)==1 && b[0]==1 && cache_reads==1);
+    c->writeback.active=true;
+    assert(!reclaim_clean_run());
+    c->writeback.active=false;
+    assert(reclaim_clean_run()==CACHE_RUN/PAGE_SIZE && !reclaim_clean_run());
+    cache_reads=0;
+    assert(process_file_pread(&subject,reader,b,1,0)==1 && b[0]==1 && cache_reads==1);
     for (unsigned i=0;i<CACHE_SLOTS;i++) {
         uint8_t v=i+90;
         assert(process_file_pwrite(&subject,writer,&v,1,i*CACHE_RUN+1)==1);
     }
-    assert(!cache_writes && cache_reads==CACHE_SLOTS);
+    assert(!cache_writes && cache_reads==CACHE_SLOTS && !reclaim_clean_run());
     range_fault=SRV_ERR_NOSPC;
     assert(process_file_pread(&subject,reader,b,1,20*CACHE_RUN)==SRV_ERR_NOSPC);
     assert(c->dirty && !c->failed && !cache_writes);
@@ -133,6 +139,7 @@ static void demand_regression(void) {
     assert(!file_fault(&subject,base,false,true));
     assert(file_fault(&subject,base,false,false) && file_fault(&peer,base,false,false));
     struct model_alias *a=translation(1,base);
+    assert(!reclaim_clean_run());
     assert(a && !(a->flags & VMM_PAGE_WRITABLE) && a->frame==translation(2,base)->frame);
     assert(file_fault(&subject,base,true,false) && (a->flags & VMM_PAGE_WRITABLE));
     *(uint8_t *)a->frame=42;

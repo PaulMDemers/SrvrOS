@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include "power_trial.h"
+#include "../wayland/startup.h"
 #include "trial_wait.h"
 #include "pro121_keys.h"
 #include <srvros/desk_battery.h>
@@ -1117,24 +1118,30 @@ static struct srv_key_event capture_key(unsigned step) {
     return (struct srv_key_event){.abi_version=SRV_KEY_EVENT_VERSION,.struct_size=sizeof(struct srv_key_event),.usage=script[i].usage,.modifiers=script[i].modifiers,
         .codepoint=script[i].codepoint,.flags=SRV_KEY_DOWN_EVENT};
 }
-static void launch_failed(struct session *s,unsigned application,long error) {
+static void launch_failed_named(struct session *s,unsigned application,long error,const char *title) {
     s->launch_refused++;
-    const struct desk_application_info *info=desk_application_info(application);
     int resource=error==SRV_ERR_AGAIN || error==SRV_ERR_NOMEM;
-    const char *reason=resource?"Resources are busy. Close an app and try again.":"Please try opening the application again.";
-    snprintf(s->scene.notice,sizeof(s->scene.notice),"%s could not open. %s",info?info->title:"Application",reason);
+    const char *reason=error==SRV_ERR_NOMEM?"Not enough memory. Close an app and try again.":
+        resource?"Resources are busy. Close an app and try again.":"Please try opening the application again.";
+    snprintf(s->scene.notice,sizeof(s->scene.notice),"%s could not open. %s",title,reason);
     desk_log("deskd: launch-failed application=%u error=%lld resource=%u\n",application,(long long)error,(unsigned)resource);
     uint64_t now=srv_ticks();
     if(s->launch_notice_serial && now-s->launch_notice_at<100)return;
     s->launch_notice_at=now;
     struct desk_notification text={0};
-    snprintf(text.title,sizeof(text.title),"Cannot open %s",info?info->title:"application");
+    /* Leave room for the full app name after the System prefix. */
+    if(error==SRV_ERR_NOMEM)snprintf(text.title,sizeof(text.title),"%s",title);
+    else snprintf(text.title,sizeof(text.title),"Cannot open %s",title);
     snprintf(text.message,sizeof(text.message),"%s",reason);
     uint64_t id;long us=srv_monotonic_us();
     if(desktop_notification_add(&s->scene.notifications.store,UINT64_MAX-3,DESK_APP_SYSTEM,
        ++s->launch_notice_serial,us<0?0:(uint64_t)us,DESK_NOTICE_WARNING,&text,&id)>0) {
         desktop_notice_view_arrived(&s->scene.notifications,id,us<0?0:(uint64_t)us);notifications_damage(s);
     }
+}
+static void launch_failed(struct session *s,unsigned application,long error) {
+    const struct desk_application_info *info=desk_application_info(application);
+    launch_failed_named(s,application,error,info?info->title:"Application");
 }
 static int profile_transfer_stop_valid(const char *value) {
     static const char *stops[]={"journal","directories","copy-partial","document","identity","commit-ready","export-partial","published"};
@@ -3225,7 +3232,14 @@ static void service(struct session *s) {
         /* An interrupted wait is not proof of death. Init only adopts a
          * child after its parent exits; live clients retain their own results. */
         if (waited==(long)(*session_children(s,i))) {
-            s->child_reaped++;if(status)s->child_errors++;
+            s->child_reaped++;
+            unsigned toolkit=*session_child_editor(s,i);
+            if(status==WAYLAND_STARTUP_NOMEM && toolkit && toolkit<=TOOLKIT_COUNT &&
+               !*session_child_last_window(s,i) && !s->exiting) {
+                const char *title=toolkit_apps[toolkit-1].name;
+                desk_log("deskd: toolkit-memory-refusal app=%s\n",title);
+                launch_failed_named(s,0,SRV_ERR_NOMEM,title);
+            } else if(status)s->child_errors++;
             /* An owned GUI app failing during this close wave differs from
              * a shell command/descendant's legitimate nonzero exit. Keep the
              * current profile for review; a later explicit switch can retry. */

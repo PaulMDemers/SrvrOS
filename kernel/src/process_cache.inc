@@ -69,6 +69,24 @@ static void cache_drop(struct process_file_content *c) {
     c->cursor=(struct file_cursor){0};
 }
 
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRESSURE_HOST_TEST) || defined(SRVROS_CACHE_HOST_TEST)
+/* The caller owns filesystem admission. No writeback, pinned mappings or
+ * transient backing may be disturbed just to start another process. */
+static uint64_t reclaim_clean_run(void) {
+    struct cache_run *oldest = NULL;
+    for (unsigned i=0; i<CACHE_SLOTS; ++i) {
+        struct cache_run *r=&file_cache[i];
+        if (!r->owner || !r->bytes || r->dirty || r->aliases || r->owner->failed ||
+            r->owner->dirty || r->owner->writeback.active) continue;
+        if (!oldest || r->used < oldest->used) oldest=r;
+    }
+    if (!oldest) return 0;
+    vmm_file_release(oldest->bytes, CACHE_RUN);
+    *oldest=(struct cache_run){0};
+    return CACHE_RUN/PAGE_SIZE;
+}
+#endif
+
 static int64_t cache_write_run(struct process_file_content *c,uint64_t pos,
     uint8_t *data,uint64_t length) {
     int64_t rc=exfat_range(c->node,&c->cursor,RANGE_WRITE,pos,data,length);
