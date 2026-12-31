@@ -5,7 +5,9 @@ and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this 
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
 Two consecutive lid closes suspended Home to idle. Opening the lid resumed
-the same desktop and restored Wi-Fi each time.
+the same desktop and restored Wi-Fi each time. Private Wi-Fi Home also
+passed two consecutive automatic battery dim cycles with coordinated
+1.2 GHz requests, core C6 and restoration by input and AC.
 Edimax, Realtek and Netgear USB Wi-Fi passed their release checks through
 the same hub.**
 
@@ -16,6 +18,33 @@ Dated sections retain the bring-up history.
 
 ### Automatic battery idle · 30 December 2026
 
+**Verified on this Mac.** Release `b5995e42c0ea222b` at `fa3f46d98`
+uses the private Wi-Fi Home build with main through `1422097e0`, Apps
+`ad5f2b907`, UI `7ddcbd3e6` and Ports `5e4a42051`. The attended trial
+added only the checklist. Home parks the seven secondary threads,
+requests 1.2 GHz across all eight on battery dim and uses C6 for idle
+waits on the boot core. The policy follows each dim and restore.
+
+| Interval | Active MHz | Boot core C6 | Package W | Battery W |
+|---|---:|---:|---:|---:|
+| Dim until pointer input | 1200 | 90.51% | 6.00 | 17.90 |
+| Bright between dims | 3681 | 0% | 9.50 | 22.66 |
+| Dim until AC | 1200 | 89.79% | 6.01 | 17.91 |
+
+All eight frequency requests restored. The operator confirmed both
+brightness restores and smooth Text dragging. The three unused cores
+spent nearly the whole session in C6. Package C6 stayed at zero.
+The longest of 9,832 idle waits was 9,916 µs. All peers stopped and
+the maximum acknowledgement time was 23 µs. All three gateway probes
+returned, Home synced and released the workspace, the exit snapshot
+replayed and the installed recovery verified. Draw includes the screen,
+graphics and workload changes. These readings cover short intervals.
+
+For the hardware check follow the two-cycle procedure in the
+[Ubuntu device guide](../ubuntu-device-agent-setup.md) and run
+`python3 tools/pro112_cpu.py SESSION/exit.log`. The earlier timed
+comparisons below remain reproducible with the same reader.
+
 **Coordinated scaling verified on hardware.** Release `18bffd9e7fabe72b`
 at `a33ccc3a5` delivered 3668 MHz initially and 1197, 1200 and 1200 MHz
 while scaled. C6 residency reached 90.60% on the boot core. Package
@@ -24,16 +53,6 @@ with 6.67 W and 18.69 W for the same phase with CPU0-only requests
 and seven parked threads. All eight ratios restored from 12 to 37.
 All peers stopped, the longest response was 22 µs and the exit
 snapshot replayed. Brightness restore and dragging were confirmed.
-
-**Next step on draft #804.** Replace the four timed phases with a
-repeatable policy in the private Pro11,2 Wi-Fi Home link. Keep peers
-parked, request 1.2 GHz on every thread and use C6 for idle waits when
-Home dims on battery. Restore on input, AC, manual brightness, lid sleep
-and teardown. Test two cycles on one boot, first restoring by pointer
-and second by AC. Scope covers the existing AP mailbox, private scheduler,
-Home startup, build selection, tests and reader. Main through `1422097e0`
-is included with Apps `ad5f2b907`, UI `7ddcbd3e6` and Ports `5e4a42051`.
-Keep the tested image archived and retain recovery `b9104e58fb899f42`.
 
 ### Deep core idle and coordinated clock requests · 30 December 2026
 
