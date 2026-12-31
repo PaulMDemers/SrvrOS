@@ -13014,7 +13014,7 @@ pro112-wifi: build/pro112-wifi/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 pro112-home-wifi: pro112-wifi
 	@install -d -m 700 "$(PRO112_LOCAL)"
 	@install -m 600 "$(BCM4360_DIR)/sta.o" "$(PRO112_LOCAL)/wlc_hybrid.o_amd64"
-# Only this peer image dispatches APs from the existing ECAM MP response.
+# Only private Pro11,2 Wi-Fi Home dispatches the seven power-management peers.
 build/pro112-peers/entry.o: kernel/diagnostics/ap_probe.S kernel/diagnostics/pro112_ratio.inc $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_PEERS -c $< -o $@
@@ -13022,8 +13022,7 @@ build/pro112-peers/peers.o: kernel/diagnostics/pro112_peers.c kernel/diagnostics
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -mno-sse -mno-sse2 -c $< -o $@
 -include build/pro112-peers/peers.d
-build/pro112-peers/srvros.elf: build/pro112-peers/entry.o build/pro112-peers/peers.o
-build/pro112-peers/srvros.elf build/pro112-wifi/srvros.elf: $(PRO112_WIFI_OBJ) build/pro112-wifi/profile-key.o build/pro112-interactive-wifi/main.o build/pro112-wifi/process.o build/pro112-wifi/scheduler.o \
+build/pro112-wifi/srvros.elf: build/pro112-peers/entry.o build/pro112-peers/peers.o $(PRO112_WIFI_OBJ) build/pro112-wifi/profile-key.o build/pro112-interactive-wifi/main.o build/pro112-wifi/process.o build/pro112-wifi/scheduler.o \
         $(subst build/kernel/src/drivers/smc.c.o,build/pro112-battery-desktop/smc.c.o,$(filter-out build/pro112-interactive/main.o build/kernel/src/process.c.o build/kernel/src/scheduler.c.o,$(PRO112_HOME_OBJECTS))) \
         $(BCM4360_DIR)/bcm4360_watch.o $(BCM4360_DIR)/sta.o kernel/linker.ld
 	@umask 077; $(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@

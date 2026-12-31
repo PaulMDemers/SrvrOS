@@ -1,4 +1,4 @@
-/* Private eight-thread CPU power trial. Use the existing AP ABI, private
+/* Pro11,2 Home power management. Use the existing AP ABI, private
  * descriptors, static stacks and bounded mailbox waits. No AP runs C. */
 #define SRVROS_PRO112_PEERS
 #include "ap_probe.c"
@@ -14,6 +14,8 @@ static struct slot peers[THREADS112];
 static struct limine_mp_info *cpus112[THREADS112];
 static uint64_t published112,ready112,started112,longest112;
 static bool attempted112,native112,finished112;
+static uint64_t command112=1;
+#define PEER_CLOSE (AP_PROBE_STOP-1)
 
 static bool inventory112(bool native,unsigned *sig) {
     unsigned a,b,c,d;
@@ -44,7 +46,8 @@ static bool inventory112(bool native,unsigned *sig) {
  * waiting AP observes its own cache line, with a separate ack line. */
 bool pro112_peers_scale(bool lower) {
     if (finished112 || started112!=254) return false;
-    unsigned command=lower?2:3;
+    if (command112>=PEER_CLOSE-2 || (command112&1)!=(uint64_t)lower) return false;
+    uint64_t command=++command112;
     for (unsigned i=1;i<THREADS112;i++) put(&peers[i].command,command);
     bool ok=true;
     for (unsigned i=1;i<THREADS112;i++) {
@@ -64,7 +67,7 @@ bool pro112_peers_end(void) {
     finished112=true;
     uint64_t sampled=0,stopped=0;
     for (unsigned i=1;i<THREADS112;i++) {
-        if ((started112&(1u<<i)) && wait_value(&peers[i],false,4,&longest112,NULL,true))
+        if ((started112&(1u<<i)) && wait_value(&peers[i],false,PEER_CLOSE,&longest112,NULL,true))
             sampled|=1u<<i;
     }
     for (unsigned i=1;i<THREADS112;i++)
@@ -115,10 +118,12 @@ bool pro112_peers_rehearse(void) {
     unsigned a,b,c,d;
     cpuid(1,&a,&b,&c,&d);
     if (!(c>>31)) return true;
+    /* Ordinary single-vCPU smoke boots have no peers to exercise. */
+    if (!ap_probe_request.response || ap_probe_request.response->cpu_count!=THREADS112) return true;
     bool ok=pro112_peers_begin(false);
-    if (ok) {
+    for (unsigned i=0;ok && i<3;i++) {
         ok=pro112_peers_scale(true);
         if (!pro112_peers_scale(false)) ok=false;
     }
-    return pro112_peers_end() && ok;
+    return pro112_peers_end() && ok && command112==7;
 }

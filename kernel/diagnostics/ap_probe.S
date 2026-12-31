@@ -149,8 +149,8 @@ ap_probe_entry:
 #ifdef SRVROS_PRO112_PEERS
     test %r13, %r13
     jz .peer_wait
-    cmp $4, %r13
-    jae .peer_wait
+    cmp $-2, %r13
+    je .peer_wait
     inc %r15
     cmp $1000000, %r15
     ja .bad
@@ -164,16 +164,22 @@ ap_probe_entry:
     jmp .loop
 .command:
 #ifdef SRVROS_PRO112_PEERS
-    /* Early exit can skip scaling. An interrupted lower command may
-     * be overtaken by restore. Never skip forward into a write. */
-    cmp $4, %r14
+    /* Even commands lower, odd commands restore. The close command
+     * can follow any state. Only restore may overtake a timed-out lower. */
+    cmp $-2, %r14
     je .peer_command
-    cmp $3, %r14
-    jne .peer_sequence
-    cmp $1, %r13
+    lea 1(%r13), %rax
+    cmp %rax, %r14
     je .peer_command
-.peer_sequence:
-#endif
+    test $1, %r14
+    jz .bad
+    inc %rax
+    cmp %rax, %r14
+    jne .bad
+.peer_command:
+    xor %r15d, %r15d
+#include "pro112_ratio.inc"
+#else
     cmp $32, %r13
     jae .deep_command
     lea 1(%r13), %rax
@@ -181,9 +187,6 @@ ap_probe_entry:
     jne .bad
     cmp $32, %r14
     ja .bad
-#ifdef SRVROS_PRO112_PEERS
-.peer_command:
-#include "pro112_ratio.inc"
 #endif
     mov %r14, %r13
     mov %r14, 64(%r12)

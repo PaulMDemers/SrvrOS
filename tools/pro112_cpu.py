@@ -1,9 +1,9 @@
-"""Decode the marked MacBookPro11,2 CPU0 comparison from a saved exit log."""
+"""Decode MacBookPro11,2 Home idle cycles and earlier frequency trials from a saved exit log."""
 import argparse
 import json
 from pathlib import Path
 
-from pro112_battery import graphics_intervals, readings, window
+from pro112_battery import analyze_idle, graphics_intervals, readings, window
 
 
 def records(text, name):
@@ -11,12 +11,13 @@ def records(text, name):
             for line in text.splitlines() if line.startswith(name + ': ')]
 
 
-def phase(a, b, rows):
+def phase(a, b, rows, *, home=False):
     us = b['us'] - a['us']
     tsc = b['tsc'] - a['tsc']
     ref = b['mperf'] - a['mperf']
     cycles = b['aperf'] - a['aperf']
-    if not (35_000_000 <= us <= 36_000_000 and 2475*us <= tsc <= 2525*us
+    duration_ok = 30_000_000 <= us <= 300_000_000 if home else 35_000_000 <= us <= 36_000_000
+    if not (duration_ok and 2475*us <= tsc <= 2525*us
             and 0 < ref <= tsc and 0 < cycles <= 2*ref):
         raise ValueError('Invalid timing or CPU0 frequency counters')
     # Use the same clock and energy units as the kernel sampler. Keep the
@@ -25,10 +26,10 @@ def phase(a, b, rows):
     watts = energy * 1_000_000 / (2**14 * us)
     if not (0 < watts <= 100 and 0 <= a['energy'] < 2**32 and 0 <= b['energy'] < 2**32):
         raise ValueError('Invalid package energy')
-    residency = {k: b[k]-a[k] for k in ('c3', 'c6', 'c7', 'pc3', 'pc6')}
+    groups = [('c6',), ('pc6',)] if home else [('c3', 'c6', 'c7'), ('pc3', 'pc6')]
+    residency = {k: b[k]-a[k] for group in groups for k in group}
     if (min(residency.values()) < 0 or
-            max(sum(residency[k] for k in group) for group in
-                [('c3', 'c6', 'c7'), ('pc3', 'pc6')]) > 1.01*tsc):
+            max(sum(residency[k] for k in group) for group in groups) > 1.01*tsc):
         raise ValueError('Invalid idle residency counters')
     sample = window(rows, a['us']+5_000_000, b['us']-3_000_000)
     return dict(active_mhz=round(2500*cycles/ref), cpu0_active_pct=round(100*ref/tsc, 2),
@@ -73,7 +74,32 @@ def peer_report(text, native=True, require_ratios=False):
     return report
 
 
+def analyze_home(text):
+    """Check the two-cycle hardware exercise, with input then AC restoration."""
+    result, = records(text, 'pro112-cpu-home')
+    points = records(text, 'pro112-cpu-point')
+    original = result['original']
+    target = (original & ~0xff00) | 0x0c00
+    if (result['fault'] or result['cycles'] != 2 or result['restores'] != 2
+            or result['waits'] <= 0 or not 0 < result['max_us'] <= 20_000
+            or (original >> 8) & 255 != 37 or result['target'] != target or result['final'] != original
+            or [p['i'] for p in points] != list(range(4)) or any(p['ctl'] != target for p in points)):
+        raise ValueError('Incomplete Home CPU transitions')
+    graphics = analyze_idle(text)
+    _, events = graphics_intervals(text, 2)
+    if graphics.get('intervals') != 2 or any(abs(p['us']-int(e[1])) > 1_000_000
+                                             for p, e in zip(points, events)):
+        raise ValueError('CPU and panel transitions differ')
+    rows = readings(text)
+    phases = {name: phase(a, b, rows, home=True) for name, a, b in
+              zip(('dim_to_input', 'active_again', 'dim_to_ac'), points, points[1:])}
+    return dict(phases=phases, restored=True, requested_mhz=1200, waits=result['waits'],
+                longest_wait_us=result['max_us'], peers=peer_report(text, require_ratios=True))
+
+
 def analyze(text, require_peers=False, require_ratios=False):
+    if 'pro112-cpu-home:' in text:
+        return analyze_home(text)
     result, = records(text, 'pro112-cpu')
     points = records(text, 'pro112-cpu-point')
     if result['fault'] or result['count'] != 5 or [p['i'] for p in points] != list(range(5)):

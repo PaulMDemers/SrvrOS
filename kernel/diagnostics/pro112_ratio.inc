@@ -25,12 +25,12 @@
 
     cmp $1, %r14
     je .peer_open
-    cmp $2, %r14
-    je .peer_lower
-    cmp $3, %r14
-    je .peer_restore
-    cmp $4, %r14
-    jne .bad
+    cmp $-2, %r14
+    je .peer_close
+    test $1, %r14
+    jz .peer_lower
+    jmp .peer_restore
+.peer_close:
     /* Recheck restoration before terminal park. */
     call .peer_undo
     peer_read

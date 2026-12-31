@@ -1,14 +1,11 @@
 #pragma once
 #include <stdbool.h>
 
-/* Pro11,2 private Home only. No change until a marked native session dims. */
+/* Pro11,2 private Home only. CPU0 changes ratio only during battery dim. */
 void pro112_cpu_arm(void);
-#ifndef PRO112_CPU_HOST
-/* Resolved only by the explicit peer ELF. */
-bool pro112_peers_begin(bool native) __attribute__((weak));
-bool pro112_peers_scale(bool lower) __attribute__((weak));
-bool pro112_peers_end(void) __attribute__((weak));
-bool pro112_peers_rehearse(void) __attribute__((weak));
-#endif
+bool pro112_peers_begin(bool native);
+bool pro112_peers_scale(bool lower);
+bool pro112_peers_end(void);
+bool pro112_peers_rehearse(void);
 void pro112_cpu_dim(bool dim);
 void pro112_cpu_report(void);

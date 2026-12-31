@@ -1,18 +1,17 @@
-/* Single boot CPU. Called with interrupts excluded, using the scheduler's
+/* Boot CPU battery idle policy. Called with interrupts excluded, using the scheduler's
  * WB monitor line, periodic LAPIC wake source and existing ready check.
  * No firmware C-state, voltage, package limit or turbo policy writes. */
 #include "pro112_cpu.h"
-enum { PC_STEP_US=35000000, PC_RATIO=12, PC_STEPS=4 };
-enum { PC_OK, PC_UNSUPPORTED, PC_CLOCK, PC_CONTROL, PC_WAKE, PC_RESTORE, PC_CANCEL };
+enum { PC_RATIO=12, PC_POINTS=4 };
+enum { PC_OK, PC_UNSUPPORTED, PC_CLOCK, PC_CONTROL, PC_WAKE, PC_RESTORE };
 struct pc_sample {
-    uint64_t us,tsc,aperf,mperf,energy,c3,c6,c7,pc3,pc6,ctl;
+    uint64_t us,tsc,aperf,mperf,energy,c6,pc6,ctl;
 };
 static struct {
-    bool armed,running,owned;
-    unsigned step,fault,count;
-    uint64_t original,target,final,misc,limit;
-    uint64_t waits[PC_STEPS],longest[PC_STEPS];
-    struct pc_sample point[PC_STEPS+1];
+    bool armed,running;
+    unsigned fault,count;
+    uint64_t cycles,restores,original,target,final,waits,longest;
+    struct pc_sample point[PC_POINTS];
 } pc112;
 
 #ifndef PRO112_CPU_HOST
@@ -55,98 +54,81 @@ static bool pc_supported(void) {
     uint64_t platform=pc_read(0xce);
     if (((platform>>8)&255)!=25 || ((platform>>40)&255)!=8 ||
         ((pc_read(0x606)>>8)&31)!=14 || !(pc_read(0x1b)&256)) return false;
-    pc112.misc=pc_read(0x1a0);
-    pc112.limit=pc_read(0xe2);
+    uint64_t misc=pc_read(0x1a0);
     pc112.original=pc112.final=pc_read(0x199);
     pc112.target=(pc112.original&~0xff00ull)|(PC_RATIO<<8);
-    return (pc112.misc&0x50000)==0x50000 && ((pc112.original>>8)&255)>PC_RATIO;
+    return (misc&0x50000)==0x50000 && ((pc112.original>>8)&255)==37;
 }
 void pro112_cpu_arm(void) {
     uint64_t flags=irq_save();
     if (!pc112.armed) {
         pc112.armed=true;
         if (!pc_supported()) pc112.fault=PC_UNSUPPORTED;
-#ifndef PRO112_CPU_HOST
-        else if (pro112_peers_begin && !pro112_peers_begin(true)) pc112.fault=PC_WAKE;
-#endif
+        else if (!pro112_peers_begin(true)) pc112.fault=PC_WAKE;
     }
     irq_restore(flags);
 }
-static void pc_snapshot(uint64_t us) {
+/* Bound the diagnostics, never the number or duration of idle cycles. */
+static void pc_snapshot(uint64_t ctl) {
+    if (pc112.count>=PC_POINTS) return;
     struct pc_sample *s=&pc112.point[pc112.count++];
-    s->us=us;
+    s->us=timer_monotonic_us();
     s->tsc=pc_read(0x10);
     s->aperf=pc_read(0xe8);
     s->mperf=pc_read(0xe7);
     s->energy=pc_read(0x611);
-    s->c3=pc_read(0x3fc);
     s->c6=pc_read(0x3fd);
-    s->c7=pc_read(0x3fe);
-    s->pc3=pc_read(0x3f8);
     s->pc6=pc_read(0x3f9);
-    s->ctl=pc_read(0x199);
-}
-static bool pc_scale_peers(bool lower) {
-#ifdef PRO112_CPU_HOST
-    return pc_test_peers(lower);
-#else
-    return !pro112_peers_scale || pro112_peers_scale(lower);
-#endif
+    s->ctl=ctl;
 }
 static void pc_stop(unsigned reason) {
     pc112.running=false;
-    pc112.fault=reason;
-    if (pc112.owned) {
-        /* Only replace the ratio field we changed, even on readback drift. */
-        uint64_t ctl=pc_read(0x199);
-        pc_ratio_write((ctl&~0xff00ull)|(pc112.original&0xff00));
-        if (!pc_scale_peers(false)) pc112.fault=PC_RESTORE;
-        pc112.owned=false;
+    uint64_t ctl=pc_read(0x199);
+    if (reason==PC_OK) {
+        pc_snapshot(ctl);
+        if (ctl!=pc112.target) reason=PC_CONTROL;
     }
+    pc112.fault=reason;
+    /* A partial peer transition must also restore every participant. */
+    pc_ratio_write((ctl&~0xff00ull)|(pc112.original&0xff00));
+    bool restored=pro112_peers_scale(false);
     pc112.final=pc_read(0x199);
-    if (pc112.final!=pc112.original) pc112.fault=PC_RESTORE;
+    if (!restored || pc112.final!=pc112.original) pc112.fault=PC_RESTORE;
+    else pc112.restores++;
 }
 void pro112_cpu_dim(bool dim) {
     uint64_t flags=irq_save();
-    if (!dim && pc112.running) pc_stop(PC_CANCEL);
-    if (dim && pc112.armed && !pc112.count && !pc112.fault) {
+    if (!dim && pc112.running) pc_stop(PC_OK);
+    if (dim && pc112.armed && !pc112.running && !pc112.fault) {
         if (!timer_idle_wakeup_ready() || pc_read(0x199)!=pc112.original) pc112.fault=PC_CONTROL;
+        else if (!pro112_peers_scale(true)) pc_stop(PC_CONTROL);
         else {
-            pc_snapshot(timer_monotonic_us());
-            pc112.running=true;
+            pc_ratio_write(pc112.target);
+            uint64_t ctl=pc_read(0x199);
+            if (ctl!=pc112.target) pc_stop(PC_CONTROL);
+            else {
+                pc_snapshot(ctl);
+                pc112.cycles++;
+                pc112.running=true;
+            }
         }
     }
     irq_restore(flags);
 }
 static bool pc_idle_step(void) {
     if (!pc112.running) return false;
-    uint64_t now=timer_monotonic_us(),last=pc112.point[pc112.step].us;
-    if (now<last || now-last>PC_STEP_US+1000000) { pc_stop(PC_CLOCK);return false; }
-    if (now-last>=PC_STEP_US) {
-        if (!timer_idle_wakeup_ready()) { pc_stop(PC_WAKE);return false; }
-        pc_snapshot(now);
-        if (pc112.point[pc112.step+1].ctl!=(pc112.owned?pc112.target:pc112.original)) {
-            pc_stop(PC_CONTROL);return false;
-        }
-        if (++pc112.step==PC_STEPS) { pc_stop(PC_OK);return false; }
-        if (pc112.step==1) {
-            pc112.owned=true;
-            if (!pc_scale_peers(true)) { pc_stop(PC_CONTROL);return false; }
-            pc_ratio_write(pc112.target);
-            if (pc_read(0x199)!=pc112.target) { pc_stop(PC_CONTROL);return false; }
-        }
-    }
-    unsigned step=pc112.step;
-    if (step<2) return false; /* Ordinary STI/HLT baseline and frequency-only phase. */
+    if (!timer_idle_wakeup_ready()) { pc_stop(PC_WAKE);return false; }
     pc_monitor();
     if (has_ready_thread_except(current_thread)) return true;
     uint64_t before=timer_monotonic_us();
-    pc_wait(step==2 ? 0x10 : 0x20);
+    pc_wait(0x20);
     uint64_t after=timer_monotonic_us();
-    pc112.waits[step]++;
-    if (after-before>pc112.longest[step]) pc112.longest[step]=after-before;
-    if (after<before || after-before>SCHEDULER_MWAIT_LIMIT_US) pc_stop(PC_WAKE);
-    /* Dispatch the pending interrupt before the next idle decision. */
+    pc112.waits++;
+    if (after<before) pc_stop(PC_CLOCK);
+    else {
+        if (after-before>pc112.longest) pc112.longest=after-before;
+        if (after-before>SCHEDULER_MWAIT_LIMIT_US) pc_stop(PC_WAKE);
+    }
     pc_dispatch();
     return true;
 }
@@ -155,10 +137,10 @@ void pro112_cpu_report(void) {
     pro112_cpu_dim(false);
     for (unsigned i=0;i<pc112.count;i++) {
         const struct pc_sample *s=&pc112.point[i];
-        console_printf("pro112-cpu-point: i=%u us=%u tsc=%u aperf=%u mperf=%u energy=%u c3=%u c6=%u c7=%u pc3=%u pc6=%u ctl=%u\n",
-            (uint64_t)i,s->us,s->tsc,s->aperf,s->mperf,s->energy,s->c3,s->c6,s->c7,s->pc3,s->pc6,s->ctl);
+        console_printf("pro112-cpu-point: i=%u us=%u tsc=%u aperf=%u mperf=%u energy=%u c6=%u pc6=%u ctl=%u\n",
+            (uint64_t)i,s->us,s->tsc,s->aperf,s->mperf,s->energy,s->c6,s->pc6,s->ctl);
     }
-    console_printf("pro112-cpu: fault=%u count=%u original=%u target=%u final=%u misc=%u limit=%u c3=%u c6=%u max3=%u max6=%u\n",
-        (uint64_t)pc112.fault,(uint64_t)pc112.count,pc112.original,pc112.target,pc112.final,
-        pc112.misc,pc112.limit,pc112.waits[2],pc112.waits[3],pc112.longest[2],pc112.longest[3]);
+    console_printf("pro112-cpu-home: fault=%u cycles=%u restores=%u original=%u target=%u final=%u waits=%u max_us=%u\n",
+        (uint64_t)pc112.fault,pc112.cycles,pc112.restores,pc112.original,pc112.target,pc112.final,
+        pc112.waits,pc112.longest);
 }

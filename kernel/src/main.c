@@ -4807,7 +4807,7 @@ void kmain(void) {
         (full112 || cmdline_has_token(cmdline,"srvros.pro112-interactive=home"));
     if (home112) {
 #ifdef SRVROS_PRO112_WIFI
-        if (pro112_peers_rehearse && !pro112_peers_rehearse()) {
+        if (!pro112_peers_rehearse()) {
             console_write("Pro11,2 peer rehearsal failed\n");
             halt_forever();
         }
@@ -4830,7 +4830,7 @@ void kmain(void) {
                 /* Existing gated, read-only package energy and CPU0 counters. */
                 power_init();
 #ifdef SRVROS_PRO112_WIFI
-                if (home112_logged && !wifi_fb112 && initramfs_find("/Home-cpu-policy"))
+                if (home112_logged && !wifi_fb112)
                     pro112_cpu_arm();
 #endif
                 thermal_init();
@@ -4852,7 +4852,7 @@ void kmain(void) {
             if (unified112) {
 #ifdef SRVROS_PRO112_WIFI
                 pro112_cpu_report();
-                if (pro112_peers_end && !pro112_peers_end()) {
+                if (!pro112_peers_end()) {
                     console_write("Unconfirmed peer retirement. Power off.\n");
                     console_sync();
                     halt_forever();

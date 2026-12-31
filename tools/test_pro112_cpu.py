@@ -96,3 +96,34 @@ class CpuPolicyTest(unittest.TestCase):
                     s.replace('final=', 'final=1'), s.replace('misc=327680', 'misc=0')):
             with self.assertRaises(ValueError):
                 ratio_report(bad)
+
+    def test_home_input_then_ac(self):
+        s = idle_example().split('pro112-drain:')[0].replace('dims=1', 'dims=2')
+        s = s.replace('191000000 input_us=190000000', '115000000 input_us=114990000')
+        s = s.replace('first_us=115000000 last_us=175000000 gaps=100 off_us=57000000',
+                      'intervals=2 first_us=70500000 last_us=224900000 gaps=300 off_us=88000000')
+        lines = [s.replace('writes=202', 'writes=602'),
+                 'pro112-idle: dim=1 at_us=180000000 input_us=120000000',
+                 'pro112-idle: dim=0 at_us=225000000 input_us=120000000',
+                 'pro112-cpu-home: fault=0 cycles=2 restores=2 original=9472 target=3072 final=9472 waits=8700 max_us=9890',
+                 'pro112-peers: native=1 launched=254 ready=254 started=254 sampled=254 stopped=254 max_us=40']
+        for i in range(1, 8):
+            lines.append(f'pro112-peer: id={i} waits=6 tsc=600000000000 c6=590000000000 fault=0')
+            lines.append(f'pro112-ratio: id={i} original=9472 low=3072 restored=9472 final=9472 owned=0 misc=327680')
+        for t in range(50, 226, 2):
+            lines.append(f'pro112-drain: us={t*10**6} ua=-1500000 uv=12000000 cpu_us={t*10**6} '
+                         f'flags=3 energy={t*8*2**14} shift=14 mperf={t*250000000} nominal=2500')
+        aperf = c6 = 0
+        for i, t in enumerate([70, 115, 180, 225]):
+            lines.append(f'pro112-cpu-point: i={i} us={t*10**6} tsc={t*2500000000} aperf={aperf} '
+                         f'mperf={t*250000000} energy={t*6*2**14} c6={c6} pc6=0 ctl=3072')
+            aperf += (65*3600 if i == 1 else 45*1200)*100000
+            if i != 1:
+                c6 += 45*2250000000
+        text = '\n'.join(lines)
+        result = analyze(text)
+        self.assertEqual([p['active_mhz'] for p in result['phases'].values()], [1200, 3600, 1200])
+        self.assertEqual(result['phases']['dim_to_ac']['residency_pct']['c6'], 90)
+        for bad in ('restores=2', 'cycles=2', 'waits=8700', 'final=9472', 'low=3072', 'ctl=3072'):
+            with self.assertRaises(ValueError):
+                analyze(text.replace(bad, bad.split('=')[0]+'=0'))
