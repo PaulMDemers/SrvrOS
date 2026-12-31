@@ -40,8 +40,58 @@ void pmm_free_frame(uint64_t p) {
 }
 void console_printf(const char *fmt,...) { (void)fmt;abort(); }
 
+static void test_boot_image(void) {
+    static _Alignas(PAGE_SIZE) uint8_t prefix[PAGE_SIZE];
+    const uint64_t start=(uintptr_t)prefix,zero=(uintptr_t)boot_zero_page;
+    const unsigned slot=pml4_index(BOOT_IMAGE_BASE);
+    assert(!vmm_boot_image(prefix, PAGE_SIZE)); /* missing zero page */
+    assert(map_page_in_space(root,zero,zero,0,false));
+    unsigned before=live;
+    assert(!vmm_boot_image(prefix,PAGE_SIZE) && !boot[slot] && live==before);
+    assert(map_page_in_space(root,start,start,0,false));
+    before=live;
+    assert(!vmm_boot_image(prefix+512,PAGE_SIZE)); /* unaligned end */
+    assert(!vmm_boot_image(prefix,BOOT_IMAGE_BYTES));
+    boot[slot]=VMM_PAGE_PRESENT;
+    assert(!vmm_boot_image(prefix,PAGE_SIZE) && boot[slot]==VMM_PAGE_PRESENT);
+    boot[slot]=0;
+    for(unsigned i=0;i<5;i++) {
+        available=i;
+        assert(!vmm_boot_image(prefix,PAGE_SIZE) && !boot[slot] && live==before);
+    }
+    available=4096;
+    uint64_t addr=(uintptr_t)vmm_boot_image(prefix+512,PAGE_SIZE-512),physical,entry,leaf;
+    assert(addr==BOOT_IMAGE_BASE+512 && !vmm_boot_image(prefix,PAGE_SIZE));
+    assert(vmm_virt_to_phys_in_space(root,addr,&physical) && physical==start+512);
+    assert(vmm_virt_to_phys_in_space(root,addr+PAGE_SIZE-513,&physical) && physical==start+PAGE_SIZE-1);
+    assert(vmm_virt_to_phys_in_space(root,addr+PAGE_SIZE-512,&physical) && physical==zero);
+    assert(vmm_virt_to_phys_in_space(root,addr+BOOT_IMAGE_BYTES-1,&physical) && physical==zero+511);
+    assert(vmm_entry_for_address(root,addr,&entry,&leaf) && leaf==PAGE_SIZE);
+    assert((entry & (VMM_PAGE_WRITABLE|VMM_PAGE_USER|VMM_PAGE_NO_EXECUTE))==VMM_PAGE_NO_EXECUTE);
+    assert(vmm_entry_for_address(root,addr+PAGE_SIZE,&entry,&leaf));
+    assert((entry & (VMM_PAGE_WRITABLE|VMM_PAGE_USER|VMM_PAGE_NO_EXECUTE))==VMM_PAGE_NO_EXECUTE);
+    assert(register_address_space((uintptr_t)first));
+    assert(vmm_prepare_user_kernel_mappings((uintptr_t)first) && first[slot]==boot[slot]);
+    unregister_address_space((uintptr_t)first);
+    memset(first,0,sizeof(first));
+    /* Discard the simulated page tables, never the borrowed leaves. */
+    for(unsigned i=0;i<512;i++) if(boot[i]) {
+        uint64_t *a=entry_table(boot[i]);
+        for(unsigned j=0;j<512;j++) if(a[j]) {
+            uint64_t *b=entry_table(a[j]);
+            for(unsigned k=0;k<512;k++) if(b[k]) pmm_free_frame(b[k]&PAGE_MASK);
+            pmm_free_frame(a[j]&PAGE_MASK);
+        }
+        pmm_free_frame(boot[i]&PAGE_MASK);
+        boot[i]=0;
+    }
+    assert(!live);
+    puts("boot image PASS: alias boundaries, read-only zero tail, allocation rollback and root sharing");
+}
+
 int main(void) {
     kernel_pml4=boot;root=kernel_cr3=(uintptr_t)boot;
+    test_boot_image();
     assert(register_address_space((uintptr_t)first));
     uint64_t va=FILE_AREA_START,pa,other;
     unsigned top=pml4_index(va);
