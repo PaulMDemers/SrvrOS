@@ -6,8 +6,12 @@
 #include <srvros/pci.h>
 #define PRO112_CPU_HOST
 static unsigned package_reads,device_count,config_reads,package_lines;
-static const struct initramfs_file *marker;
+static const struct initramfs_file *marker,*work_marker;
+static struct thread { uint64_t identity;const char *name;void *user_context; } fake={1,"test task",NULL};
+static struct thread *thread_at(unsigned i) { assert(!i);return &fake; }
+static uint64_t process_pid(void *p) { assert(!p);return 0; }
 const struct initramfs_file *initramfs_find(const char *path) {
+    if (!strcmp(path,"/Home-idle-work")) return work_marker;
     assert(!strcmp(path,"/Home-package-idle"));
     return marker;
 }
@@ -149,5 +153,32 @@ int main(void) {
     pc_phases=0;device_count=33;
     start();pro112_cpu_report();
     assert(config_reads==8 && !pc_package[0].count && !pc_package[1].count && package_lines==6);
+    marker=NULL;
+    unsigned prior_reads=reads;
+    pc_work_switch();
+    assert(!pc_recording && reads==prior_reads);
+    work_marker=&f;
+    reset();signature=0;pro112_cpu_arm();
+    assert(!pc_work_enabled);
+    start();
+    assert(pc_recording==pc_work);
+    now+=90;pc_work_switch();
+    fake.identity++;now+=30;pc_work_switch();
+    fake.identity--;now+=50;pro112_cpu_dim(false);
+    assert(!pc_recording && pc_work[0].count==2 && !pc_work[0].invalid);
+    assert(pc_work[0].rows[0].ref==140 && pc_work[0].rows[0].turns==2 &&
+           pc_work[0].rows[0].peak==90 && pc_work[0].rows[1].ref==30);
+    assert(!strcmp(pc_work[0].rows[0].name,"test_task"));
+    pro112_cpu_dim(true);
+    for(unsigned i=0;i<=PC_WORK_ROWS;i++) {
+        fake.identity++;now++;pc_work_switch();
+    }
+    pro112_cpu_dim(false);
+    assert(pc_work[1].count==PC_WORK_ROWS && pc_work[1].invalid && !pc112.fault);
+    pro112_cpu_dim(true);now--;pc_work_switch();now+=2;pro112_cpu_dim(false);
+    assert(pc_work[2].invalid==1);
+    pro112_cpu_dim(true);now++;pro112_cpu_dim(false);
+    pro112_cpu_dim(true);assert(!pc_recording);pro112_cpu_report();
+    assert(!pc112.fault && pc112.restores==5 && pc112.count==8);
     puts("Pro11,2 CPU: PASS 256 repeated dim/C7s/restores, idle wake, lifecycle and rollback");
 }

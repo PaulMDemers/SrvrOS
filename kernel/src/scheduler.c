@@ -1336,6 +1336,9 @@ bool scheduler_quarantine_noncurrent_services(uint64_t first,uint64_t second) {
     return quarantine_pair(first,second,true);
 }
 
+#ifdef SRVROS_PRO112_CPU
+static void pc_work_switch(void);
+#endif
 static void yield_to(uint64_t preferred) {
     uint64_t flags = irq_save();
     if (!initialized || switching || s3_parked) {
@@ -1373,6 +1376,9 @@ static void yield_to(uint64_t preferred) {
 #endif
     uint64_t account_now=timer_monotonic_us();
     if(peer_watch.active)peer_switch(old_index,account_now);
+#ifdef SRVROS_PRO112_CPU
+    pc_work_switch();
+#endif
     account_current_at(account_now);
     switching = true;
     struct thread *old = thread_at(old_index);
