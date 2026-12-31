@@ -51,6 +51,19 @@ static bool air_record_workspace(struct block_device *parent) {
     if (air_abort_ticket)
         return air_online && !air_saved_ticket && workspace_sleep_parked(air_abort_ticket) &&
             block_parent(workspace_parked_device())==parent;
+    /* Only a working first-wake transport can publish the pre-fence
+     * snapshot. No PCI reads or output in the refusal path. */
+    if (!air_online && air_first_root.ready) {
+        for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+            if (!air_root_target_index(i)) continue;
+            const struct air_root_image *image=&air_first_root.image[i];
+            console_printf("air72-root-image: index=%u parked=%x live=%x words=",
+                (uint64_t)i,(uint64_t)air_first_root.parked[i],(uint64_t)image->command);
+            for (unsigned k=0;k<(air_root_bridge(i)?9u:6u);k++)
+                console_printf(k?",%x":"%x",(uint64_t)image->word[k]);
+            console_write("\n");
+        }
+    }
     console_printf("air72-pre-reset: power=%x reader=%x stable=%u\n",
         (uint64_t)air_reset_report.power,(uint64_t)air_reset_report.reader,(uint64_t)air_reset_report.stable);
     console_printf("air72-reset: waits_10ms=%u\n",(uint64_t)air_reset_report.waits);

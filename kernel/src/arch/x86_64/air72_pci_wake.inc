@@ -194,6 +194,31 @@ static bool air_root_bridge(unsigned i) {
     return i>=AIR_FIRST_BRIDGE && i<AIR_FIRST_BRIDGE+AIR_ROOT_BRIDGES;
 }
 
+/* Retain the first firmware image before the two fence passes mutate it.
+ * It is diagnostic only. Never derive permissions or writes from it. */
+static struct {
+    struct air_root_image image[AIR_ROOT_COUNT];
+    uint16_t parked[AIR_ROOT_COUNT];
+    bool ready;
+} air_first_root;
+
+static bool air_root_target_index(unsigned i) {
+    return i<AIR_ROOT_COUNT && i!=AIR_USB_INDEX && (air_root[i].bytes || air_root_bridge(i));
+}
+
+static unsigned air_access_signal(unsigned i,unsigned added,const struct air_root_image *live) {
+    if (!air_first_root.ready || !air_root_target_index(i) || !added || added>7)
+        return AIR_ROOT_NEW_ACCESS;
+    const struct air_root_image *first=&air_first_root.image[i];
+    bool same=live->command==first->command;
+    for (unsigned k=0;k<(air_root_bridge(i)?9u:6u);k++)
+        if (live->word[k]!=first->word[k]) same=false;
+    /* First group 5 or 6 cannot be a legacy pair. Three nonzero
+     * base-five counts carry the index and newly gained low bits. */
+    unsigned value=7*i+added-1;
+    return (same?5000u:6000u)+100*(1+value/25)+10*(1+value/5%5)+1+value%5;
+}
+
 /* Check a complete sample, including the other half of a possible
  * all-ones upper base. Return the offending config offset, or zero. */
 static unsigned air_window_error(const uint32_t *w) {
@@ -435,11 +460,18 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
                  * a bridge that was already disabled at capture. */
                 uint16_t command=image[i].command;
                 if (command&~0x547u) return AIR_ROOT_COMMAND;
-                if (command&7&~s->command[i]) return AIR_ROOT_NEW_ACCESS;
+                unsigned added=command&7&~s->command[i];
+                if (added) return s->retained ? air_access_signal(i,added,&image[i]) : AIR_ROOT_NEW_ACCESS;
                 changed|=kind;
                 targets|=1u<<i;
             }
             break;
+        }
+    }
+    if (!s->retained) {
+        for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+            air_first_root.image[i]=image[i];
+            air_first_root.parked[i]=s->command[i];
         }
     }
     /* Revoke bus mastering across the entire plan before withdrawing
@@ -474,6 +506,7 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
     if (!air_root_image_check(s,image,usb_command,false)) return AIR_ROOT_POST;
     if (held) return held;
     if (!air_root_matches_saved(s,image)) return AIR_ROOT_POST;
+    if (!s->retained) air_first_root.ready=true;
     if (changed==AIR_BRIDGE) return AIR_BRIDGE_RESTORED;
     if (changed==AIR_ENDPOINT) return AIR_ENDPOINT_RESTORED;
     return changed?AIR_BOTH_RESTORED:AIR_ROOT_SAME;
@@ -497,6 +530,7 @@ static unsigned air_reset_timeout(bool retained,const struct xhci_air72_reset_re
 }
 
 static unsigned air_wake_pci(struct air_routes *s) {
+    if (!s->retained) air_first_root.ready=false;
     const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
     if (!air_usb_identity(p)) return AIR_USB_IDENTITY;
     uint16_t command=pci_read_config16(p,4);

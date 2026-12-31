@@ -426,6 +426,7 @@ static void test_retained_repair(void) {
     expect_retained_wake=true;
     retained_result=XHCI_AIR_RESET_OK;
     reset_sample=(struct xhci_air72_reset_report){.power=7,.reader=0x201343,.stable=true};
+    air_first_root.ready=false; /* Keep a generic refusal if no comparison exists. */
     for (unsigned access=0;access<=7;access++) {
         setup_retained_root();
         cfg[2][1]=0;
@@ -442,6 +443,84 @@ static void test_retained_repair(void) {
     expect_retained_wake=false;
     reset_sample=(struct xhci_air72_reset_report){0};
     puts("air72-retained: PASS reset waits and failures, displaced BAR, newly enabled decode or bus master, no unsafe repair");
+}
+
+static void test_retained_access(void) {
+    /* First wake legitimately fences a displaced, active endpoint. The
+     * saved sample must precede both command withdrawal and BAR repair. */
+    setup_air_root();
+    cfg[2][1]=7;
+    struct air_routes first={0};
+    assert(air_routes_check(&first,true));
+    cfg[2][4]=4;
+    assert(air_wake_pci(&first)==AIR_ENDPOINT_RESTORED && air_first_root.ready);
+    assert(air_first_root.parked[2]==7 && air_first_root.image[2].command==7 &&
+           air_first_root.image[2].word[0]==4 && root_fences==2 && root_writes==1);
+    assert(!cfg[2][1] && cfg[2][4]==dev[2].bar[0]);
+    expect_retained_wake=true;
+    retained_result=XHCI_AIR_RESET_OK;
+    for (unsigned added=1;added<=7;added++) {
+        setup_retained_root();
+        cfg[2][1]=7^added;
+        struct air_routes routes={.retained=true};
+        assert(air_routes_check(&routes,true));
+        cfg[2][1]=7;
+        cfg[2][4]=4;
+        /* Same as wake one never grants rights on wake two. */
+        unsigned signal=air_wake_pci(&routes);
+        assert(signal/1000==5 && probes==1 && !root_writes && !root_fences);
+        assert(cfg[2][1]==7 && cfg[2][4]==4 && air_first_root.image[2].word[0]==4);
+        unsigned n=25*(signal/100%10-1)+5*(signal/10%10-1)+signal%10-1;
+        assert(n/7==2 && n%7+1==added);
+    }
+    unsigned count=0;
+    for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+        assert(air_root_target_index(i)==(i!=0 && i!=3 && i!=13));
+        if (!air_root_target_index(i)) continue;
+        for (unsigned gain=1;gain<=7;gain++) {
+            setup_retained_root();
+            bool bridge=air_root_bridge(i);
+            if (!bridge && !(dev[i].bar[0]&~15u))
+                cfg[i][4]=dev[i].bar[0]=0xc1800000|air_root[i].flags;
+            cfg[i][1]=0;
+            struct air_routes routes={.retained=true};
+            assert(air_routes_check(&routes,true));
+            cfg[3][1]&=~2u;
+            cfg[i][1]=gain;
+            cfg[i][bridge?8:4]=bridge ? 0xc150c140 : 0xc2000000|air_root[i].flags;
+            struct air_root_image *ref=&air_first_root.image[i];
+            ref->command=gain;
+            for (unsigned k=0;k<(bridge?9u:6u);k++) ref->word[k]=cfg[i][k+4];
+            for (unsigned change=0;change<=(bridge?10u:7u);change++) {
+                if (change==1) ref->command^=0x400;
+                if (change>=2) ref->word[change-2]^=1;
+                probes=usb_commands=0;
+                unsigned code=air_wake_pci(&routes);
+                assert(probes==1 && !root_fences && !root_writes && usb_commands==2 &&
+                       !(cfg[3][1]&7) && cfg[i][1]==gain && code/1000==(change?6u:5u));
+                unsigned n=0;
+                for (unsigned div=100;div;div/=10) {
+                    unsigned digit=code/div%10;
+                    assert(digit>=1 && digit<=5);
+                    n=5*n+digit-1;
+                }
+                assert(n/7==i && n%7+1==gain);
+                if (change==1) ref->command^=0x400;
+                if (change>=2) ref->word[change-2]^=1;
+                if (change<=1) count++;
+            }
+        }
+    }
+    assert(count==182);
+    expect_retained_wake=false;
+    setup_air_root();
+    first=(struct air_routes){0};
+    assert(air_routes_check(&first,true));
+    cfg[2][4]=4;
+    cfg[2][1]=6;
+    assert(air_wake_pci(&first)==AIR_ROOT_NEW_ACCESS && !air_first_root.ready);
+    assert(!root_fences && !root_writes);
+    puts("air72-access: PASS 182 retained signals, pre-fence capture, per-word and command changes, zero root writes");
 }
 
 static void test_retained_paths(void) {
@@ -830,6 +909,7 @@ int main(void) {
     test_air_dma();
     test_retained_paths();
     test_retained_repair();
+    test_retained_access();
     test_home_devices();
     test_nhi_ready();
     test_air_wake();

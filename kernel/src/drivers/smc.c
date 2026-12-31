@@ -601,6 +601,16 @@ static bool signal_wake_code(unsigned code) {
     /* Validate the entire result before lighting the prefix. Reserve
      * 2,1,2,1 for the original repeated PCI failure with no detail. */
     unsigned prefix=code/100, first=code/10%10, second=code%10;
+    if (prefix/10==5 || prefix/10==6) {
+        /* The final three counts encode 7*root + gain-1 in base five,
+         * with one added to each digit. Exclude USB and BAR-less roots. */
+        unsigned high=prefix%10;
+        if (!high || high>5 || !first || first>5 || !second || second>5) return false;
+        unsigned root=((high-1)*25+(first-1)*5+second-1)/7;
+        if (!root || root==3 || root==13 || root>=16) return false;
+        return signal_wake_pattern(prefix/10) && signal_wake_pattern(high) &&
+            signal_wake_pattern(first) && signal_wake_pattern(second);
+    }
     if (prefix && (prefix!=21 || code%100==21)) return false;
     return first && first<=(prefix ? 6u : 4u) && second && second<=4 &&
         (!prefix || (signal_wake_pattern(2) && signal_wake_pattern(1))) &&

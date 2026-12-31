@@ -26,8 +26,8 @@ bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8
 }
 bool display_profile_is_pro81(void) { return false; }
 /* Each count uses two waits per short pulse and four for the long marker.
- * The longest result is 2,1,6,4 twice with four half-second waits between. */
-enum { MAX_SIGNAL_WAITS=2*(2+1+6+4)+4*4, REPEAT_WAITS=2*MAX_SIGNAL_WAITS+4 };
+ * The longest result is 6,4,5,5 twice with four half-second waits between. */
+enum { MAX_SIGNAL_WAITS=2*(6+4+5+5)+4*4, REPEAT_WAITS=2*MAX_SIGNAL_WAITS+4 };
 static uint64_t signal_waits[REPEAT_WAITS];
 static unsigned signal_count,signal_fail_at;
 bool timer_delay_us(uint64_t us) {
@@ -133,37 +133,55 @@ static void battery_sample(const uint16_t words[AC_END+1]) {
         assert(m.command==0x10 && !memcmp(m.key,battery_keys[i].name,4));
     }
 }
-static void test_wake_detail(void) {
+static void check_wake_detail(unsigned code) {
     signal_count=light_commands=0;
-    for (unsigned code=100;code<10000;code++)
-        if (code/100!=21) assert(!signal_wake_repeat(code) && !signal_count && !light_commands);
-    assert(!signal_wake_repeat(12111) && !signal_wake_repeat(UINT32_MAX) && !signal_count && !light_commands);
-    for (unsigned detail=0;detail<100;detail++) {
-        signal_count=light_commands=0;
-        unsigned a=detail/10,b=detail%10;
-        if (!a || a>6 || !b || b>4 || detail==21) {
-            assert(!signal_wake_repeat(2100+detail) && !signal_count && !light_commands);
-            continue;
-        }
-        /* Five or six short pulses are valid only in the third group. */
-        assert(signal_wake_code(21) && signal_wake_pattern(a) && signal_wake_pattern(b));
-        unsigned n=signal_count;
-        uint64_t copy[MAX_SIGNAL_WAITS];
-        assert(n==22+2*(a+b) && n<=MAX_SIGNAL_WAITS);
-        memcpy(copy,signal_waits,n*sizeof *copy);
-        signal_count=light_commands=0;
-        assert(signal_wake_repeat(2100+detail) && signal_count==2*n+4);
-        assert((signal_count==REPEAT_WAITS)==(detail==64));
-        assert(light_commands==2*n && !light_wire[5]);
-        assert(!memcmp(copy,signal_waits,n*sizeof *copy));
-        for (unsigned i=n;i<n+4;i++) assert(signal_waits[i]==500000);
-        assert(!memcmp(copy,signal_waits+n+4,n*sizeof *copy));
-        for (signal_fail_at=1;signal_fail_at<=2*n+4;signal_fail_at++) {
-            signal_count=light_commands=0;
-            assert(!signal_wake_repeat(2100+detail) && signal_count==signal_fail_at && !light_wire[5]);
-        }
-        signal_fail_at=0;
+    unsigned shorts=0;
+    for (unsigned place=1000;place;place/=10) {
+        unsigned count=code/place%10;
+        assert(signal_wake_pattern(count));
+        shorts+=count;
     }
+    unsigned n=signal_count;
+    uint64_t copy[MAX_SIGNAL_WAITS];
+    assert(n==16+2*shorts && n<=MAX_SIGNAL_WAITS);
+    memcpy(copy,signal_waits,n*sizeof *copy);
+    signal_count=light_commands=0;
+    assert(signal_wake_repeat(code) && signal_count==2*n+4);
+    assert((signal_count==REPEAT_WAITS)==(code==6455));
+    assert(light_commands==2*n && !light_wire[5]);
+    assert(!memcmp(copy,signal_waits,n*sizeof *copy));
+    for (unsigned i=n;i<n+4;i++) assert(signal_waits[i]==500000);
+    assert(!memcmp(copy,signal_waits+n+4,n*sizeof *copy));
+    for (signal_fail_at=1;signal_fail_at<=2*n+4;signal_fail_at++) {
+        signal_count=light_commands=0;
+        assert(!signal_wake_repeat(code) && signal_count==signal_fail_at && !light_wire[5]);
+    }
+    signal_fail_at=0;
+}
+static void test_wake_detail(void) {
+    bool valid[10000]={0};
+    for (unsigned a=1;a<=6;a++) for (unsigned b=1;b<=4;b++)
+        if (a!=2 || b!=1) valid[2100+10*a+b]=true;
+    const unsigned roots[]={1,2,4,5,6,7,8,9,10,11,12,14,15};
+    for (unsigned i=0;i<sizeof roots/sizeof *roots;i++) {
+        for (unsigned gain=1;gain<=7;gain++) {
+            unsigned n=7*roots[i]+gain-1;
+            unsigned digits=100*(1+n/25)+10*(1+n/5%5)+1+n%5;
+            assert(!valid[5000+digits] && !valid[6000+digits]);
+            valid[5000+digits]=valid[6000+digits]=true;
+        }
+    }
+    unsigned accepted=0;
+    for (unsigned code=100;code<10000;code++) {
+        signal_count=light_commands=0;
+        if (valid[code]) {
+            check_wake_detail(code);
+            ++accepted;
+        } else assert(!signal_wake_repeat(code) && !signal_count && !light_commands);
+    }
+    assert(accepted==23+2*13*7);
+    assert(!signal_wake_repeat(12111) && !signal_wake_repeat(16455) &&
+           !signal_wake_repeat(UINT32_MAX) && !signal_count && !light_commands);
 }
 static void test_wake_signal(void) {
     assert(!smc_air72_signal_start() && !smc_air72_signal_finish(3));

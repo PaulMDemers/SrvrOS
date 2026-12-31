@@ -2965,6 +2965,57 @@ On wake one, 2–1–4–1 still means timeout after 100 waits. All other
 codes retain their version 2 meanings. Keep the two-cycle acceptance
 checks above. Record any skipped write separately.
 
+### Retained PCI access refusal
+
+On December 31, release `7d0677361c610acd` recorded the first reset
+with no polling waits. Home continued and Wi-Fi reconnected. Before
+sleep two, port 14 changed from `0x220340` to `0x340` when the kernel
+acknowledged both flags. The operator reported **2–1–4–4** under
+`pci-detail=3`. For this code the second xHCI reset and its post-reset
+checks had to pass. The failure came after two matching reads of the
+PCI root resources and the bus plan, before the first root command
+withdrawal or address write. The second reset wait count, power and
+link samples were never saved. There is no second receipt or exit.
+Whether the reader change contributed to the reset succeeding is open.
+
+For a displaced BAR or bridge window, the planner checks whether
+the live PCI command gained any low bits relative to the command
+saved at that sleep. It refuses a gain even if the same device had
+those permissions on the previous wake. The existing
+`air72-resume-device` rows come after PCI repair and selective
+re-enablement, too late to reconstruct the firmware values.
+
+The `pci-detail=4` diagnostic keeps the identical reader policy and
+PCI refusal. It copies the first wake's already verified register
+image before the first command withdrawal. Only a completed root
+restore makes this copy available. On the first successful workspace
+reopen, save 13 `air72-root-image` rows immediately before
+`air72-pre-reset`. Each gives the inventory index, first parked
+command, firmware command and resource words starting at PCI offset
+`0x10`. Endpoints have six words. The five bridges have nine, with
+secondary status excluded from the word at `0x1c`. The host bridge,
+xHCI, LPC and downstream devices are outside this set. Do not reuse
+the diagnostic copy for address repair or as permission to enable DMA.
+
+If a gain stops retained recovery, count four groups and their
+repeat. The first group is **5** if this device's firmware command
+and all sampled words match its first pre-repair image, **6** if
+they differ. The last three counts are each 1 through 5. Given counts
+`A B C D`, compute `n = 25*(B-1) + 5*(C-1) + D-1`. The inventory index
+is `n // 7` and the added mask is `n % 7 + 1`. Mask bits 1, 2 and 4
+mean I/O decode, memory decode and bus mastering. Report the first
+offending index only. A match still stops the trial. A first-wake
+refusal or absent comparison retains 2–1–4–4.
+
+Use `tools/air72_power.py BOOT_LOG --s3-entry` with one
+`--short-before-long N` per group. Supply the repeat only if observed.
+The decoder checks the release marker and translates the index to
+the PCI bus, device and function. Keep the SD slot empty and the same
+direct workspace connection. If the keys start flashing, skip the
+power tap and record to the end. Allow 60 seconds after the **last**
+flash for a restart. Only full receipts and a clean Home exit can
+establish two successful wakes.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure

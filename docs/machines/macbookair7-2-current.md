@@ -1,9 +1,30 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-30 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-31 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
+
+**December 31 second controller reset completed.** On release
+`7d0677361c610acd` from `1a758e93f`, session `000663f484686974-00`
+recorded a stable first pre-reset sample (power 3, reader `0x1263`)
+and zero polling waits. Home PID 2 advanced from five to nine frames
+and reconnected. The [reader test](../air72-sleep.md#reader-reset-change-and-pre-reset-samples)
+cleared both CSC and PRC on port 14 (`0x220340` to `0x340`). All
+retained checks passed with EC status `0x20`.
+
+The operator saw **2–1–4–4** on wake two. Under `pci-detail=3` this
+requires successful xHCI reset and a refusal in PCI root planning.
+At least one device with a displaced BAR or bridge window had gained
+decode or bus mastering since park. The device and bits are unknown.
+One return cannot establish what made reset succeed. No second USB
+receipt or exit survived. All 12 hashes, Ubuntu return and recovery
+`ae7b5048c0683033` verified.
+
+**Next experiment.** Keep the USB, DMA and PCI policies unchanged.
+[Record the first firmware image and signal the offending root](../air72-sleep.md#retained-pci-access-refusal).
+Keep Home and the matched pins fixed. Require both wake receipts,
+fresh frames on both wakes, three Wi-Fi connections and clean exit.
 
 **December 30 reader acknowledgement.** Release `e518e389a5d9ac73`
 from `e962c172b` saved session `000663e5d81eac69-00`. The first reset
@@ -16,14 +37,8 @@ matched `0x201343`, with PRC still set. The operator reported
 waits on wake two. No second receipt or exit survived. All 12 hashes,
 Ubuntu return and fallback `ae7b5048c0683033` verified.
 
-**Next experiment.** Initial discovery on this run cleared port 14
-PRC before sleep one. Add PRC to the same guarded acknowledgement
-before sleep two. [Compare the two firmware returns](../air72-sleep.md#reader-reset-change-and-pre-reset-samples)
-using read-only xHCI power fields and the reader link just before
-each controller reset. Keep reset and DMA limits, desktop and pins
-fixed. Capture four counts and the repeat after a 2–1 prefix.
-Require the same Home, both receipts, fresh frames on both wakes,
-three Wi-Fi connections and clean exit.
+Initial discovery on this run cleared port 14 PRC before sleep one.
+This motivated adding PRC to the guarded acknowledgement.
 
 **December 30 reset still asserted.** Release `2e918f955e2edb63` from
 `2cb932896` saved session `000663e09c076877-00`. The first wake read

@@ -50,8 +50,10 @@ bool smc_air72_home_init(bool lid);
 /* Storage-only S3 trial. One synchronous owner for the write-only keyboard light. */
 bool smc_air72_signal_start(void);
 bool smc_air72_signal_release(void);
-/* Repeat one pair of counts (1..4), or 21 followed by a distinct detail
- * pair. Only the first detail count may reach 5 or 6. */
+/* Repeat one pair of counts (1..4), 21 with a detail pair (1..6, 1..4),
+ * or a retained PCI access refusal. The latter starts with 5 for a match
+ * to the first pre-fence image or 6 for a difference, then three counts
+ * in 1..5 identifying the root and newly enabled command bits. */
 bool smc_air72_signal_finish(unsigned code);
 struct air72_lid_status {
     uint64_t samples, sampled_us;

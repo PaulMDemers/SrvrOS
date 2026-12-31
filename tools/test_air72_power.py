@@ -64,7 +64,7 @@ class ConnectedPower(unittest.TestCase):
                        (2, 1, 5, 1, 2, 1, 5, 2), (2, 1, 4, 1, 2, 1, 5, 1)):
             with self.assertRaises(ValueError):
                 wake_observation(47, *counts, pci_detail=2)
-        for revision, version in ((46, 2), (46, 3), (47, 4), (47, "2"), (47, -1)):
+        for revision, version in ((46, 2), (46, 3), (46, 4), (47, 5), (47, "2"), (47, -1)):
             with self.assertRaises(ValueError):
                 wake_observation(revision, 2, 1, 4, 1, pci_detail=version)
 
@@ -87,6 +87,53 @@ class ConnectedPower(unittest.TestCase):
         for tail in ((6,), (6, 0), (6, 5), (7, 1), (6, 4, 6, 4), (6, 4, 2, 1, 6, 2)):
             with self.assertRaises(ValueError):
                 wake_observation(47, 2, 1, *tail, pci_detail=3)
+
+    def test_root_access_signal(self):
+        bdfs = (None, "02.0", "03.0", None, "15.0", "15.4", "16.0", "1b.0",
+                "1c.0", "1c.1", "1c.2", "1c.4", "1c.5", None, "1f.3", "1f.6")
+        valid = 0
+        for a in (5, 6):
+            for n in range(125):
+                counts = (a, 1+n//25, 1+n//5%5, 1+n%5)
+                index, mask = n//7, n%7+1
+                for version in (False, 1, 2, 3):
+                    with self.assertRaises(ValueError):
+                        wake_observation(47, *counts, pci_detail=version)
+                if index >= len(bdfs) or not bdfs[index]:
+                    with self.assertRaises(ValueError):
+                        wake_observation(47, *counts, pci_detail=4)
+                    continue
+                valid += 1
+                result = wake_observation(47, *counts, pci_detail=4)
+                self.assertEqual(result["short"], counts)
+                self.assertTrue(result["long_end"])
+                self.assertFalse(result["repeat_confirmed"])
+                self.assertEqual(result["root_index"], index)
+                self.assertEqual(result["added"], mask)
+                self.assertEqual(result["matches_first"], a == 5)
+                self.assertIn(f"index {index} (00:{bdfs[index]})", result["meaning"])
+                self.assertIn(f"mask {mask:#x}", result["meaning"])
+                self.assertIn("match" if a == 5 else "differ", result["meaning"])
+                for bit, name in ((1, "I/O decode"), (2, "memory decode"), (4, "bus master")):
+                    self.assertEqual(name in result["meaning"], bool(mask & bit))
+                self.assertEqual(wake_observation(47, *counts, *counts, pci_detail=4),
+                                 dict(result, repeat_confirmed=True))
+                with self.assertRaises(ValueError):
+                    wake_observation(47, *counts, 11-a, *counts[1:], pci_detail=4)
+        self.assertEqual(valid, 182)
+        example = (5, 1, 2, 3)
+        for counts in (example[:1], example[:2], example[:3], example+(5,), example+example[:3],
+                       example*3, (7, 1, 2, 3), (6, 0, 2, 3), (6, 1, 6, 3), (5, 1, 2, 6)):
+            with self.assertRaises(ValueError):
+                wake_observation(47, *counts, pci_detail=4)
+        for a in range(1, 7):
+            for b in range(1, 5):
+                if (a, b) in ((2, 1), (4, 4)):
+                    continue
+                code = (2, 1, a, b)
+                self.assertEqual(wake_observation(47, *code, pci_detail=4),
+                                 wake_observation(47, *code, pci_detail=3))
+        self.assertIn("first wake", wake_observation(47, 2, 1, 4, 4, pci_detail=4)["meaning"])
 
     def test_air_sleep_inventory(self):
         log = ("air72-s3-memory: facs=0x8ad06000 nvs=1 mapped=1 layout=1 clear=1 low=0x1000 root=0x800000 sole=1 cpu=1\n"
@@ -1072,6 +1119,63 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             for key in ("first_pre", "second_pre"):
                 with self.assertRaisesRegex(ValueError, "pre-reset"):
                     verify_kernel_return(*reader_records(clear, **{key:pre1}))
+            # Only the first wake carries the original root resource words.
+            images = []
+            for index in (1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15):
+                words = ([0, 0, 0x10100, 0xf0, 0xfff0, 0x1fff1, 0xffffffff, 0, 0]
+                         if 8 <= index <= 12 else [0xc0000004, 0, 0, 0, 0, 0])
+                images.append(dict(index=index, parked=7, live=6, words=words))
+            def image_line(index, parked, live, words):
+                fields = ",".join(f"0x{v:016x}" for v in words)
+                return (f"air72-root-image: index={index} parked=0x{parked:016x} "
+                        f"live=0x{live:016x} words={fields}\n").encode()
+            raw = b"".join(image_line(**img) for img in images)
+            def v4_records(first=raw+pre1, second=pre2):
+                return reader_records(both, version=4, preamble=policy3,
+                                      first_pre=first, second_pre=second)
+            records = v4_records()
+            start4, first4, end4, _, files4 = records
+            entry4 = verify_entry_start(start4.decode())
+            self.assertTrue(entry4["reader_prc"] and entry4["reader_csc"])
+            self.assertEqual(entry4["pci_detail"], 4)
+            self.assertEqual(verify_wake_receipt(start4, first4, session)["root_images"], images)
+            self.assertTrue(reader_park(records)[1]["prc"])
+            result4 = verify_kernel_return(*records)
+            self.assertEqual(result4["first_wake"]["root_images"], images)
+            self.assertNotIn("root_images", result4)
+            self.assertEqual(result4["pre_reset"], dict(power=0, reader=0xffffffff, stable=False))
+            self.assertEqual(result4["reader"], verify_kernel_return(*v3_records(both))["reader"])
+            for bad in (start4.replace(policy3, b""), start4.replace(policy3, policy),
+                        start4.replace(b"pci-detail=4", b"pci-detail=5"), start4+raw):
+                with self.assertRaises(ValueError):
+                    verify_entry_start(bad.decode())
+            first_row, second_row, bridge_row = (image_line(**images[n]) for n in (0, 1, 6))
+            for bad in (b"", raw*2, raw+b"\n", raw.replace(first_row, b""),
+                        raw.replace(second_row, first_row), raw.replace(first_row+second_row, second_row+first_row),
+                        raw.replace(b"index=2 ", b"index=3 "), raw.replace(b"0x0000", b"0x"),
+                        raw.replace(b"0x00000000c", b"0x00000000C")):
+                with self.assertRaisesRegex(ValueError, "root image"):
+                    verify_kernel_return(*v4_records(first=bad+pre1))
+            for update in (dict(parked=0xffff), dict(live=0x10000), dict(words=[0]*9),
+                           dict(words=[1<<32]+[0]*5), dict(words=[0xffffffff]+[0]*5)):
+                bad = raw.replace(first_row, image_line(**dict(images[0], **update)))
+                with self.assertRaisesRegex(ValueError, "root image"):
+                    verify_kernel_return(*v4_records(first=bad+pre1))
+            for words in ([0]*6, [0]*3+[0x10000]+[0]*5, [0]*3+[0xffff]+[0]*5,
+                          [0]*6+[1<<32]+[0]*2, [0]*7+[0xffffffff, 0]):
+                bad = raw.replace(bridge_row, image_line(**dict(images[6], words=words)))
+                with self.assertRaisesRegex(ValueError, "root image"):
+                    verify_kernel_return(*v4_records(first=bad+pre1))
+            for wrong in (v4_records(second=raw+pre2), v3_records(both, first_pre=raw+pre1),
+                          reader_records(clear, first_pre=raw), v4_records(first=pre1+raw)):
+                with self.assertRaises(ValueError):
+                    verify_kernel_return(*wrong)
+            for location in (b"air72-link:", b"air72-repeat:", b"air72-step: 1", b"workspace-log: snapshot=exit.log"):
+                def extra_image(data):
+                    return first4 + data[len(first4):].replace(location, first_row+location)
+                with self.assertRaises(ValueError):
+                    verify_kernel_return(start4, first4, extra_image(end4), session,
+                                         {k:extra_image(v) for k,v in files4.items()})
             # Preserve the first cycle's timed notification. Replace only the
             # second interval, including every checkpoint that extends it.
             arm = (b"air72-arm: cycle=1 ready=1 wrote=1 checked=1 paired=1 "
