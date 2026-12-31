@@ -8,6 +8,7 @@ static void check_range(const char *path,const char *alias,const uint8_t *data,u
     assert(ops->open_read(alias)<0 && !fs_unmount("/vol"));
     struct srv_file_stream_stat st;
     assert(!ops->stat(handle,&st) && st.size==size);
+    assert(st.device>1 && st.device==vfs_node_device(vfs_lookup(path)));
     uint8_t buf[4500];
     assert(ops->pread(handle,buf,sizeof buf,4093)==sizeof buf);
     assert(!memcmp(buf,data+4093,sizeof buf));

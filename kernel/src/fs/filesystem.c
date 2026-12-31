@@ -193,7 +193,13 @@ static bool metadata_changed(const char *path,const struct vfs_metadata *metadat
     return changed(path,SRV_WATCH_ATTRIB|(directory?SRV_WATCH_DIRECTORY:0),ok);
 }
 
+/* Reserved slots own the scan's provisional IDs before ready is set. */
+static struct vfs_inode_space *inode_space(const char *path) {
+    return lookup_slot(path).volume.inodes;
+}
+
 void fs_bind_vfs(void) {
+    vfs_set_inode_space_lookup(inode_space);
     vfs_set_access_guard(local_access);
     vfs_set_metadata_changed_callback(metadata_changed);
 }
@@ -291,7 +297,7 @@ bool fs_rename(const char *from,const char *to) {
     struct binding b=pair(from,to);
     const struct vfs_node *source=observer?entry_node(from):NULL;
     const struct vfs_node *next=surviving_alias(to);
-    if(next && source && source->metadata.inode==next->metadata.inode) return true;
+    if(b.driver && next && source && source->metadata.inode==next->metadata.inode) return true;
     bool directory=source && source->type==VFS_NODE_DIRECTORY;
     bool success=b.driver && b.volume.writable && b.driver->rename && b.driver->rename(from,to);
     if(success && observer && !equal(from,to)) {

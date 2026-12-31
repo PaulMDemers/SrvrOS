@@ -154,6 +154,23 @@ validate the old metadata before rollback. The authenticated policy
 requires a complete sidecar. Ext4 uses its existing clean admission for
 both policies. A failed mount never falls back to normal admission.
 
+Managed exFAT volumes omit their own `.srvros` metadata subtree from the
+sidecar. Its directory, current file and temporary replacements use
+boot-local inode numbers. The existing `SRVROSMETA1` format stores only
+volume-local inodes. A restore can displace provisional IDs in the
+unpublished subtree and ignores other devices. Duplicate saved IDs or
+an outside owner on the same device still fail the entire restore.
+
+Each registered filesystem driver owns a zeroed `vfs_inode_space` per
+mount. Expose it from the reserved slot and bind the VFS before registering
+the first node. Keep it alive until every node retires. Device 1 belongs
+to the initial namespace. Mounted devices get fresh runtime numbers
+that can change after unmount or reboot. Compare `(st_dev, st_ino)` or
+`(device, inode)` for live file identity, including namespace projections.
+The native stat and file-stream stat records append the device field.
+The kernel also accepts the original 112-byte buffers. Rebuild programs
+that compare files across mounts to use the pair.
+
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.
 Comparing the two identifies the released clusters. This step needs no heap

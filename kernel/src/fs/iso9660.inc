@@ -18,6 +18,7 @@ struct entry {
     char path[];
 };
 struct volume {
+    struct vfs_inode_space vfs_inodes;
     struct block_device *device;
     uint64_t claim;
     bool ready,active,failed;
@@ -161,13 +162,14 @@ static bool iso_mount(const char *path,struct block_device *device,enum fs_admis
             if(under(n->path,path) || (n->type!=VFS_NODE_DIRECTORY && under(path,n->path))) ok=false;
         }
         if(ok && vfs_reserve_nodes(v->nodes)) {
+            fs_bind_vfs();
             struct vfs_metadata dir={.mode=VFS_MODE_IFDIR|0555,.nlink=2};
             for(struct entry *e=v->head;ok && e;e=e->next)
                 ok=e->directory?vfs_register_directory_with_metadata(e->path,&dir):
                     vfs_register_readonly_file(e->path,e->size,e,read_all,iso_release);
             if(!ok) vfs_unregister_prefix(path);
         } else ok=false;
-        if(ok) { fs_bind_vfs();v->ready=true; } else iso_discard(v);
+        if(ok) v->ready=true; else iso_discard(v);
         break;
     }
     fs_scope_leave(&scope);
@@ -191,7 +193,7 @@ static bool iso_unmount(const char *path) {
 static bool iso_volume(unsigned i,struct fs_volume *out) {
     if(i>=SRV_MOUNT_VOLUME_MAX || !iso_mounts[i].device) return false;
     struct volume *v=iso_mounts+i;
-    *out=(struct fs_volume){.path=v->path,.source=v->device->name,.ready=v->ready,
+    *out=(struct fs_volume){.inodes=&v->vfs_inodes,.path=v->path,.source=v->device->name,.ready=v->ready,
         .files=v->files,.allocation_unit=ISO_UNIT};
     return true;
 }

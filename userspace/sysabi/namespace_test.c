@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <spawn.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -19,7 +20,7 @@ static int failures;
 
 static int same_inode(const char *a, const char *b) {
     struct stat x, y;
-    return !stat(a, &x) && !stat(b, &y) && x.st_ino && x.st_ino == y.st_ino;
+    return !stat(a, &x) && !stat(b, &y) && x.st_dev == y.st_dev && x.st_ino && x.st_ino == y.st_ino;
 }
 
 static void namespace_path_limits(void) {
@@ -64,12 +65,27 @@ int namespace_test(void) {
     failures = 0;
     namespace_path_limits();
     struct srv_stat raw = {.abi_version=SRV_ABI_VERSION, .struct_size=sizeof(raw)};
-    struct stat st;
+    struct stat st = {0};
     CHECK(same_inode("/bin/true", "/usr/bin/true"), "bin-usr-identity");
     CHECK(same_inode("/bin/true", "/fat/bin/true"), "bin-fat-identity");
     CHECK(!srv_syscall2(SYS_STAT, (long)"/bin/true", (long)&raw) &&
         !stat("/fat/bin/true", &st) && raw.inode == (uint64_t)st.st_ino,
         "raw-stat-identity");
+    CHECK(raw.device == st.st_dev && raw.device > 1, "raw-device-identity");
+
+    /* A pre-device binary reuses its original buffer for each operation.
+     * The adjacent word must never be overwritten or advertised as space. */
+    const size_t legacy = offsetof(struct srv_stat, device);
+    const uint64_t guard = UINT64_C(0x123456789abcdef0);
+    struct srv_stat old = {.abi_version=SRV_ABI_VERSION, .struct_size=legacy, .device=guard};
+    int old_fd = open("/bin/true", O_RDONLY);
+    CHECK(old_fd >= 0 && !srv_syscall2(SYS_STAT, (long)"/bin/true", (long)&old) &&
+        old.struct_size == legacy && old.device == guard && old.inode == raw.inode &&
+        !srv_syscall2(SYS_FSTAT, old_fd, (long)&old) && old.struct_size == legacy &&
+        old.device == guard && old.inode == raw.inode &&
+        !srv_path_context(SRV_PATH_LSTAT, "/bin/true", (char *)&old, legacy) &&
+        old.struct_size == legacy && old.device == guard, "legacy-stat-buffer");
+    if (old_fd >= 0) close(old_fd);
 
     char original[160], cwd[160];
     int saved = getcwd(original, sizeof(original)) != NULL;
@@ -227,8 +243,25 @@ static int persistence_verify_one(const char *path,const char *value) {
     if(close(fd)) ok=0;
     return ok;
 }
+static int remove_workspace_marker(void) {
+    const char *path = "/work/.namespace-persist";
+    struct stat named, link, held;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    int ok = !stat(path, &named) && !lstat(path, &link) && !fstat(fd, &held) &&
+        named.st_ino && named.st_ino == link.st_ino && named.st_ino == held.st_ino &&
+        named.st_dev == link.st_dev && named.st_dev == held.st_dev &&
+        !unlink(path) && !fstat(fd, &held) && !held.st_nlink &&
+        named.st_dev == held.st_dev && named.st_ino == held.st_ino;
+    return close(fd) == 0 && ok;
+}
+
 int namespace_test_persistence(int verify) {
     failures=0;
+    struct stat system, work_root;
+    CHECK(!stat("/fat", &system) && !stat("/work", &work_root) &&
+        system.st_dev > 1 && work_root.st_dev > 1 && system.st_dev != work_root.st_dev,
+        "distinct-volume-devices");
     if (!verify) {
         CHECK(persistence_save_one("/home/.namespace-persist","namespace-home-v1"), "persist-save-home");
         CHECK(persistence_save_one("/work/.namespace-persist","namespace-work-v1"), "persist-save-work");
@@ -240,7 +273,7 @@ int namespace_test_persistence(int verify) {
         CHECK(home && fat && usr && same_inode("/home/.namespace-persist","/fat/home/.namespace-persist"), "persist-home-aliases");
         CHECK(work, "persist-work");
         if (home && fat && usr) CHECK(!unlink("/home/.namespace-persist"), "persist-clean-home");
-        if (work) CHECK(!unlink("/work/.namespace-persist"), "persist-clean-work");
+        if (work) CHECK(remove_workspace_marker(), "persist-open-unlink-identity");
     }
     if (failures) printf("namespace-persistence: FAIL count=%d\n",failures);
     else printf("namespace-persistence: %s PASS\n",verify?"reopen":"save");

@@ -2092,6 +2092,20 @@ Add `--replay` to interrupt a replacement after the first boot, check
 refusal on a wrong identity and on log damage, then reverse disk order
 and verify rollback before startup, file contents and offline admission.
 
+Run `tools/host-env.sh make test-exfat-metadata-restore` to check that
+growing one volume while its paired workspace is absent does not change
+the workspace's saved identities or force it read-only. The fixture checks
+both volumes for unexpected mount writes before writing a new workspace file.
+It mounts two exFAT volumes with equal inode numbers in both orders,
+checks independent edits, renames and remounts, and rejects duplicate
+records on one volume. `test-vfs-metadata-restore` covers allocation-free
+restore and atomic refusal within a single inode space. The installed
+guest's `sysabi --namespace` checks projected aliases and old stat buffers.
+The save and reopen phases check distinct mount devices and descriptor
+identity after unlink.
+The [installed disk test](disk-installation.md#testing-installed-disks)
+covers clean offline additions and additions followed by rollback.
+
 The replay tests count host write calls and bytes on 512-byte and 4 KiB
 devices. They check that unchanged padding is absent, combined writes
 stay within a device block and a rollback immediately after dirty

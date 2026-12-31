@@ -13,6 +13,7 @@ struct fs_volume {
     const char *path, *source;
     bool ready, writable;
     uint64_t files, allocation_unit; /* Retained counts, zero unit if unavailable. */
+    struct vfs_inode_space *inodes;
 };
 
 /* Handles belong to one driver. Its leases must block unmount until close. */
