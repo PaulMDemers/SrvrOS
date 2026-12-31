@@ -77,7 +77,7 @@ def workspace(root, recipe):
         stream.write(fixture.data)
 
 
-def verify_saved(root, expected, desktop, battery=False):
+def verify_saved(root, expected, desktop, battery=False, survey=None):
     volume = root / "volume.exfat"
     with (root / "stick.img").open("rb") as stream:
         stream.seek(2048*512)
@@ -86,12 +86,71 @@ def verify_saved(root, expected, desktop, battery=False):
     fixture = ExfatFixture(volume.read_bytes())
     base = "srvros-work/Logs"
     sessions = [n for n, _ in fixture.entries(fixture.read(base)) if n.startswith("session-")]
-    if expected in (AUTO, BCM):
+    if expected in (AUTO, BCM, AIR72_PREFLIGHT):
         assert len(sessions) == 1, sessions
         start = fixture.read(f"{base}/{sessions[0]}/boot.log")
         final = fixture.read(f"{base}/{sessions[0]}/exit.log")
         assert RELEASE.encode() in start and RELEASE.encode() in final
         assert expected.encode() in final and b"deskd: exited" not in final
+        if expected == AIR72_PREFLIGHT:
+            assert b"Checking sleep resources" in start
+            assert b"air72-s3:" not in start and final.count(b"air72-s3:") == 1
+            assert b"air72-events" not in final and b"air72-arm:" not in final
+            assert b"air72-connect:" not in final
+            assert b"s3-vector:" not in final and b"air72-ecss:" not in final
+            assert b"air72-igdm:" not in final and b"air72-gpio:" not in final
+            assert b"air72-fields:" not in final and b"s3-irq:" not in final and b"s3-interrupts:" not in final
+            assert b"air72-peer" not in start + final
+            assert b"air72-interval:" not in start + final
+            for prefix in (b"air72-step:", b"air72-trace:", b"air72-policy:", b"air72-methods:", b"air72-mirrors:", b"air72-controller:", b"s3-dispatch:", b"air72-resources:", b"air72-entry:", b"PHYSICAL S3"):
+                assert prefix not in start + final
+            assert b"air72-pci:" not in start + final and b"air72-sources:" not in start + final
+            assert b"air72-route:" not in final and b"air72-lid:" not in final and b"CLOSE THE LID NOW" not in final
+            assert b"xhci: resume-links" not in start + final
+            assert b"xhci: isolated-reader" not in start + final
+            assert b"xhci-reset:" not in start
+            if survey in ("s3-reset", "s3-lid", "s3-route", "s3-wake", "s3-peers", "s3-controller", "s3-return", "s3-entry"):
+                assert final.count(b"xhci-reset:") == 1 and b"SrvrColdTrial001" not in start + final
+                assert final.index(expected.encode()) < final.index(
+                    b"xhci-reset: halted=1 cleared=1 fresh=1 devices=1 port=1 speed=4 "
+                    b"serial=1 descriptors=1 geometry=1 sector=1") < final.index(b"xhci-state: restored=0")
+            else:
+                assert b"xhci-reset:" not in final
+            if survey in ("s3-state", "s3-connect", "s3-reset", "s3-lid", "s3-route", "s3-wake", "s3-peers", "s3-controller", "s3-return", "s3-entry"):
+                assert final.count(b"xhci-state:") == 2 and b"xhci-reader:" not in final
+                assert final.index(b"air72-s3-usb: revoked=1") < final.index(
+                    b"xhci-state: ports=1 stopped=3 saved=1") < final.index(b"xhci-sleep: idle=1")
+                assert final.index(expected.encode()) < final.index(
+                    b"xhci-state: restored=0 command_ring=1 resumed=1") < final.index(b"xhci-sleep: held=1")
+            else:
+                assert b"xhci-state:" not in final
+            if survey in ("s3-xhci", "s3-state", "s3-connect", "s3-reset", "s3-lid", "s3-route", "s3-wake", "s3-peers", "s3-controller", "s3-return", "s3-entry"):
+                for snapshot in (start, final):
+                    assert snapshot.count(b"xhci: workspace-port=") == 1
+                    port = snapshot.index(b"xhci: workspace-port=")
+                    assert snapshot[port:].splitlines()[0].endswith(b" ready=1")
+                    assert snapshot.count(b"xhci-media:") == 1
+                    assert port < snapshot.index(b"usb-storage: usb0") < snapshot.index(
+                        b"xhci-media: port=1 speed=4 packet=1024/1024") < snapshot.index(
+                        b"workspace: ready at /work/srvros-work")
+                assert final.count(b"xhci-sleep:") == 2
+                assert final.index(b"air72-s3-usb: revoked=1") < final.index(
+                    b"xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1") < final.index(expected.encode()) < final.index(
+                    b"xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1") < final.rindex(
+                    b"workspace: ready at /work/srvros-work") < final.index(b"air72-s3-usb: held=1")
+            else:
+                assert b"xhci-sleep:" not in final
+            if survey in ("s3-arm", "s3-xhci", "s3-state", "s3-connect", "s3-reset", "s3-lid", "s3-route", "s3-wake", "s3-peers", "s3-controller", "s3-return", "s3-entry"):
+                assert final.count(b"air72-s3-usb:") == 2
+                assert final.index(b"workspace: unmounted; USB writes disabled") < final.index(
+                    b"air72-s3-usb: revoked=1 generation=1") < final.index(expected.encode()) < final.index(
+                    b"air72-s3-usb: held=1 reopened=1 generation=1")
+            else:
+                assert b"air72-s3-usb:" not in final
+            assert b"s3-rehearsal:" not in final and b"s3-private:" not in final
+            assert b"air72-s3-memory:" not in final and b"air72-s3-events:" not in final
+            assert b"air-bcm4360-result:" not in final and b"Attaching the driver" not in final
+            assert b"init: started pid=" not in final
         if expected == BCM:
             assert b"Saving the startup log before checking the card" in start
             if b"Air7,1 Wi-Fi attach only" in start or b"Air7,1 radio preparation" in start or b"Air7,1 Receive-only trial" in start:
@@ -180,6 +239,7 @@ def verify_saved(root, expected, desktop, battery=False):
     assert (b"reset=0 flip=0 measured=0" if expected == PRESENT else b"wake=0 reset=0 flip=0") in saved
 
 
+AIR72_PREFLIGHT = "air72-s3: refused=board sleep=0"
 BCM = "air-bcm4360-result: match=1 phase=profile retired=1 ready=0"
 AUTO = "air-edimax-auto-result: available=0 parked=1 prepared=0 published=0 visible=0 return_safe=0"
 HOME = "desktop-home: display=framebuffer early=efi-seed"
@@ -351,8 +411,9 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     home = expected == HOME
     bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=sustain", "srvros.bcm4360=discover", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=dhcp", "srvros.bcm4360=http", "srvros.bcm4360=wifi", "srvros.bcm4360=saved", "srvros.bcm4360=savedcheck", "srvros.bcm4360=daily", "srvros.bcm4360=connected", "srvros.bcm4360=reconnect", "srvros.bcm4360=gateway", "srvros.bcm4360=endurance", "srvros.bcm4360=worker", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
+    survey = bcm and stage and boot.air72_preflight_mode(stage / "initramfs.tar")
     if auto:
-        expected = BCM if bcm else AUTO
+        expected = AIR72_PREFLIGHT if survey else BCM if bcm else AUTO
     present = home or expected == PRESENT
     observe = present or expected == OBSERVER
     progress = trace.seed(RELEASE) if observe else {}
@@ -485,6 +546,8 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
             extra = ["-device", "qemu-xhci,id=xhci", "-drive",
                      f"if=none,id=stick,format=raw,file={root / 'stick.img'}",
                      "-device", "usb-storage,drive=stick,bus=xhci.0"]
+            if survey in ("s3-reset", "s3-lid", "s3-route", "s3-wake", "s3-peers", "s3-controller", "s3-return", "s3-entry"):
+                extra[-1] += ",serial=SrvrColdTrial001"
     if home:
         rc6 = "srvros.bcm4360=rc6" in recipe.split()
         if "srvros.bcm4360=discharge" in recipe.split():
@@ -537,7 +600,18 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 terminal = "laptop-capture: returning to Ubuntu" if helper else "laptop-capture: HALTED"
             if auto:
                 terminal = "air-bcm4360: saved=1 unmounted=1" if bcm else "air-edimax-auto: saved=1 unmounted=1"
-                assert vm.wait(timeout=90) == 0
+                if survey:
+                    terminal = "air72-s3: saved=1 unmounted=1"
+                if survey in ("s3-reset", "s3-lid", "s3-route", "s3-wake", "s3-peers", "s3-controller", "s3-return", "s3-entry"):
+                    deadline = time.monotonic() + 90
+                    while vm.poll() is None and time.monotonic() < deadline:
+                        if serial.exists():
+                            tail = serial.read_text(errors="replace")[-1200:]
+                            assert "USB test incomplete." not in tail and "Workspace unavailable." not in tail, tail
+                        time.sleep(.2)
+                    assert vm.poll() == 0
+                else:
+                    assert vm.wait(timeout=90) == 0
             elif home:
                 exercise_home(root, serial, vm, usb_hotplug, battery, keylight=keyboard_profile(recipe),
                               services=battery and "srvros.laptop-services=brightness" in recipe.split())
@@ -612,7 +686,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         else:
             assert result["grub"] == "load-failed" and not result["probe"], result
         if helper or home:
-            verify_saved(root, expected, "gt-desktop-v" in recipe, battery)
+            verify_saved(root, expected, "gt-desktop-v" in recipe, battery, survey=survey)
         if stage:
             (review / ("efi-helper.json" if helper else "efi-fallback.json")).write_text(
                 json.dumps(result, indent=2) + "\n")

@@ -32,6 +32,7 @@ struct bdw_edp_source_report {
     enum bdw_edp_source_error source_error;
     uint32_t offset, word, frame_first, frame_last;
     uint32_t captured_crc[2];
+    uint32_t trained_buffer; /* First enabled, non-idle DDI A readback. */
     unsigned source_writes, verified_frames, crc_checks;
     bool crc_retained;
 };
@@ -93,6 +94,9 @@ enum bdw_edp_dark_result {
     BDW_EDP_DARK_REFUSED,
     BDW_EDP_DARK_UNCHANGED,
     BDW_EDP_DARK_RESET_RECOVERED,
+    /* Air7,2 S3 only. The original image still owns the lane assignment
+     * but DDI A has returned to detected, idle and unconfigured. */
+    BDW_EDP_DARK_S3_BUFFER_RESET,
 };
 
 struct bdw_edp_cycle_report {

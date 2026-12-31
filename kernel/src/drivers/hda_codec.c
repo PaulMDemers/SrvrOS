@@ -98,9 +98,13 @@ static bool discover(struct hda_codec *c,struct hda_core *h,enum hda_profile pro
         if(groups!=0x10001 || !parameter(c,1,5,&type)||(type&255)!=1) continue;
         c->afg=1;
         if(!verb(c,1,0xf20,0,&c->subsystem)) return false;
+        /* The Air7,2 loses the Apple subsystem ID in S3. A reset ID
+         * alone cannot identify the board or authorize speaker power. */
+        bool air72=profile==HDA_AIR7_2 || profile==HDA_AIR7_2_RESUME;
+        bool reset72=profile==HDA_AIR7_2_RESUME && type==0x101 && c->subsystem==HDA_AIR72_RESET_SSID;
         bool air7=address==0 && c->vendor==0x10134208 &&
             (((profile==HDA_AIR7 || profile==HDA_AIR7_1) && c->subsystem==0x106b7d00) ||
-             (profile==HDA_AIR7_2 && c->afg==1 && c->subsystem==0x106b7e00));
+             (air72 && (c->subsystem==0x106b7e00 || reset72)));
         bool pro121=profile==HDA_PRO12_1 && address==0 && c->vendor==0x10134208 && c->subsystem==0x106b7b00;
         bool pro=pro121 || (profile==HDA_PRO11_2 && c->vendor==0x10134208 && c->subsystem==0x106b5e00);
         bool air6=c->vendor==0x10134208 &&
@@ -134,7 +138,7 @@ static bool discover(struct hda_codec *c,struct hda_core *h,enum hda_profile pro
                  * Accept complete observed pairs, never a guessed hybrid. */
                 bool firmware=defaults[0]==0x90100110 && defaults[1]==0x002b4020;
                 bool raw=defaults[0]==0x90170011 && defaults[1]==0x032b401f;
-                if(!firmware && !raw) return false;
+                if(!raw && (reset72 || !firmware)) return false;
             } else if(defaults[0]!=0x90100110 || defaults[1]!=0x002b4020 ||
                       defaults[2]!=0x90100112) return false;
         }

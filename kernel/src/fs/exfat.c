@@ -2405,7 +2405,7 @@ static bool parse_metadata_file(struct exfat_mount *mount, const char *path, boo
 
 enum exfat_admission {
     EXFAT_ADMIT_LEGACY, EXFAT_ADMIT_CLEAN, EXFAT_ADMIT_AUTH, EXFAT_ADMIT_MEDIA,
-    EXFAT_ADMIT_PROBE, EXFAT_ADMIT_ROOT, EXFAT_ADMIT_ROOT_AUTH
+    EXFAT_ADMIT_PROBE, EXFAT_ADMIT_ROOT, EXFAT_ADMIT_ROOT_AUTH, EXFAT_ADMIT_INSPECT
 };
 
 static bool load_mount_metadata(struct exfat_mount *mount, enum exfat_admission admission) {
@@ -4969,6 +4969,7 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     if(installed)admission=admission==EXFAT_ADMIT_ROOT_AUTH?EXFAT_ADMIT_AUTH:EXFAT_ADMIT_CLEAN;
     if(admission==EXFAT_ADMIT_PROBE)admission=EXFAT_ADMIT_LEGACY;
     bool clean = admission != EXFAT_ADMIT_LEGACY;
+    bool inspect = admission == EXFAT_ADMIT_INSPECT;
     uint64_t size = block_device_size(device);
     if (!valid_mountpoint(mountpoint) || device == NULL || size < sizeof(struct exfat_boot_sector)) {
         return false;
@@ -5028,7 +5029,7 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
      * ownership. Unsupported or inconsistent media remains available read-only. */
     uint64_t pages = 1 + (size - 1) / BLOCK_PREPARE_PAGE_BYTES;
     if (!mount->volume.write_blocked) {
-        if (clean && !mount->portable && device->prepare_metadata) {
+        if (clean && !inspect && !mount->portable && device->prepare_metadata) {
             metadata_pages = kcalloc((pages + 7) / 8, 1);
             if (!metadata_pages) goto no_backing;
         }
@@ -5052,9 +5053,16 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
             vfs_ascii_name_conflicts(directory,NULL) || !device->write || !parent || !parent->flush)
             mount->volume.write_blocked=true;
     }
-    if (clean && (!block_device_online(device) || (!mount->portable &&
+    if (clean && !block_device_online(device)) goto reject;
+    if (inspect) {
+        /* S3 inspects a clean allocation graph with both layers read-only.
+         * Never import sidecars or prepare backing for this temporary mount. */
+        if (!parent || device->write || device->flush || parent->write || parent->flush ||
+            mount->volume.flags || mount->volume.write_blocked) goto reject;
+        mount->volume.write_blocked = true;
+    } else if (clean && !mount->portable &&
         (mount->volume.write_blocked || !device->write || !parent || !parent->flush ||
-         !load_mount_metadata(mount, admission))))) goto reject;
+         !load_mount_metadata(mount, admission))) goto reject;
     /* Clean admission never replays a sidecar. Prepare only after all
      * validation has passed and before publishing the writable mount. */
     if (metadata_pages) {
@@ -5087,7 +5095,7 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
         mount->volume.undo_pending=false;
         console_printf("exfat: rolled back interrupted update on %s\n",mountpoint);
     } else if (!clean) (void)load_mount_metadata(mount, admission);
-    mount->credential_mount=clean && streq(mountpoint,"/fat");
+    mount->credential_mount=clean && !inspect && streq(mountpoint,"/fat");
 
     console_printf("exfat: mounted %s from %s files=%u cluster=%u bytes\n",
         mountpoint,
@@ -5120,6 +5128,11 @@ static bool mount_claimed_device(const char *mountpoint, struct block_device *de
 }
 bool exfat_mount_block_device(const char *mountpoint, struct block_device *device) {
     return mount_claimed_device(mountpoint, device, EXFAT_ADMIT_LEGACY, false);
+}
+
+bool exfat_mount_inspection(const char *path, struct block_device *device) {
+    return device && !device->write && !device->flush &&
+        mount_claimed_device(path, device, EXFAT_ADMIT_INSPECT, false);
 }
 
 bool exfat_mount_boot_image(const char *mountpoint, struct block_device *device) {

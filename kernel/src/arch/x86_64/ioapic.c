@@ -216,11 +216,12 @@ bool ioapic_restore_masked_gsi(uint32_t gsi, uint32_t low, uint32_t high) {
         unlock(flags);
         return false;
     }
-    write_reg(reg, current | IOAPIC_REDIR_MASKED);
+    /* Already masked. Never echo stale firmware routing data while
+     * switching the destination back to the saved masked entry. */
     write_reg(reg + 1, high);
     write_reg(reg, low);
     bool ok = read_reg(reg) == low && read_reg(reg + 1) == high;
-    if (!ok) write_reg(reg, read_reg(reg) | IOAPIC_REDIR_MASKED);
+    if (!ok) write_reg(reg, IOAPIC_REDIR_MASKED);
     unlock(flags);
     return ok;
 }

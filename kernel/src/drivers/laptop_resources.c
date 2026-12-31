@@ -119,6 +119,19 @@ static bool passive_power_ports(const uint8_t *e,size_t en,const uint8_t *f,size
         (f[148]==1 && f[149]==32 && !f[150] && f[151]<=3 && le32(f+152)==0x1800 && !le32(f+156)) && gas(f+160,0,0) && gas(f+232,0,0);
 }
 
+/* Air7,2 firmware 489.0.0.0.0. Check both legacy and extended pointers.
+ * The caller must still check NVS coverage and translation before FACS use. */
+uint64_t laptop_air72_sleep_resources(uint16_t gpu,uint16_t pch,uint32_t subsystem,
+    const uint8_t *d,size_t dn,const uint8_t *e,size_t en,const uint8_t *f,size_t fn) {
+    if(gpu!=0x1626 || pch!=0x9cc3 || subsystem!=0x011b106b ||
+       !laptop_firmware_match(d,dn) || !passive_power_ports(e,en,f,fn) ||
+       f[8]!=5 || !equal(f+10,"APPLE Apple00",14) || le32(f+48)!=0xb2 ||
+       f[52]!=0xf0 || f[53]!=0xf1 || le32(f+112)!=0xc4a5 ||
+       !le32(f+40) || le32(f+40)!=le32(f+140) || le32(f+144) ||
+       le32(f+36)!=le32(f+132) || le32(f+136) || (le32(f+36)&63))return 0;
+    return le32(f+36);
+}
+
 bool laptop_air61_power_resources(uint16_t gpu,uint16_t pch,const uint8_t *d,size_t dn,const uint8_t *e,size_t en,const uint8_t *f,size_t fn) {
     return laptop_air61_display_match(gpu,pch,d,dn) && passive_power_ports(e,en,f,fn);
 }
