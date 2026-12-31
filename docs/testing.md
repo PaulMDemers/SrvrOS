@@ -2096,6 +2096,13 @@ Run `tools/host-env.sh make test-exfat-metadata-restore` to check that
 growing one volume while its paired workspace is absent does not change
 the workspace's saved identities or force it read-only. The fixture checks
 both volumes for unexpected mount writes before writing a new workspace file.
+It mounts two exFAT volumes with equal inode numbers in both orders,
+checks independent edits, renames and remounts, and rejects duplicate
+records on one volume. `test-vfs-metadata-restore` covers allocation-free
+restore and atomic refusal within a single inode space. The installed
+guest's `sysabi --namespace` checks projected aliases and old stat buffers.
+The save and reopen phases check distinct mount devices and descriptor
+identity after unlink.
 The [installed disk test](disk-installation.md#testing-installed-disks)
 covers clean offline additions and additions followed by rollback.
 

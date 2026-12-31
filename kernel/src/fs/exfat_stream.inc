@@ -173,7 +173,7 @@ int64_t exfat_stream_stat(uint64_t token,struct srv_file_stream_stat *info) {
     struct fs_scope scope;if(!fs_enter(&scope))return SRV_ERR_BUSY;
     struct stream_lease *h=stream_get(token);int64_t result=SRV_ERR_BADF;
     if(h) { const struct vfs_node *n=vfs_lookup(path_slot(h->mount,h->slot));
-        *info=(struct srv_file_stream_stat){.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(*info),
+        *info=(struct srv_file_stream_stat){.device=vfs_node_device(n),.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(*info),
             .size=h->file->size,.type=n->type,.inode=n->metadata.inode,.mode=n->metadata.mode,
             .nlink=n->metadata.nlink,.uid=n->metadata.uid,.gid=n->metadata.gid,
             .atime=n->metadata.atime,.mtime=n->metadata.mtime,.ctime=n->metadata.ctime,

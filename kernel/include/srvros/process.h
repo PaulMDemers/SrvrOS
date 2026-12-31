@@ -415,6 +415,7 @@ int64_t process_directory(uint64_t operation,uint64_t fd,void *out,uint64_t capa
 bool process_open_file_size(const char *path,uint64_t *size);
 int64_t process_file_stat(struct process *process,
     uint64_t fd,
+    uint64_t *device_out,
     struct vfs_metadata *metadata_out,
     uint64_t *size_out,
     uint64_t *type_out);

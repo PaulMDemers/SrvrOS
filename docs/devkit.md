@@ -231,11 +231,10 @@ guest-built live system.
 
 Keep the mount point at `/devkit`. The initial `.srvros/meta` file
 assigns inode numbers starting at 268435457 to the root and every
-visible file and directory. The default VFS allocator advances past
-these numbers on import. This prevents the first workspace inode from
-overlapping a new boot log inode if startup crosses a clock tick.
-Use one such disk per session. Each image reserves the same range and
-stores absolute paths. Before shutdown, check `fsck /devkit` and `sync`.
+visible file and directory. The workspace allocator advances past these
+numbers on import. Other mounted volumes have independent inode ranges.
+The sidecar stores absolute paths rooted at `/devkit`, so use one such
+disk at that mount point. Before shutdown, check `fsck /devkit` and `sync`.
 Confirm the next mount reports `mode=rw` before doing more work.
 
 ## Optional GNU tools

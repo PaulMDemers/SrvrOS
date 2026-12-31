@@ -218,6 +218,7 @@ struct process_file_content {
         uint64_t size,generation,append_calls,append_bytes;
     } writeback;
     bool owned,dirty,failed,unlinked;
+    uint64_t device; /* Retained even when the last name is unlinked. */
     struct vfs_metadata orphan_metadata;
     char path[PROCESS_PATH_MAX];
 };
@@ -5429,7 +5430,7 @@ static struct process_file_content *content_acquire(const struct vfs_node *node,
     }
     for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++) if(!file_contents[i].refs) {
         content=&file_contents[i];
-        *content=(struct process_file_content){.refs=1,.node=node,.data=data,.size=size,
+        *content=(struct process_file_content){.refs=1,.device=vfs_node_device(node),.node=node,.data=data,.size=size,
             .dirty_generation=1,.committed_size=size,.cached=!data && size>CACHE_THRESHOLD};
         if(copy_process_path(content->path,sizeof(content->path),path)) {
             content->diagnostic_identity=sync_timing_content_identity();return content;
@@ -6562,7 +6563,10 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_IO;
     }
     if(ensure_empty) {
-        if(!write->content->node) write->content->node=vfs_lookup(path);
+        if(!write->content->node) {
+            write->content->node=vfs_lookup(path);
+            write->content->device=vfs_node_device(write->content->node);
+        }
         if(write->content->cached) cache_drop(write->content);
         content_revoke_append(write->content);write->content->size=0;
         /* fs_write_file_owned already reported the create or truncation. */
@@ -9150,12 +9154,14 @@ int64_t process_file_seek(struct process *process, uint64_t fd, int64_t offset, 
 
 int64_t process_file_stat(struct process *process,
     uint64_t fd,
+    uint64_t *device_out,
     struct vfs_metadata *metadata_out,
     uint64_t *size_out,
     uint64_t *type_out) {
     if (process == NULL || size_out == NULL || type_out == NULL) {
         return -1;
     }
+    if(device_out) *device_out=1;
     struct process_file *file=process_file_at(process,fd);
     if(!file) return SRV_ERR_BADF;
     if(file->type==PROCESS_FILE_INOTIFY) {
@@ -9182,7 +9188,8 @@ int64_t process_file_stat(struct process *process,
     }
 
     struct process_file_content *content=NULL;
-    if(file_content_for_fd(file,&content) && content->unlinked) {
+    if(file_content_for_fd(file,&content) && device_out) *device_out=content->device;
+    if(content && content->unlinked) {
         *size_out=content->size;
         *type_out=(content->orphan_metadata.mode&VFS_MODE_IFMT)==VFS_MODE_IFDIR?VFS_NODE_DIRECTORY:VFS_NODE_FILE;
         if(metadata_out) *metadata_out=content->orphan_metadata;

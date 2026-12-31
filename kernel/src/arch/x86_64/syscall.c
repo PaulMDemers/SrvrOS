@@ -97,6 +97,7 @@ struct syscall_stat {
     uint64_t ctime;
     uint64_t blksize;
     uint64_t blocks;
+    uint64_t device; /* Runtime mount ID. Compare together with inode. */
 };
 
 struct syscall_fsinfo {
@@ -1359,11 +1360,16 @@ static int64_t syscall_file_stream(const struct srv_file_stream_request *user) {
         kfree(chunk);return result;
     }
     if(op==SRV_FILE_STREAM_STAT) {
-        if(!request.buffer || request.length!=sizeof(struct srv_file_stream_stat) || request.offset)return SRV_ERR_INVAL;
+        if(!request.buffer || request.offset ||
+           (request.length!=sizeof(struct srv_file_stream_stat) &&
+            request.length!=offsetof(struct srv_file_stream_stat,device)))return SRV_ERR_INVAL;
         void *output=(void *)(uintptr_t)request.buffer;
         if(!user_buffer_ok(output,request.length,true))return SRV_ERR_FAULT;
-        struct srv_file_stream_stat info;int64_t result=file_stream_stat(owner,request.handle,&info);
-        return result<0?result:copy_to_user(output,&info,sizeof(info))?0:SRV_ERR_FAULT;
+        struct srv_file_stream_stat info={0};
+        int64_t result=file_stream_stat(owner,request.handle,&info);
+        if(result<0)return result;
+        info.struct_size=request.length;
+        return copy_to_user(output,&info,request.length)?0:SRV_ERR_FAULT;
     }
     if(request.buffer || request.length || request.offset)return SRV_ERR_INVAL;
     if(op==SRV_FILE_STREAM_SYNC)return file_stream_sync(owner,request.handle);
@@ -1842,30 +1848,37 @@ static int64_t syscall_fs_append(const char *user_path, const uint8_t *buffer, u
     return result;
 }
 
-static int64_t stat_result(const char *path,struct syscall_stat *info,const struct vfs_node *link) {
-    struct syscall_stat copy = {0};
-    struct vfs_metadata metadata;
-    if(link) {
-        metadata=link->metadata;
-        copy.size=link->size;
-        copy.type=link->type;
-    } else {
-        if(!vfs_stat(path,&metadata,&copy.size,&copy.type)) return SRV_ERR_NOENT;
-        (void)process_open_file_size(path,&copy.size);
-    }
+/* Keep the original prefix usable, including repeated calls with the same
+ * short buffer. Lstat also carries an explicit output capacity. */
+static bool copy_stat(struct syscall_stat *info, uint64_t capacity,
+    struct syscall_stat copy, const struct vfs_metadata *metadata) {
+    uint64_t size = abi_user_struct_size(info, capacity, SRV_ABI_VERSION);
+    if (!size) return false;
     copy.abi_version = SRV_ABI_VERSION;
-    copy.struct_size = sizeof(copy);
-    copy.inode = metadata.inode;
-    copy.mode = metadata.mode;
-    copy.nlink = metadata.nlink;
-    copy.uid = metadata.uid;
-    copy.gid = metadata.gid;
-    copy.atime = metadata.atime;
-    copy.mtime = metadata.mtime;
-    copy.ctime = metadata.ctime;
+    copy.struct_size = size;
+    copy.inode = metadata->inode;
+    copy.mode = metadata->mode;
+    copy.nlink = metadata->nlink;
+    copy.uid = metadata->uid;
+    copy.gid = metadata->gid;
+    copy.atime = metadata->atime;
+    copy.mtime = metadata->mtime;
+    copy.ctime = metadata->ctime;
     copy.blksize = 4096;
     copy.blocks = (copy.size + 511) / 512;
-    return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : SRV_ERR_FAULT;
+    return copy_to_user(info, &copy, size);
+}
+
+static int64_t stat_result(const char *path, struct syscall_stat *info,
+    const struct vfs_node *link, uint64_t capacity) {
+    const struct vfs_node *node = link ? link : vfs_lookup(path);
+    if (!node) return SRV_ERR_NOENT;
+    struct syscall_stat copy = {
+        .size=node->size, .type=node->type, .device=vfs_node_device(node),
+    };
+    struct vfs_metadata metadata = node->metadata;
+    if (!link) (void)process_open_file_size(path, &copy.size);
+    return copy_stat(info, capacity, copy, &metadata) ? 0 : SRV_ERR_FAULT;
 }
 
 static int64_t syscall_stat(const char *user_path, struct syscall_stat *info) {
@@ -1878,7 +1891,7 @@ static int64_t syscall_stat(const char *user_path, struct syscall_stat *info) {
         error=vfs_check_access(path,credentials.uid,credentials.gid,0);
         if(error<0)return error;
     }
-    return stat_result(path,info,NULL);
+    return stat_result(path,info,NULL,sizeof(*info));
 }
 
 /* Keep final links intact even when their targets are missing or cyclic.
@@ -1899,8 +1912,9 @@ static int64_t link_query(uint64_t op,const char *input,void *out,uint64_t capac
         if(error<0) return error;
     }
     if(op==SRV_PATH_LSTAT) {
-        if(capacity!=sizeof(struct syscall_stat)) return SRV_ERR_INVAL;
-        return stat_result(path,out,link);
+        if(capacity!=sizeof(struct syscall_stat) &&
+           capacity!=offsetof(struct syscall_stat,device)) return SRV_ERR_INVAL;
+        return stat_result(path,out,link,capacity);
     }
     if(!link) return vfs_lookup(path)?SRV_ERR_INVAL:SRV_ERR_NOENT;
     if(!capacity) return SRV_ERR_INVAL;
@@ -2165,26 +2179,10 @@ static int64_t syscall_seek(uint64_t fd, int64_t offset, uint64_t whence) {
 
 static int64_t syscall_fstat(uint64_t fd, struct syscall_stat *info) {
     struct syscall_stat copy = {0};
-    struct vfs_metadata metadata;
-    if (info == NULL) {
-        return -1;
-    }
-    if (process_file_stat(process_current(), fd, &metadata, &copy.size, &copy.type) < 0) {
-        return -1;
-    }
-    copy.abi_version = SRV_ABI_VERSION;
-    copy.struct_size = sizeof(copy);
-    copy.inode = metadata.inode;
-    copy.mode = metadata.mode;
-    copy.nlink = metadata.nlink;
-    copy.uid = metadata.uid;
-    copy.gid = metadata.gid;
-    copy.atime = metadata.atime;
-    copy.mtime = metadata.mtime;
-    copy.ctime = metadata.ctime;
-    copy.blksize = 4096;
-    copy.blocks = (copy.size + 511) / 512;
-    return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : -1;
+    struct vfs_metadata metadata = {0};
+    if (!info || process_file_stat(process_current(), fd, &copy.device,
+        &metadata, &copy.size, &copy.type) < 0) return -1;
+    return copy_stat(info, sizeof(copy), copy, &metadata) ? 0 : -1;
 }
 
 static int64_t syscall_fchmod(uint64_t fd, uint64_t mode) {

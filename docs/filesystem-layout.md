@@ -1613,9 +1613,10 @@ ordinary disposable VM boot. Evidence and limitations are recorded below.
   and case collisions, and does not implement general Unicode or arbitrary
   upstream exFAT extension preservation. VFS lookup itself is case-sensitive.
 - Mode, uid/gid, inode, link count and times are SrvrOS path-keyed `.srvros/meta`
-  records, replaced using `.srvros/meta.tmp`. Default ownership is root. Imported
-  inode collisions are remapped in the live VFS: inode numbers are not portable
-  profile IDs or guaranteed stable identifiers across installations.
+  records, replaced using `.srvros/meta.tmp`. Default ownership is root. Each
+  mount has its own inode numbers. Compare the device and inode together for
+  live files. Runtime device numbers can change on remount. Duplicate IDs
+  within a sidecar prevent writable admission.
 - `link`, `symlink` and `readlink` are unsupported. Generated exact-allocation
   aliases are a disk-image compatibility convention, not general hard links.
   Nonempty directory rename is unsupported. Regular-file replacement has explicit

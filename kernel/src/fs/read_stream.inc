@@ -78,7 +78,7 @@ static int64_t reader_stat(uint64_t token,struct srv_file_stream_stat *info) {
     if(!h || !info) return SRV_ERR_BADF;
     const struct vfs_node *n=h->node;
     const struct vfs_metadata *m=&n->metadata;
-    *info=(struct srv_file_stream_stat){.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(*info),
+    *info=(struct srv_file_stream_stat){.device=vfs_node_device(n),.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(*info),
         .size=n->size,.type=n->type,.inode=m->inode,.mode=m->mode,.nlink=m->nlink,
         .uid=m->uid,.gid=m->gid,.atime=m->atime,.mtime=m->mtime,.ctime=m->ctime,
         .blksize=4096,.blocks=(n->size+511)/512};

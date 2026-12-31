@@ -56,7 +56,7 @@ long srv_file_stream(const struct srv_file_stream_request *r){
     assert(r->handle==4294967297ULL && !r->path && !r->mode);
     if(operation==3){assert(r->buffer && r->length==5 && r->offset==17);return 5;}
     if(operation==4){assert(r->buffer && r->length==5 && !r->offset);return 5;}
-    if(operation==5){assert(r->buffer && r->length==112 && !r->offset);struct srv_file_stream_stat *s=(void *)(uintptr_t)r->buffer;s->abi_version=bad_stat==1?99:1;s->struct_size=bad_stat==2?0:112;s->type=bad_stat==3?1:0;s->size=7;s->inode=9;s->mode=0100600;s->nlink=1;return 0;}
+    if(operation==5){assert(r->buffer && r->length==sizeof(struct srv_file_stream_stat) && !r->offset);struct srv_file_stream_stat *s=(void *)(uintptr_t)r->buffer;s->abi_version=bad_stat==1?99:1;s->struct_size=bad_stat==2?0:sizeof(*s);s->device=23;s->type=bad_stat==3?1:0;s->size=7;s->inode=9;s->mode=0100600;s->nlink=1;return 0;}
     assert(!r->buffer && !r->length && !r->offset);return operation==7?-95:0;
 }
 long srv_file_change(const struct srv_file_change *r){assert(r->abi_version==1&&r->struct_size==sizeof(*r)&&r->operation==SRV_FILE_RENAME&&r->expected_inode==9&&r->expected_size==7&&r->expected_mtime==0&&r->expected_type==0&&!strcmp(r->path,"/fat/x")&&!strcmp(r->destination,"/fat/y"));return 0;}
@@ -65,7 +65,7 @@ int main(void){char b[5];struct profile_stream_info i;profile_stream_handle h;
     operation=2;assert(profile_stream_open_new("/fat/x")==h);
     operation=3;assert(profile_stream_pread(h,b,5,17)==5);
     operation=4;assert(profile_stream_write(h,b,5)==5);
-    operation=5;assert(!profile_stream_stat(h,&i)&&i.size==7&&i.inode==9&&i.nlink==1&&i.dev==1);
+    operation=5;assert(!profile_stream_stat(h,&i)&&i.size==7&&i.inode==9&&i.nlink==1&&i.dev==23);
     for(bad_stat=1;bad_stat<=3;bad_stat++)assert(profile_stream_stat(h,&i)==-1&&errno==EIO);
     assert(!profile_stream_publish("/fat/x","/fat/y",&i));operation=6;assert(!profile_stream_sync(h));operation=7;assert(profile_stream_close(h)==-1&&errno==95);return 0;}
 ''')
