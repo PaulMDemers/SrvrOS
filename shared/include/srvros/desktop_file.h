@@ -1,7 +1,7 @@
 #ifndef SRVROS_DESKTOP_FILE_H
 #define SRVROS_DESKTOP_FILE_H
 #include <stdint.h>
-#define DESK_FILE_MAGIC 0x53444632u
+#define DESK_FILE_MAGIC 0x53444633u
 #define DESK_FILE_BYTES 65536
 #define DESK_FILE_COPY_BYTES (16u*1024u*1024u)
 #define DESK_FILE_PATH 160
@@ -11,31 +11,33 @@ enum desk_file_status { DESK_FILE_OK, DESK_FILE_IO, DESK_FILE_EXISTS, DESK_FILE_
     DESK_FILE_TOO_LARGE, DESK_FILE_INVALID, DESK_FILE_NOT_FOUND, DESK_FILE_BUSY };
 #define DESK_FILE_EXPECT_EXISTING 1u
 #define DESK_FILE_LIST_PAGE 2u
+struct desk_file_identity { uint64_t device,inode; };
 struct desk_file_request {
     uint32_t magic,id,operation,length,flags;
-    /* LIST counts eligible entries skipped, WRITE checks existing data.
-     * Keep the packet size and zero-offset behavior of earlier clients. */
+    /* LIST counts eligible entries skipped, WRITE checks existing data. */
     union { uint32_t expected_crc, list_offset; };
     char path[DESK_FILE_PATH];
+    struct desk_file_identity expected;
 };
 struct desk_file_response {
     uint32_t magic,id,status,length,count,crc,truncated,existing_crc;
+    struct desk_file_identity identity;
 };
-struct desk_file_entry { char name[96]; uint64_t size,inode,modified; uint32_t directory,reserved; };
+struct desk_file_entry { char name[96]; uint64_t size,inode,modified,device; uint32_t directory,reserved; };
 /* IDENTIFY takes a directory and a batch of listed entries. Return one
  * content hint per input in the same order. An empty hint means unknown. */
 struct desk_file_type { char mime[32]; };
 _Static_assert(DESK_FILE_ENTRIES * sizeof(struct desk_file_entry) <= DESK_FILE_BYTES,"identify request size");
 _Static_assert(DESK_FILE_ENTRIES * sizeof(struct desk_file_type) <= DESK_FILE_BYTES,"identify response size");
-/* Read-only probe. An expected inode of zero accepts the current path. */
-struct desk_file_probe { uint64_t inode; };
-struct desk_file_info { uint64_t inode,size;int64_t modified;uint32_t kind,permissions; };
+/* Read-only probe. Only a zero pair accepts the current path. */
+struct desk_file_probe { uint64_t inode,device; };
+struct desk_file_info { uint64_t inode,size,device;int64_t modified;uint32_t kind,permissions; };
 enum { DESK_FILE_KIND_FILE=1,DESK_FILE_KIND_FOLDER,DESK_FILE_KIND_OTHER };
-_Static_assert(sizeof(struct desk_file_info)==32,"file info wire layout");
+_Static_assert(sizeof(struct desk_file_info)==40,"file info wire layout");
 /* Mutation payload captures the selected listing identity. Rename/copy never
  * overwrite a destination. Directory changes remain limited by the filesystem. */
 struct desk_file_change {
-    uint64_t inode,size,modified;
+    uint64_t inode,size,modified,device;
     uint32_t directory,reserved;
     char destination[DESK_FILE_PATH];
 };

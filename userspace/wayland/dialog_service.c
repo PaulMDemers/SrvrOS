@@ -151,8 +151,9 @@ static void typed_path(struct desk_picker_result *action) {
 
 static void check_next(void) {
     struct desk_file_picker *p = &service.picker;
-    struct desk_file_probe probe = {0};
     const char *path = service.marked ? service.reply.paths[service.checking] : p->target;
+    struct desk_file_identity id = desk_chooser_identity(&service.chooser, path);
+    struct desk_file_probe probe = {.device=id.device, .inode=id.inode};
     if (desk_file_job_start(&service.job, DESK_FILE_STAT, path, &probe, sizeof(probe), 0, 0)) {
         desk_picker_error(p, "Could not check the selection.");
         return;
@@ -189,7 +190,8 @@ static void checked_target(int done) {
         desk_chooser_browse(&service.chooser);
         return;
     } else if (info.kind != DESK_FILE_KIND_FILE &&
-        !(done > 0 && job->response.status == DESK_FILE_NOT_FOUND && p->mode == DESK_PICKER_SAVE)) {
+        !(done > 0 && job->response.status == DESK_FILE_NOT_FOUND && p->mode == DESK_PICKER_SAVE &&
+          !desk_chooser_identity(&service.chooser, p->target).inode)) {
         desk_picker_error(p, "Cannot open this file. Check the path and try again.");
 #ifdef SRVROS_WAYLAND_TEST_TITLES
         desk_log("wayland-test: picker kept invalid target open\n");

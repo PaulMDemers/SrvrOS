@@ -5720,7 +5720,8 @@ static int64_t directory_next(struct process_read_file *read,struct srv_dirent_i
             copy_process_path(entry.name,sizeof(entry.name),name);break;
         }
     }
-    *out=(struct srv_dirent_info){.entry=entry,.size=selected->size,.modified=selected->metadata.mtime};
+    *out=(struct srv_dirent_info){.entry=entry,.size=selected->size,.modified=selected->metadata.mtime,
+        .device=vfs_node_device(selected)};
     if(metadata)(void)process_open_file_size(selected->path,&out->size);
     return 1;
 }

@@ -23,6 +23,7 @@ struct desk_chooser {
 struct desk_chooser_selection {
     enum desk_picker_mode mode;
     char path[DESK_PICKER_PATH];
+    struct desk_file_identity identity;
 };
 enum desk_chooser_action { DESK_CHOOSER_REFUSED=-1,DESK_CHOOSER_NONE=0,
     DESK_CHOOSER_ACCEPTED=1,DESK_CHOOSER_CANCELED=2 };
@@ -38,6 +39,9 @@ int desk_chooser_open(struct desk_chooser *chooser,enum desk_picker_mode mode,
     const char *directory,const char *name);
 int desk_chooser_browse(struct desk_chooser *chooser);
 void desk_chooser_cancel(struct desk_chooser *chooser);
+/* Snapshot a listed child by normalized path, independent of view filters.
+ * A newly typed or unlisted path has no prior identity. */
+struct desk_file_identity desk_chooser_identity(const struct desk_chooser *chooser,const char *path);
 /* Process only the operation; clipboard/redraw flags remain caller policy.
  * ACCEPT copies a normalized path before hiding. No file read/write is started. */
 int desk_chooser_action(struct desk_chooser *chooser,struct desk_picker_result result,

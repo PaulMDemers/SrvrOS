@@ -2103,6 +2103,18 @@ restore and atomic refusal within a single inode space. The installed
 guest's `sysabi --namespace` checks projected aliases and old stat buffers.
 The save and reopen phases check distinct mount devices and descriptor
 identity after unlink.
+
+For desktop file identity run `tools/host-env.sh make test-desktop
+test-file-change test-file-verify test-syscall-io test-directory-dispatch
+test-process-output test-capture-media-integration test-reserved-append`.
+Exercise equal inode numbers on different devices, same-device aliases,
+stale reads and overwrite prompts, worker reply validation, guarded
+publication and legacy directory batch packing. With matching workers
+and apps in the rebuilt image, run `tools/desktop_apps_smoke.py`,
+`tools/desktop_find_contents_smoke.py`, `tools/desktop_files_transfer_smoke.py`
+and `tools/desktop_capture_smoke.py` separately through
+`tools/host-env.sh python3` on disposable disks.
+
 The [installed disk test](disk-installation.md#testing-installed-disks)
 covers clean offline additions and additions followed by rollback.
 

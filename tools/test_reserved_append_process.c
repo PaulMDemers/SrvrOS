@@ -120,7 +120,7 @@ static void fresh_verify(const char *path) {
     const struct vfs_node *node=vfs_lookup(path);assert(node);
     struct srv_file_verify_request request={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(request),
         .path=path,.data=reserved_expected,.length=1366u*768u*4u+54u,
-        .expected_inode=node->metadata.inode,.expected_mtime=node->metadata.mtime};
+        .expected_device=vfs_node_device(node),.expected_inode=node->metadata.inode,.expected_mtime=node->metadata.mtime};
     assert(file_verify(path,&request,verify_expected,reserved_expected)==0);
 }
 static void reserved_failed_writeback(uint64_t captured,uint64_t previous) {

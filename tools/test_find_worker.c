@@ -9,7 +9,7 @@ static size_t read_offset;static uint64_t actual_read_bytes;static unsigned char
 static unsigned char captured[DESK_SEARCH_BYTES];static size_t captured_length;
 long srv_stat(const char *path,struct srv_stat *s) {
     if(missing || (stat_missing && strstr(path,"item-002"))) return -1;
-    *s=(struct srv_stat){.inode=2,.type=!strcmp(path,"/fat/home") || strstr(path,"folder")?1:0,.size=content_case?file_size:42,.mtime=1234};
+    *s=(struct srv_stat){.device=12,.inode=2,.type=!strcmp(path,"/fat/home") || strstr(path,"folder")?1:0,.size=content_case?file_size:42,.mtime=1234};
     if(content_case && strcmp(path,"/fat/home") && content_case==8 && ++path_stats%2==0) s->mtime++;
     return 0;
 }
@@ -26,7 +26,8 @@ long srv_list(uint64_t index,char *path,size_t capacity,uint64_t *size) {
 long srv_open(const char *path) { (void)path;open_calls++;read_offset=0;return content_case==5?-1:7; }
 long srv_close(int fd) { assert(fd==7);close_calls++;return 0; }
 long srv_fstat(int fd,struct srv_stat *s) {
-    assert(fd==7);fstat_calls++;*s=(struct srv_stat){.inode=2,.type=0,.size=file_size,.mtime=1234};
+    assert(fd==7);fstat_calls++;*s=(struct srv_stat){.device=12,.inode=2,.type=0,.size=file_size,.mtime=1234};
+    if(content_case==12) s->device++;
     if(content_case==6) return -1;
     if(content_case==7 && fstat_calls%2==0) s->inode++;
     return 0;
@@ -91,6 +92,8 @@ int main(void) {
     assert(!worker_main(5,args) && decode_content()==0 && header.flags==DESK_SEARCH_SCAN_LIMIT);
     setup_content("",0);file_size=sizeof(file_data);memset(file_data,'x',file_size);count=256;
     assert(!worker_main(5,args) && decode_content()==0 && header.flags==DESK_SEARCH_BYTE_LIMIT && actual_read_bytes==DESK_SEARCH_CONTENT_TOTAL_BYTES);
+    setup_content("needle",6);content_case=12;
+    assert(!worker_main(5,args) && decode_content()==0 && header.skipped==1);
     setup_content("needle",6);args[3]="0";assert(worker_main(5,args));args[3]="1";args[4]="2";assert(worker_main(5,args));
     puts("find-worker: PASS root/kind filters, 256-match cap with total counts, long-path skipping, disappearing entries, partial/EINTR writes and failures");
 }

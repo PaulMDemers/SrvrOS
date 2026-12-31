@@ -39,7 +39,7 @@ long srv_directory(uint64_t operation,int fd,void *buffer,size_t capacity) {
         if(synthetic_malformed==1)return SRV_DIRECTORY_BATCH_MAX+1;
         if(synthetic_failure && batch_calls==synthetic_failure)return SRV_ERR_IO;
         while(count<SRV_DIRECTORY_BATCH_MAX && synthetic_at<synthetic_entries) {
-            out[count]=(struct srv_dirent_info){.entry={.inode=synthetic_at+100,.type=synthetic_at%2},.size=synthetic_at*5,.modified=1234};
+            out[count]=(struct srv_dirent_info){.device=12,.entry={.inode=synthetic_at+100,.type=synthetic_at%2},.size=synthetic_at*5,.modified=1234};
             snprintf(out[count].entry.name,sizeof(out[count].entry.name),"entry-%03u",synthetic_at++);count++;
         }
         if(count && synthetic_malformed==2)memset(out[0].entry.name,'x',sizeof(out[0].entry.name));
@@ -51,7 +51,7 @@ long srv_directory(uint64_t operation,int fd,void *buffer,size_t capacity) {
         errno=0;struct dirent *entry=readdir(listing_dir);
         if(!entry){assert(!errno);assert(!closedir(listing_dir));listing_dir=NULL;break;}
         struct stat st;assert(!fstatat(fd,entry->d_name,&st,0));
-        out[count]=(struct srv_dirent_info){.entry={.inode=st.st_ino,.type=S_ISDIR(st.st_mode)},.size=st.st_size,.modified=st.st_mtime};
+        out[count]=(struct srv_dirent_info){.device=st.st_dev,.entry={.inode=st.st_ino,.type=S_ISDIR(st.st_mode)},.size=st.st_size,.modified=st.st_mtime};
         strcpy(out[count++].entry.name,entry->d_name);
     }
     return count;
@@ -65,8 +65,13 @@ long srv_fs_replace(const char *path,const void *data,size_t length) {
 long srv_sync(void) { return sync_failure?-1:0; }
 long srv_file_change(const struct srv_file_change *q) {
     struct stat st;
-    if(stat(q->path,&st) || (uint64_t)st.st_ino!=q->expected_inode || (uint64_t)st.st_size!=q->expected_size ||
+    if(q->operation==SRV_FILE_PUBLISH && !q->expected_inode) {
+        if(!stat(q->path,&st)) return SRV_FILE_EXISTS;
+        return srv_fs_replace(q->path,q->data,q->length)==(long)q->length?0:-1;
+    }
+    if(stat(q->path,&st) || st.st_dev!=q->expected_device || (uint64_t)st.st_ino!=q->expected_inode || (uint64_t)st.st_size!=q->expected_size ||
         (uint64_t)st.st_mtime!=q->expected_mtime || !!S_ISDIR(st.st_mode)!=!!q->expected_type) return SRV_FILE_CHANGED;
+    if(q->operation==SRV_FILE_PUBLISH) return srv_fs_replace(q->path,q->data,q->length)==(long)q->length?0:-1;
     if(q->operation!=SRV_FILE_DELETE && !stat(q->destination,&st)) return SRV_FILE_EXISTS;
     if(q->operation==SRV_FILE_DELETE) return q->expected_type?rmdir(q->path):unlink(q->path);
     if(q->operation==SRV_FILE_RENAME) return rename(q->path,q->destination);
@@ -117,7 +122,7 @@ static void test_content(const char *dir) {
     assert(!symlink(path, link));
     struct stat st;
     assert(!stat(path, &st));
-    struct desk_file_entry entry = {.name = "wrong.txt", .inode = st.st_ino,
+    struct desk_file_entry entry = {.name = "wrong.txt", .device = st.st_dev, .inode = st.st_ino,
                                     .modified = st.st_mtime, .size = st.st_size};
     struct desk_file_entry batch[CONTENT_FILES+1];
     for (unsigned i = 0; i <= CONTENT_FILES; ++i) batch[i] = entry;
@@ -135,7 +140,7 @@ static void test_content(const char *dir) {
     assert(!hints[CONTENT_FILES].mime[0]);
 
     strcpy(batch[0].name, "alias");
-    batch[1].inode++;
+    batch[1].device++;
     batch[2].size++;
     batch[3].modified++;
     batch[4].directory = 1;
@@ -177,10 +182,17 @@ int main(void) {
     struct desk_file_response r;perform(&q,&r);
     assert(r.magic==DESK_FILE_MAGIC && r.id==31 && !r.status && writes==1 && !r.length);
     perform(&q,&r);assert(r.status==DESK_FILE_EXISTS && writes==1 && r.existing_crc==desk_file_crc("hello",5));
-    q.flags=DESK_FILE_EXPECT_EXISTING;q.expected_crc=r.existing_crc;
+    q.expected=r.identity;q.expected.device++;
+    perform(&q,&r);assert(r.status==DESK_FILE_CHANGED && writes==1);
+    q.expected.device--;perform(&q,&r);assert(r.status==DESK_FILE_EXISTS);
+    q.flags=DESK_FILE_EXPECT_EXISTING;q.expected_crc=r.existing_crc;q.expected=r.identity;
+    assert(q.expected.device && q.expected.inode);
+    q.expected.device++;perform(&q,&r);assert(r.status==DESK_FILE_CHANGED && writes==1);q.expected.device--;
     memcpy(input,"world",5);perform(&q,&r);assert(!r.status && writes==2);
     perform(&q,&r);assert(r.status==DESK_FILE_CHANGED && writes==2);
-    q.operation=DESK_FILE_READ;q.length=0;perform(&q,&r);
+    q.operation=DESK_FILE_READ;q.length=0;q.expected.device++;perform(&q,&r);
+    assert(r.status==DESK_FILE_CHANGED && !r.length && !r.identity.inode);
+    q.expected.device--;perform(&q,&r);
     assert(!r.status && r.length==5 && !memcmp(output,"world",5) && r.crc==desk_file_crc(output,5));
     q.operation=DESK_FILE_WRITE;q.expected_crc=r.crc;q.length=0;perform(&q,&r);
     assert(!r.status && writes==3);q.operation=DESK_FILE_READ;perform(&q,&r);assert(!r.status && !r.length);
@@ -257,13 +269,14 @@ int main(void) {
     snprintf(q.path,sizeof(q.path),"%s/large",dir);fd=open(q.path,O_WRONLY|O_CREAT,0600);assert(fd>=0 && !ftruncate(fd,1000000) && !close(fd));
     perform(&q,&r);assert(!r.status && r.length==sizeof(struct desk_file_info) && !r.count && r.crc==desk_file_crc(output,r.length));
     struct desk_file_info info;memcpy(&info,output,sizeof(info));assert(info.size==1000000 && info.kind==DESK_FILE_KIND_FILE && info.permissions==0600);
-    probe.inode=info.inode+1;memcpy(input,&probe,sizeof(probe));perform(&q,&r);assert(r.status==DESK_FILE_CHANGED && !r.length);
-    probe.inode=info.inode;memcpy(input,&probe,sizeof(probe));perform(&q,&r);assert(!r.status);assert(!unlink(q.path));
-    strcpy(q.path,dir);probe.inode=0;memcpy(input,&probe,sizeof(probe));perform(&q,&r);memcpy(&info,output,sizeof(info));assert(!r.status && info.kind==DESK_FILE_KIND_FOLDER);
+    probe.device=info.device;probe.inode=info.inode+1;memcpy(input,&probe,sizeof(probe));perform(&q,&r);assert(r.status==DESK_FILE_CHANGED && !r.length);
+    probe.inode=info.inode;probe.device++;memcpy(input,&probe,sizeof(probe));perform(&q,&r);assert(r.status==DESK_FILE_CHANGED);
+    probe.device=info.device;memcpy(input,&probe,sizeof(probe));perform(&q,&r);assert(!r.status);assert(!unlink(q.path));
+    strcpy(q.path,dir);probe.device=probe.inode=0;memcpy(input,&probe,sizeof(probe));perform(&q,&r);memcpy(&info,output,sizeof(info));assert(!r.status && info.kind==DESK_FILE_KIND_FOLDER);
     /* Duplicate/rename/delete retain identity guards and verify the result. */
     snprintf(q.path,sizeof(q.path),"%s/source.txt",dir);fd=open(q.path,O_WRONLY|O_CREAT,0600);assert(fd>=0 && write(fd,"copy me",7)==7 && !close(fd));
     struct stat st;assert(!stat(q.path,&st));
-    struct desk_file_change change={.inode=st.st_ino,.size=st.st_size,.modified=st.st_mtime};
+    struct desk_file_change change={.device=st.st_dev,.inode=st.st_ino,.size=st.st_size,.modified=st.st_mtime};
     snprintf(change.destination,sizeof(change.destination),"%s/copy.txt",dir);memcpy(input,&change,sizeof(change));
     q.operation=DESK_FILE_COPY;q.length=sizeof(change);q.flags=0;perform(&q,&r);assert(!r.status);
     perform(&q,&r);assert(r.status==DESK_FILE_EXISTS);
@@ -276,9 +289,9 @@ int main(void) {
     unsigned char block[4096];for(unsigned i=0;i<sizeof(block);i++) block[i]=(i*29+i/71)&255;
     for(unsigned i=0;i<257;i++) assert(write(fd,block,sizeof(block))==sizeof(block));
     assert(!close(fd) && !stat(q.path,&st));
-    change=(struct desk_file_change){.inode=st.st_ino,.size=st.st_size,.modified=st.st_mtime};snprintf(change.destination,sizeof(change.destination),"%s/large-copy.bmp",dir);
+    change=(struct desk_file_change){.device=st.st_dev,.inode=st.st_ino,.size=st.st_size,.modified=st.st_mtime};snprintf(change.destination,sizeof(change.destination),"%s/large-copy.bmp",dir);
     q.operation=DESK_FILE_COPY;q.length=sizeof(change);memcpy(input,&change,sizeof(change));perform(&q,&r);assert(!r.status);
-    uint64_t copied_length;uint32_t copied_crc;assert(!file_checksum(change.destination,&copied_length,&copied_crc) && copied_length==sizeof(block)*257);
+    uint64_t copied_length;uint32_t copied_crc;assert(!file_checksum(change.destination,&copied_length,&copied_crc,NULL) && copied_length==sizeof(block)*257);
     perform(&q,&r);assert(r.status==DESK_FILE_EXISTS);assert(!unlink(change.destination));
     corrupt_copy=1;perform(&q,&r);assert(r.status==DESK_FILE_IO);corrupt_copy=0;assert(!unlink(change.destination));
     change.size=DESK_FILE_COPY_BYTES+1;memcpy(input,&change,sizeof(change));perform(&q,&r);assert(r.status==DESK_FILE_TOO_LARGE);assert(!unlink(q.path));

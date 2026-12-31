@@ -2,8 +2,8 @@
 #define SRVROS_DESKTOP_SEARCH_H
 #include <stdint.h>
 #define DESK_SEARCH_MAGIC 0x53524631u
-#define DESK_SEARCH_VERSION 1u
-#define DESK_SEARCH_CONTENT_VERSION 2u
+#define DESK_SEARCH_VERSION 3u
+#define DESK_SEARCH_CONTENT_VERSION 4u
 #define DESK_SEARCH_NAME 0u
 #define DESK_SEARCH_CONTENTS 1u
 #define DESK_SEARCH_CONTENT_FILE_BYTES (64u*1024u)
@@ -21,7 +21,7 @@ struct desk_search_header {
 };
 struct desk_search_entry {
     char path[DESK_SEARCH_PATH];
-    uint64_t inode,size,modified;
+    uint64_t inode,size,modified,device;
     uint32_t directory,reserved;
 };
 #define DESK_SEARCH_BYTES (sizeof(struct desk_search_header)+DESK_SEARCH_LIMIT*sizeof(struct desk_search_entry))

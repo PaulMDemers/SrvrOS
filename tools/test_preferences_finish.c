@@ -24,9 +24,9 @@ int desk_file_job_retire(struct desk_file_job *j) {
     if(!retire_result)return 0;
     j->pid=0;return 1;
 }
-static void reply(unsigned status) { active->response=(struct desk_file_response){.status=status};next_result=1; }
+static void reply(unsigned status) { active->response=(struct desk_file_response){.status=status,.identity={8,51}};next_result=1; }
 static void portable_reply(void) {
-    static const char empty[]="{}";active->response=(struct desk_file_response){.status=DESK_FILE_OK,.length=2};
+    static const char empty[]="{}";active->response=(struct desk_file_response){.status=DESK_FILE_OK,.length=2,.identity={9,51}};
     memcpy(active->incoming,empty,2);next_result=1;
 }
 static void loaded(struct desktop_preferences_store *s,const char *machine,const char *portable) {
@@ -67,7 +67,9 @@ int main(void) {
     p=s.value;p.pointer_speed=4;desktop_preferences_set(&s,&p,DESK_PREF_POINTER_SPEED,4);
     reply(DESK_FILE_OK);desktop_preferences_finish(&s,5);
     assert(s.dirty && s.job.busy && writes==2 && !strcmp(expected_path,"/machine"));
+    assert(s.job.request.expected.device==8 && s.job.request.expected.inode==51);
     expected_path="/portable";reply(DESK_FILE_OK);desktop_preferences_finish(&s,6);
+    assert(s.job.request.expected.device==9 && s.job.request.expected.inode==51);
     assert(s.job.busy && writes==3 && !strcmp(expected_path,"/portable"));
     reply(DESK_FILE_OK);assert(desktop_preferences_finish(&s,7)==0 && !s.dirty && s.status==DESK_PREF_SAVED);
     assert(retire_calls==1 && s.finish_retiring && s.job.broken); /* pending retire closes the old helper */

@@ -171,6 +171,25 @@ The native stat and file-stream stat records append the device field.
 The kernel also accepts the original 112-byte buffers. Rebuild programs
 that compare files across mounts to use the pair.
 
+The current directory metadata operation returns the device of each
+selected node, including projected entries. Operation 3 still returns
+the old packed records. Guarded changes and media verification require
+both identity fields. Rebuild older callers before deployment. A
+zero pair is valid for a create-only publication or an unbound read
+or probe. It never authorizes replacing an existing file.
+
+Build the desktop clients, widgets and workers together. The file,
+image and search protocols changed. Keep the original pair through
+selection, asynchronous work and overwrite confirmation. A list row
+key is only for presentation. The file worker checks the saved CRC
+before submitting a guarded publication. Under the namespace gate the
+kernel rechecks device, inode, size and modification time, or requires
+the destination to be absent. Guarded unlink uses regular unlink
+semantics so a reader can finish after temporary-file cleanup.
+The Files delete action retains its busy-file refusal. Path-based app
+launches and toolkit dialog replies still resolve the name again in
+the receiving process.
+
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.
 Comparing the two identifies the released clusters. This step needs no heap

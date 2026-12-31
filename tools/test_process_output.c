@@ -949,6 +949,7 @@ static void path_context_regression(void) {
     path_nodes[3].size=123;path_nodes[3].metadata.mtime=789;
     struct process_file_content *snapshot_live=content_acquire(&path_nodes[3],path_nodes[3].path,NULL,456);assert(snapshot_live);
     assert(process_directory_try_read_info(fd,admitted,sizeof(admitted),&result) && result==2);
+    assert(admitted[0].device==vfs_node_device(&path_nodes[3]) && admitted[0].device);
     assert(!strcmp(admitted[0].entry.name,"a") && admitted[0].size==456 && admitted[0].modified==789);
     assert(!content_release(snapshot_live));path_nodes[3].size=path_nodes[3].metadata.mtime=0;
     assert(process_directory_try_read_info(fd,admitted,sizeof(admitted),&result) && result==0);

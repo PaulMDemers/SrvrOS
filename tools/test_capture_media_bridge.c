@@ -56,16 +56,16 @@ static ssize_t __attribute__((unused)) capture_read(int fd,void *bytes,size_t le
 static int capture_fsync(int fd) {return (int)posix_result(process_file_flush(capture_subject,fd));}
 static void capture_stat_value(const struct vfs_node *node,uint64_t length,struct stat *out) {
     memset(out,0,sizeof(*out));out->st_mode=(mode_t)node->metadata.mode;
-    out->st_size=(off_t)length;out->st_ino=(ino_t)node->metadata.inode;out->st_mtime=(time_t)node->metadata.mtime;
+    out->st_size=(off_t)length;out->st_dev=vfs_node_device(node);out->st_ino=(ino_t)node->metadata.inode;out->st_mtime=(time_t)node->metadata.mtime;
 }
 static int capture_stat(const char *path,struct stat *out) {
     const struct vfs_node *node=vfs_lookup(path);
     if(!node){errno=ENOENT;return -1;}capture_stat_value(node,node->size,out);return 0;
 }
 static int __attribute__((unused)) capture_fstat(int fd,struct stat *out) {
-    struct process_file *file=process_file_at(capture_subject,fd);assert(file && file->type==PROCESS_FILE_VFS);
-    struct process_read_file *reader=read_file_at(file->handle);assert(reader && reader->node);
-    capture_stat_value(reader->node,reader->content->size,out);return 0;
+    struct process_file_content *content=NULL;
+    assert(file_content_for_fd(process_file_at(capture_subject,fd),&content) && content && content->node);
+    capture_stat_value(content->node,content->size,out);return 0;
 }
 static int capture_mkdir(const char *path,mode_t mode) {
     (void)mode;return exfat_create_directory(path)?0:(errno=EIO,-1);
@@ -83,12 +83,18 @@ long srv_sync(void) {
     return result<0 || !flushed?SRV_ERR_IO:0;
 }
 long srv_file_change(const struct srv_file_change *q) {
+    if(q->operation==SRV_FILE_UNLINK) {
+        const struct vfs_node *file=vfs_lookup(q->path);
+        if(!file || vfs_node_device(file)!=q->expected_device || file->metadata.inode!=q->expected_inode ||
+           file->size!=q->expected_size || file->metadata.mtime!=q->expected_mtime)return SRV_FILE_CHANGED;
+        return capture_unlink(q->path);
+    }
     rename_attempts++;
     assert(q->abi_version==SRV_ABI_VERSION && q->struct_size==sizeof(*q) && q->operation==SRV_FILE_RENAME);
     /* Preserve the checked syscall's guards, especially its open-prefix refusal.
      * The permissive legacy process_rename_file primitive is NOT substituted. */
     const struct vfs_node *node=vfs_lookup(q->path);
-    if(!node || node->metadata.inode!=q->expected_inode || node->size!=q->expected_size ||
+    if(!node || vfs_node_device(node)!=q->expected_device || node->metadata.inode!=q->expected_inode || node->size!=q->expected_size ||
        node->metadata.mtime!=q->expected_mtime || (uint64_t)node->type!=q->expected_type)return SRV_FILE_CHANGED;
     if(vfs_lookup(q->destination))return SRV_FILE_EXISTS;
     if(vfs_namespace_system_protects(q->path) || vfs_namespace_system_protects(q->destination) ||

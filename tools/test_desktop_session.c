@@ -47,7 +47,7 @@ static void wallpaper_removal_order(void) {
     s.preferences.value.image_wallpaper=DESK_WALLPAPER_CUSTOM_FIRST;
     s.preferences.writable=1;s.preferences.status=DESK_PREF_SAVED;
     struct desk_packet p=desk_packet_new(DESK_WALLPAPER_REMOVE);p.serial=12;p.value=DESK_WALLPAPER_CUSTOM_FIRST;
-    const struct desk_wallpaper_file file={7,600,30};memcpy(p.text,&file,sizeof(file));
+    const struct desk_wallpaper_file file={7,600,30,12};memcpy(p.text,&file,sizeof(file));
     wallpaper_removal_start(&s,0,&p,1);
     assert(wallpaper_checks==1 && s.wallpaper_removal.phase==WALLPAPER_REMOVAL_CHECK);
     wallpaper_completed=1;wallpaper_removal_tick(&s,2);

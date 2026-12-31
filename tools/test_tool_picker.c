@@ -15,18 +15,18 @@ void srv_puts(const char *s) { (void)s; }
 void tool_status(struct tool *tool,const char *s) { snprintf(tool->status,sizeof(tool->status),"%s",s); }
 int desk_app_cancel_close(struct desk_app *app) { (void)app;cancels++;return 0; }
 int desk_file_job_init(struct desk_file_job *job) { (void)job;assert(0);return -1; }
-void tool_settings_import_wallpaper(struct tool *tool,const char *path,int apply) { (void)tool;(void)path;(void)apply;assert(0); }
+void tool_settings_import_wallpaper(struct tool *tool,const char *path,int apply,struct desk_file_identity identity) { (void)identity;(void)tool;(void)path;(void)apply;assert(0); }
 int desk_file_job_start(struct desk_file_job *j,unsigned op,const char *path,const void *data,size_t length,unsigned flags,uint32_t crc) {
     (void)data;(void)length;(void)flags;(void)crc;assert(op==DESK_FILE_LIST);
     if(fail_start || j->busy) return -1;
     j->busy=1;j->request.id=++j->next_id;j->request.operation=op;strcpy(j->request.path,path);return 0;
 }
 void tool_text_request(struct tool *tool,int pending) { (void)tool;requested=pending; }
-void tool_text_save_path(struct tool *tool,const char *path) { (void)tool;saved++;strcpy(destination,path); }
-void tool_text_open_path(struct tool *tool,const char *path) { (void)tool;opened++;strcpy(destination,path); }
+void tool_text_save_path(struct tool *tool,const char *path,struct desk_file_identity identity) { (void)identity; (void)tool;saved++;strcpy(destination,path); }
+void tool_text_open_path(struct tool *tool,const char *path,struct desk_file_identity identity) { (void)identity; (void)tool;opened++;strcpy(destination,path); }
 void tool_clipboard_action(struct tool *tool,struct desk_action a) { (void)tool;clipboard_target=a.id; }
 static void response(void) {
-    const struct desk_file_entry entries[]={ {.name="notes.txt",.size=7,.inode=1}, {.name="Folder",.directory=1,.inode=2} };
+    const struct desk_file_entry entries[]={ {.name="notes.txt",.size=7,.device=12,.inode=1}, {.name="Folder",.directory=1,.device=12,.inode=2} };
     memcpy(t.job.incoming,entries,sizeof(entries));t.job.response=(struct desk_file_response){.length=sizeof(entries),.count=2};t.job.busy=0;
     tool_picker_finish(&t,1);
 }

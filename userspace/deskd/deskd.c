@@ -3539,7 +3539,7 @@ struct ssd_trial {
     unsigned step;
     int closing, done, general, files, places, write;
     char folder[80],payload[64],script[64];
-    uint64_t original,executable,duplicate,text_pid;
+    uint64_t device,original,executable,duplicate,text_pid;
     unsigned uid,gid,text_pass;
 };
 
@@ -3569,14 +3569,15 @@ static int ssd_trial_file(struct ssd_trial *trial,const char *name,const char *e
     char path[128],data[64];
     struct stat st;
     snprintf(path,sizeof(path),"%s/%s",trial->folder,name);
-    if(lstat(path,&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1 || !st.st_ino ||
+    if(lstat(path,&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1 || !st.st_ino || !st.st_dev ||
+       (trial->device && trial->device!=st.st_dev) ||
        st.st_uid!=uid || st.st_gid!=gid || (st.st_mode&07777)!=mode ||
        ssd_trial_read(path,data,sizeof(data))!=(int)strlen(expected) || strcmp(data,expected) ||
        (*inode && *inode!=st.st_ino)) {
         desk_log("desktop-ssd: metadata mismatch file=%s\n",name);
         return -1;
     }
-    *inode=st.st_ino;
+    trial->device=st.st_dev;*inode=st.st_ino;
     desk_log("desktop-ssd: checked %s uid=%u gid=%u mode=%04o inode=%llu bytes=%u\n",
              name,uid,gid,mode,(unsigned long long)*inode,(unsigned)strlen(expected));
     return 0;

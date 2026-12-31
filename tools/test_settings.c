@@ -180,7 +180,7 @@ int main(void) {
     for(int y=0;y<240;y++) for(int x=0;x<280;x++) if(x<20 || x>=200 || y<70 || y>=160) assert(!pixels[y*280+x]);
     tool_settings_scroll(&t,-10000);t.device_sensors=0;select_page(&t,SETTINGS_WALLPAPER);
     static uint32_t sample=0xff334455;
-    t.wallpaper_images[SETTINGS_WALLPAPER_BUILTINS]=(struct wallpaper_thumbnail){&sample,1,1,{21,300,80}};
+    t.wallpaper_images[SETTINGS_WALLPAPER_BUILTINS]=(struct wallpaper_thumbnail){&sample,1,1,{21,300,80,12}};
     tool_layout(&t);tool_settings_scroll(&t,10000);
     struct desk_rect remove=t.wallpaper_remove[0].frame;
     assert(t.wallpaper_remove[0].enabled && visible(&t,remove.y,remove.h));

@@ -22,7 +22,7 @@ int main(void) {
     assert(desk_application_for_path("/fat/Photo.JPEG")==DESK_APP_PREVIEW && desk_application_for_path("/fat/Photo.PNG")==DESK_APP_PREVIEW);
     assert(desk_application_for_path("/fat/Photo.bmp")==DESK_APP_PREVIEW && desk_application_for_path("/fat/Photo.png.txt")==DESK_APP_TEXT);
     assert(desk_application_for_path("/folder.png/file")==DESK_APP_TEXT && desk_application_for_path("plain")==DESK_APP_TEXT);
-    struct desk_file_entry records[3]={{.name="z.txt",.inode=2,.size=12},{.name="folder",.inode=3,.directory=1},{.name="a.txt",.inode=1,.size=0}};
+    struct desk_file_entry records[3]={{.name="z.txt",.device=12,.inode=2,.size=12},{.name="folder",.device=12,.inode=3,.directory=1},{.name="a.txt",.device=12,.inode=1,.size=0}};
     assert(desk_listing_decode(app.entries,app.items,app.details,records,sizeof(records),3)==3);
     assert(app.entries[0].directory && !strcmp(app.entries[1].name,"a.txt") && !strcmp(app.details[2],"12 bytes"));
     struct desk_file_entry saved[3];memcpy(saved,app.entries,sizeof(saved));

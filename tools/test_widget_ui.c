@@ -4,24 +4,29 @@
 #include <stdio.h>
 #include <string.h>
 static void listing_aliases(void) {
-    struct desk_file_entry input[3]={{.name="fat",.inode=7,.directory=1},{.name="usr",.inode=7,.directory=1},
-        {.name="other",.inode=9}};
+    struct desk_file_entry input[3]={{.name="fat",.device=12,.inode=7,.directory=1},{.name="usr",.device=12,.inode=7,.directory=1},
+        {.name="other",.device=12,.inode=9}};
     struct desk_file_entry entries[DESK_FILE_ENTRIES];struct desk_list_item items[DESK_FILE_ENTRIES];
     char details[DESK_FILE_ENTRIES][32];uint64_t first[3],reordered[3];
     assert(!desk_listing_row_ids(input,3,first));
-    assert(first[0] && first[1] && first[0]!=first[1] && first[0]!=7 && first[1]!=7 && first[2]==9);
+    assert(first[0] && first[1] && first[0]!=first[1] && first[0]!=7 && first[1]!=7 && first[2] && first[2]!=first[0] && first[2]!=first[1]);
     assert(desk_listing_decode(entries,items,details,input,sizeof(input),3)==3);
     assert(!strcmp(entries[0].name,"fat") && !strcmp(entries[1].name,"usr") && items[0].id==first[0] && items[1].id==first[1]);
     struct desk_file_entry swap=input[0];input[0]=input[1];input[1]=swap;
     assert(!desk_listing_row_ids(input,3,reordered) && reordered[0]==first[1] && reordered[1]==first[0]);
-    input[2].inode=first[0];assert(!desk_listing_row_ids(input,3,reordered));
-    assert(reordered[0]!=first[0] && reordered[1]!=first[0] && reordered[2]==first[0]);
+    input[2].device++;
+    assert(!desk_listing_row_ids(input,3,reordered) && reordered[2]!=first[2]);
+    input[2].inode=7;
+    assert(!desk_listing_row_ids(input,3,reordered) && reordered[0]!=reordered[2] && reordered[1]!=reordered[2]);
+    input[2].device=0;
+    assert(desk_listing_decode(entries,items,details,input,sizeof(input),3)<0);
+    input[2].device=13;
     strcpy(input[1].name,input[0].name);assert(desk_listing_decode(entries,items,details,input,sizeof(input),3)<0);
     strcpy(input[1].name,"fat");input[1].inode=0;assert(desk_listing_decode(entries,items,details,input,sizeof(input),3)<0);
     struct desk_file_entry many[DESK_FILE_ENTRIES],reverse[DESK_FILE_ENTRIES];
     struct { uint64_t before,ids[DESK_FILE_ENTRIES],after; } a={.before=41,.after=43},b={.before=47,.after=53};
     for(unsigned i=0;i<DESK_FILE_ENTRIES;i++) {
-        many[i]=(struct desk_file_entry){.inode=7};
+        many[i]=(struct desk_file_entry){.device=12,.inode=7};
         snprintf(many[i].name,sizeof(many[i].name),"item-%03u",i);
     }
     for(unsigned i=0;i<DESK_FILE_ENTRIES;i++) reverse[i]=many[DESK_FILE_ENTRIES-1-i];

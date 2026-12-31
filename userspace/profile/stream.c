@@ -36,7 +36,7 @@ int profile_stream_stat(profile_stream_handle h,struct profile_stream_info *out)
 int profile_stream_sync(profile_stream_handle h){return (int)call(SRV_FILE_STREAM_SYNC,h,NULL,NULL,0,0,0);}
 int profile_stream_close(profile_stream_handle h){return (int)call(SRV_FILE_STREAM_CLOSE,h,NULL,NULL,0,0,0);}
 int profile_stream_publish(const char *source,const char *destination,const struct profile_stream_info *expected){
-    struct srv_file_change request={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(request),.operation=SRV_FILE_RENAME,.expected_inode=expected->inode,.expected_size=expected->size,.expected_mtime=expected->mtime,.expected_type=0,.path=source,.destination=destination};
+    struct srv_file_change request={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(request),.operation=SRV_FILE_RENAME,.expected_device=expected->dev,.expected_inode=expected->inode,.expected_size=expected->size,.expected_mtime=expected->mtime,.expected_type=0,.path=source,.destination=destination};
     if(srv_file_change(&request)!=0){errno=EIO;return -1;}return 0;
 }
 #endif
