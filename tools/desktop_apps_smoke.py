@@ -44,9 +44,11 @@ def main():
     guides.add_argument("--air72-usb-guide",action="store_true",help="Check the USB guide in Text")
     guides.add_argument("--air72-usb-writes",action="store_true",help="Check the write trial guide in Text")
     guides.add_argument("--air72-sleep",action="store_true",help="Check the attended lid guide in Text")
+    guides.add_argument("--air72-lid",action="store_true",help="Check the short AC lid guide in Text")
     args=parser.parse_args()
-    guide=args.air72_sleep or args.air72_guide or args.air72_usb_guide or args.air72_usb_writes
-    out=root/"build/review"/("air72-sleep" if args.air72_sleep else "air72-usb-writes" if args.air72_usb_writes else "air72-usb-guide" if args.air72_usb_guide else "air72-guide" if guide else "desktop-apps")
+    sleep_guide=args.air72_lid or args.air72_sleep
+    guide=sleep_guide or args.air72_guide or args.air72_usb_guide or args.air72_usb_writes
+    out=root/"build/review"/("air72-lid" if args.air72_lid else "air72-sleep" if args.air72_sleep else "air72-usb-writes" if args.air72_usb_writes else "air72-usb-guide" if args.air72_usb_guide else "air72-guide" if guide else "desktop-apps")
     out.mkdir(parents=True,exist_ok=True)
     output=b"";consumed=0
     port=choose_port(30001,38000)
@@ -57,12 +59,15 @@ def main():
         if guide:
             from hardware_boot import add_home_guide, AIR72_HOME_GUIDE, AIR72_USB_GUIDE, AIR72_SLEEP_GUIDE
             content=AIR72_SLEEP_GUIDE if args.air72_sleep else AIR72_USB_GUIDE if args.air72_usb_guide else AIR72_HOME_GUIDE
+            if args.air72_lid:
+                from hardware_boot import AIR72_LID_GUIDE
+                content=AIR72_LID_GUIDE
             if args.air72_usb_writes:
                 from hardware_boot import AIR72_USB_WRITE_GUIDE
                 content=AIR72_USB_WRITE_GUIDE % b"SR123456.TXT"
             ram=tmp/"guide.tar"
             shutil.copyfile(root/"build/initramfs.tar",ram)
-            add_home_guide(ram,content,sleep=args.air72_sleep)
+            add_home_guide(ram,content,sleep=sleep_guide)
         iso=build_iso(str(root),str(tmp),1280,800,os.environ.copy(),initramfs_path=ram)
         command=["qemu-system-x86_64","-M","q35","-m","512M","-cdrom",str(iso),"-boot","d",
             "-drive",f"if=none,id=disk,file={tmp/'disk.exfat'},format=raw",
@@ -125,7 +130,7 @@ def main():
                 wait(b"srv> ",100)
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 if guide:
-                    wait(b"deskd: opening Home sleep checklist" if args.air72_sleep else b"deskd: opening Home hardware checklist")
+                    wait(b"deskd: opening Home sleep checklist" if sleep_guide else b"deskd: opening Home hardware checklist")
                     wait(b"desktools: starting role=text")
                     # The first window commit can precede the asynchronous read.
                     wait(b"file-result role=text op=1 status=0 bytes="+str(len(content)).encode())

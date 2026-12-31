@@ -821,6 +821,22 @@ FIRST BOOT
 """
 
 
+AIR72_LID_GUIDE = b"""MacBook Air   /   Quick lid check
+
+Keep the charger and workspace USB attached.
+Wait for Wi-Fi to show Connected, then close its menu.
+
+1. Close the lid for five seconds. Open it.
+2. Check this window and move the pointer.
+   Wi-Fi should still show Connected.
+3. Repeat steps 1 and 2 once.
+
+If the screen stays dark, press Escape and report it.
+Leave Wi-Fi connected. To finish, choose
+SrvrOS > Return to console.
+"""
+
+
 AIR72_SLEEP_GUIDE = b"""MacBook Air connected idle
 Keep the workspace USB connected. Start on AC.
 
@@ -2623,7 +2639,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-sleep", *AIR72_PREFLIGHT_MODES, "desktop-usb-guide", "desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files", "desktop-usb-writes", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-sleep", "desktop-lid", *AIR72_PREFLIGHT_MODES, "desktop-usb-guide", "desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files", "desktop-usb-writes", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3767,7 +3783,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
             air_bcm4360 = "desktop"
         if air_bcm4360:
-            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-sleep", *AIR72_PREFLIGHT_MODES, "desktop-usb-guide", "desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files", "desktop-usb-writes") else air_bcm4360
+            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-sleep", "desktop-lid", *AIR72_PREFLIGHT_MODES, "desktop-usb-guide", "desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files", "desktop-usb-writes") else air_bcm4360
             prefix = AIR_BCM4360_MODES[profile][0]
             kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
             if air_bcm4360=="desktop-usb-writes":
@@ -3852,6 +3868,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 copy_sparse_image(source, target / name)
                 if air_bcm4360 in AIR72_PREFLIGHT_MODES:
                     add_air72_preflight(target / name, air_bcm4360)
+                elif air_bcm4360 == "desktop-lid":
+                    add_home_guide(target / name, AIR72_LID_GUIDE, sleep=True)
                 elif air_bcm4360 in ("desktop-guide", "desktop-sleep"):
                     add_air72_home_guide(target / name, sleep=air_bcm4360 == "desktop-sleep")
                 elif air_bcm4360 in ("desktop-ssd-rw", "desktop-ssd-files"):
@@ -4481,6 +4499,9 @@ def main():
     bcm_group.add_argument(bcm4360_option("s3-arm"), dest="air_bcm4360",
                            action="store_const", const="s3-arm",
                            help="Park USB writes and test two reversible Air7,2 EC and GPE lid wake cycles while awake")
+    bcm_group.add_argument(bcm4360_option("desktop-lid"), dest="air_bcm4360",
+                           action="store_const", const="desktop-lid",
+                           help="Check two short lid closures on AC in Air7,2 Home using connected idle")
     bcm_group.add_argument(bcm4360_option("desktop-sleep"), dest="air_bcm4360",
                            action="store_const", const="desktop-sleep",
                            help="Check connected idle on AC and battery in Air7,2 Home")

@@ -719,7 +719,7 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "desktop-sleep", "desktop-profiles", "desktop-profiles-guide", "check", "power"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "desktop-sleep", "desktop-lid", "desktop-profiles", "desktop-profiles-guide", "check", "power"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
@@ -1393,6 +1393,18 @@ class InstallTests(unittest.TestCase):
                 self.assertNotIn("Home-check.txt",image.getnames())
             with self.assertRaises(ValueError):
                 boot.add_air72_home_guide(sleep/"initramfs.tar")
+            lid = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-lid")
+            self.assertNotEqual(lid, sleep)
+            self.assertEqual(boot.verify(lid)["config_version"], boot.verify(ordinary)["config_version"])
+            self.assertEqual((lid/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())
+            self.assertIsNone(boot.air72_preflight_mode(lid/"initramfs.tar"))
+            with tarfile.open(lid/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Sleep-check.txt").read(), boot.AIR72_LID_GUIDE)
+                self.assertEqual(image.getmember("Sleep-check.txt").mode, 0o444)
+                self.assertNotIn("Home-check.txt", image.getnames())
+                self.assertNotIn("Home-ssd-rw", image.getnames())
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(lid/"initramfs.tar", "s3-entry")
             survey = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-preflight")
             self.assertEqual(boot.verify(survey)["config_version"], boot.verify(ordinary)["config_version"])
             rehearsal = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-rehearse")

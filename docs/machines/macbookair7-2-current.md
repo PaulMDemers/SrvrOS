@@ -5,6 +5,15 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
+**December 31, quick desktop lid check.** The next attended check
+uses [ordinary Wi-Fi Home](../testing.md#air-bcm4360-in-ordinary-home) with
+`--air-bcm4360-desktop-lid`. Only the RAM checklist differs from
+the regular desktop. Keep AC and the workspace attached. Verify
+two five-second lid closures and spontaneous returns to the same
+window, a responsive pointer and Wi-Fi. Require fresh lid samples
+and a repaint after each open. Escape is a recovery path. Record
+this separately from S3 and the sustained battery trial.
+
 **December 31, two S3 wakes passed on each of two boots.** The operator
 confirmed all four wakes on release `cdbf89dcbb60f039` from `5488ed0dc`.
 Both boots used the same image and profile, AC power, an open lid,
@@ -24,9 +33,9 @@ for MEI memory decode and bus mastering and SMBus I/O decode
 (`0x4040`). All 40 archive hashes, both Ubuntu returns, the installed
 release and recovery `ae7b5048c0683033` verified.
 
-**Next check.** Exercise typing, trackpad motion and audible playback
-after each wake. The input workers and audio codec resumed in both
-trials. Longer sequences in one boot remain untested. Ordinary lid
+**S3 coverage.** Typing, trackpad motion and audible playback after
+each firmware wake remain open. The input workers and audio codec
+resumed in both trials. Longer sequences in one boot remain untested. Ordinary lid
 closure still uses connected idle. Battery S3 and lid wake remain open.
 
 **December 31 retained MEI permission change.** Release
