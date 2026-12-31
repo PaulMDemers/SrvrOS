@@ -3,6 +3,36 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Identity-preserving document handoffs
+
+2026-12-31. Local OS and Apps changes over OS `5b2352d9b`, Apps
+`a530811d6`, UI `85cc018b3` and ports `5e4a42051` on
+`device/macbookair7-1/document-handoffs`. Desktop launches, running
+services, Open With, default handlers and file drops carry the selected
+device and inode. Receivers recheck the opened object. Independently
+issued GTK and Qt file chooser replies still carry paths. Handlers
+that ignore the startup tag get only the launcher's preflight check.
+
+The desktop host suite, launcher and lifecycle tests, GTK document
+checks and documentation checks passed. Rebuilt the live ISO and
+installation image. Stopped a full Qt library rebuild after SDK staging.
+Used Ninja's generated compile and link commands for the editor and
+viewer with the existing native Qt libraries. Rebuilt the GTK editor
+and the bridge. No physical boot.
+
+QEMU on disposable images passed saved handler choices, GTK and Qt
+drops, unsaved replacement cancellation, multiple marked files and PNG
+viewer checks. GTK saves replace the original inode. The first Open With
+run exposed a stale Files row. The updated check verifies its rejection,
+refreshes and reselects before reopening. Find opened a content match
+in Text and revealed its parent in Files. Guest fsck and offline
+allocation checks passed on the search fixture. The profile-free
+Open With test passed too. The lifecycle fixture routed documents to
+running Text and Preview processes and retained unsaved sibling edits.
+The Sketch test verified drawing pixels, saved BMPs and the handoff
+from Preview to Sketch. SrvrApps merge `cfd3576dd00` has the same tree
+as the tested application changes in `a40708b350d`.
+
 ## Desktop file identity
 
 2026-12-30 to 2026-12-31. Guest checks used the file identity changes

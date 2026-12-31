@@ -1,4 +1,5 @@
 #include <srvros/desk_app.h>
+#include <srvros/desk_handoff.h>
 #include <srvros/app_bundle.h>
 #include <srvros/desk_preferences.h>
 #include <srvros/desk_connection.h>
@@ -184,12 +185,14 @@ int desk_app_cancel_close(struct desk_app *a) {
     if(a->opening || a->closing || a->closed)return -1;
     struct desk_packet p=desk_packet_new(DESK_CANCEL_CLOSE);p.window=a->window;return desk_send(a->server,&p);
 }
-static int launch_request(struct desk_app *a,unsigned application,unsigned intent,const char *path) {
+static int launch_request(struct desk_app *a,unsigned application,unsigned intent,const char *path,struct desk_file_identity identity) {
+    if(!path || !desk_identity_valid(identity) || (identity.device && path[0]!='/'))return -1;
     size_t length=strlen(path)+1;
     if(!a->server || a->opening || a->closing || a->closed || length>160) return -1;
     for(size_t offset=0;offset<length;) {
         struct desk_packet p=desk_packet_new(DESK_LAUNCH);p.window=a->window;
         size_t n=length-offset;if(n>sizeof(p.text)) n=sizeof(p.text);
+        desk_handoff_set(&p,identity);
         p.value=application;p.surface=intent;p.serial=offset;p.height=n;p.width=offset+n==length;
         memcpy(p.text,path+offset,n);
         if(desk_send(a->server,&p)) return -1;
@@ -198,20 +201,29 @@ static int launch_request(struct desk_app *a,unsigned application,unsigned inten
     return 0;
 }
 int desk_app_launch(struct desk_app *a,unsigned application,const char *path) {
+    return desk_app_launch_file(a,application,path,(struct desk_file_identity){0});
+}
+int desk_app_launch_file(struct desk_app *a,unsigned application,const char *path,struct desk_file_identity identity) {
     if(application<1 || application>DESK_APP_COUNT) return -1;
-    return launch_request(a,application,0,path);
+    return launch_request(a,application,0,path,identity);
 }
 int desk_app_launch_bundle(struct desk_app *a,const char *path) {
     if(path[0]!='/' || !srv_bundle_named(path)) return -1;
-    return launch_request(a,0,0,path);
+    return launch_request(a,0,0,path,(struct desk_file_identity){0});
 }
 int desk_app_drop_document(struct desk_app *a,const char *path,unsigned serial) {
-    if(!serial || !path || path[0]!='/')return -1;
-    return launch_request(a,serial,DESK_LAUNCH_DOCUMENT_DROP,path);
+    return desk_app_drop_selection(a,path,serial,(struct desk_file_identity){0});
 }
 int desk_app_open_document(struct desk_app *a,const char *path,int choose_handler) {
+    return desk_app_open_selection(a,path,choose_handler,(struct desk_file_identity){0});
+}
+int desk_app_drop_selection(struct desk_app *a,const char *path,unsigned serial,struct desk_file_identity identity) {
+    if(!serial || !path || path[0]!='/')return -1;
+    return launch_request(a,serial,DESK_LAUNCH_DOCUMENT_DROP,path,identity);
+}
+int desk_app_open_selection(struct desk_app *a,const char *path,int choose_handler,struct desk_file_identity identity) {
     if(!path || path[0]!='/')return -1;
-    return launch_request(a,0,choose_handler?DESK_LAUNCH_DOCUMENT_CHOOSE:DESK_LAUNCH_DOCUMENT_OPEN,path);
+    return launch_request(a,0,choose_handler?DESK_LAUNCH_DOCUMENT_CHOOSE:DESK_LAUNCH_DOCUMENT_OPEN,path,identity);
 }
 int desk_app_preferences(struct desk_app *a,const struct desk_preferences *preferences,unsigned mask) {
     if(!a->server || a->opening || a->closing || a->closed || !preferences || !mask || (mask&~DESK_PREF_ALL)) return -1;
@@ -457,10 +469,12 @@ int desk_open_document_receive(struct desk_open_document *r,const struct desk_pa
     if(!r || !p || p->type!=DESK_OPEN_DOCUMENT || !p->input_serial || r->reply_pending || r->ready)return 0;
     if(!p->serial) {
         if(p->input_serial<=r->last_request || r->request)return 0;
+        r->identity=desk_handoff_get(p);
         r->request=p->input_serial;r->length=0;r->reply.window=p->window;
     }
     if(p->input_serial!=r->request)return 0;
-    if(p->window!=r->reply.window || p->serial!=r->length || !p->height || p->height>sizeof(p->text) ||
+    if(!desk_identity_valid(r->identity) || !desk_identity_equal(r->identity,desk_handoff_get(p)) ||
+       p->window!=r->reply.window || p->serial!=r->length || !p->height || p->height>sizeof(p->text) ||
        p->height>sizeof(r->path)-r->length || p->width>1) {
         desk_open_document_finish(r,0);return -1;
     }

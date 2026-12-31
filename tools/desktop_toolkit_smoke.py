@@ -82,6 +82,15 @@ def exercise_documents(qmp, wait, shortcut, shot, editor, live):
         shot(f'{name}-document-{key}')
         shortcut('meta_l-w')
         wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
+        # GTK publishes a sibling over the old file. The original Files
+        # selection must not follow the replacement into Open With.
+        if key == 'g':
+            shortcut('ctrl-shift-o')
+            wait(b'desktools: refused stale file selection', 10)
+            shot('stale-selection')
+        qmp.key('f5')
+        wait(b'files-location path=/fat/assoc ')
+        type_text('notes')
 
     shortcut('meta_l-spc')
     wait(b'launcher opened')
@@ -275,6 +284,10 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
         return
 
     for name, key in [('GtkEditor', 'g'), ('QtEditor', 'q')]:
+        if key == 'q':
+            # Re-list after GTK replaced the file with its saved version.
+            qmp.key('f5')
+            wait(b'files-location path=/fat/assoc ')
         launch(name.lower().replace('editor', ' editor'))
         pid = editor(name)
         # In the standard 1280x800 layout Files is at (56,88), followed

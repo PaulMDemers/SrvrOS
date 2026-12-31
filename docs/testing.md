@@ -2115,6 +2115,19 @@ and apps in the rebuilt image, run `tools/desktop_apps_smoke.py`,
 and `tools/desktop_capture_smoke.py` separately through
 `tools/host-env.sh python3` on disposable disks.
 
+For application handoffs include `test-desk-launch-owner`,
+`test-lifecycle-wait` and `test-document-dialog`. Check the full
+159-byte path, split requests with switched devices, partial pairs,
+a refused service request, replacement before launch and two dropped
+files with the same inode on different devices. Rebuild with the
+toolkits enabled. Run `tools/desktop_toolkit_smoke.py` separately with
+`--documents`, `--live-documents`, `--drops`, `--drag-data` and
+`--viewer` for handler selection, saved replacements, unsaved work,
+a batch split between existing and new processes and PNG pixels.
+Use `tools/desktop_lifecycle_smoke.py --generated-fixture --open-with`
+for running Text and Preview services and `tools/desktop_sketch_smoke.py`
+for Edit in Sketch.
+
 The [installed disk test](disk-installation.md#testing-installed-disks)
 covers clean offline additions and additions followed by rollback.
 

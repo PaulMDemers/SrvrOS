@@ -6,6 +6,7 @@ static int started,poll_result,spawn_fail,launched,child_mode,close_calls,retire
 static struct { struct desk_search_header header;struct desk_search_entry entries[3]; } payload;
 static unsigned changed_device;
 long srv_stat(const char *path,struct srv_stat *st) {
+    if(!strcmp(path,"/fat/home")) {*st=(struct srv_stat){.device=9,.inode=11,.type=1};return 0;}
     for(unsigned i=0;i<payload.header.count;i++) {
         const struct desk_search_entry *e=&payload.entries[i];
         if(strcmp(e->path,path)) continue;
@@ -17,7 +18,9 @@ long srv_stat(const char *path,struct srv_stat *st) {
 long srv_ticks(void) { return 42; }
 long srv_sleep_ticks(uint64_t ticks) { assert(ticks==1);return 0; }
 void srv_puts(const char *s) { (void)s; }
-int desk_app_launch(struct desk_app *window,unsigned application,const char *path) { assert(window==&app.window);launched++;launch_app=application;strcpy(launch_path,path);return 0; }
+int desk_app_launch_file(struct desk_app *window,unsigned application,const char *path,struct desk_file_identity identity) {
+    struct srv_stat st;assert(!srv_stat(path,&st) && identity.device==st.device && identity.inode==st.inode);
+     assert(window==&app.window);launched++;launch_app=application;strcpy(launch_path,path);return 0; }
 int desk_command_job_init(struct desk_command_job *j,char *o,size_t n) { *j=(struct desk_command_job){.reader=-1,.output=o,.capacity=n};o[0]=0;return 0; }
 int desk_command_job_start(struct desk_command_job *j,const char *path,char *const argv[],uint64_t now,uint64_t timeout) {
     assert(timeout==60000000 && !strcmp(path,"/fat/bin/deskfind-worker") && argv[3] && (!argv[4] || (!strcmp(argv[4],"1") && !argv[5])));child_mode=argv[4]!=NULL;if(spawn_fail) return -1;

@@ -130,6 +130,16 @@ static void advanced(int pair[2]) {
 /* Queue one reply in advance so the synchronous client can be exercised
  * without a compositor, another thread or any document I/O. */
 int main(void) {
+    int files[2];assert(!pipe(files));
+    struct editor_document record={.path="/fat/note",.identity={UINT64_MAX,17}};
+    struct editor_drop drop={0};
+    assert(write(files[1],&record,17)==17 && editor_drop_read(&drop,files[0])==0);
+    assert(write(files[1],(char *)&record+17,sizeof(record)-17)==sizeof(record)-17);
+    assert(editor_drop_read(&drop,files[0])==1 && !strcmp(drop.document.path,record.path));
+    assert(desk_identity_equal(drop.document.identity,record.identity));
+    record.identity.device=0;
+    assert(write(files[1],&record,sizeof(record))==sizeof(record) && editor_drop_read(&drop,files[0])<0);
+    close(files[0]);close(files[1]);
     int sizes[2];
     assert(!pipe(sizes));
     unsigned char burst[] = {16, 20};

@@ -186,9 +186,24 @@ before submitting a guarded publication. Under the namespace gate the
 kernel rechecks device, inode, size and modification time, or requires
 the destination to be absent. Guarded unlink uses regular unlink
 semantics so a reader can finish after temporary-file cleanup.
-The Files delete action retains its busy-file refusal. Path-based app
-launches and toolkit dialog replies still resolve the name again in
-the receiving process.
+The Files delete action retains its busy-file refusal.
+
+Use `desk_app_launch_file`, `desk_app_open_selection` or
+`desk_app_drop_selection` for a document selected from a listing.
+Each LAUNCH or OPEN_DOCUMENT fragment repeats the device in generation
+and the low and high 32 bits of the inode in x and y. Reject incomplete
+or inconsistent pairs. A zero pair retains path-only behavior.
+An existing service receives the snapshot in `desk_open_document`.
+A new process receives the same path argument and, for a bound request,
+`SRVROS_DOCUMENT_ID` (16 lowercase hex digits each for device and inode).
+Use `desk_identity_parse` for that startup path only. Compare the pair
+against the opened descriptor before reading. A successful launcher
+check alone cannot detect replacement between launch and open.
+
+Rebuild the launcher, clients and Wayland bridge together. The pair
+identifies a live object and cannot detect edits in place. Standalone
+toolkit dialog replies and handlers that ignore the startup tag still
+resolve paths independently.
 
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.

@@ -31,6 +31,7 @@ static void reset(void) {
 }
 static void response(unsigned status,unsigned w,unsigned h) {
     struct desk_image_response r={.magic=DESK_IMAGE_MAGIC,.id=job.request.id,.status=status,.width=w,.height=h,.length=w*h*4,.checksum=DESK_IMAGE_HASH_INITIAL};
+    if(!status && job.request.operation==DESK_IMAGE_DECODE)r.file=(struct desk_wallpaper_file){11,300,20,12};
     assert(r.length+sizeof(r)<=sizeof(wire));for(unsigned i=0;i<r.length;i++) wire[sizeof(r)+i]=(unsigned char)(i*17);
     r.checksum=desk_image_hash(r.checksum,wire+sizeof(r),r.length);memcpy(wire,&r,sizeof(r));wire_size=sizeof(r)+r.length;
 }
@@ -39,6 +40,8 @@ int main(void) {
     desk_image_job_init(&job);reset();char path[160]="/fat/sample.png";
     assert(!desk_image_job_start(&job,path,0));path[5]='X';assert(!strcmp(job.request.path,"/fat/sample.png"));assert(desk_image_job_start(&job,"/fat/other",0)<0);
     response(0,191,127);assert(finish()==1 && job.ready && !job.busy);uint32_t *pixels=desk_image_job_take(&job);assert(pixels && !job.pixels && !job.ready);assert(!memcmp(pixels,wire+sizeof(job.response),191*127*4));desk_image_pixels_release(pixels,191,127);assert(!desk_image_job_take(&job));
+    reset();assert(!desk_image_job_start(&job,"/fat/image",0));job.request.file.device=13;job.request.file.inode=11;
+    response(0,2,2);assert(finish()==-1 && !job.pixels);
     reset();assert(!desk_image_job_start(&job,"/fat/absent",0));response(DESK_IMAGE_NOT_FOUND,0,0);assert(finish()==1 && job.response.status==DESK_IMAGE_NOT_FOUND && !desk_image_job_take(&job));
     reset();assert(!desk_image_job_start_operation(&job,"/fat/image",0,DESK_IMAGE_IMPORT_WALLPAPER));
     response(0,2,2);((struct desk_image_response *)wire)->wallpaper=DESK_WALLPAPER_CUSTOM_FIRST;

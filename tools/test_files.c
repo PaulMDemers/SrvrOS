@@ -26,7 +26,8 @@ long srv_stat(const char *path,struct srv_stat *st) {
 static unsigned started,launched,clipboard_id,cancels;
 static unsigned bundle_launches,document_requests,drop_requests;
 static const char *requested_path="/fat/notes.txt";
-int desk_app_drop_document(struct desk_app *app,const char *path,unsigned serial) {
+int desk_app_drop_selection(struct desk_app *app,const char *path,unsigned serial,struct desk_file_identity identity) {
+    assert(identity.device==12 && identity.inode==(drop_requests==2?8:5));
     assert(app==&t.window && (serial&DESK_DROP_SERIAL)==42);
     assert(!strcmp(path,drop_requests==2?"/fat/Alpha":"/fat/notes.txt"));
     assert((serial>>DESK_DROP_SHIFT)==(drop_requests==1));
@@ -35,7 +36,8 @@ int desk_app_drop_document(struct desk_app *app,const char *path,unsigned serial
 int desk_app_launch_bundle(struct desk_app *app,const char *path) {
     assert(app==&t.window && !strcmp(path,"/fat/Sketch.app"));bundle_launches++;return 0;
 }
-int desk_app_open_document(struct desk_app *app,const char *path,int choose_handler) {
+int desk_app_open_selection(struct desk_app *app,const char *path,int choose_handler,struct desk_file_identity identity) {
+    assert(identity.device==12 && identity.inode);
     assert(app==&t.window && choose_handler && !strcmp(path,requested_path));
     assert(!t.modal);document_requests++;return 0;
 }
@@ -65,6 +67,10 @@ void tool_layout(struct tool *p) {
     if(p->prompt_mode) desk_prompt_configure(&p->prompt,(struct desk_rect){0,0,720,480});
     if(p->modal) desk_dialog_configure(&p->dialog,(struct desk_rect){0,0,720,480});
     desk_ui_layout_changed(&p->ui);
+}
+int desk_app_launch_file(struct desk_app *window,unsigned application,const char *path,struct desk_file_identity identity) {
+    assert(window==&t.window && identity.device==12 && identity.inode);
+    tool_launch(&t,application,path);return 0;
 }
 void tool_launch(struct tool *p,int application,const char *path) { (void)p;assert((unsigned)application==expected_app && !strcmp(path,expected_path));launched++; }
 void tool_clipboard_action(struct tool *p,struct desk_action a) { (void)p;clipboard_id=a.id; }

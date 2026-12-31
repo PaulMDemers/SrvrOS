@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <srvros/desk_handoff.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -311,10 +312,13 @@ static void application_lifecycle(void) {
     desk_application_closed(&a,1);assert(desk_application_close_next(&a,2));
     desk_application_cancel_quit(&a,2);assert(!a.quitting && !a.closing_window);
     struct desk_open_document r={0};struct desk_packet p=desk_packet_new(DESK_OPEN_DOCUMENT);
+    struct desk_file_identity identity={UINT64_MAX,UINT64_C(0xfedcba9887654321)};
+    desk_handoff_set(&p,identity);
     p.window=7;p.input_serial=10;p.height=88;memset(p.text,'x',88);p.text[0]='/';
     assert(!desk_open_document_receive(&r,&p));
     p.serial=88;p.height=42;p.width=1;memset(p.text,'y',41);p.text[41]=0;
     assert(desk_open_document_receive(&r,&p)==1 && r.ready && strlen(r.path)==129);
+    assert(desk_identity_equal(r.identity,identity));
     struct desk_packet newer=p;newer.serial=0;newer.input_serial=11;
     assert(!desk_open_document_receive(&r,&newer) && r.request==10);
     desk_open_document_finish(&r,1);assert(r.reply_pending && r.reply.window==7 && r.reply.serial==10 && !r.reply.value);
@@ -327,6 +331,13 @@ static void application_lifecycle(void) {
     assert(!desk_open_document_receive(&r,&p));p.serial=99;
     assert(desk_open_document_receive(&r,&p)==-1 && r.reply_pending);
     desk_open_document_tick(&r,42);
+    p.input_serial=13;p.serial=0;p.width=0;
+    assert(!desk_open_document_receive(&r,&p));
+    p.serial=3;p.height=1;p.width=1;p.text[0]=0;p.generation--;
+    assert(desk_open_document_receive(&r,&p)==-1 && r.reply_pending && !r.ready);
+    desk_open_document_tick(&r,42);
+    p.input_serial=14;p.serial=0;p.generation=0;
+    assert(desk_open_document_receive(&r,&p)==-1 && !r.ready);
     puts("desk-application: PASS sequential quit/cancel, owned path chunks, stale rejection, refusal and acknowledgement retry");
 }
 static void reserved_first_canvas(void) {
@@ -428,6 +439,13 @@ int main(void) {
     char path[160];memset(path,'a',159);path[0]='/';path[159]=0;
     int before=sends;assert(!desk_app_launch(&a,DESK_APP_TEXT,path) && sends==before+2 && last_sent.serial==88);
     assert(desk_app_launch(&a,99,path)<0);
+    struct desk_file_identity input={17,UINT64_MAX};
+    assert(!desk_app_launch_file(&a,DESK_APP_TEXT,path,input) && desk_identity_equal(desk_handoff_get(&last_sent),input));
+    assert(!desk_app_open_selection(&a,path,1,input) && desk_identity_equal(desk_handoff_get(&last_sent),input));
+    assert(!desk_app_drop_selection(&a,path,7,input) && desk_identity_equal(desk_handoff_get(&last_sent),input));
+    assert(!desk_app_open_document(&a,path,1) && !desk_handoff_get(&last_sent).device && !desk_handoff_get(&last_sent).inode);
+    assert(!desk_app_drop_document(&a,path,7) && !desk_handoff_get(&last_sent).device && !desk_handoff_get(&last_sent).inode);
+    input.device=0;assert(desk_app_launch_file(&a,DESK_APP_TEXT,path,input)<0);
     receive(DESK_CLOSE_REQUEST,2);assert(desk_app_poll(&a,&event)==1 && !a.closed);
     assert(!desk_app_cancel_close(&a) && last_sent.type==DESK_CANCEL_CLOSE);
     struct desk_menu_item menu[]={ {0,DESK_MENU_HEADING,"File",""},{1,0,"New","Ctrl-N"},{2,DESK_MENU_DISABLED,"Save","Ctrl-S"} };

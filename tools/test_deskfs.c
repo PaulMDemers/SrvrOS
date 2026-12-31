@@ -202,6 +202,8 @@ int main(void) {
     perform(&q,&r);assert(!r.status);
     worker_uid=0;sync_failure=0;
     q.operation=DESK_FILE_MKDIR;snprintf(q.path,sizeof(q.path),"%s/folder",dir);perform(&q,&r);assert(!r.status);
+    struct stat root;assert(!stat(dir,&root));
+    q.expected=(struct desk_file_identity){root.st_dev,root.st_ino};
     q.operation=DESK_FILE_LIST;strcpy(q.path,dir);perform(&q,&r);
     assert(!r.status && r.count==2 && r.length==2*sizeof(struct desk_file_entry) && !r.truncated);
     struct desk_file_entry *entries=(void *)output;int file=0,folder=0;
@@ -212,6 +214,9 @@ int main(void) {
     assert(file==1 && folder==1);
     assert(batch_calls==1 && !listing_dir); /* short batch already reached EOF */
     assert(native_directory_opens==1 && !legacy_directory_opens);
+    q.expected.device++;perform(&q,&r);
+    assert(r.status==DESK_FILE_CHANGED && !r.count && !r.length && batch_calls==1);
+    q.expected=(struct desk_file_identity){0};
     fail_directory_open=1;batch_calls=0;perform(&q,&r);
     assert(r.status==DESK_FILE_IO && !r.count && !r.length && !batch_calls && !listing_dir);
     fail_directory_open=0;
