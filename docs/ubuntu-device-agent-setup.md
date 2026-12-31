@@ -458,17 +458,25 @@ for the first percentage in the menu bar and System → Sensors.
 
 On battery, the menu bar shows power draw while it gathers readings
 for a remaining-time estimate. After one minute idle, Home dims the
-screen and lets integrated graphics idle between frames. Input or AC
-restores the selected brightness. To repeat the
-[Pro11,2 battery idle test](machines/macbookpro11-2.md#cpu-package-idle-power--29-december-2026),
-start on AC, wait for Ping OK, set brightness near 60% and unplug power.
-Leave the Mac dimmed for 45 seconds. Move the pointer and drag Text.
-Let the screen dim again. Wait 15 seconds, then reconnect power without
-touching the trackpad. Check that brightness returns and AC appears.
-Use Return to console and collect the session. Run
-`python3 tools/pro112_battery.py --processor SESSION/exit.log` to check
-both intervals. Omit `--processor` to compare draw before and during
-the first dim, including both screen and graphics savings.
+screen and lets integrated graphics idle between frames. Private
+Wi-Fi Home requests 1.2 GHz across all eight hardware threads and
+uses core C6 for idle waits. Input or AC restores the original
+frequency requests and selected brightness.
+
+To repeat the [Pro11,2 battery idle test](machines/macbookpro11-2.md#automatic-battery-idle--30-december-2026),
+start on AC, wait for Ping OK and the battery percentage, set brightness
+near 60% and unplug power. Wait 45 seconds after dimming. Move the
+pointer, check brightness and drag Text briefly. Let the screen dim
+again. Wait another 45 seconds and reconnect power without touching
+the keyboard or trackpad. Check that brightness returns and AC appears.
+Use Return to console and collect the session.
+
+Run `python3 tools/pro112_cpu.py SESSION/exit.log` to compare measured
+frequency, core C6 residency and draw across both dim periods and
+the active interval between them. Check the restored ratios for all
+eight threads. Use `python3 tools/pro112_battery.py SESSION/exit.log`
+to compare draw before and during the first dim, including the screen
+and graphics changes.
 
 [Pro11,2 lid sleep](machines/macbookpro11-2.md#lid-suspend-to-idle-in-unified-home--27-december-2026)
 uses suspend-to-idle. Keep the USB drive connected. For a repeat check,

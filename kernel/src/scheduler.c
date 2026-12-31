@@ -2060,6 +2060,9 @@ static void preidle_predict(void) {
 #ifdef SRVROS_AIR72_IDLE
 #include "air72_idle.inc"
 #endif
+#ifdef SRVROS_PRO112_CPU
+#include "../diagnostics/pro112_cpu.inc"
+#endif
 static void idle_step(void) {
     uint64_t flags=irq_save();
     if(has_ready_thread_except(current_thread)) {
@@ -2070,6 +2073,9 @@ static void idle_step(void) {
     if(boot_idle_step()) { irq_restore(flags);return; }
 #endif
     if(mwait_step()) { irq_restore(flags);return; }
+#ifdef SRVROS_PRO112_CPU
+    if(pc_idle_step()) { irq_restore(flags);return; }
+#endif
 #ifdef SRVROS_AIR71_CPU_WAKE
     if (air71_counting) preidle_predict();
 #endif

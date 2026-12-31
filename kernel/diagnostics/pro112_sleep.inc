@@ -20,6 +20,7 @@ static int sleep112_cycle(void) {
         return 0;
     }
 #ifdef SRVROS_PRO112_WIFI
+    pro112_cpu_dim(false);
     if (!pro112_wifi_sleep(true)) return 0;
 #endif
     if (!scheduler_s3_park()) return 0;

@@ -1,11 +1,13 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-29. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
+Updated 2026-12-30. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
 Two consecutive lid closes suspended Home to idle. Opening the lid resumed
-the same desktop and restored Wi-Fi each time.
+the same desktop and restored Wi-Fi each time. Private Wi-Fi Home also
+passed two consecutive automatic battery dim cycles with coordinated
+1.2 GHz requests, core C6 and restoration by input and AC.
 Edimax, Realtek and Netgear USB Wi-Fi passed their release checks through
 the same hub.**
 
@@ -13,6 +15,113 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Automatic battery idle · 30 December 2026
+
+**Verified on this Mac.** Release `b5995e42c0ea222b` at `fa3f46d98`
+uses the private Wi-Fi Home build with main through `1422097e0`, Apps
+`ad5f2b907`, UI `7ddcbd3e6` and Ports `5e4a42051`. The attended trial
+added only the checklist. Home parks the seven secondary threads,
+requests 1.2 GHz across all eight on battery dim and uses C6 for idle
+waits on the boot core. The policy follows each dim and restore.
+
+| Interval | Active MHz | Boot core C6 | Package W | Battery W |
+|---|---:|---:|---:|---:|
+| Dim until pointer input | 1200 | 90.51% | 6.00 | 17.90 |
+| Bright between dims | 3681 | 0% | 9.50 | 22.66 |
+| Dim until AC | 1200 | 89.79% | 6.01 | 17.91 |
+
+All eight frequency requests restored. The operator confirmed both
+brightness restores and smooth Text dragging. The three unused cores
+spent nearly the whole session in C6. Package C6 stayed at zero.
+The longest of 9,832 idle waits was 9,916 µs. All peers stopped and
+the maximum acknowledgement time was 23 µs. All three gateway probes
+returned, Home synced and released the workspace, the exit snapshot
+replayed and the installed recovery verified. Draw includes the screen,
+graphics and workload changes. These readings cover short intervals.
+
+For the hardware check follow the two-cycle procedure in the
+[Ubuntu device guide](../ubuntu-device-agent-setup.md) and run
+`python3 tools/pro112_cpu.py SESSION/exit.log`. The earlier timed
+comparisons below remain reproducible with the same reader.
+
+**Coordinated scaling verified on hardware.** Release `18bffd9e7fabe72b`
+at `a33ccc3a5` delivered 3668 MHz initially and 1197, 1200 and 1200 MHz
+while scaled. C6 residency reached 90.60% on the boot core. Package
+draw in that phase was 5.97 W and battery draw was 17.89 W, compared
+with 6.67 W and 18.69 W for the same phase with CPU0-only requests
+and seven parked threads. All eight ratios restored from 12 to 37.
+All peers stopped, the longest response was 22 µs and the exit
+snapshot replayed. Brightness restore and dragging were confirmed.
+
+### Deep core idle and coordinated clock requests · 30 December 2026
+
+**Core C6 verified in the private trial.** Release `a026d0b6dbd0fa6d`
+at `68fb6f2d3` parked all seven peers and restored the original CPU0
+request. All seven replied and stopped, with 22 µs maximum acknowledgement
+time. The three unused cores spent nearly 100% of the session in C6.
+The boot core reached 92.48% C3 then 92.69% C6 in their respective
+35-second windows. Package C3/C6 residency remained zero. In the C6
+window package draw was 6.67 W and whole-machine draw was 18.69 W,
+down from 9.28 W and 20.81 W on the CPU0-only trial. Active frequency
+was still 3666–3700 MHz. Input restored brightness, Text dragged smoothly,
+Wi-Fi answered all three gateway checks, the exit log replayed and the
+installed recovery verified.
+
+**Previous comparison on draft #804.** Hold the four intervals, graphics, periodic
+wake, firmware settings and source base fixed. Test whether a 1.2 GHz
+request on all eight logical CPUs lowers measured active frequency.
+Coordinate through the private AP mailbox and CPU0 policy callbacks.
+Verify local readbacks, restore on completion or cancellation and
+recheck on teardown. Scope covers the peer assembly, policy, host tests
+and log reader. No AP performance writes in virtual guests. Keep the
+same pin set for comparison, separate from exFAT and compiler work on
+main through `95e018f3f`. Retain `a026d0b6dbd0fa6d` in the local
+archive and `b9104e58fb899f42` as the boot recovery.
+
+### CPU frequency and deeper idle · 29 December 2026
+
+**CPU0 alone had no effect.** Release `1cbff7c074e715d6` at `ae42dd891`
+completed all four phases. The ratio request changed from 37 to 12 and
+back. Active MHz were 3471, 3470, 3472 and 3472. Package draw was
+9.33, 9.28, 9.30 and 9.28 W. C3 and C6 residency stayed at zero despite
+3491 and 3497 waits. Longest wait was 9649 µs. The operator confirmed
+brightness restore and smooth dragging. The exit snapshot verified,
+Wi-Fi retired and recovery remained intact.
+
+**Previous trial design.** Keep the same source baseline and four phases to test
+whether other hardware threads block the change. Use a separate Pro11,2
+ELF using the existing ECAM MP request, private AP stacks, the existing AP entry
+and bounded mailbox protocol. Check all eight APIC IDs. Park IDs 1–7
+using monitored C6 waits, measure residency and require terminal
+acknowledgements. No scheduling or frequency writes on secondary threads.
+Use a virtual smoke test for startup and retirement. Ordinary Home
+keeps its existing AP startup behavior. Scope covers the diagnostic link,
+AP assembly, Home hooks, explicit staging and CPU log reader on PR #804.
+Upstream through `493af53cb` concerns exFAT, separate from this comparison.
+
+On `546ec1346` with Apps `ad5f2b907`, UI `7ddcbd3e6`
+and Ports `20aa037c4`, measure the effect of a lower CPU0 performance
+request and then C3 and C6 idle hints on the same dimmed desktop.
+The last build sampled about 3.47 GHz while active. On this i7-4870HQ,
+Ubuntu exposes 800–3700 MHz and C3/C6 via MWAIT 0x10/0x20.
+CPUID signature 0x40661 and leaf 5 (64, 64, 3, 0x42120) were captured
+locally. The last two dimmed windows averaged 9.24 and 9.34 W package.
+
+Limit changes to an explicitly marked private Home trial. Use the
+Pro11,2 dim and restore callbacks and a private scheduler object. Run
+35 seconds each at the initial ratio with HLT, 1.2 GHz requested with
+HLT, then that request with C3 and C6. Check actual APERF/MPERF,
+package energy, battery drain and hardware residency separately.
+Keep the periodic wake timer, firmware limits, CPU voltages, other
+processors, fan policy and display timing unchanged. Restore the
+original ratio on completion, activity, AC, lid sleep or exit. Stop
+on unsupported capabilities, unexpected readback or wake failure.
+
+Start on AC with USB, saved Wi-Fi and the internal display. Unplug,
+leave the Mac untouched through dimming and 150 more seconds, check
+pointer response, reconnect AC and use Return to console. Keep
+`17859b8f653e0bd1` and recovery `b9104e58fb899f42`.
 
 ### CPU package idle power · 29 December 2026
 

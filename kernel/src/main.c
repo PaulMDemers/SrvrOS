@@ -4806,6 +4806,12 @@ void kmain(void) {
     bool home112=pro112_wake_recipe(cmdline) &&
         (full112 || cmdline_has_token(cmdline,"srvros.pro112-interactive=home"));
     if (home112) {
+#ifdef SRVROS_PRO112_WIFI
+        if (!pro112_peers_rehearse()) {
+            console_write("Pro11,2 peer rehearsal failed\n");
+            halt_forever();
+        }
+#endif
         if (timer_running && !workspace_active()) {
             workspace_boot(cmdline);
             if (workspace_active()) home112_hold=workspace_mount_hold_acquire();
@@ -4823,6 +4829,10 @@ void kmain(void) {
                 home112_logged=workspace_log_start_pro112_home();
                 /* Existing gated, read-only package energy and CPU0 counters. */
                 power_init();
+#ifdef SRVROS_PRO112_WIFI
+                if (home112_logged && !wifi_fb112)
+                    pro112_cpu_arm();
+#endif
                 thermal_init();
                 smc_init();
                 audio_init_pro112_home();
@@ -4840,6 +4850,14 @@ void kmain(void) {
             live112_run();
             bool quiet112=true;
             if (unified112) {
+#ifdef SRVROS_PRO112_WIFI
+                pro112_cpu_report();
+                if (!pro112_peers_end()) {
+                    console_write("Unconfirmed peer retirement. Power off.\n");
+                    console_sync();
+                    halt_forever();
+                }
+#endif
                 sleep112_report();
                 struct gui_light_stats keys=gui_light_stop();
                 bool muted=audio_home_finish();

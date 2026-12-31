@@ -26,6 +26,7 @@ static void audio_status(struct srv_audio_status *s) {
 static void audio_request(unsigned op,unsigned value) {
     assert(audio && op==SRV_AUDIO_STOP && !value);audio=false;
 }
+static void pro112_cpu_dim(bool dim) { assert(!dim && !parked); }
 static bool pro112_wifi_sleep(bool close) { requested=close;return radio_ready; }
 static bool scheduler_s3_park(void) {
     assert(!parked && !busy && !audio && requested && radio_ready); parked=true; return true;

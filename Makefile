@@ -12989,6 +12989,18 @@ test-air62-present: $(LIMINE_PROTOCOL_DIR)/.ready build/tests/air62-ring$(HOST_E
 # Keep the private STA and profile key out of the generic image and Git.
 PRO112_WIFI_OBJ := $(addprefix build/pro112-wifi/,air_bcm4360.o air62_wifi.o bcm4360_sta.o)
 build/pro112-interactive-wifi/main.o: private CFLAGS += -DSRVROS_PRO112_POINTER -DSRVROS_PRO112_WIFI
+build/pro112-wifi/scheduler.o: kernel/src/scheduler.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_CPU -c $< -o $@
+-include build/pro112-wifi/scheduler.d
+.PHONY: test-pro112-cpu
+test-pro112-cpu: build/tests/pro112-cpu$(HOST_EXE)
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p 'test_pro112_cpu.py'
+build/tests/pro112-cpu$(HOST_EXE): tools/test_pro112_cpu.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_cpu.h kernel/include/srvros/idle_audit.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+
 build/pro112-wifi/process.o: kernel/src/process.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_WIFI -c $< -o $@
@@ -13002,8 +13014,16 @@ pro112-wifi: build/pro112-wifi/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 pro112-home-wifi: pro112-wifi
 	@install -d -m 700 "$(PRO112_LOCAL)"
 	@install -m 600 "$(BCM4360_DIR)/sta.o" "$(PRO112_LOCAL)/wlc_hybrid.o_amd64"
-build/pro112-wifi/srvros.elf: $(PRO112_WIFI_OBJ) build/pro112-wifi/profile-key.o build/pro112-interactive-wifi/main.o build/pro112-wifi/process.o \
-        $(subst build/kernel/src/drivers/smc.c.o,build/pro112-battery-desktop/smc.c.o,$(filter-out build/pro112-interactive/main.o build/kernel/src/process.c.o,$(PRO112_HOME_OBJECTS))) \
+# Only private Pro11,2 Wi-Fi Home dispatches the seven power-management peers.
+build/pro112-peers/entry.o: kernel/diagnostics/ap_probe.S kernel/diagnostics/pro112_ratio.inc $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_PEERS -c $< -o $@
+build/pro112-peers/peers.o: kernel/diagnostics/pro112_peers.c kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -mno-sse -mno-sse2 -c $< -o $@
+-include build/pro112-peers/peers.d
+build/pro112-wifi/srvros.elf: build/pro112-peers/entry.o build/pro112-peers/peers.o $(PRO112_WIFI_OBJ) build/pro112-wifi/profile-key.o build/pro112-interactive-wifi/main.o build/pro112-wifi/process.o build/pro112-wifi/scheduler.o \
+        $(subst build/kernel/src/drivers/smc.c.o,build/pro112-battery-desktop/smc.c.o,$(filter-out build/pro112-interactive/main.o build/kernel/src/process.c.o build/kernel/src/scheduler.c.o,$(PRO112_HOME_OBJECTS))) \
         $(BCM4360_DIR)/bcm4360_watch.o $(BCM4360_DIR)/sta.o kernel/linker.ld
 	@umask 077; $(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
 
