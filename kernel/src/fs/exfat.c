@@ -2391,7 +2391,10 @@ static bool parse_metadata_file(struct exfat_mount *mount, const char *path, boo
     return ok;
 }
 
-enum exfat_admission { EXFAT_ADMIT_LEGACY, EXFAT_ADMIT_CLEAN, EXFAT_ADMIT_AUTH, EXFAT_ADMIT_MEDIA, EXFAT_ADMIT_PROBE };
+enum exfat_admission {
+    EXFAT_ADMIT_LEGACY, EXFAT_ADMIT_CLEAN, EXFAT_ADMIT_AUTH, EXFAT_ADMIT_MEDIA,
+    EXFAT_ADMIT_PROBE, EXFAT_ADMIT_ROOT, EXFAT_ADMIT_ROOT_AUTH
+};
 
 static bool load_mount_metadata(struct exfat_mount *mount, enum exfat_admission admission) {
     bool clean = admission != EXFAT_ADMIT_LEGACY;
@@ -4946,7 +4949,12 @@ static bool reserve_live_work(struct exfat_mount *mount) {
 
 static bool mount_block_device(const char *mountpoint, struct block_device *device,
     uint64_t claim, enum exfat_admission admission, bool boot_image) {
-    bool allow_replay=admission==EXFAT_ADMIT_LEGACY && !boot_image;
+    /* Keep replay authority separate from the metadata policy. For an
+     * installed system, enforce that policy on the private pre-update view
+     * before the first recovery write, including full login metadata. */
+    bool installed=admission==EXFAT_ADMIT_ROOT || admission==EXFAT_ADMIT_ROOT_AUTH;
+    bool allow_replay=!boot_image && (installed || admission==EXFAT_ADMIT_LEGACY);
+    if(installed)admission=admission==EXFAT_ADMIT_ROOT_AUTH?EXFAT_ADMIT_AUTH:EXFAT_ADMIT_CLEAN;
     if(admission==EXFAT_ADMIT_PROBE)admission=EXFAT_ADMIT_LEGACY;
     bool clean = admission != EXFAT_ADMIT_LEGACY;
     uint64_t size = block_device_size(device);
@@ -5052,7 +5060,9 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
         kfree(metadata_pages);
     }
     if (volume.undo_pending) {
-        if (mount->volume.write_blocked || !load_mount_metadata(mount,EXFAT_ADMIT_CLEAN)) {
+        /* Installed mounts already validated the sidecar above. Normal
+         * mounts must also reject pending sidecars instead of replaying them. */
+        if (mount->volume.write_blocked || (!clean && !load_mount_metadata(mount,EXFAT_ADMIT_CLEAN))) {
             console_printf("exfat: previous allocation graph or metadata invalid on %s, replay refused\n",mountpoint);
             goto reject;
         }
@@ -5375,6 +5385,8 @@ static bool exfat_admit(const char *path,struct block_device *device,enum fs_adm
         case FS_NORMAL: return exfat_mount_block_device(path,device);
         case FS_BOOT_IMAGE: return exfat_mount_boot_image(path,device);
         case FS_CLEAN: return exfat_mount_block_device_clean(path,device);
+        case FS_INSTALLED: return mount_claimed_device(path,device,EXFAT_ADMIT_ROOT,false);
+        case FS_INSTALLED_AUTH: return mount_claimed_device(path,device,EXFAT_ADMIT_ROOT_AUTH,false);
         case FS_VOLATILE_BOOT:
             return mount_claimed_device(path,device,EXFAT_ADMIT_CLEAN,true);
         case FS_AUTHENTICATED: return exfat_mount_block_device_auth(path,device);

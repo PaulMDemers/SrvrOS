@@ -17,6 +17,7 @@
 #include <srvros/block.h>
 #include <srvros/path_limits.h>
 #include <srvros/exfat.h>
+#include <srvros/filesystem.h>
 #include <srvros/vfs.h>
 #include <srvros/autotest_storage.h>
 
@@ -330,6 +331,35 @@ int main(int argc, char **argv) {
     if(argc>5) fail_flush_at=strtoul(argv[5],0,10);
     if(argc>6) crash_flush_at=strtoul(argv[6],0,10);
     if(argc>7) tear_at=strtoul(argv[7],0,10);
+    if(!strcmp(argv[2],"root-replay") || !strcmp(argv[2],"root-auth") ||
+       !strcmp(argv[2],"root-clean-check") || !strcmp(argv[2],"root-auth-check")) {
+        /* Same root inode and direct partition view as the installed selector.
+         * This fixture's callbacks use partition-relative file offsets. */
+        assert(vfs_register_directory("/"));
+        struct block_device disk=d;
+        disk.block_count++;
+        const struct fs_driver *driver=fs_driver_named("exfat");
+        enum fs_admission policy=!strcmp(argv[2],"root-auth")?FS_INSTALLED_AUTH:
+            !strcmp(argv[2],"root-clean-check")?FS_CLEAN:
+            !strcmp(argv[2],"root-auth-check")?FS_AUTHENTICATED:FS_INSTALLED;
+        if(policy==FS_INSTALLED || policy==FS_INSTALLED_AUTH)
+            assert(!fs_mount_block(driver,"/fat",&d,policy));
+        d.backing=&disk;
+        d.backing_offset=d.block_size;
+        if(policy==FS_INSTALLED || policy==FS_INSTALLED_AUTH)
+            assert(!fs_mount_block(driver,"/work",&d,policy));
+        assert(!writes && !flushes);
+        bool mounted=fs_mount_block(driver,"/fat",&d,policy);
+        if(mounted) {
+            struct exfat_check_result result={0};
+            assert(fs_is_writable("/fat") && exfat_check("/fat",&result));
+            assert(fs_unmount("/fat"));
+        }
+        assert(!vfs_lookup("/fat") && vfs_count()==1 && block_claim_available(&disk,NULL));
+        printf("root: %s writes=%u flushes=%u\n",mounted?"PASS":"REFUSED",writes,flushes);
+        close(fd);
+        return mounted?0:1;
+    }
     if(!strcmp(argv[2],"mount-replay") || !strcmp(argv[2],"mount-portable") ||
        !strcmp(argv[2],"mount-auth") || !strcmp(argv[2],"mount-readonly")) {
         if(!strcmp(argv[2],"mount-readonly"))d.write=NULL;

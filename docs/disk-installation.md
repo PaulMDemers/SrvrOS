@@ -36,9 +36,9 @@ The selector checks the GPT of every disk it scans. An invalid map on
 another disk or duplicate disk or partition GUIDs can stop boot even
 when the intended system is present. Check attached disks and compare
 `srvros.root` with `selection.partition_guid` in `STAGE/ready.json`.
-A missing or mismatched root or a filesystem requiring recovery stops
-before init. Keep the image offline for repair. The selector never
-chooses a different root or automatically replays a pending journal.
+A missing or mismatched root stops boot before init. The selector never
+chooses a different root. Ext4 still requires a clean filesystem and
+journal. Keep a dirty ext4 image offline for repair.
 
 ## Fresh exFAT installation
 
@@ -64,9 +64,25 @@ deliberately preserve an old layout, add `--keep-exfat-layout` to
 `prepare --exfat PATH`. This skips journal provisioning and its extra
 checks. Existing plans still use the layout they recorded.
 
-Identity-bound boot still requires a clean system volume. Preserve the
-disk after a crash. For a dirty journaled system partition, extract a
-standalone copy and use the [offline recovery procedure](testing.md#testing-exfat-replacement-recovery)
+### Automatic recovery at boot
+
+**Booting a dirty journaled exFAT installation can modify the disk.**
+Preserve a copy first if the interrupted state matters. After validating
+the GPT maps, identity, role and format, SrvrOS claims the selected
+partition and checks the previous filesystem through the undo log. It
+checks allocation ownership and the committed metadata before writing.
+Console and desktop sign-in also require complete metadata coverage.
+A pending metadata sidecar blocks recovery.
+
+A valid log rolls back the interrupted filesystem update before the
+root becomes available to startup services. An invalid log, failed check
+or I/O error stops boot before init. A failed write can leave a partially
+restored partition. While the dirty flag remains set the journal is
+available for retry. There is no fallback root. GPT identities and journal
+checksums do not authenticate the contents of a disk.
+
+For offline recovery extract a standalone copy of the system partition
+and use the [offline recovery procedure](testing.md#testing-exfat-replacement-recovery)
 with `--mountpoint /fat`. For an exFAT recovery entry add
 `--filesystem exfat` to `console-recovery-config`.
 
@@ -85,7 +101,9 @@ desktop boots and checks recovery refusals and console sign-in. It prints
 a directory under `build/review/installed-ext4` containing `receipt.json`.
 The default emulator is QEMU TCG. Add `--accel kvm` to request KVM.
 To repeat just publication and the two desktop boots with an exFAT root,
-add `--legacy` to the smoke test.
+add `--legacy` to the smoke test. Add `--legacy --replay` to interrupt an
+update between boots. This also checks that a changed root identity and
+a corrupted log leave both disks unchanged.
 
 The [MacBookAir7,2 hardware trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
 used a separately prepared external USB disk with USB writes enabled and
