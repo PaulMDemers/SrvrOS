@@ -94,7 +94,7 @@ static void reset(void) {
 }
 static void start(void) {
     reset(); pro112_cpu_arm(); pro112_cpu_dim(true);
-    assert(pc112.running && pc112.count==1 && ctl==LOW && writes==1 && peers_low);
+    assert(pro112_cpu_idle_active() && pc112.count==1 && ctl==LOW && writes==1 && peers_low);
 }
 int main(void) {
     reset(); pro112_cpu_dim(true); assert(!pc_idle_step() && !reads && !writes);
@@ -118,16 +118,16 @@ int main(void) {
     runnable=false;
     for(unsigned i=1;i<=256;i++) {
         pro112_cpu_dim(true);pro112_cpu_dim(true);
-        assert(ctl==LOW && peers_low && pc112.cycles==i);
+        assert(pro112_cpu_idle_active() && ctl==LOW && peers_low && pc112.cycles==i);
         now+=600000000;
         assert(pc_idle_step() && hint==0x32 && pc112.running && dispatches==i);
         pro112_cpu_dim(false);pro112_cpu_dim(false);
-        assert(ctl==INITIAL && !peers_low && !pc112.running && !pc_idle_step());
+        assert(ctl==INITIAL && !peers_low && !pro112_cpu_idle_active() && !pc_idle_step());
         assert(pc112.restores==i && !pc112.fault && writes==2*i);
     }
     assert(pc112.count==PC_POINTS && pc112.waits==256);
     start();pro112_cpu_report();assert(!pc112.fault && ctl==INITIAL);
-    start();timer_ok=false;assert(!pc_idle_step() && pc112.fault==PC_WAKE && ctl==INITIAL);
+    start();timer_ok=false;assert(!pc_idle_step() && !pro112_cpu_idle_active() && pc112.fault==PC_WAKE && ctl==INITIAL);
     start();delay=UINT64_MAX;assert(pc_idle_step() && pc112.fault==PC_CLOCK && ctl==INITIAL);
     start();delay=20001;
     assert(pc_idle_step() && pc112.fault==PC_WAKE && ctl==INITIAL && dispatches==1);

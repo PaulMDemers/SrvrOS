@@ -2,6 +2,9 @@
  * controller owns the radio. No second claim from Console or an SSD session. */
 #include "../src/air62_wifi.h"
 #include "bcm4360_sta.h"
+#ifdef SRVROS_PRO112_WIFI
+#include "pro112_cpu.h"
+#endif
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
 #include <srvros/halt.h>
@@ -39,7 +42,15 @@ bool air_bcm4360_home_turn(void) {
     if(!scheduler_wait_timeout(&wait,wifi_due,&tick,tick))scheduler_yield();
     return !__atomic_load_n(&done,__ATOMIC_ACQUIRE);
 }
-bool air_bcm4360_adaptive(void) {return false;}
+bool air_bcm4360_adaptive(void) {
+#ifdef SRVROS_PRO112_WIFI
+    /* Only permit the existing quiet receive deadline. The lease and
+     * stack still require an idle link, no queued work and no sockets. */
+    return pro112_cpu_idle_active();
+#else
+    return false;
+#endif
+}
 bool air_bcm4360_connected_turn(uint64_t epoch,uint64_t polls,uint64_t packets,uint64_t beacons) {
     (void)epoch;(void)polls;(void)packets;(void)beacons;
     return air_bcm4360_home_turn();

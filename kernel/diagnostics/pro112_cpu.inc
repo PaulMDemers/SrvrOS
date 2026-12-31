@@ -196,6 +196,12 @@ void pro112_cpu_dim(bool dim) {
     }
     irq_restore(flags);
 }
+bool pro112_cpu_idle_active(void) {
+    uint64_t flags=irq_save();
+    bool active=pc112.running;
+    irq_restore(flags);
+    return active;
+}
 static bool pc_idle_step(void) {
     if (!pc112.running) return false;
     if (!timer_idle_wakeup_ready()) { pc_stop(PC_WAKE);return false; }
