@@ -206,6 +206,31 @@ static bool air_root_target_index(unsigned i) {
     return i<AIR_ROOT_COUNT && i!=AIR_USB_INDEX && (air_root[i].bytes || air_root_bridge(i));
 }
 
+/* Only two firmware assignments from the reference Air are eligible
+ * for a repeat withdrawal. The mask is published after the first
+ * complete repair, independently of the diagnostic image. */
+enum { AIR_MEI=6, AIR_SMBUS=14 };
+static uint32_t air_verified_withdrawals,air_repeated_withdrawals;
+
+static bool air_withdrawal_image(const struct air_routes *s,unsigned i,
+                                 const struct air_root_image *live) {
+    if (i!=AIR_MEI && i!=AIR_SMBUS) return false;
+    const struct pci_device *p=pci_device_at(i);
+    bool mei=i==AIR_MEI;
+    /* air_root_image_check has already verified BDF, vendor, device,
+     * class, revision and live header twice. Check the cached BARs too. */
+    if (!p || p->header_type!=(mei?0x80:0) ||
+        s->command[i]!=(s->retained?0:(mei?6:3)) ||
+        live->command!=(mei?6:1) ||
+        p->bar[0]!=(mei?0xc161b104u:0xc161b004u) ||
+        live->word[0]!=(mei?0xfed1b004u:4u)) return false;
+    for (unsigned k=1;k<6;k++) {
+        uint32_t expected=(!mei && k==4)?0xefa1:0;
+        if (p->bar[k]!=expected || live->word[k]!=expected) return false;
+    }
+    return true;
+}
+
 static unsigned air_access_signal(unsigned i,unsigned added,const struct air_root_image *live) {
     if (!air_first_root.ready || !air_root_target_index(i) || !added || added>7)
         return AIR_ROOT_NEW_ACCESS;
@@ -441,11 +466,20 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
     unsigned buses;
     unsigned refusal=air_bus_plan(s,image,&buses);
     if (refusal) return refusal;
-    unsigned held=0,changed=buses?AIR_BRIDGE:0,targets=0;
+    unsigned held=0,changed=buses?AIR_BRIDGE:0,targets=0,withdrawals=0;
     for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
         if (i==AIR_USB_INDEX) continue;
         bool bridge=air_root_bridge(i);
         unsigned kind=bridge?AIR_BRIDGE:AIR_ENDPOINT;
+        uint16_t command=image[i].command;
+        unsigned added=command&7&~s->command[i];
+        bool known=air_withdrawal_image(s,i,&image[i]);
+        bool repeat=s->retained && known && (air_verified_withdrawals&(1u<<i));
+        /* Even an unchanged BAR must not conceal a new grant on one
+         * of these two retained functions. A match only enters the
+         * existing revoke-only path, never a command replay. */
+        if (s->retained && (i==AIR_MEI || i==AIR_SMBUS) && added && !repeat)
+            return air_access_signal(i,added,&image[i]);
         for (unsigned k=0;k<(bridge?9u:6u);k++) {
             if (bridge && k==2) continue;
             if (image[i].word[k]==air_saved_word(s,i,k)) continue;
@@ -455,19 +489,17 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
             if (problem) {
                 if (problem>held) held=problem; /* Prefer the more specific bridge result. */
             } else {
-                /* Require a known command and no new permissions over
-                 * the parked snapshot. Bus renumbering still requires
-                 * a bridge that was already disabled at capture. */
-                uint16_t command=image[i].command;
                 if (command&~0x547u) return AIR_ROOT_COMMAND;
-                unsigned added=command&7&~s->command[i];
-                if (added) return s->retained ? air_access_signal(i,added,&image[i]) : AIR_ROOT_NEW_ACCESS;
+                if (added && !repeat)
+                    return s->retained ? air_access_signal(i,added,&image[i]) : AIR_ROOT_NEW_ACCESS;
+                if (known) withdrawals|=1u<<i;
                 changed|=kind;
                 targets|=1u<<i;
             }
             break;
         }
     }
+    if (s->retained && withdrawals && held) return held;
     if (!s->retained) {
         for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
             air_first_root.image[i]=image[i];
@@ -482,6 +514,8 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
                 return AIR_ROOT_FENCE;
         }
     }
+    for (unsigned i=0;i<AIR_ROOT_COUNT;i++)
+        if ((withdrawals&(1u<<i)) && image[i].command) return AIR_ROOT_FENCE;
     for (unsigned i=AIR_FIRST_BRIDGE;i<AIR_FIRST_BRIDGE+AIR_ROOT_BRIDGES;i++) {
         if (!(buses&(1u<<i))) continue;
         uint32_t empty=image[i].word[2]&~AIR_BUS_MASK;
@@ -506,7 +540,11 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
     if (!air_root_image_check(s,image,usb_command,false)) return AIR_ROOT_POST;
     if (held) return held;
     if (!air_root_matches_saved(s,image)) return AIR_ROOT_POST;
-    if (!s->retained) air_first_root.ready=true;
+    if (s->retained) air_repeated_withdrawals=withdrawals;
+    else {
+        air_verified_withdrawals=withdrawals;
+        air_first_root.ready=true;
+    }
     if (changed==AIR_BRIDGE) return AIR_BRIDGE_RESTORED;
     if (changed==AIR_ENDPOINT) return AIR_ENDPOINT_RESTORED;
     return changed?AIR_BOTH_RESTORED:AIR_ROOT_SAME;
@@ -530,7 +568,11 @@ static unsigned air_reset_timeout(bool retained,const struct xhci_air72_reset_re
 }
 
 static unsigned air_wake_pci(struct air_routes *s) {
-    if (!s->retained) air_first_root.ready=false;
+    air_repeated_withdrawals=0;
+    if (!s->retained) {
+        air_first_root.ready=false;
+        air_verified_withdrawals=0;
+    }
     const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
     if (!air_usb_identity(p)) return AIR_USB_IDENTITY;
     uint16_t command=pci_read_config16(p,4);

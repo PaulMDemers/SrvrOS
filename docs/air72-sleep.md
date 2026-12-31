@@ -3016,6 +3016,55 @@ power tap and record to the end. Allow 60 seconds after the **last**
 flash for a restart. Only full receipts and a clean Home exit can
 establish two successful wakes.
 
+### Repeated firmware permission withdrawal
+
+On December 31, release `fb7cc545a8ad6387` produced **5–2–5–3** on
+the second wake. This gives `n=47`, index 6 and mask 6. Both firmware
+returns showed the same MEI command and BARs. On wake one, the
+pre-sleep command already included memory decode and bus mastering.
+The repair withdrew both and left the device disabled. On wake two
+the same permissions were new relative to the second park. Recovery
+stopped during planning. The signal cannot identify later grants.
+
+The first firmware return also left I/O decoding active on SMBus.
+Its post-repair command was zero. The second state is unobserved.
+The next trial considers each of the following assignments separately.
+The cached BAR0 values come from the Ubuntu PCI capture on this Air.
+The kernel checks them against its own PCI inventory. The firmware
+words and first parked commands come from the first SrvrOS receipt.
+
+| Root | Header | Cached BAR0 | Firmware BAR0 | BAR4 on both sides | First parked command | Firmware command |
+| --- | --- | --- | --- | --- | --- | --- |
+| 6, MEI `00:16.0` | `0x80` | `0xc161b104` | `0xfed1b004` | 0 | 6 | 6 |
+| 14, SMBus `00:1f.3` | 0 | `0xc161b004` | 4 | `0xefa1` | 3 | 1 |
+
+All remaining BAR words must be zero. The existing BDF, identity,
+class, revision, layout, range and stable-image checks still apply.
+Record a bit only after the first repair has actually disabled the
+matching device, restored its cached BAR and verified the full root
+image. On a retained return require that bit, a parked command of
+zero and the same exact assignment. Other gains on either function
+stop planning, including a new permission on an unchanged BAR.
+The diagnostic copy supplies no register values for writes.
+
+Use the existing two passes. First clear bus mastering across the
+plan, then clear decode. MEI follows 6 to 2 to 0 and SMBus follows
+1 to 0. Use 16-bit command writes with full readbacks and verify
+both selected commands are zero before moving any BAR. Neither
+function receives an access grant or a device command. Leave all
+DMA pages pinned. Withdrawal cannot establish that pending transfers
+drained. Keep other refusal codes and the controller reset unchanged.
+
+The startup marker `air72-withdraw-policy: roots=0x4040` precedes the
+reader policy and `pci-detail=4`. Both receipts require an
+`air72-withdraw` row. The first precedes the 13 root images. The
+second precedes `air72-pre-reset`. The `mei` and `smbus` fields give
+the cached BAR0 values. The `verified` mask identifies qualifying
+first withdrawals. The `repeated` mask starts at zero and can only
+contain verified bits on wake two. Bit `0x40` means MEI and `0x4000`
+means SMBus. A zero bit does not prove a withdrawal. Check both
+receipts and the full Home continuation before accepting this trial.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure

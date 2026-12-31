@@ -259,6 +259,20 @@ def _reader_policy(lines):
     return version
 
 
+WITHDRAW_POLICY = "air72-withdraw-policy: roots=0x4040"
+
+
+def _withdraw_policy(lines, version):
+    markers = [i for i, row in enumerate(lines) if row.startswith("air72-withdraw-policy")]
+    if not markers:
+        return False
+    i = markers[0]
+    if (version != 4 or len(markers) != 1 or lines[i:i+2] !=
+            [WITHDRAW_POLICY, "air72-reader-policy: port=14 csc=1 prc=1"]):
+        raise ValueError("Invalid Air PCI withdrawal policy")
+    return True
+
+
 def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
@@ -371,6 +385,10 @@ def verify_entry_start(log):
     if marker:
         result["pci_detail"] = int(marker[1])
     policy = _reader_policy(lines)
+    if any(row.startswith("air72-withdraw") and row != WITHDRAW_POLICY for row in lines):
+        raise ValueError("Unexpected Air PCI withdrawal at startup")
+    if _withdraw_policy(lines, policy):
+        result["withdraw_policy"] = True
     if policy:
         result["reader_csc"] = True
         if policy >= 3:
@@ -465,6 +483,36 @@ def _root_images(rows, required):
     return images
 
 
+def _withdrawal(rows, required, images=None, first=None):
+    positions = [i for i, row in enumerate(rows) if row.startswith("air72-withdraw")]
+    if not required:
+        if positions:
+            raise ValueError("Unexpected Air PCI withdrawal")
+        return None
+    following = "air72-root-image:" if images is not None else "air72-pre-reset:"
+    names = ("verified", "repeated", "mei", "smbus")
+    pattern = "air72-withdraw:" + "".join(f" {name}=0x([0-9a-f]{{16}})" for name in names)
+    match = re.fullmatch(pattern, rows[positions[0]]) if len(positions) == 1 else None
+    if not match or positions[0]+1 != next((i for i, row in enumerate(rows) if row.startswith(following)), None):
+        raise ValueError("Missing or misplaced Air PCI withdrawal")
+    verified, repeated, mei, smbus = values = tuple(int(v, 16) for v in match.groups())
+    if verified & ~0x4040 or repeated & ~verified or max(mei, smbus) >= 0xffffffff:
+        raise ValueError("Invalid Air PCI withdrawal mask or BAR")
+    result = dict(zip(names, values))
+    if images is not None:
+        # A verified bit binds the cached BAR to the exact first firmware image.
+        by_index = {item["index"]: item for item in images}
+        if (repeated or
+                (verified & 0x40 and (mei != 0xc161b104 or by_index[6] != dict(
+                    index=6, parked=6, live=6, words=[0xfed1b004, 0, 0, 0, 0, 0]))) or
+                (verified & 0x4000 and (smbus != 0xc161b004 or by_index[14] != dict(
+                    index=14, parked=3, live=1, words=[4, 0, 0, 0, 0xefa1, 0])))):
+            raise ValueError("Air PCI withdrawal disagrees with first firmware image")
+    elif first is None or any(result[key] != first[key] for key in ("verified", "mei", "smbus")):
+        raise ValueError("Air PCI withdrawal baseline changed")
+    return result
+
+
 def _pre_reset(rows, version):
     samples = [i for i, line in enumerate(rows) if line.startswith("air72-pre-reset")]
     if version not in (3, 4):
@@ -482,7 +530,7 @@ def _pre_reset(rows, version):
     return dict(power=power, reader=reader, stable=stable)
 
 
-def _wake_cycle(startup, report, session, entry, cycle):
+def _wake_cycle(startup, report, session, entry, cycle, first_withdrawal=None):
     revision = entry["revision"]
     repeat = cycle == 2
     if not report.startswith(startup):
@@ -548,6 +596,9 @@ def _wake_cycle(startup, report, session, entry, cycle):
     images = _root_images(rows, not repeat and entry.get("pci_detail") == 4)
     if images is not None:
         result["root_images"] = images
+    withdrawal = _withdrawal(rows, entry.get("withdraw_policy"), images, first_withdrawal)
+    if withdrawal is not None:
+        result["withdrawal"] = withdrawal
     if revision >= 44:
         check = "air72-check: sleep requested" + (f" cycle={cycle}" if revision >= 45 else "")
         if ([r for r in rows if r.startswith("air72-check:")] != [check] or
@@ -722,7 +773,12 @@ def verify_home_progress(receipt, stages, final=None):
 def verify_home_checkpoints(receipt, stages, final=None):
     """Return the ordered progress markers and any verified second-park reader sample."""
     header = receipt.decode(errors="replace")
-    policy = _reader_policy(header.splitlines())
+    lines = header.splitlines()
+    policy = _reader_policy(lines)
+    withdraw = _withdraw_policy(lines, policy)
+    if withdraw:
+        lines.remove(WITHDRAW_POLICY)
+    baseline = _withdrawal(lines, withdraw, _root_images(lines, True) if withdraw else None)
     reader = None
     first = {name: data for name, data in stages.items() if name in HOME_STAGES}
     markers = _home_progress(receipt, first, final)
@@ -744,7 +800,7 @@ def verify_home_checkpoints(receipt, stages, final=None):
                 not re.fullmatch(repeat, rows[-count]) or rows[-2] != b"air72-retained: dma=1 acpi=1 paths=1 usb=1" or
                 not re.fullmatch(rb"air72-rearm: pid=[1-9][0-9]* ready=1", rows[-1]) or
                 any(row.startswith((b"air72-wake:", b"air72-display-park:", b"air72-step:", b"air72-pre-reset",
-                                    b"air72-root-image")) for row in rows) or
+                                    b"air72-root-image", b"air72-withdraw")) for row in rows) or
                 (final is not None and not final.startswith(parked))):
             raise ValueError("Missing or invalid second sleep preparation")
         if policy:
@@ -758,7 +814,9 @@ def verify_home_checkpoints(receipt, stages, final=None):
     if (not second.startswith(previous) or len(second) == len(previous) or
             b"air72-reader" in second[len(previous):] or b"air72-root-image" in second[len(previous):]):
         raise ValueError("Second wake does not continue the suspended session")
-    _pre_reset(second[len(previous):].decode(errors="replace").splitlines(), policy)
+    rows = second[len(previous):].decode(errors="replace").splitlines()
+    _pre_reset(rows, policy)
+    _withdrawal(rows, withdraw, first=baseline)
     later = {name: stages["00000002-"+name] for name in HOME_STAGES if "00000002-"+name in stages}
     return markers + _home_progress(second, later, final), reader
 
@@ -780,7 +838,7 @@ def _home_progress(receipt, stages, final=None):
             break
         data = stages[name]
         rows = data[len(previous):].splitlines()
-        if any(row.startswith((b"air72-reader", b"air72-pre-reset", b"air72-root-image")) for row in rows):
+        if any(row.startswith((b"air72-reader", b"air72-pre-reset", b"air72-root-image", b"air72-withdraw")) for row in rows):
             raise ValueError("Misplaced Air wake diagnostic in " + name)
         # The connected worker and Home may log between its notification
         # and the foreground snapshot. Only this checkpoint permits a tail.
@@ -811,7 +869,7 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
             raise ValueError("Incomplete double wake")
         entry = verify_entry_start(startup.decode(errors="replace"))
         link, second = stages["link.log"], stages[SECOND_WAKE]
-        resumed = _wake_cycle(link, second, session, entry, 2)
+        resumed = _wake_cycle(link, second, session, entry, 2, proof.get("withdrawal"))
         if not resumed.get("cpu_ready"):
             raise ValueError("Incomplete second CPU handoff")
         park = second[len(link):].decode(errors="replace")
@@ -854,10 +912,10 @@ def _kernel_cycle(startup, receipt, final, session, revision, proof, continuatio
                                        "air72-sci-readback:", "air72-dispatch:", "s3-runtime:", "air72-wake:",
                                        "s3-receipt:", "air72-step:", "air72-notice:", "air72-watch:",
                                        "air72-reset:", "air72-pre-reset", "air72-signal:", "air72-reader",
-                                       "air72-root-image", "exception:", "xhci-sleep: failed="))):
+                                       "air72-root-image", "air72-withdraw", "exception:", "xhci-sleep: failed="))):
         raise ValueError("Missing or conflicting Air kernel continuation")
     result = dict(session=session, timer=True, scheduler=True, workspace=True, keyboard_trackpad_queued=True, desktop=False)
-    for key in ("reset_waits_10ms", "pre_reset", "root_images"):
+    for key in ("reset_waits_10ms", "pre_reset", "root_images", "withdrawal"):
         if key in proof:
             result[key] = proof[key]
     if revision >= 42:

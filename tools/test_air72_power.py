@@ -1176,6 +1176,69 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 with self.assertRaises(ValueError):
                     verify_kernel_return(start4, first4, extra_image(end4), session,
                                          {k:extra_image(v) for k,v in files4.items()})
+            # The two permitted root devices must match their captured
+            # first-wake resources before a retained withdrawal can be claimed.
+            withdrawal_policy = b"air72-withdraw-policy: roots=0x4040\n"
+            pair = {6: dict(index=6, parked=6, live=6, words=[0xfed1b004, 0, 0, 0, 0, 0]),
+                    14: dict(index=14, parked=3, live=1, words=[4, 0, 0, 0, 0xefa1, 0])}
+            captured = b"".join(image_line(**pair.get(img["index"], img)) for img in images)
+            def withdraw_line(verified=0x4040, repeat_mask=0, mei=0xc161b104, smbus=0xc161b004):
+                return (f"air72-withdraw: verified=0x{verified:016x} repeated=0x{repeat_mask:016x} "
+                        f"mei=0x{mei:016x} smbus=0x{smbus:016x}\n").encode()
+            baseline = withdraw_line()
+            second_withdrawal = withdraw_line(repeat_mask=0x4040)
+            def withdrawal_records(one=baseline, two=second_withdrawal, roots=captured):
+                return reader_records(both, version=4, preamble=withdrawal_policy+policy3,
+                                      first_pre=one+roots+pre1, second_pre=two+pre2)
+            self.assertNotIn("withdraw_policy", entry4)
+            self.assertNotIn("withdrawal", result4)
+            self.assertNotIn("withdrawal", result4["first_wake"])
+            for verified in (0, 0x40, 0x4000, 0x4040):
+                for repeat_mask in (0, 0x40, 0x4000, 0x4040):
+                    records = withdrawal_records(withdraw_line(verified), withdraw_line(verified, repeat_mask))
+                    if repeat_mask & ~verified:
+                        with self.assertRaisesRegex(ValueError, "withdrawal"):
+                            verify_home_checkpoints(records[1], records[4])
+                        continue
+                    self.assertTrue(verify_entry_start(records[0].decode())["withdraw_policy"])
+                    expected = dict(verified=verified, repeated=0, mei=0xc161b104, smbus=0xc161b004)
+                    self.assertEqual(verify_wake_receipt(*records[:2], session)["withdrawal"], expected)
+                    result = verify_kernel_return(*records)
+                    self.assertEqual(result["first_wake"]["withdrawal"], expected)
+                    self.assertEqual(result["withdrawal"], dict(expected, repeated=repeat_mask))
+            unknown = withdraw_line(0, 0, 0xc161a104, 0xc161a004)
+            self.assertEqual(verify_kernel_return(*withdrawal_records(unknown, unknown, raw))["withdrawal"]["verified"], 0)
+            start, first, end, _, withdraw_files = withdrawal_records()
+            for bad in (start.replace(withdrawal_policy, withdrawal_policy*2),
+                        start.replace(b"roots=0x4040", b"roots=0x40"),
+                        start.replace(withdrawal_policy, withdrawal_policy+b"\n"),
+                        start.replace(b"pci-detail=4", b"pci-detail=3"), start+baseline):
+                with self.assertRaises(ValueError):
+                    verify_entry_start(bad.decode())
+            for bad in (b"", baseline*2, baseline+b"\n", baseline.replace(b"0x0000", b"0x"),
+                        baseline.replace(b"c161", b"C161"), withdraw_line(0x4041),
+                        withdraw_line(mei=0xffffffff), withdraw_line(smbus=1<<32),
+                        withdraw_line(mei=0xc161b004), withdraw_line(smbus=0xc161b104)):
+                for records in (withdrawal_records(one=bad), withdrawal_records(two=bad)):
+                    with self.assertRaisesRegex(ValueError, "withdrawal"):
+                        verify_kernel_return(*records)
+            for records in (withdrawal_records(one=second_withdrawal), withdrawal_records(two=withdraw_line(0)),
+                            withdrawal_records(unknown, withdraw_line(0)), v4_records(first=baseline+raw+pre1),
+                            v4_records(second=second_withdrawal+pre2), v3_records(both, first_pre=baseline+pre1)):
+                with self.assertRaisesRegex(ValueError, "withdrawal"):
+                    verify_kernel_return(*records)
+            for img in pair.values():
+                for key in ("parked", "live", "words"):
+                    value = img[key]^1 if key != "words" else img[key][:-1]+[1]
+                    bad = captured.replace(image_line(**img), image_line(**dict(img, **{key:value})))
+                    with self.assertRaisesRegex(ValueError, "withdrawal"):
+                        verify_kernel_return(*withdrawal_records(roots=bad))
+            for location in (b"air72-link:", b"air72-repeat:", b"air72-step: 1", b"workspace-log: snapshot=exit.log"):
+                def extra_withdrawal(data):
+                    return first + data[len(first):].replace(location, second_withdrawal+location)
+                with self.assertRaises(ValueError):
+                    verify_kernel_return(start, first, extra_withdrawal(end), session,
+                                         {k:extra_withdrawal(v) for k,v in withdraw_files.items()})
             # Preserve the first cycle's timed notification. Replace only the
             # second interval, including every checkpoint that extends it.
             arm = (b"air72-arm: cycle=1 ready=1 wrote=1 checked=1 paired=1 "

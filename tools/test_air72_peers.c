@@ -13,6 +13,8 @@ static unsigned count, writes, log_bus[8], drop, pending, delay, bad_read;
 static bool clock_failed,home_test;
 static unsigned switch_ready_at;
 static unsigned root_reads,root_writes,root_fences,decode_writes;
+static bool withdrawal_model;
+static unsigned withdrawal_drop,withdrawal_drift;
 static unsigned usb_fault, usb_commands, assignments, probes, revocations, upper_writes;
 static bool expect_retained_wake,expect_rollback;
 static struct xhci_air72_reset_report reset_sample;
@@ -99,6 +101,10 @@ static void root_write(const struct pci_device *p,uint8_t off,uint32_t value,boo
     unsigned i=p-dev;
     assert(i<AIR_ROOT_COUNT && i!=3 && probes==1 && !(cfg[i][1]&7) && (cfg[3][1]&7)==2);
     assert(half==(air_root_bridge(i) && off==0x1c));
+    if (withdrawal_model) {
+        assert(!(cfg[6][1]&7) && !(cfg[14][1]&7));
+        assert((i==6 || i==14) && off==16 && value==dev[i].bar[0]);
+    }
     assert(air_root_bridge(i) ? (off>=0x18 && off<=0x30) : (off==16 || (off==20 && i==2 && usb_fault==59 && !value) || off==24 || off==32));
     assert(!(off&3));
     if (off==0x18 && air_root_bridge(i)) {
@@ -201,13 +207,19 @@ void pci_write_config16(const struct pci_device *p, uint8_t off, uint16_t value)
         unsigned i=p-dev;
         uint16_t before=cfg[i][1];
         assert(off==4 && probes==1 && !root_writes && i<AIR_ROOT_COUNT && i!=3);
-        assert(i==1 || i==2 || i==8);
+        if (withdrawal_model) {
+            assert((i==6 && ((before==6 && value==2) || (before==2 && !value))) ||
+                   (i==14 && before==1 && !value));
+            if (i==14) assert(!(cfg[6][1]&7));
+        } else assert(i==1 || i==2 || i==8);
         if (before&4) assert(!decode_writes && value==(before&~4u));
         else {
             assert((before&3) && value==(before&~3u));
             ++decode_writes;
         }
         ++root_fences;
+        if (withdrawal_drop==root_fences) return;
+        if (withdrawal_drift==root_fences) cfg[14][8]^=0x20;
         if (usb_fault>=130 && usb_fault<=133 && root_fences==usb_fault-129) return;
         cfg[i][1]=(cfg[i][1]&0xffff0000u)|value;
         if (usb_fault==134) cfg[8][8]^=0x100000;
@@ -521,6 +533,90 @@ static void test_retained_access(void) {
     assert(air_wake_pci(&first)==AIR_ROOT_NEW_ACCESS && !air_first_root.ready);
     assert(!root_fences && !root_writes);
     puts("air72-access: PASS 182 retained signals, pre-fence capture, per-word and command changes, zero root writes");
+}
+
+/* Model the captured first wake and the same firmware on a second
+ * transition. Only the MEI grant has been observed on wake two. */
+static struct air_routes withdrawal_setup(bool repeat) {
+    if (repeat) setup_retained_root();
+    else setup_air_root();
+    expect_retained_wake=repeat;
+    retained_result=XHCI_AIR_RESET_OK;
+    dev[6].header_type=0x80;
+    cfg[6][3]=0x800000;
+    cfg[6][4]=dev[6].bar[0]=0xc161b104;
+    cfg[14][4]=dev[14].bar[0]=0xc161b004;
+    cfg[6][1]=0x100000|(repeat?0:6);
+    cfg[14][1]=0x2800000|(repeat?0:3);
+    struct air_routes routes={.retained=repeat};
+    assert(air_routes_check(&routes,true) && air_routes_check(&routes,false));
+    cfg[6][1]=0x100006;
+    cfg[14][1]=0x2800001;
+    cfg[6][4]=0xfed1b004;
+    cfg[14][4]=4;
+    return routes;
+}
+
+static void test_retained_withdrawal(void) {
+    withdrawal_model=true;
+    for (unsigned fault=0;fault<=23;fault++) {
+        struct air_routes first=withdrawal_setup(false);
+        if (fault==1) cfg[6][1]&=~4u;
+        if (fault==2) cfg[14][1]&=~1u;
+        if (fault==3) first.command[6]=7;
+        if (fault==4) first.command[14]=1;
+        if (fault==5) first.command[6]=2;
+        if (fault==6) withdrawal_drop=3;
+        unsigned initial=air_wake_pci(&first);
+        withdrawal_drop=0;
+        if (fault==5 || fault==6) {
+            assert(initial==(fault==5 ? AIR_ROOT_NEW_ACCESS : AIR_ROOT_FENCE));
+            assert(!air_verified_withdrawals && !root_writes);
+        } else {
+            assert(initial==AIR_ENDPOINT_RESTORED && root_writes==2);
+            assert(cfg[6][1]==0x100000 && cfg[14][1]==0x2800000);
+            assert(air_verified_withdrawals==((fault==1 || fault==3)?0x4000u:
+                                               (fault==2 || fault==4)?0x40u:0x4040u));
+        }
+        struct air_routes repeat=withdrawal_setup(true);
+        switch (fault) {
+        case 7: repeat.command[6]=2; break;
+        case 8: repeat.command[14]=2; break;
+        case 9: cfg[6][1]|=1; break;
+        case 10: cfg[14][1]|=4; break;
+        case 11: cfg[6][4]^=0x1000; break;
+        case 12: cfg[14][8]^=0x20; break;
+        case 13: dev[6].bar[0]^=0x1000; break;
+        case 14: dev[14].bar[0]^=0x1000; break;
+        case 15: cfg[6][4]=dev[6].bar[0]; break;
+        case 16: cfg[14][4]=dev[14].bar[0]; break;
+        case 17: case 18: case 19: withdrawal_drop=fault-16; break;
+        case 20: withdrawal_drift=1; break;
+        case 21: cfg[14][1]&=~1u; break;
+        case 22: cfg[6][1]&=~6u; break;
+        case 23: cfg[6][3]=dev[6].header_type=0; break;
+        }
+        unsigned result=air_wake_pci(&repeat);
+        withdrawal_drop=withdrawal_drift=0;
+        assert(probes==1);
+        if (!fault || fault==21 || fault==22) {
+            assert(result==AIR_ENDPOINT_RESTORED && root_writes==2);
+            assert(root_fences==(!fault ? 3u : fault==21 ? 2u : 1u));
+            assert(air_repeated_withdrawals==(!fault ? 0x4040u : fault==21 ? 0x40u : 0x4000u));
+            assert(cfg[6][1]==0x100000 && cfg[14][1]==0x2800000);
+            assert(cfg[6][4]==0xc161b104 && cfg[14][4]==0xc161b004);
+        } else {
+            assert(!air_repeated_withdrawals && !root_writes);
+            if (fault>=17 && fault<=20) assert(result==AIR_ROOT_FENCE);
+            else {
+                assert(!root_fences && (result==AIR_ROOT_NEW_ACCESS || result/1000==5 || result/1000==6));
+                if (fault==3 || fault==13) assert(result==5253);
+                if (fault==4 || fault==14) assert(result==5454);
+            }
+        }
+    }
+    expect_retained_wake=withdrawal_model=false;
+    puts("air72-withdraw: PASS exact MEI and SMBus withdrawals, first evidence, gains, BARs, status, ordering and failed writes");
 }
 
 static void test_retained_paths(void) {
@@ -910,6 +1006,7 @@ int main(void) {
     test_retained_paths();
     test_retained_repair();
     test_retained_access();
+    test_retained_withdrawal();
     test_home_devices();
     test_nhi_ready();
     test_air_wake();

@@ -5,6 +5,28 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
+**December 31 retained MEI permission change.** Release
+`fb7cc545a8ad6387` from `9611c5836` saved session `000663f4d352634e-00`.
+Wake one recorded power 3, reader `0x1263`, zero reset waits and
+13 root images. Home PID 2 advanced from 16 to 20 frames and Wi-Fi
+reconnected. Port 14 changed from `0x201343` to `0x1343` at the
+second park. The operator reported **5–2–5–3**. The second xHCI reset
+passed. [PCI planning](../air72-sleep.md#retained-pci-access-refusal)
+stopped on Intel MEI at `00:16.0`, index 6. Firmware returned command
+6 and the same six BAR words as wake one. Memory decode and bus
+mastering were new relative to park. No second receipt or exit was
+saved. All 12 hashes, Ubuntu return and recovery `ae7b5048c0683033`
+verified.
+
+**Next experiment.** [Repeat the verified withdrawal](../air72-sleep.md#repeated-firmware-permission-withdrawal)
+only for the exact MEI and SMBus assignments successfully disabled
+on wake one. SMBus had I/O decode enabled on the first firmware
+return. Its second state remains unknown. Keep both controllers
+disabled, preserve DMA reservations and require all normal readbacks.
+Keep the reader policy and desktop pins fixed. Require both receipts,
+fresh frames in the same Home on both wakes, three Wi-Fi connections
+and clean exit.
+
 **December 31 second controller reset completed.** On release
 `7d0677361c610acd` from `1a758e93f`, session `000663f484686974-00`
 recorded a stable first pre-reset sample (power 3, reader `0x1263`)
@@ -20,11 +42,6 @@ decode or bus mastering since park. The device and bits are unknown.
 One return cannot establish what made reset succeed. No second USB
 receipt or exit survived. All 12 hashes, Ubuntu return and recovery
 `ae7b5048c0683033` verified.
-
-**Next experiment.** Keep the USB, DMA and PCI policies unchanged.
-[Record the first firmware image and signal the offending root](../air72-sleep.md#retained-pci-access-refusal).
-Keep Home and the matched pins fixed. Require both wake receipts,
-fresh frames on both wakes, three Wi-Fi connections and clean exit.
 
 **December 30 reader acknowledgement.** Release `e518e389a5d9ac73`
 from `e962c172b` saved session `000663e5d81eac69-00`. The first reset

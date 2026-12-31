@@ -53,6 +53,11 @@ static bool air_record_workspace(struct block_device *parent) {
             block_parent(workspace_parked_device())==parent;
     /* Only a working first-wake transport can publish the pre-fence
      * snapshot. No PCI reads or output in the refusal path. */
+    const struct pci_device *mei=pci_device_at(AIR_MEI),*smbus=pci_device_at(AIR_SMBUS);
+    if (!mei || !smbus) return false;
+    console_printf("air72-withdraw: verified=%x repeated=%x mei=%x smbus=%x\n",
+        (uint64_t)air_verified_withdrawals,(uint64_t)air_repeated_withdrawals,
+        (uint64_t)mei->bar[0],(uint64_t)smbus->bar[0]);
     if (!air_online && air_first_root.ready) {
         for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
             if (!air_root_target_index(i)) continue;
