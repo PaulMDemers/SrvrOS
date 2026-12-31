@@ -32,6 +32,7 @@ struct display_present_backend {
     bool (*idle_begin)(void); /* Optional pre-dim stage, undone by idle_dim(false). */
     bool (*idle_dim)(bool dim);
     int (*brightness)(unsigned percent); /* Zero queries the undimmed setting. */
+    bool (*idle_minimum)(void); /* Optional second dim, also undone by idle_dim(false). */
 };
 
 bool display_present_prepare(struct limine_framebuffer *framebuffer,
@@ -64,6 +65,7 @@ bool display_present_can_write(uint64_t pid);
 bool display_present_begin(uint64_t pid);
 bool display_present_frame(uint64_t pid);
 bool display_present_idle_begin(uint64_t pid);
+bool display_present_idle_minimum(uint64_t pid);
 bool display_present_idle_dim(uint64_t pid, bool dim);
 int display_present_brightness(uint64_t pid, unsigned percent);
 bool display_present_end(uint64_t pid);

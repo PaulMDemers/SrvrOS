@@ -114,6 +114,8 @@ static bool panel112_owned(const struct display_access_token *owner) {
     return pro112 && available && owner && owner->owner==0x112 && display_access_pinned(owner);
 }
 
+static unsigned panel112_minimum(void) { return (period*5+50)/100; }
+
 /* Keep the exact selected PWM word through idle. Brightness controls
  * continue to see the user's selection, including the first F1/F2 press. */
 bool backlight_pro112_idle(const struct display_access_token *owner,bool dim) {
@@ -122,7 +124,7 @@ bool backlight_pro112_idle(const struct display_access_token *owner,bool dim) {
     uint32_t raw;
     if(!sample(&raw))return false;
     if(dim) {
-        unsigned duty=raw&65535,minimum=(period*5+50)/100;
+        unsigned duty=raw&65535,minimum=panel112_minimum();
         if(duty<=minimum)return false;
         unsigned lower=duty/2;
         uint32_t next=(period<<16)|(lower<minimum?minimum:lower);
@@ -133,6 +135,18 @@ bool backlight_pro112_idle(const struct display_access_token *owner,bool dim) {
         if(raw!=pro112_dim || !write_verified(pro112_selected))return false;
         pro112_selected=pro112_dim=0;
     }
+    return true;
+}
+
+/* Keep the single pre-dim selection for input, manual override and lid wake. */
+bool backlight_pro112_minimum(const struct display_access_token *owner) {
+    uint32_t raw;
+    if(!panel112_owned(owner) || !pro112_selected || pro112_saved ||
+       !sample(&raw) || raw!=pro112_dim)return false;
+    uint32_t next=(period<<16)|panel112_minimum();
+    if(raw==next)return true;
+    if(raw<next || !write_verified(next))return false;
+    pro112_dim=next;
     return true;
 }
 

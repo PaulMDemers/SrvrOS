@@ -1448,6 +1448,11 @@ static bool home_idle_begin(void) {
     return gui_brightness(SRV_LIGHT_IDLE_BEGIN)==0;
 }
 
+static void home_idle_minimum(void) {
+    bool ok=gui_brightness(SRV_LIGHT_IDLE_MINIMUM)==0;
+    desk_log("pro112-minimum: ok=%u at_us=%llu\n",(unsigned)ok,(unsigned long long)srv_monotonic_us());
+}
+
 static bool home_idle_dim(bool dim) {
     return gui_brightness(dim?SRV_LIGHT_IDLE_DIM:SRV_LIGHT_RESTORE)==0;
 }
@@ -5835,7 +5840,8 @@ int main(int argc,char **argv) {
             else {
                 bool was_dim=dim_timer.dimmed,was_early=dim_timer.early;
                 desk_idle_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim,
-                               pro112_keys && s.pro112_ready ? home_idle_begin : NULL);
+                               pro112_keys && s.pro112_ready ? home_idle_begin : NULL,
+                               pro112_keys && s.pro112_ready ? home_idle_minimum : NULL);
                 if(was_early!=dim_timer.early) {
                     if(dim_timer.early)cursor_damage(&s);
                     desk_log("pro112-early: active=%u at_us=%llu input_us=%llu\n",
