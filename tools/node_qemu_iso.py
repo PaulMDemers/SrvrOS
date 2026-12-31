@@ -13,11 +13,15 @@ ROUTING = (" srvros.eth0=dhcp srvros.eth1=dhcp srvros.pim=ssm"
 
 
 SPARSE = (" srvros.eth1=10.42.7.15 srvros.dhcp6=eth0 srvros.dhcp6=eth1 srvros.pim=sm")
+BOOTSTRAP = SPARSE + " srvros.crp=eth1"
+DELEGATE = (" srvros.eth1=10.42.7.15 srvros.pd=eth0 srvros.pim=sm"
+            " srvros.bsr=eth0 srvros.crp=eth0")
 REMOTE_RP = " srvros.rp4=198.51.100.44 srvros.rp6=2001:db8:7::44"
 LOCAL_RP = " srvros.rp4=10.0.2.15 srvros.rp6=2001:db8:1::15"
 
 
-def main(target, clean=False, multicast_router=False, dynamic=False, routing=False, sparse=False, rp=False):
+def main(target, clean=False, multicast_router=False, dynamic=False, routing=False, sparse=False, rp=False,
+         bootstrap=False, delegate=False):
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         iso = build_iso(os.getcwd(), tmp, 1280, 800, os.environ.copy(),
@@ -25,11 +29,13 @@ def main(target, clean=False, multicast_router=False, dynamic=False, routing=Fal
                         (" srvros.ip6-mroute=on" if multicast_router else "") +
                         (" srvros.mroute=dynamic srvros.eth1=10.42.7.15 srvros.dns1=10.42.7.53"
                          if dynamic else "") + (ROUTING if routing else "") +
-                        (SPARSE + (LOCAL_RP if rp else REMOTE_RP) if sparse or rp else ""))
+                        (SPARSE + (LOCAL_RP if rp else REMOTE_RP) if sparse or rp else "") +
+                        (BOOTSTRAP if bootstrap else DELEGATE if delegate else ""))
         os.replace(iso, target)
 
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]), "--clean" in sys.argv[2:], "--multicast-router" in sys.argv[2:],
          "--dynamic" in sys.argv[2:], "--routing" in sys.argv[2:],
-         "--sparse" in sys.argv[2:], "--rp" in sys.argv[2:])
+         "--sparse" in sys.argv[2:], "--rp" in sys.argv[2:],
+         "--bootstrap" in sys.argv[2:], "--delegate" in sys.argv[2:])

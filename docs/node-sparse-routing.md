@@ -1,5 +1,8 @@
 # IPv6 leases, live routes and PIM sparse mode (M62.9)
 
+See [M62.10](node-discovery.md) for subsequent prefix delegation,
+dynamic RP selection and non-root cluster support.
+
 This extends [M62.8](node-routing-control.md) on the same pair of Ethernet
 links. The ordinary boot profile keeps SLAAC and leaves multicast routing
 off. The examples use the e1000 on eth0 and virtio-net on eth1.

@@ -3118,7 +3118,9 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
     struct pty_model *terminal=pty_state(child->controlling_tty);
     bool join_group=process_group && process_group!=UINT64_MAX;
     bool terminal_attributes=(signal_flags&(SRV_EXEC_INHERIT_FILES|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK))!=0;
-    if(!error && parent->credentials.uid && (!detached || foreground || join_group || terminal_attributes) &&
+    bool ordinary_child=detached && !scope_token && !foreground && !process_group &&
+        signal_flags==(SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES);
+    if(!error && parent->credentials.uid && !ordinary_child && (!detached || foreground || join_group || terminal_attributes) &&
        (!terminal || (join_group && !private_terminal_group(parent,child->controlling_tty,process_group))))
         error=SRV_ERR_PERM;
     if(error) {
@@ -4006,6 +4008,17 @@ uint64_t process_list_details(uint64_t start_index, uint64_t *pid_out,
 
 bool process_kill_pid(uint64_t pid) {
     return process_signal_pid(pid, SRV_SIGNAL_TERM);
+}
+
+bool process_owns_child(const struct process *parent,uint64_t pid) {
+    if(!parent || !pid) return false;
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+        const struct process *child=&processes[i];
+        if(child->allocated && child->active && child->pid==pid)
+            return child->parent_pid==parent->pid && child->credentials.uid==parent->credentials.uid &&
+                   child->credentials.gid==parent->credentials.gid;
+    }
+    return false;
 }
 
 bool process_signal_pid(uint64_t pid, uint64_t signal) {

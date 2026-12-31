@@ -44,6 +44,7 @@ static bool process_scope_display_allowed(struct process *p) {(void)p;assert(0);
 static bool gui_server_is_owner(uint64_t pid) {(void)pid;assert(0);return false;}
 static bool gui_scoped_member(uint64_t pid) {(void)pid;assert(0);return false;}
 static bool gui_scoped_peer(uint64_t pid,uint64_t peer) {(void)pid;(void)peer;assert(0);return false;}
+static bool process_owns_child(const struct process *p,uint64_t pid) {(void)p;(void)pid;assert(0);return false;}
 static struct process_credentials process_get_credentials(const struct process *p) {
     assert(!p);return (struct process_credentials){.uid=0};
 }

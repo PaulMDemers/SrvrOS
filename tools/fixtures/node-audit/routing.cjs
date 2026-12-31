@@ -19,6 +19,12 @@ async function send (address, type, data) {
 async function main () {
   assert.equal(process.getuid(), 1001)
   const { eth0, eth1 } = os.networkInterfaces()
+  if (process.argv[2] === 'delegate') {
+    assert.ok(eth1.some(a => a.cidr === '2001:db8:3200::1/64'))
+    assert.ok(!eth0.some(a => a.address.startsWith('2001:db8:3200:')))
+    console.log('delegated router address passed')
+    return
+  }
   if (process.argv[2] === 'sparse') {
     assert.ok(eth0.some(a => a.address === '2001:db8:1::15'))
     assert.ok(eth1.some(a => a.address === '2001:db8:2::15'))

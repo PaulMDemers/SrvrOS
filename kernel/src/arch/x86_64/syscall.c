@@ -1594,6 +1594,10 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
             if(process_scope_display_allowed(caller) || request.stdin_fd!=-1 ||
                request.stdout_fd!=-1 || request.stderr_fd!=-1 || request.process_group ||
                request.foreground || request.file_action_count) return SRV_ERR_PERM;
+        } else if(!scope_token && request.flags==(SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES) &&
+                  !request.foreground && !request.process_group) {
+            /* Same-credential POSIX child. Only close and dup2 below, with
+             * no terminal or process-group authority. */
         } else if(scope_token || !gui_scoped_member(process_pid(caller)) ||
                   (request.flags&~terminal_flags)) return SRV_ERR_PERM;
     }
@@ -5367,7 +5371,8 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
         return gui_scoped_peer(process_pid(process_current()),frame->rdi);
     case SYS_KILL:
         return (int64_t)frame->rdi<=0 ? gui_scoped_member(process_pid(process_current())) :
-            gui_scoped_peer(process_pid(process_current()),frame->rdi);
+            (gui_scoped_peer(process_pid(process_current()),frame->rdi) ||
+             process_owns_child(process_current(),frame->rdi));
     case SYS_PROC_CONTROL:
         if(frame->rdi==SRV_PROC_EXEC_TREE_BUSY)return gui_scoped_member(process_pid(process_current()));
         return gui_scoped_member(process_pid(process_current())) &&
@@ -5388,9 +5393,6 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
     case SYS_GUI_SURFACE_BLIT: case SYS_GUI_SURFACE_COPY:
-    case SYS_PIPE_PAIR: case SYS_PIPE_PAIR_FLAGS:
-    case SYS_PIPE_MESSAGE: case SYS_PIPE_SEND_RIGHTS: case SYS_PIPE_RECV_RIGHTS:
-    case SYS_DUP: case SYS_DUP2: case SYS_DUP3:
     case SYS_SPAWN_BG_ARGS_FDS: case SYS_FS_WRITE:
     case SYS_PTY_CREATE: case SYS_TTY_GETATTR: case SYS_TTY_SETATTR: case SYS_IOCTL:
     case SYS_PROC_GROUP:
@@ -5401,6 +5403,9 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_SIGNAL_CONFIG: case SYS_SIGNAL_POLL:
     case SYS_EVENT_CREATE: case SYS_EVENT_SET: case SYS_EVENT_WAIT: case SYS_EVENT_CLOSE:
     case SYS_MEMINFO: case SYS_RLIMIT: case SYS_USAGE: case SYS_CPU_STATS: case SYS_PROCESS_PRIORITY:
+    case SYS_PIPE_PAIR: case SYS_PIPE_PAIR_FLAGS:
+    case SYS_PIPE_MESSAGE: case SYS_PIPE_SEND_RIGHTS: case SYS_PIPE_RECV_RIGHTS:
+    case SYS_DUP: case SYS_DUP2: case SYS_DUP3:
     case SYS_PIPE: case SYS_PIPE2: case SYS_POLL:
     case SYS_PROCESS_CREDENTIALS:
     case SYS_EXIT: case SYS_FORK: case SYS_EXEC:

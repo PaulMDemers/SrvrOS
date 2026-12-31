@@ -4311,6 +4311,9 @@ prefix and metric selection, PIM-SSM and IGMP/MLD querier election.
 The [M62.9 audit](node-sparse-routing.md) covers DHCPv6, runtime route
 changes and static-RP PIM sparse mode for IPv4 and IPv6.
 
+The [M62.10 audit](node-discovery.md) covers DHCPv6 prefix delegation,
+PIM bootstrap and shared HTTP listeners in non-root Node clusters.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

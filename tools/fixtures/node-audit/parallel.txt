@@ -66,4 +66,3 @@ zlib-brotli
 sqlite-data-types
 sqlite-named-parameters
 sqlite-aggregate-function.mjs
-net-socket-constructor

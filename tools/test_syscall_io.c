@@ -41,6 +41,7 @@ struct process *process_current(void) { return (struct process *)1; }
 uint64_t process_pid(const struct process *p) { return (uintptr_t)p; }
 static bool display_member;
 bool gui_scoped_member(uint64_t pid) { return display_member && (pid==1 || pid==2); }
+bool process_owns_child(const struct process *p,uint64_t pid) { return p==process_current() && pid==42; }
 bool gui_scoped_peer(uint64_t pid,uint64_t peer) {return gui_scoped_member(pid) && gui_scoped_member(peer);}
 bool process_scope_display_allowed(const struct process *p) { return display_member && p==process_current(); }
 bool gui_server_is_owner(uint64_t pid) { return display_member && pid==1; }
@@ -305,6 +306,11 @@ static void exec_syscall_contract(void) {
     busy=user_safe=exec_private=true;
     credentials=(struct process_credentials){.uid=1001,.gid=1001};
     assert(syscall_exec(&request,0)==SRV_ERR_PERM && !exec_attempts && close_waits==waits_before);
+    request.flags|=SRV_EXEC_INHERIT_FILES;
+    request.foreground=1;assert(syscall_exec(&request,0)==SRV_ERR_PERM);
+    request.foreground=0;request.process_group=42;assert(syscall_exec(&request,0)==SRV_ERR_PERM);
+    request.process_group=0;assert(syscall_exec(&request,42)==SRV_ERR_PERM);
+    request.flags=SRV_EXEC_BACKGROUND;
     credentials=(struct process_credentials){0};
     assert(syscall_exec(&request,0)==77 && busy && user_safe && exec_attempts==1 && !exec_spawns && !exec_refreshes && close_waits==waits_before);
     exec_private=false;
@@ -443,6 +449,11 @@ static void scoped_desktop_admission(void) {
     assert(!isolated_syscall_allowed(&frame));
     frame.rax=SYS_NET_IPV6;
     assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_KILL;frame.rdi=42;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=43;assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_PIPE_PAIR_FLAGS;assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_PIPE_MESSAGE;assert(isolated_syscall_allowed(&frame));
     frame.rax=SYS_NET_ROUTE;
     assert(!isolated_syscall_allowed(&frame));
     frame.rax=SYS_NET_DHCP;

@@ -56,3 +56,15 @@ dgram-createSocket-type
 net-options-lookup
 net-server-close-before-calling-lookup-callback
 net-socket-connecting
+net-socket-constructor
+cluster-worker-isconnected
+cluster-advanced-serialization
+cluster-message
+cluster-worker-init
+cluster-worker-events
+cluster-worker-isdead
+cluster-worker-exit
+cluster-worker-disconnect
+cluster-process-disconnect
+cluster-invalid-message
+cluster-setup-primary-emit

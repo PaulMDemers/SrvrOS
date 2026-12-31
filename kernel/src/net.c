@@ -2775,7 +2775,7 @@ static void receive_ipv4(const uint8_t *frame, uint16_t length,bool second) {
     bool lease=clients[second].enabled && ip[9]==IP_PROTO_UDP &&
         total_length>=header_length+8 && read_be16(ip+header_length)==67 && read_be16(ip+header_length+2)==68;
     if (!lease && dst_ip != (second?second_address:local_ip) && dst_ip != 0xffffffffu &&
-        !((ip[9]==IP_PROTO_UDP || ip[9]==2 || ip[9]==103) && (dst_ip>>28)==14)) {
+        !((ip[9]==IP_PROTO_UDP || ip[9]==2 || ip[9]==103 || pim_sm) && (dst_ip>>28)==14)) {
         (void)dhcp_rx_refused(NET_DHCP_RX_IP_DESTINATION);return;
     }
     if (checksum_bytes(ip, header_length, 0) != 0) {
@@ -2805,6 +2805,12 @@ static void receive_ipv4(const uint8_t *frame, uint16_t length,bool second) {
             pim_control(false,second,ip+12,ip+16,frame+6,ip+header_length,payload_length);
         if(ip[8]==1 && dst_ip==0xe000000du && !checksum_bytes(ip+header_length,payload_length,0))
             pim_receive(false,second,ip+12,ip+header_length,payload_length,frame+6);
+        return;
+    }
+    if(pim_sm && (dst_ip>>28)==14 && ip[9]!=2 && ip[9]!=17) {
+        if(!managed_worker && !bounded_connection.started && !(frame[6]&1) &&
+           !mac_equals(frame+6,second?second_mac:local_mac) && pim_group(false,ip+16))
+            multicast_forward4(ip,total_length,second);
         return;
     }
     if(second_online() && ((ipv4_second(src_ip)!=second && !(pim_sm && ip[9]==17 && pim_asm(false,ip+16))) || src_ip==second_address ||
@@ -3026,6 +3032,7 @@ static void net_init_mode(bool quiet) {
 
     clear_bytes((uint8_t *)interfaces,sizeof(interfaces));
     clear_bytes((uint8_t *)dh6,sizeof(dh6));
+    clear_bytes((uint8_t *)&pd,sizeof(pd));
     clear_bytes((uint8_t *)reports,sizeof(reports));
     igmp1_until[0]=igmp1_until[1]=0;
     clear_bytes((uint8_t *)legacy_until,sizeof(legacy_until));

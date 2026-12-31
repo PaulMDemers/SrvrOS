@@ -221,13 +221,15 @@ static void dad_poll(struct ip6_interface *nic,struct dad_probe *probe,const uin
     }
 }
 #include "net_dhcp6.inc"
+#include "net_pd.inc"
 static void discovery_poll(struct ip6_interface *nic,bool drained) {
     uint64_t now=timer_monotonic_us();
     dad_poll(nic,&nic->link_probe,nic->ip6_link,now,drained);
     if(nic->link_probe.state!=DAD_READY) return;
     dh6_poll(nic,now);
+    pd_poll(nic,now);
     if(ip6_valid(nic->ip6_config.prefix_until)) dad_poll(nic,&nic->prefix_probe,nic->ip6_config.address,now,drained);
-    if(ip6_valid(nic->ip6_config.router_until)) { nic->rs_sent=0;return; }
+    if(pd_lan(nic) || ip6_valid(nic->ip6_config.router_until)) { nic->rs_sent=0;return; }
     if(nic->rs_sent<3 && now>=nic->next_rs) {
         static const uint8_t routers[16]={0xff,2,[15]=2};
         uint8_t rs[16]={133,[8]=1,1};
@@ -356,6 +358,19 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
         mld_query(nic,ip,n);
         return;
     }
+    /* Multicast transit does not terminate the transport. Keep control
+     * traffic on its own path and never deliver transit bytes locally. */
+    if(!local && pim_sm && routable_group(true,dst) && ip[6]!=58 && ip[6]!=17 && ip[6]!=103 &&
+       ip[6]!=44 && ip[6]!=43 && ip[6]!=60 && ip[6]!=50 && ip[6]!=51) {
+        bool link=nic!=interfaces;
+        if(!managed_worker && !bounded_connection.started && !(frame[6]&1) &&
+           !mac_equals(frame+6,iface_mac(nic)) && ip[7]>1 && pim_group(true,dst) &&
+           ip6_global(src) && !pim_local(true,src) && ip6_assigned(nic) &&
+           ip6_assigned(&interfaces[!link]) && !ip6_direct(&interfaces[!link],src) &&
+           pim_forward(true,link,ip,40+n,ip6_direct(nic,src)))
+            pim_copy(true,!link,ip,40+n);
+        return;
+    }
     if(ip6_sum(ip,ip[6],data,n)!=0 && !(ip[6]==103 && data[0]==0x21 && !ip6_sum(ip,103,data,8))) return;
     if(ip[6]==103 && !local && (managed_worker || bounded_connection.started ||
        (frame[6]&1) || mac_equals(frame+6,iface_mac(nic)))) return;
@@ -376,14 +391,21 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
         if(ip[6]==58 && dad_input(nic,ip,data,n)) return;
         if(nic->link_probe.state!=DAD_READY || ip6_equal(src,ip6_loop) || ip6_equal(src,nic->ip6_link) ||
            (ip6_assigned(nic) && ip6_equal(src,nic->ip6_config.address))) return;
-        if(ip[6]==17 && read_be16(data+2)==546 && auto6[nic!=interfaces] &&
+        if(ip[6]==17 && read_be16(data+2)==546 && (auto6[nic!=interfaces] || pd_up==(unsigned)(nic!=interfaces)) &&
            ip6_equal(dst,nic->ip6_link) && (ip6_scoped(src) || ip6_global(src))) {
-            dh6_input(nic,data,n);
+            if(pd_up==(unsigned)(nic!=interfaces) && n>=12 && (read_be32(data+8)&0xffffff)==pd.client.xid)
+                pd_input(data,n);
+            else dh6_input(nic,data,n);
             return;
         }
         if(ip[6]==58 && ip[7]==255 && data[0]==134 && !data[1] &&
            (unicast || ip6_equal(dst,all_nodes))) {
-            ip6_advert(nic,src,frame+6,data,n);
+            if(!pd_lan(nic)) ip6_advert(nic,src,frame+6,data,n);
+            return;
+        }
+        if(ip[6]==58 && ip[7]==255 && data[0]==133 && !data[1] && pd_lan(nic) &&
+           ip6_scoped(src) && ip6_assigned(nic) && (unicast || ip6_equal(dst,(const uint8_t[16]){255,2,[15]=2}))) {
+            pd.advertise=0;
             return;
         }
         if(ip[6]==58 && ip[7]==255 && n>=24 && !data[1]) {
@@ -394,12 +416,18 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
                 if(ip6_scoped(src) || ip6_global(src))
                     (void)ip6_emit_from(nic,data+8,frame+6,src,58,na,sizeof(na),255);
             } else if(data[0]==136 && unicast && (data[4]&0x40) && ip6_equal(src,data+8)) {
+                pd_resolved(nic,src,frame+6);
                 struct ip6_peer *p=ip6_peer(ip6_intern(nic,src,false));
                 if(p && !p->resolved) {
                     copy_bytes(p->mac,frame+6,6);
                     __atomic_store_n(&p->resolved,true,__ATOMIC_RELEASE);
                 }
             }
+            return;
+        }
+        if(!unicast && (ip[6]==17 || ip[6]==6 || (ip[6]==58 && (data[0]==128 || data[0]==129))) &&
+           ip6_global(dst) && (ip[6]!=17 || (read_be16(data+4)==n && read_be16(data+6)))) {
+            pd_forward(nic,frame,n);
             return;
         }
         if((!unicast && !multicast) || (!ip6_scoped(src) && !ip6_global(src)) ||

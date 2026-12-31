@@ -10,6 +10,7 @@ static uint32_t link_mask[2]={0xffffff00u,0xffffff00u};
 static uint32_t lease_gateway[2];
 static bool auto4[2],auto6[2],pim_enabled,pim_sm;
 static uint8_t rp[2][16];
+static unsigned pd_up=2,bsr_link=2,crp_link=2;
 
 static bool token_starts(const char *s,const char *prefix) {
     while(*prefix) if(*s++!=*prefix++) return false;
@@ -105,13 +106,20 @@ static void add_route6(const char *p) {
 }
 static void boot_routes(const char *line) {
     clear_bytes((uint8_t *)rp,sizeof(rp));
+    pd_up=bsr_link=crp_link=2;
     pim_sm=false;
     count4=count6=0;auto4[0]=auto4[1]=auto6[0]=auto6[1]=pim_enabled=false;
     for(const char *p=line;p && *p;) {
         if(token_is(p,"srvros.eth0=dhcp")) auto4[0]=true;
         if(token_is(p,"srvros.eth1=dhcp")) auto4[1]=true;
+        if(token_is(p,"srvros.pd=eth0")) pd_up=0;
+        if(token_is(p,"srvros.pd=eth1")) pd_up=1;
         if(token_is(p,"srvros.dhcp6=eth0")) auto6[0]=true;
         if(token_is(p,"srvros.dhcp6=eth1")) auto6[1]=true;
+        if(token_is(p,"srvros.bsr=eth0")) bsr_link=0;
+        if(token_is(p,"srvros.bsr=eth1")) bsr_link=1;
+        if(token_is(p,"srvros.crp=eth0")) crp_link=0;
+        if(token_is(p,"srvros.crp=eth1")) crp_link=1;
         if(token_is(p,"srvros.pim=sm")) pim_enabled=pim_sm=true;
         if(token_starts(p,"srvros.rp4=")) {
             uint32_t a;
@@ -131,6 +139,7 @@ static void boot_routes(const char *line) {
         while(!token_end(*p)) p++;
         while(*p==' ') p++;
     }
+    if(pd_up<2) auto6[!pd_up]=false;
 }
 static uint32_t link_address(bool second) { return second?second_address:local_ip; }
 static bool connected4(bool second,uint32_t ip) {

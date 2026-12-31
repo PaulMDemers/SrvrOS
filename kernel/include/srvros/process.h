@@ -227,6 +227,7 @@ bool process_kill_pid(uint64_t pid);
 bool process_record_user_fault(uint64_t signal);
 bool process_signal_is_supported(uint64_t signal);
 bool process_signal_pid(uint64_t pid, uint64_t signal);
+bool process_owns_child(const struct process *parent,uint64_t pid);
 bool process_signal_target(int64_t pid, uint64_t signal);
 int64_t process_signal_action_current(uint64_t signal);
 bool process_signal_config_current(uint64_t signal, uint64_t action);
