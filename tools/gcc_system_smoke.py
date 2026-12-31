@@ -74,7 +74,12 @@ def generation(args, image, disk, logs, commits, number, bootstrap=False):
             if bootstrap:
                 report = run('sh /out/os/tools/selfhost/native/gcc-bootstrap.sh',
                              'GCC_BOOTSTRAP_READY', timeout=86400)
-                for marker in ('GCC_PREREQUISITES_READY', 'GCC_RELEASE_VERIFIED 14.4.0',
+                if any(b'clang++' in line for line in report):
+                    raise RuntimeError('unexpected Clang command')
+                for marker in ('SrvrOS cc (TinyCC 0.9.27) x86_64-srvros', 'GCC_LINKED_cc1plus', 'checked gcc 4.2.4',
+                               'GCC_PREREQUISITES_READY', 'GCC42_BOOTSTRAP_READY',
+                               'GCC_RELEASE_VERIFIED 4.9.4', 'GCC49_GENERATORS_OK', 'GCC49_LINKED_cc1',
+                               'GCC49_LINKED_cc1plus', 'GCC49_BOOTSTRAP_READY', 'GCC_RELEASE_VERIFIED 14.4.0',
                                'GCC_RUNTIME_READY', 'GCC14_CONFIGURED', 'GCC14_LINKER_OK',
                                'GCC14_UNWIND_BUILT', 'GCC14_STDCXX_BUILT', 'GCC14_REBUILD_CONFIGURED',
                                'GCC14_REBUILD_OK', 'GCC_DISK_READY'):

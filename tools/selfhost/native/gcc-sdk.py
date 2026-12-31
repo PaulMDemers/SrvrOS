@@ -1,4 +1,4 @@
-"""Prepare the GCC SDK and Clang jobs in the running SrvrOS guest."""
+"""Prepare the GCC SDK and native runtime jobs in the running SrvrOS guest."""
 from pathlib import Path
 from _sha512 import sha512
 import shutil
@@ -32,10 +32,7 @@ def copy(src, dst):
 
 
 def prepare():
-    # Bootstrap owns this newly created SDK directory. Free the disposable
-    # package build tree before allocating the compiler object directories.
     PORT.mkdir()
-    shutil.rmtree('/out/sdk/prerequisites')
     for src in GCC.iterdir():
         if src.suffix in ('.sh', '.h', '.hpp', '.c', '.cc', '.conf') or src.name in (
                 'configure.py', 'recognizer.py', 'stdcxx.py', 'target.py'):
@@ -52,7 +49,6 @@ def prepare():
         copy(Path('tinycc/lib') / name, PORT / name)
     copy(PORTS / 'gcc/driver.c', PORT / 'driver.c')
     copy(PORTS / 'gcc/support.c', PORT / 'cxx.c')
-    copy(PORTS / 'clang/math.hpp', SDK / 'math.hpp')
     copy(OS / 'userspace/app.ld', SDK / 'lib/app.ld')
     for root in (OS / 'shared/include', OS / 'userspace/lib/include'):
         for src in root.rglob('*.h'):
@@ -71,34 +67,50 @@ def prepare():
 
 
 def runtime():
-    # Compile the system ABI with Clang, including the C++ allocation and TLS
-    # helpers missing from the small live C library. TinyCC handles assembly.
-    lib = OS / 'userspace/lib'
-    flags = ['-triple', 'x86_64-unknown-none', '-nostdsysteminc', '-nobuiltininc',
-             '-mrelocation-model', 'static', '-emit-obj', '-O1', '-ffreestanding',
-             '-ffunction-sections', '-fdata-sections', '-fgnuc-version=4.2.1',
-             '-isystem', 'sdk/builtin', '-Isdk/include', '-w']
-    for name, extra in [('c', ['-x', 'c', '-std=gnu11']),
-                        ('cc', ['-x', 'c++', '-std=gnu++20', '-fno-rtti', '-fno-use-cxa-atexit'])]:
-        Path(name + '.args').write_text('\n'.join(flags + extra) + '\n')
-    steps = ['set -e', 'chmod +x sdk/bin/clang++',
-             'cc -Isdk/include -c -o sdk/lib/crt0.o ' + str(lib / 'crt0.S')]
-    jobs = []
-    for src in sorted((lib / 'src').iterdir()):
-        if src.suffix in ('.cc', '.c'):
-            jobs.append(f'{src.name}.o {src.suffix[1:]}.args {src}')
-        elif src.suffix == '.S':
-            steps += [f'cc -Isdk/include -c -o {src.name}.o {src}',
-                      f'ar rcS sdk/lib/libsrvros.a {src.name}.o']
-    if not jobs:
-        raise ValueError('missing libc inputs')
-    for i in range(0, len(jobs), 6):
-        batch = jobs[i:i+6]
-        Path(f'lib{i}.list').write_text('\n'.join(batch) + '\n')
-        steps.append(f'sdk/bin/clang++ --batch lib{i}.list')
-        steps.append('ar rcS sdk/lib/libsrvros.a ' + ' '.join(job.split()[0] for job in batch))
-    steps.extend(['ar s sdk/lib/libsrvros.a', 'echo GCC_RUNTIME_READY'])
+    # All commands run below the SDK root, in the private bridge directory.
+    lib = Path('../../os/userspace/lib')
+    flags = ['-quiet', '-w', '-nostdinc', '-O1', '-ffreestanding',
+             '-fno-stack-protector', '-ffunction-sections', '-fdata-sections',
+             '-isystem', 'include', '-isystem', '../sdk/include']
+    for name, compiler, extra in [('c', './cc1', ['-std=gnu11', '-include', '../port/gcc49.h']),
+                                  ('cc', './cc1plus', ['-std=gnu++11', '-fno-rtti',
+                                                       '-fno-exceptions', '-fno-use-cxa-atexit'])]:
+        Path('bridge/lib-' + name + '.args').write_text(
+            '\n'.join([compiler] + flags + extra) + '\n')
+    steps = ['set -e', 'cd /out/sdk/bridge',
+             'cc -I../sdk/include -c -o ../sdk/lib/crt0.o ' + str(lib / 'crt0.S')]
+    objects = []
+    for src in sorted((OS / 'userspace/lib/src').iterdir()):
+        if src.suffix not in ('.cc', '.c', '.S'):
+            continue
+        path = lib / 'src' / src.name
+        obj = src.name + '.o'
+        if src.suffix == '.S':
+            steps.append(f'cc -I../sdk/include -c -o {obj} {path}')
+        else:
+            steps.append(f'./native lib-{src.suffix[1:]}.args {path} {obj}')
+        objects.append(obj)
+    if 'cxx_alloc.cc.o' not in objects or 'cxx_runtime.cc.o' not in objects:
+        raise ValueError('missing C++ runtime sources')
+    for i in range(0, len(objects), 5):
+        steps.append('ar rcS ../sdk/lib/libsrvros.a ' + ' '.join(objects[i:i+5]))
+    steps.extend(['ar s ../sdk/lib/libsrvros.a', 'echo GCC_RUNTIME_READY'])
     Path('runtime.sh').write_text('\n'.join(steps) + '\n')
+
+
+def prune():
+    # Bound peak VFS and exFAT usage before extracting the larger release.
+    keep = {'cc1', 'cc1plus', 'native', 'cxx', 'include', 'tree.cc', 'list.cc'}
+    for name in keep:
+        if not (Path('bridge') / name).exists():
+            raise ValueError('incomplete GCC bridge')
+    for path in list(Path('bridge').iterdir()):
+        if path.name not in keep:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+    shutil.rmtree('gcc49')
 
 
 if __name__ == '__main__':
@@ -106,6 +118,10 @@ if __name__ == '__main__':
         verify()
     elif sys.argv[1:] == ['stage']:
         prepare()
+    elif sys.argv[1:] == ['runtime']:
+        shutil.rmtree('prerequisites')
         runtime()
+    elif sys.argv[1:] == ['prune']:
+        prune()
     else:
-        raise SystemExit('expected verify or stage')
+        raise SystemExit('expected stage, runtime, prune or verify')
