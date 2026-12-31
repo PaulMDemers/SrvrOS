@@ -97,7 +97,7 @@ class CpuPolicyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ratio_report(bad)
 
-    def home_example(self, deep=False):
+    def home_example(self, deep=False, early=False):
         s = idle_example().split('pro112-drain:')[0].replace('dims=1', 'dims=2')
         s = s.replace('191000000 input_us=190000000', '115000000 input_us=114990000')
         s = s.replace('first_us=115000000 last_us=175000000 gaps=100 off_us=57000000',
@@ -111,18 +111,40 @@ class CpuPolicyTest(unittest.TestCase):
         for i in range(1, 8):
             lines.append(f'pro112-peer: id={i} waits=6 tsc=600000000000 {peer} fault=0')
             lines.append(f'pro112-ratio: id={i} original=9472 low=3072 restored=9472 final=9472 owned=0 misc=327680')
-        for t in range(50, 226, 2):
+        if early:
+            lines[0] = lines[0].replace('first_us=70500000', 'first_us=25010000').replace('off_us=88000000',
+                'off_us=179000000 rc6_ticks=130000000 rc6_invalid=0')
+            lines.extend(['pro112-early: active=1 at_us=25000000 input_us=10000000',
+                          'pro112-early: active=0 at_us=114999900 input_us=114990000',
+                          'pro112-early: active=1 at_us=135000000 input_us=120000000',
+                          'pro112-early: active=0 at_us=224999900 input_us=120000000'])
+        for t in range(20 if early else 50, 226, 2):
             lines.append(f'pro112-drain: us={t*10**6} ua=-1500000 uv=12000000 cpu_us={t*10**6} '
                          f'flags=3 energy={t*8*2**14} shift=14 mperf={t*250000000} nominal=2500')
         aperf = idle = 0
-        for i, t in enumerate([70, 115, 180, 225]):
+        times = [25, 115, 135, 225] if early else [70, 115, 180, 225]
+        for i, t in enumerate(times):
             counts = f'c3=0 c6=0 c7={idle} pc2=0 pc3=0 pc7=0' if deep else f'c6={idle}'
             lines.append(f'pro112-cpu-point: i={i} us={t*10**6} tsc={t*2500000000} aperf={aperf} '
                          f'mperf={t*250000000} energy={t*6*2**14} {counts} pc6=0 ctl=3072')
-            aperf += (65*3600 if i == 1 else 45*1200)*100000
-            if i != 1:
-                idle += 45*2250000000
+            if i < 3:
+                dt = times[i+1]-t
+                aperf += dt*(3600 if i == 1 else 1200)*100000
+                if i != 1:
+                    idle += dt*2250000000
         return '\n'.join(lines)
+
+    def test_early_idle(self):
+        text = self.home_example(deep=True, early=True)
+        report = analyze(text)
+        self.assertEqual(report['windows']['ac']['bright']['package_w'], 8)
+        self.assertEqual(report['windows']['input']['dimmed']['battery_w'], 18)
+        self.assertEqual(report['phases']['active_again']['active_mhz'], 3600)
+        self.assertIsNone(report['phases']['active_again']['battery_w'])
+        self.assertEqual(report['phases']['idle_to_ac']['residency_pct']['c7'], 90)
+        for bad in ('active=1', 'at_us=25000000', 'input_us=120000000', 'off_us=179000000'):
+            with self.assertRaises(ValueError):
+                analyze(text.replace(bad, bad.split('=')[0]+'=0', 1))
 
     def test_deep_idle(self):
         text = self.home_example(deep=True)

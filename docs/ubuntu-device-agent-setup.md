@@ -457,17 +457,17 @@ read-only battery, CPU and dual-fan monitoring. Allow about 15 seconds
 for the first percentage in the menu bar and System → Sensors.
 
 On battery, the menu bar shows power draw while it gathers readings
-for a remaining-time estimate. After one minute idle, Home dims the
-screen and lets integrated graphics idle between frames. Private
-Wi-Fi Home requests 1.2 GHz across all eight hardware threads.
-The deeper idle trial requests C7s during idle waits and refreshes
-the stationary cursor after ten seconds without a repaint while
-dimmed. Input or AC restores the original
-frequency requests and selected brightness.
+for a remaining-time estimate. The Pro11,2 private Wi-Fi Home trial
+starts CPU and graphics idle after 15 seconds without input on battery.
+It requests 1.2 GHz across all eight threads and C7s during idle waits.
+Graphics can idle between frames. The screen stays at the selected
+level until a minute of inactivity. Input or AC restores the original
+frequency requests and selected brightness from either stage.
 
-To repeat the [Pro11,2 battery idle test](machines/macbookpro11-2.md#automatic-battery-idle--30-december-2026),
+To repeat the [Pro11,2 battery idle test](machines/macbookpro11-2.md#battery-idle-before-dimming--31-december-2026),
 start on AC, wait for Ping OK and the battery percentage, set brightness
-near 60% and unplug power. Wait 45 seconds after dimming. Move the
+near 60% and unplug power. Check that the screen stays bright for
+about a minute. Wait 45 seconds after dimming. Move the
 pointer, check brightness and drag Text briefly. Let the screen dim
 again. Wait another 45 seconds and reconnect power without touching
 the keyboard or trackpad. Check that brightness returns and AC appears.
@@ -476,7 +476,9 @@ Use Return to console and collect the session.
 Run `python3 tools/pro112_cpu.py SESSION/exit.log` to compare measured
 frequency, core and package residency, and draw across both dim
 periods and the active interval between them. Check the restored
-ratios for all eight threads. In the deeper idle trial,
+ratios for all eight threads. For early idle, compare the two
+`windows` pairs at selected and dimmed brightness. The short active
+interval between them has no settled battery reading.
 `rc6_pct_of_gaps` estimates the share of time the graphics engine
 spent in RC6 while the wake request was released. An invalid counter
 returns null. Use `python3 tools/pro112_battery.py SESSION/exit.log`

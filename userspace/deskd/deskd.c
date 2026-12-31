@@ -1418,6 +1418,10 @@ static void wifi_update(struct session *s) {
 }
 static uint64_t home_panel_clock(void) { return (uint64_t)srv_monotonic_us(); }
 
+static bool home_idle_begin(void) {
+    return gui_brightness(SRV_LIGHT_IDLE_BEGIN)==0;
+}
+
 static bool home_idle_dim(bool dim) {
     return gui_brightness(dim?SRV_LIGHT_IDLE_DIM:SRV_LIGHT_RESTORE)==0;
 }
@@ -4657,11 +4661,11 @@ int main(int argc,char **argv) {
             }
         }
 
-        /* On dimmed Pro11,2 Home a real repaint also renews the 68 s
+        /* On idle Pro11,2 Home a real repaint also renews the 68 s
          * presentation watchdog. Avoid waking the GT for a stationary
          * pointer every half second. Never delay application damage. */
         if(retina_broker && (uint64_t)srv_monotonic_us()-heartbeat>=
-           (pro112_keys && dim_timer.dimmed ? 10000000u : 500000u)) {
+           (pro112_keys && (dim_timer.early || dim_timer.dimmed) ? 10000000u : 500000u)) {
             cursor_damage(&s);
             heartbeat=(uint64_t)srv_monotonic_us();
         }
@@ -5796,8 +5800,15 @@ int main(int argc,char **argv) {
                 desk_panel_tick(&panel_trial,battery,power_start,now,last_activity,
                                 stop,home_idle_dim,home_panel_clock);
             else {
-                bool was_dim=dim_timer.dimmed;
-                desk_dim_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim);
+                bool was_dim=dim_timer.dimmed,was_early=dim_timer.early;
+                desk_idle_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim,
+                               pro112_keys && s.pro112_ready ? home_idle_begin : NULL);
+                if(was_early!=dim_timer.early) {
+                    if(dim_timer.early)cursor_damage(&s);
+                    desk_log("pro112-early: active=%u at_us=%llu input_us=%llu\n",
+                        (unsigned)dim_timer.early,(unsigned long long)srv_monotonic_us(),
+                        (unsigned long long)last_activity);
+                }
                 if(pro112_keys && was_dim!=dim_timer.dimmed) {
                     /* One completed flip lets the broker drop forcewake immediately. */
                     if(dim_timer.dimmed)cursor_damage(&s);
@@ -6041,7 +6052,7 @@ int main(int argc,char **argv) {
         if (painted && !frames && (usb_home || temporary_home))
             desk_log("air62-home: first-frame boot_us=%llu\n",(unsigned long long)srv_monotonic_us());
         if (painted) frames++;
-        if (painted && !failed && pro112_keys && dim_timer.dimmed)
+        if (painted && !failed && pro112_keys && (dim_timer.early || dim_timer.dimmed))
             heartbeat=(uint64_t)srv_monotonic_us();
         if(gpu_cycle && painted && !failed && !cycle_ready) {
             struct desktop_window *w=desktop_window_at(&s.scene,0);
@@ -6160,7 +6171,7 @@ int main(int argc,char **argv) {
                         last_activity=heartbeat=(uint64_t)srv_monotonic_us();
                         /* The panel woke at its selected brightness. Do not
                          * carry the old idle or discharge window over sleep. */
-                        dim_timer.dimmed=false;
+                        dim_timer.early=dim_timer.early_refused=dim_timer.dimmed=false;
                         dim_timer.since=dim_timer.retry=0;
                         s.runtime=(struct desk_runtime){0};
                         ehci_lid_next=heartbeat+250000;

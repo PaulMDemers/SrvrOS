@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from pro112_battery import analyze_idle, graphics_intervals, readings, window
+from pro112_battery import analyze_idle, early_events, graphics_intervals, processor_window, readings, window
 
 
 def records(text, name):
@@ -17,6 +17,8 @@ def phase(a, b, rows, *, home=False):
     ref = b['mperf'] - a['mperf']
     cycles = b['aperf'] - a['aperf']
     duration_ok = 30_000_000 <= us <= 300_000_000 if home else 35_000_000 <= us <= 36_000_000
+    if home and rows is None:  # Brief interaction between early idle periods.
+        duration_ok = 15_000_000 <= us <= 300_000_000
     if not (duration_ok and 2475*us <= tsc <= 2525*us
             and 0 < ref <= tsc and 0 < cycles <= 2*ref):
         raise ValueError('Invalid timing or CPU0 frequency counters')
@@ -35,7 +37,8 @@ def phase(a, b, rows, *, home=False):
     if (min(residency.values()) < 0 or
             max(sum(residency[k] for k in group) for group in groups) > 1.01*tsc):
         raise ValueError('Invalid idle residency counters')
-    sample = window(rows, a['us']+5_000_000, b['us']-3_000_000)
+    sample = (window(rows, a['us']+5_000_000, b['us']-3_000_000) if rows is not None
+              else dict(battery_w=None, seconds=0))
     return dict(active_mhz=round(2500*cycles/ref), cpu0_active_pct=round(100*ref/tsc, 2),
                 residency_pct={k: round(100*v/tsc, 2) for k, v in residency.items()},
                 package_w=round(watts, 2), battery_w=sample['battery_w'],
@@ -87,6 +90,19 @@ def peer_report(text, native=True, require_ratios=False):
     return report
 
 
+def panel_windows(text):
+    """Use the same settled battery windows on either side of each dim across releases."""
+    _, events = graphics_intervals(text, 2)
+    rows = readings(text, processor=True)
+    windows = {}
+    for name, start, stop in zip(('input', 'ac'), events[::2], events[1::2]):
+        dim = int(start[1])
+        end = int(stop[2] if name == 'input' else stop[1])
+        windows[name] = dict(bright=processor_window(rows, dim-35_000_000, dim-5_000_000),
+                             dimmed=processor_window(rows, dim+8_000_000, min(dim+38_000_000, end-3_000_000)))
+    return windows
+
+
 def analyze_home(text):
     """Check the two-cycle hardware exercise, with input then AC restoration."""
     result, = records(text, 'pro112-cpu-home')
@@ -100,14 +116,19 @@ def analyze_home(text):
         raise ValueError('Incomplete Home CPU transitions')
     graphics = analyze_idle(text)
     gt, events = graphics_intervals(text, 2)
+    early = early_events(text)
     if graphics.get('intervals') != 2 or any(abs(p['us']-int(e[1])) > 1_000_000
-                                             for p, e in zip(points, events)):
+                                             for p, e in zip(points, early or events)):
         raise ValueError('CPU and panel transitions differ')
     rows = readings(text)
-    phases = {name: phase(a, b, rows, home=True) for name, a, b in
-              zip(('dim_to_input', 'active_again', 'dim_to_ac'), points, points[1:])}
+    names = (('idle_to_input', 'active_again', 'idle_to_ac') if early else
+             ('dim_to_input', 'active_again', 'dim_to_ac'))
+    phases = {name: phase(a, b, None if early and name == 'active_again' else rows, home=True)
+              for name, a, b in zip(names, points, points[1:])}
     report = dict(phases=phases, restored=True, requested_mhz=1200, waits=result['waits'],
                   longest_wait_us=result['max_us'], peers=peer_report(text, require_ratios=True))
+    if early:
+        report['windows'] = panel_windows(text)
     if 'rc6_ticks' in gt or any('pc2' in p for p in points) or 'core_c7_pct_by_apic_id' in report['peers']:
         if ('core_c7_pct_by_apic_id' not in report['peers'] or any('pc2' not in p for p in points)
                 or gt.get('rc6_ticks', -1) < 0 or not 0 <= gt.get('rc6_invalid', -1) <= gt['gaps']):

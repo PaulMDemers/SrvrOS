@@ -22,9 +22,20 @@ static int pwm112_level(unsigned value) {
     if (value && !live112_dim(false)) return -1;
     return backlight_pro112_percent(&broker112.token,value);
 }
+static bool pwm112_idle_ready(void) {
+    return unified112 && pwm112_bound && live112_pending() && live112_pinned() && !broker112.fault;
+}
+#ifdef SRVROS_PRO112_WIFI
+/* Start the same idle interval without touching the PWM registers.
+ * The later panel dim is idempotent for both the GT and CPU policy. */
+static bool pwm112_idle_begin(void) {
+    if (!pwm112_idle_ready() || !live112_dim(true)) return false;
+    pro112_cpu_dim(true);
+    return true;
+}
+#endif
 static bool pwm112_idle(bool dim) {
-    if (!unified112 || !pwm112_bound || !live112_pending() || !live112_pinned() ||
-        broker112.fault) return false;
+    if (!pwm112_idle_ready()) return false;
 #ifdef SRVROS_PRO112_WIFI
     if (!dim) pro112_cpu_dim(false);
 #endif

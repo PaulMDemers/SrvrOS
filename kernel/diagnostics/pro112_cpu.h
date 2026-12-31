@@ -1,7 +1,7 @@
 #pragma once
 #include <stdbool.h>
 
-/* Pro11,2 private Home only. CPU0 changes ratio only during battery dim. */
+/* Pro11,2 private Home only. CPU0 changes ratio only during battery idle. */
 void pro112_cpu_arm(void);
 bool pro112_peers_begin(bool native);
 bool pro112_peers_scale(bool lower);
