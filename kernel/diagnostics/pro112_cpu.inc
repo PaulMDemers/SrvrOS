@@ -37,6 +37,8 @@ static void pc_dispatch(void) {
 }
 #endif
 
+#include "pro112_package.inc"
+
 static bool pc_supported(void) {
     unsigned a,b,c,d;
     pc_leaf(0,&a,&b,&c,&d);
@@ -66,6 +68,7 @@ void pro112_cpu_arm(void) {
         pc112.armed=true;
         if (!pc_supported()) pc112.fault=PC_UNSUPPORTED;
         else if (!pro112_peers_begin(true)) pc112.fault=PC_WAKE;
+        else pc_package_capture(0);
     }
     irq_restore(flags);
 }
@@ -106,6 +109,7 @@ void pro112_cpu_dim(bool dim) {
     uint64_t flags=irq_save();
     if (!dim && pc112.running) pc_stop(PC_OK);
     if (dim && pc112.armed && !pc112.running && !pc112.fault) {
+        if (!pc112.cycles) pc_package_capture(1);
         if (!timer_idle_wakeup_ready() || pc_read(0x199)!=pc112.original) pc112.fault=PC_CONTROL;
         else if (!pro112_peers_scale(true)) pc_stop(PC_CONTROL);
         else {
@@ -141,6 +145,7 @@ static bool pc_idle_step(void) {
 void pro112_cpu_report(void) {
     if (!pc112.armed) return;
     pro112_cpu_dim(false);
+    pc_package_report();
     for (unsigned i=0;i<pc112.count;i++) {
         const struct pc_sample *s=&pc112.point[i];
         console_printf("pro112-cpu-point: i=%u us=%u tsc=%u aperf=%u mperf=%u energy=%u c3=%u c6=%u c7=%u pc2=%u pc3=%u pc6=%u pc7=%u ctl=%u\n",
