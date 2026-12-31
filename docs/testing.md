@@ -2134,11 +2134,26 @@ Confirm the serial log reports the sparse member's logical size of
 268435456 bytes. Run the diskless `tools/desktop_toolkit_smoke.py`
 without arguments to exercise writes into the zero tail and reclamation.
 
+Run `tools/host-env.sh make test-memory-pressure` for allocator limits,
+heap trimming, cache ownership, loader rollback, spawn and desktop error
+handling. With a matching desktop ISO and disk containing both toolkits,
+run `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --memory-pressure`.
+At 384 MiB the attached Q35 guest must refuse the second editor, show a
+Qt Editor memory warning, persist an edit from GTK and start Qt once GTK
+closes. The test checks `memstat`, both clean client exits, the saved
+file and private runtime cleanup on the disposable disk. User frame
+usage must return to the pre-desktop baseline. Look under
+`build/review/desktop-toolkits/pressure/` for serial output and screenshots.
+Use `--memory-mib N` to repeat at another RAM size if the staged image
+changes. A successful first Qt launch does not exercise the refusal path.
+
 For ordinary saves, run `tools/desktop_toolkit_smoke.py` once with
 `--save-conflict gtk` and once with `--save-conflict qt`. Keep the
-standard 512 MiB Q35 setting with both editors and Files open. Check
-that both editors can launch and open the same file. The second saves twice. The named editor must refuse
-a stale Ctrl+S, keep the edits through Save As and apply the following
+standard 512 MiB Q35 setting with both editors and Files open. Repeat
+both orders with `--memory-mib 416` for a tighter concurrent workload.
+Check that both editors launch and open the same file. The second saves
+twice. The named editor must refuse a stale Ctrl+S, keep the edits
+through Save As and apply the following
 Ctrl+S to the new name. Check both files on the stopped guest disk.
 `test-file-change` covers changes with identical size and modification
 time. `test-document-dialog` checks the saved state across failures,

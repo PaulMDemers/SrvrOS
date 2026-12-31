@@ -80,6 +80,10 @@ static bool process_try_spawn_private_impl(const char *path,uint64_t argc,const 
         reason=LAUNCH_TRACE_IMAGE_BOUND;detail=n;if(n>4096-pages)goto refused;
         pages+=n;
     }
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRESSURE_HOST_TEST)
+    /* Let the gated loader reclaim memory outside the atomic attempt. */
+    if(pmm_supply().user < pages + launch_margin(storage))goto refused;
+#endif
     *result=process_spawn_exec_source(0,path,argc,argv,envc,envp,true,in,out,-1,0,false,
         NULL,0,SRV_EXEC_BACKGROUND,0,0,&view);
     /* Kernel allocations may add shared kernel mappings. Preserve the existing

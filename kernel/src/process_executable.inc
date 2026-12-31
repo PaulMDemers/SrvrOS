@@ -17,6 +17,10 @@ static void executable_count_reference(void) {
 }
 
 void process_executable_status(void) {
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRESSURE_HOST_TEST)
+    console_printf("memory: launch_refused=%u cache_returned_frames=%u user_page_retries=%u\n",
+        pressure_denied, pressure_cache_pages, pressure_retries);
+#endif
     uint64_t irq = process_irq_save();
     uint64_t frames = executable_frames, refs = executable_refs, peak = executable_peak_saved;
     process_irq_restore(irq);

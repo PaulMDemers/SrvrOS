@@ -2,6 +2,7 @@
 #include <srvros/halt.h>
 #include <srvros/pmm.h>
 #include <srvros/vmm.h>
+#include "pressure.h"
 
 #define ENTRIES_PER_TABLE 512
 #define PAGE_MASK 0x000ffffffffff000ull
@@ -17,7 +18,6 @@
 #define USER_TABLES(shift) ((USER_TLS_LIMIT + (1ull << (shift)) - 1) >> (shift))
 #define VMM_MAX_TRACKED_TABLES (2 + USER_TABLES(30) + USER_TABLES(21))
 _Static_assert(USER_TLS_LIMIT <= (1ull << 39), "user range needs another PDPT");
-#define VMM_PAGE_TABLE_MIN_PHYSICAL 0x2000000ull
 
 enum reserved_mutation {RESERVED_MAP,RESERVED_REMOVE,RESERVED_PROTECT,RESERVED_ROOT,RESERVED_SWITCH};
 static bool reserved_mutation_enter(enum reserved_mutation,uint64_t,uint64_t,uint64_t,uint64_t);

@@ -361,7 +361,20 @@ static void asynchronous_child_reap(void) {
     life_work(&w);assert(worker_reaps==1 && s.children[0]==42);
     service(&s);assert(!s.children[0] && s.child_reaped==1 && !s.child_errors);
     service(&s);assert(worker_reaps==1 && !life_reap_pending(&w,42));
-    terminal_snapshot=defer_reap=0;alive=1;
+    terminal_snapshot=defer_reap=0;
+    int saved_reaped=reaped;
+    reaped=0;waited_status=WAYLAND_STARTUP_NOMEM;
+    s.children[0]=42;s.child_editor[0]=2;
+    service(&s);
+    assert(!s.children[0] && !s.child_errors && s.launch_refused==1);
+    assert(strstr(s.scene.notice,"Qt Editor") && strstr(s.scene.notice,"Not enough memory"));
+    s.children[0]=42;s.child_last_window[0]=1;
+    service(&s);
+    assert(!s.children[0] && s.child_errors==1 && s.launch_refused==1);
+    s.children[0]=42;s.child_editor[0]=0;
+    service(&s);
+    assert(!s.children[0] && s.child_errors==2 && s.launch_refused==1);
+    reaped=saved_reaped;waited_status=0;alive=1;
     puts("desktop-child-reap: PASS deferred NOHANG, retained PID, worker-owned blocking wait and one result consumption");
 }
 uint32_t *desk_pixels_alloc(uint32_t w,uint32_t h) { if(alloc_fail && allocations==alloc_fail) return NULL; allocations++; return malloc((size_t)w*h*4); }

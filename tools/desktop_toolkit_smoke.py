@@ -225,7 +225,7 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
         wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
         return
 
-    if mode in ('text-transfer', 'save-conflict'):
+    if mode in ('text-transfer', 'save-conflict', 'pressure'):
         # Each process owns a private Wayland seat. Move the editor clear
         # of Files before dropping its document. The launcher focuses an
         # existing instance, so use a marked pair for the same toolkit.
@@ -246,6 +246,29 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
             return pid
 
         source = open_editor(src, 132, 279)
+        if mode == 'pressure':
+            launch('qt editor')
+            refusal = wait(rb'wayland: client launch refused, insufficient memory|deskd: opened pid=\d+ window=\d+ id=1 parent=0', 45)
+            if not refusal[0].startswith(b'wayland:'):
+                raise RuntimeError('Qt started despite pressure. Check guest RAM and the size of the live image.')
+            wait(rb'deskd: toolkit-memory-refusal app=Qt Editor')
+            wait(rb'deskd: launch-failed application=0 error=-12 resource=1')
+            wait(rb'deskd: child-exit pid=\d+ status=75 ')
+            shot('refusal')
+            # The first client must still be able to edit, persist and close.
+            drag((958, 313), (958, 313))
+            shortcut('ctrl-end')
+            qmp.key('x')
+            shortcut('ctrl-s')
+            time.sleep(1)
+            shortcut('meta_l-w')
+            wait(rb'deskd: child-exit pid=' + source + rb' status=0 ')
+            launch('qt editor')
+            retry = editor('QtEditor')
+            shot('retry')
+            shortcut('meta_l-w')
+            wait(rb'deskd: child-exit pid=' + retry + rb' status=0 ')
+            return
         if mode == 'save-conflict':
             # Both editors opened the same file. Save two same-size changes
             # from the second process, then try to save the original copy.
@@ -486,7 +509,9 @@ def exercise(serial, qmp, output, mode, transfer, out):
                 raise RuntimeError('Guest disconnected')
             output.extend(data)
             (out / 'serial.log').write_bytes(output)
-            if any(msg in output for msg in (b'kernel panic', b'launch-failed', b'bridge failed', b'private runtime unavailable', b'CRITICAL')):
+            if (output.count(b'launch-failed') > int(mode == 'pressure') or
+                    any(msg in output for msg in (b'kernel panic', b'bridge failed', b'private runtime unavailable',
+                                                  b'CRITICAL', b'child reaped status=11'))):
                 raise RuntimeError(f'Guest failure, see {out}')
 
     def shortcut(keys):
@@ -514,6 +539,7 @@ def exercise(serial, qmp, output, mode, transfer, out):
             raise RuntimeError(f'Unexpected live metadata reservation: {prepared} pages')
         print(f'Live metadata backing: {prepared} pages ({prepared * 4} KiB)', flush=True)
     wait({'diskless': b'storage: writable RAM system volume',
+          'pressure': b'exfat: mounted /fat from ahci0 ',
           'viewer': b'exfat: mounted /fat from ahci0 ',
           'save-conflict': b'exfat: mounted /fat from ahci0 ',
           'text-transfer': b'exfat: mounted /fat from ahci0 ',
@@ -527,6 +553,10 @@ def exercise(serial, qmp, output, mode, transfer, out):
     if mode == 'diskless':
         wait(rb'block: live-ram blocks=524288 block_size=512 size=268435456 fs=EXFAT +write=yes')
     wait(b'srv> ')
+    if mode == 'pressure':
+        serial.sendall(b'memstat\n')
+        baseline = int(wait(rb'pmm: user=(\d+)')[1])
+        wait(b'srv> ')
     if mode == 'diskless':
         check_live_capacity(serial, wait)
     if mode == 'documents':
@@ -546,7 +576,7 @@ def exercise(serial, qmp, output, mode, transfer, out):
         return pid
 
     expected_exits = {'documents': 4, 'drag-data': 3}.get(mode, 2)
-    if mode in ('viewer', 'drops', 'drag-data', 'text-transfer', 'save-conflict'):
+    if mode in ('viewer', 'drops', 'drag-data', 'text-transfer', 'save-conflict', 'pressure'):
         exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer)
     elif mode in ('documents', 'live-documents'):
         exercise_documents(qmp, wait, shortcut, shot, editor, mode == 'live-documents')
@@ -587,6 +617,19 @@ def exercise(serial, qmp, output, mode, transfer, out):
     shortcut('ctrl-alt-esc')
     wait(b'deskd: exited')
     wait(b'run: pid=[0-9]+ exited status=0')
+    if mode == 'pressure':
+        serial.sendall(b'memstat\n')
+        stats = wait(rb'memory: launch_refused=(\d+) cache_returned_frames=(\d+) user_page_retries=(\d+)')
+        supply = wait(rb'pmm: eligible general_1MiB=(\d+) tables_32MiB=(\d+) user_64MiB=(\d+) heap_returned=(\d+)')
+        general, tables, user, returned = map(int, supply.groups())
+        after = int(wait(rb'pmm: user=(\d+)')[1])
+        if after != baseline:
+            raise RuntimeError(f'User frame count changed from {baseline} to {after} after closing all apps')
+        if not 0 < user <= tables <= general:
+            raise RuntimeError(f'Incorrect frame supply: {supply.groups()}')
+        if int(stats[1]) != 1 or output.count(b'wayland: client launch refused, insufficient memory') != 1:
+            raise RuntimeError(f'Expected one admission refusal: {stats.groups()}')
+        print(f'After retry: {user} eligible user frames, {returned} heap and {int(stats[2])} cache frames returned')
     if mode == 'drops' and output.count(b'document-route request=') != 4:
         raise RuntimeError('Unexpected drop count, including canceled drags')
     if b'wayland-test:' in output or output.count(b'wayland: child reaped status=0') != expected_exits:
@@ -616,6 +659,9 @@ def main():
                        help='boot an interrupted managed AHCI disk and verify automatic exFAT rollback')
     modes.add_argument('--attached', dest='mode', action='store_const', const='attached',
                        help='attach a private copy of the standard AHCI disk')
+    parser.add_argument('--memory-mib', type=int, help='guest RAM for live image tests (default 512 MiB, 384 for --memory-pressure)')
+    modes.add_argument('--memory-pressure', dest='mode', action='store_const', const='pressure',
+                       help='refuse Qt under pressure, save in GTK, then retry Qt after closing GTK')
     modes.add_argument('--save-conflict', choices=('gtk', 'qt'),
                        help='reject stale Ctrl+S in this editor after another editor saves')
     modes.add_argument('--text-transfer', nargs='?', const='gtk-to-gtk', choices=TRANSFER_PAIRS,
@@ -641,6 +687,15 @@ def main():
         args.mode = 'save-conflict'
         args.text_transfer = 'gtk-to-qt' if args.save_conflict == 'gtk' else 'qt-to-gtk'
         out = OUT / args.mode / args.save_conflict
+    if args.mode == 'pressure':
+        args.text_transfer = 'gtk-to-qt'
+        out = OUT / args.mode
+    if args.memory_mib is not None:
+        if args.mode == 'installed' or args.memory_mib <= 0:
+            parser.error('--memory-mib requires a positive RAM size and a live image')
+        out = out / f'{args.memory_mib}MiB'
+    else:
+        args.memory_mib = 384 if args.mode == 'pressure' else 512
     out.mkdir(parents=True, exist_ok=True)
     output = bytearray()
     port = choose_port(30001, 38000)
@@ -667,9 +722,9 @@ def main():
                         '-vga', 'none', '-device', 'VGA,vgamem_mb=64,xres=1280,yres=800',
                         '-device', 'virtio-keyboard-pci,disable-legacy=on'])
         else:
-            cmd.extend(['-M', 'q35', '-m', '512M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
+            cmd.extend(['-M', 'q35', '-m', f'{args.memory_mib}M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
                         '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0'])
-            if args.mode in ('attached', 'replay', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict'):
+            if args.mode in ('attached', 'replay', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict', 'pressure'):
                 disk = Path(work) / 'desktop.exfat'
                 if args.mode == 'replay':
                     original = prepare_interrupted_disk(disk)
@@ -677,7 +732,7 @@ def main():
                     shutil.copyfile(ROOT / 'build/srvros.exfat', disk)
                 if args.mode == 'viewer':
                     original_picture = prepare_picture(disk)
-                elif args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict'):
+                elif args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict', 'pressure'):
                     prepare_documents(disk, multiple=args.mode in ('drag-data', 'text-transfer'))
         if disk:
             cmd.extend(['-drive', f'if=none,id=disk,file={disk},format=raw', '-device', 'ich9-ahci,id=ahci',
@@ -708,7 +763,7 @@ def main():
         if args.mode == 'viewer':
             if ExfatFixture(disk.read_bytes()).read('assoc/' + PICTURE) != original_picture:
                 raise RuntimeError('Viewer changed the original PNG')
-        if args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict'):
+        if args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict', 'pressure'):
             image = ExfatFixture(disk.read_bytes())
             if args.mode == 'documents':
                 handlers = image.read(PROFILE.removeprefix('/fat/') + '/.config/srvros/handlers')
@@ -721,6 +776,10 @@ def main():
                     raise RuntimeError('The additional editor did not save the second marked file')
             actual = image.read('assoc/' + DOCUMENT)
             expected = ORIGINAL + edits
+            if args.mode == 'pressure':
+                expected = ORIGINAL + b'x'
+                if any(name.startswith('wl-run-') for name, _ in image.entries(image.read('tmp'))):
+                    raise RuntimeError('Abandoned private Wayland runtime after refusal and retry')
             if args.mode == 'save-conflict':
                 expected = ORIGINAL[:-1] + b'z'
                 if image.read('assoc/rescue') != ORIGINAL + b'xy':
