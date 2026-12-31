@@ -1,5 +1,6 @@
 // A small raster Qt editor for the private Wayland session.
 #include "platform.h"
+#include "document_identity.h"
 #include "document_picker.h"
 #ifdef __SRVROS__
 #include "../wayland/document_drop.h"
@@ -124,19 +125,26 @@ class Editor final : public QMainWindow {
                           .arg(cursor.positionInBlock() + 1));
     }
 
-    QString askPath(bool saveAs)
+    QString askPath(bool saveAs, DialogSelection &selection)
     {
-        QString name = chooseDocument(this, path, saveAs);
+        QString name = chooseDocument(this, path, saveAs, selection);
         text->setFocus();
         return name;
     }
 
     bool save(bool saveAs = false)
     {
-        QString name = saveAs || path.isEmpty() ? askPath(true) : path;
+        DialogSelection selection;
+        const bool choose = saveAs || path.isEmpty();
+        QString name = choose ? askPath(true, selection) : path;
         if (name.isEmpty()) return false;
         name = QFileInfo(name).absoluteFilePath();
-        if (name != path && QFileInfo::exists(name) &&
+#ifdef __SRVROS__
+        const bool replace = choose && selection.checked.snapshots[0].identity.device;
+#else
+        const bool replace = name != path && QFileInfo::exists(name);
+#endif
+        if (replace &&
             QMessageBox::question(this, tr("Replace file?"), tr("Replace the existing file?"),
                                   QMessageBox::Yes | QMessageBox::Cancel,
                                   QMessageBox::Cancel) != QMessageBox::Yes) return false;
@@ -148,10 +156,22 @@ class Editor final : public QMainWindow {
             QMessageBox::warning(this, tr("Cannot save"), tr("Use plain text up to 1 MiB without NUL bytes."));
             return false;
         }
-        QSaveFile file(name);
-        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-            QMessageBox::warning(this, tr("Cannot save"), file.errorString());
-            return false;
+#ifdef __SRVROS__
+        if (choose) {
+            if (srv_document_publish(&selection.checked, name.toUtf8().constData(),
+                                     data.constData(), size_t(data.size()))) {
+                QMessageBox::warning(this, tr("Cannot save"),
+                    tr("The destination changed or could not be saved. Select it again."));
+                return false;
+            }
+        } else
+#endif
+        {
+            QSaveFile file(name);
+            if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+                QMessageBox::warning(this, tr("Cannot save"), file.errorString());
+                return false;
+            }
         }
         path = name;
         text->document()->setModified(false);
@@ -168,17 +188,27 @@ class Editor final : public QMainWindow {
         return choice == QMessageBox::Discard || (choice == QMessageBox::Save && save());
     }
 
-    void load(bool fresh, QString name = {})
+    void load(bool fresh, QString name = {}, desk_file_identity expected = {})
     {
         if (!mayReplace()) return;
         QByteArray data;
         if (!fresh) {
-            if (name.isEmpty()) name = askPath(false);
+            if (name.isEmpty()) {
+                DialogSelection selection;
+                name = askPath(false, selection);
+#ifdef __SRVROS__
+                expected = selection.checked.snapshots[0].identity;
+#endif
+            }
             if (name.isEmpty()) return;
             name = QFileInfo(name).absoluteFilePath();
             QFile file(name);
             if (!QFileInfo(name).isFile() || !file.open(QIODevice::ReadOnly)) {
                 QMessageBox::warning(this, tr("Cannot open"), tr("Choose a readable file."));
+                return;
+            }
+            if (!matchesDocument(file, expected)) {
+                QMessageBox::warning(this, tr("Cannot open"), tr("The selected file changed. Select it again."));
                 return;
             }
             data = file.read(maxBytes + 1);
@@ -220,7 +250,7 @@ class Editor final : public QMainWindow {
     }
 
 public:
-    explicit Editor(const QString &document)
+    explicit Editor(const QString &document, desk_file_identity identity)
     {
         resize(640, 420);
         setCentralWidget(text);
@@ -284,13 +314,13 @@ public:
                 int ready = editor_drop_read(&drop, fd);
                 if (ready < 0) watch->setEnabled(false);
                 if (ready == 1 && !QApplication::activeModalWidget() && !QApplication::activePopupWidget())
-                    load(false, QString::fromUtf8(drop.path));
+                    load(false, QString::fromUtf8(drop.document.path), drop.document.identity);
             });
         }
 #endif
         // Present the parent before a failed open can create a modal dialog.
         if (!document.isEmpty())
-            QTimer::singleShot(0, this, [this, document] { load(false, document); });
+            QTimer::singleShot(0, this, [this, document, identity] { load(false, document, identity); });
     }
 };
 
@@ -298,7 +328,9 @@ int main(int argc, char **argv)
 {
     if (!prepareWayland()) return 1;
     QApplication app(argc, argv);
-    Editor window(argc == 2 ? QString::fromUtf8(argv[1]) : QString());
+    desk_file_identity identity{};
+    if (argc == 2 && desk_identity_parse(std::getenv(DESK_DOCUMENT_ID_ENV), &identity)) return 1;
+    Editor window(argc == 2 ? QString::fromUtf8(argv[1]) : QString(), identity);
     window.show();
     return app.exec();
 }

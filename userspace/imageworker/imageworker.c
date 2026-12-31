@@ -134,9 +134,9 @@ static unsigned load(const char *home,const struct desk_image_request *request,u
     if(!result && request->operation==DESK_IMAGE_IMPORT_WALLPAPER)
         result=import_wallpaper(home,data,size,&response->wallpaper,&st);
     munmap(data,size);
-    if(!result && request->operation!=DESK_IMAGE_DECODE) {
+    if(!result) {
         response->file=(struct desk_wallpaper_file){st.st_ino,st.st_size,st.st_mtime,st.st_dev};
-        thumbnail(*pixels,&response->width,&response->height);
+        if(request->operation!=DESK_IMAGE_DECODE)thumbnail(*pixels,&response->width,&response->height);
     }
     return result;
 }

@@ -10,6 +10,7 @@ static size_t input_size,input_at,output_size,wire_size;
 static unsigned execs,waits,kills,polls,closes,next_fd;
 static uint64_t child_status,wait_flags;
 static int watched_status,unfinished;
+static struct desk_file_identity selection;
 int srv_package_watch_start(const char *home,const char *root,struct srv_package_watch *watch) {
  assert(!strcmp(home,"/work/srvros-work"));
  *watch=(struct srv_package_watch){0};
@@ -29,7 +30,7 @@ static void reset(int serving) {
 }
 static void queue(unsigned operation,uint64_t pid) {
  struct desk_launch_request q={.magic=DESK_LAUNCH_MAGIC,.sequence=input_size/sizeof(q)+1,.operation=operation,.pid=pid};
- if(operation==1){strcpy(q.program,"/fat/bin/desktools");strcpy(q.role,"files");strcpy(q.path,"sample.txt");assert(srv_profile_session_init(&q.profile,"/work/srvros-work",NULL));}
+ if(operation==1){strcpy(q.program,"/fat/bin/desktools");strcpy(q.role,"files");q.identity=selection;strcpy(q.path,selection.device?"/sample.txt":"sample.txt");assert(srv_profile_session_init(&q.profile,"/work/srvros-work",NULL));}
  memcpy(input+input_size,&q,sizeof(q));input_size+=sizeof(q);
 }
 long srv_signal_config(uint64_t sig,uint64_t disposition){assert(sig==SIGPIPE && disposition==SRV_SIGNAL_IGNORE);return 0;}
@@ -69,12 +70,31 @@ long srv_write(int fd,const void *data,size_t n) {
 long srv_exec(const struct srv_exec_request *r) {
  assert(r->flags==SRV_EXEC_BACKGROUND && r->stdin_fd==-1 && r->stdout_fd==-1 && r->stderr_fd==-1);
  if(!server){assert(!strcmp(r->path,"/fat/bin/deskclient") && !strcmp(r->argv[1],"--launch-owner") && r->file_action_count==2);assert(r->file_actions[0].fd==10 && r->file_actions[0].new_fd==3 && r->file_actions[1].fd==13 && r->file_actions[1].new_fd==4);return 900;}
- assert(!strcmp(r->path,"/fat/bin/desktools") && !strcmp(r->argv[1],"files") && !strcmp(r->argv[2],"sample.txt") && !r->argv[3]);
- assert(r->envp && !strcmp(r->envp[1],"HOME=/work/srvros-work") && !r->file_action_count);execs++;return 501;
+ assert(!strcmp(r->path,"/fat/bin/desktools") && !strcmp(r->argv[1],"files") && !strcmp(r->argv[2],selection.device?"/sample.txt":"sample.txt") && !r->argv[3]);
+ assert(r->envp && !strcmp(r->envp[1],"HOME=/work/srvros-work") && !r->file_action_count);
+ const char *tag=NULL;
+ for(int i=0;r->envp[i];i++)if(!strncmp(r->envp[i],DESK_DOCUMENT_ID_ENV "=",sizeof(DESK_DOCUMENT_ID_ENV))) {
+  assert(!tag);tag=r->envp[i]+sizeof(DESK_DOCUMENT_ID_ENV);
+ }
+ struct desk_file_identity parsed;
+ assert(!desk_identity_parse(tag,&parsed) && desk_identity_equal(parsed,selection));
+ execs++;return 501;
 }
 long srv_wait(uint64_t pid,uint64_t *status,uint64_t flags){assert(pid==(server?501u:900u) && !flags);waits++;if(wait_failure)return SRV_ERR_IO;*status=child_status;return (long)pid;}
 long srv_kill(int64_t pid){assert(server && pid==501);kills++;return 0;}
 int main(void) {
+ struct desk_file_identity parsed;
+ assert(desk_identity_parse("ff",&parsed)<0);
+ assert(desk_identity_parse("00000000000000010000000000000000",&parsed)<0);
+ assert(desk_identity_parse("0000000000000001000000000000001z",&parsed)<0);
+ assert(desk_identity_parse("000000000000000100000000000000011",&parsed)<0);
+ selection=(struct desk_file_identity){UINT64_MAX,UINT64_C(0x87654321fedcba98)};
+ reset(1);queue(1,0);queue(2,501);queue(3,0);
+ assert(!desk_launch_owner_serve() && execs==1 && waits==1);
+ selection.inode=0;
+ reset(1);queue(1,0);queue(3,0);
+ assert(!desk_launch_owner_serve() && !execs);
+ selection=(struct desk_file_identity){0};
  reset(1);queue(0,0);queue(1,0);queue(2,999);queue(2,501);queue(2,501);queue(3,0);
  again=1;assert(!desk_launch_owner_serve() && execs==1 && waits==1 && !kills && polls==1 && closes==2);
  struct desk_launch_reply replies[6];assert(output_size==sizeof(replies));memcpy(replies,output,sizeof(replies));
@@ -90,14 +110,14 @@ int main(void) {
  interrupted=again=1;assert(desk_launch_owner_launch(&owner,"/fat/bin/desktools","files","sample.txt",&profile)==501 && owner.launches==1 && polls==1);
  child_status=7;uint64_t status=0;assert(desk_launch_owner_wait(&owner,501,&status,0)==501 && status==7 && owner.reaps==1);
  assert(!wait_flags);
- assert(desk_launch_owner_launch_bundle(&owner,"/test","","","/sample.app",&profile)==501);
+ assert(desk_launch_owner_launch_bundle(&owner,"/test","","","/sample.app",&profile,(struct desk_file_identity){0})==501);
  unfinished=1;child_status=SIGABRT;
  assert(!desk_launch_owner_wait(&owner,501,&status,SRV_WAIT_NOHANG));
  assert(wait_flags==(SRV_WAIT_NOHANG|SRV_WAIT_POSIX) && !watched_status);
  unfinished=0;
  assert(desk_launch_owner_wait(&owner,501,&status,0)==501 && status==134);
  assert(wait_flags==SRV_WAIT_POSIX && watched_status==SIGABRT);
- assert(desk_launch_owner_launch_bundle(&owner,"/test","","","/sample.app",&profile)==501);
+ assert(desk_launch_owner_launch_bundle(&owner,"/test","","","/sample.app",&profile,(struct desk_file_identity){0})==501);
  child_status=134<<8;
  assert(desk_launch_owner_wait(&owner,501,&status,0)==501 && status==134 && watched_status==(134<<8));
  /* Reuse the slot with an ordinary desktop app. */

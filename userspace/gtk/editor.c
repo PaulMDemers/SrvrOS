@@ -5,6 +5,9 @@
 #include <glib-unix.h>
 #endif
 #include "dialogs.h"
+#ifdef __SRVROS__
+#include <srvros/document_selection.h>
+#endif
 #include "document.h"
 #include <string.h>
 
@@ -158,14 +161,20 @@ static int prompt(Editor *e, const char *heading, const char *message, const cha
 }
 
 static gboolean save(Editor *e, gboolean as) {
-    g_autofree char *path = as || !e->path ? choose_document(e->window, e->path, TRUE) : g_strdup(e->path);
+    g_autofree struct srv_document_selection *selection = NULL;
+    g_autofree char *path = as || !e->path ? choose_document(e->window, e->path, TRUE, &selection) : g_strdup(e->path);
     if (!path) return FALSE;
-    if (g_strcmp0(path, e->path) && g_file_test(path, G_FILE_TEST_EXISTS) &&
+#ifdef __SRVROS__
+    gboolean replace = selection && selection->snapshots[0].identity.device;
+#else
+    gboolean replace = g_strcmp0(path, e->path) && g_file_test(path, G_FILE_TEST_EXISTS);
+#endif
+    if (replace &&
         prompt(e, "Replace file?", "Replace the existing file with this document?",
                "_Replace", FALSE) != GTK_RESPONSE_ACCEPT) return FALSE;
     g_autofree char *text = contents(e);
     g_autoptr(GError) error = NULL;
-    if (!document_write(path, text, e->format, &error)) {
+    if (!document_write_selected(path, text, e->format, selection, &error)) {
         prompt(e, "Cannot save", error->message, "_Close", FALSE);
         return FALSE;
     }
@@ -184,17 +193,21 @@ static gboolean may_replace(Editor *e) {
     return response == GTK_RESPONSE_REJECT || (response == GTK_RESPONSE_ACCEPT && save(e, FALSE));
 }
 
-static void load(Editor *e, gboolean fresh, const char *document) {
+static void load(Editor *e, gboolean fresh, const char *document, struct desk_file_identity identity) {
     if (!may_replace(e)) return;
     g_autofree char *path = NULL;
     g_autofree char *text = NULL;
     TextFormat format = {0};
     if (fresh) text = g_strdup("");
     else {
-        path = document ? g_strdup(document) : choose_document(e->window, e->path, FALSE);
+        g_autofree struct srv_document_selection *selection = NULL;
+        path = document ? g_strdup(document) : choose_document(e->window, e->path, FALSE, &selection);
+#ifdef __SRVROS__
+        if (selection) identity = selection->snapshots[0].identity;
+#endif
         if (!path) return;
         g_autoptr(GError) error = NULL;
-        text = document_read(path, &format, &error);
+        text = document_read_selected(path, &format, &error, identity);
         if (!text) {
             prompt(e, "Cannot open", error->message, "_Close", FALSE);
             return;
@@ -266,7 +279,7 @@ static void activate(GtkMenuItem *item, Editor *e) {
     }
     e->busy = TRUE;
     switch (action) {
-        case NEW: case OPEN: load(e, action == NEW, NULL); break;
+        case NEW: case OPEN: load(e, action == NEW, NULL, (struct desk_file_identity){0}); break;
         case SAVE: case SAVE_AS: save(e, action == SAVE_AS); break;
         case FIND: case NEXT: find(e, action == FIND); break;
         case CUT: g_signal_emit_by_name(e->view, "cut-clipboard"); break;
@@ -318,7 +331,7 @@ static gboolean dropped(gint fd, GIOCondition events, gpointer data) {
     if (ready < 0) return G_SOURCE_REMOVE;
     if (ready && !e->busy && !gtk_grab_get_current()) {
         e->busy = TRUE;
-        load(e, FALSE, e->drop.path);
+        load(e, FALSE, e->drop.document.path, e->drop.document.identity);
         e->busy = FALSE;
     }
     return G_SOURCE_CONTINUE;
@@ -391,7 +404,9 @@ int main(int argc, char **argv) {
     gtk_widget_grab_focus(GTK_WIDGET(e.view));
     if (argc == 2) {
         e.busy = TRUE;
-        load(&e, FALSE, argv[1]);
+        struct desk_file_identity identity;
+        if (desk_identity_parse(g_getenv(DESK_DOCUMENT_ID_ENV), &identity)) return 1;
+        load(&e, FALSE, argv[1], identity);
         e.busy = FALSE;
     }
 #ifdef SRVROS_GTK_BUNDLE

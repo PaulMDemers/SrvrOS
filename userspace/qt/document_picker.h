@@ -1,15 +1,21 @@
 #pragma once
+#include "document_identity.h"
 #ifdef __SRVROS__
-#include <QtWidgets/QFileDialog>
-
 namespace {
-QString chooseDocument(QWidget *parent, const QString &current, bool save)
+QString chooseDocument(QWidget *parent, const QString &current, bool save, DialogSelection &selection)
 {
-    // The editor confirms replacement after comparing with its current path.
     const QString initial = current.isEmpty() ? QStringLiteral("/fat/tmp") : current;
-    return save ? QFileDialog::getSaveFileName(parent, {}, initial, {}, nullptr,
-                                                QFileDialog::DontConfirmOverwrite)
-                : QFileDialog::getOpenFileName(parent, {}, initial);
+    QFileDialog dialog(parent, {}, initial);
+    dialog.setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+    dialog.setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+    dialog.setOption(QFileDialog::DontConfirmOverwrite, save);
+    // The public constructor initializes the directory only.
+    if (!current.isEmpty()) dialog.selectFile(current);
+    if (dialog.exec() != QDialog::Accepted) return {};
+    const QStringList paths = dialog.selectedFiles();
+    if (!selection.capture(dialog, paths, save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN))
+        return {};
+    return paths.first();
 }
 }
 #else
@@ -41,7 +47,7 @@ void appendEntry(void *context, const char *entry)
     items.names.append(name);
 }
 
-QString chooseDocument(QWidget *parent, const QString &current, bool save)
+QString chooseDocument(QWidget *parent, const QString &current, bool save, DialogSelection &)
 {
     QDialog dialog(parent);
     dialog.setWindowTitle(save ? QObject::tr("Save As") : QObject::tr("Open"));

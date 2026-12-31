@@ -1,5 +1,24 @@
 # MacBookAir6,1 — local bring-up
 
+## GCC 14.4 from TinyCC
+
+On December 31, 2026, SrvrOS `c4a7d7d29`, Ports `328a539`, Apps
+`ad5f2b9` and Widgets `7ddcbd3` passed the [empty-volume
+bootstrap](../developer-usb.md#bootstrap-gcc-144-from-empty-storage).
+The Q35/KVM guest booted the plain December 29 USB with 4 GiB RAM and
+an empty 4 GiB exFAT volume. TinyCC built GCC 4.2.4, which built GCC
+4.9.4. That compiler built the SDK runtime and the first GCC 14.4.0.
+GCC 14 then built libgcc, static hosted libstdc++ and itself. The second
+GCC 14 built the complete UEFI USB. Neither USB contained a C++ seed.
+
+The run took 7 h 48 min including both verification boots. The harness
+checked 12,799 source blobs, 3,712 onboard inputs and 14 app bundles.
+The 208 MiB image had SHA-256
+`14d0ed7a14a07f52be250295188051007a62c58ba9d8e56d621a10e8b0e22f6b`.
+The offline boot remounted the workspace read/write, passed the hosted
+C++ checks and fsck, and opened Terminal and Sketch. A USB-only boot
+cloned cJSON from GitHub and verified curl TLS. These were VM tests.
+
 ## GCC bootstrap from empty storage
 
 December 29, 2026. The merged GCC pair (SrvrOS `90b3ae707` and Ports

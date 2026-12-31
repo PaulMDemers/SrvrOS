@@ -1,5 +1,6 @@
 // Raster PNG viewer for the Qt media profile.
 #include "platform.h"
+#include "document_identity.h"
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
@@ -70,23 +71,32 @@ class Viewer final : public QMainWindow {
         render(100);
     }
 
-    void open(const QString &path)
+    void open(const QString &path, desk_file_identity identity)
     {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024) {
             statusBar()->showMessage(tr("Cannot open image or file exceeds 8 MiB"));
             return;
         }
+        if (!matchesDocument(file, identity)) {
+            statusBar()->showMessage(tr("The selected file changed. Select it again."));
+            return;
+        }
         decode(&file, QFileInfo(path).fileName());
     }
 
-    void setFiles(const QStringList &paths)
+    void setFiles(const QStringList &paths, desk_file_identity identity = {},
+                  const QList<desk_file_identity> &identities = {})
     {
         if (paths.isEmpty()) return;
         files->clear();
-        for (const auto &path : paths) {
+        for (qsizetype i = 0; i < paths.size(); ++i) {
+            const auto &path = paths[i];
+            if (!identities.isEmpty()) identity = identities.at(i);
             auto *item = new QListWidgetItem(QFileInfo(path).fileName(), files);
             item->setData(Qt::UserRole, path);
+            item->setData(Qt::UserRole + 1, qulonglong(identity.device));
+            item->setData(Qt::UserRole + 2, qulonglong(identity.inode));
         }
         files->setVisible(paths.size() > 1);
         files->setCurrentRow(0);
@@ -126,7 +136,7 @@ class Viewer final : public QMainWindow {
     }
 
 public:
-    explicit Viewer(const QStringList &paths)
+    explicit Viewer(const QStringList &paths, desk_file_identity identity)
     {
         resize(480, 320);
         setWindowTitle(tr("Image Viewer"));
@@ -142,12 +152,26 @@ public:
         canvas->setText(tr("Open a PNG or paste an image"));
         canvas->adjustSize();
         connect(files, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
-            if (item) open(item->data(Qt::UserRole).toString());
+            if (item) open(item->data(Qt::UserRole).toString(),
+                           {item->data(Qt::UserRole + 1).toULongLong(), item->data(Qt::UserRole + 2).toULongLong()});
         });
         auto *file = menuBar()->addMenu(tr("&File"));
         file->addAction(tr("&Open…"), QKeySequence::Open, this, [this] {
-            setFiles(QFileDialog::getOpenFileNames(this, tr("Open images"),
-                     QStringLiteral("/fat/tmp"), tr("PNG images (*.png)")));
+            QFileDialog dialog(this, tr("Open images"), QStringLiteral("/fat/tmp"), tr("PNG images (*.png)"));
+            dialog.setFileMode(QFileDialog::ExistingFiles);
+            if (dialog.exec() != QDialog::Accepted) return;
+            const auto paths = dialog.selectedFiles();
+            QList<desk_file_identity> identities;
+#ifdef __SRVROS__
+            DialogSelection selection;
+            if (!selection.capture(dialog, paths, SRV_DOCUMENT_OPEN_MANY)) {
+                statusBar()->showMessage(tr("Select the images again."));
+                return;
+            }
+            for (qsizetype i = 0; i < paths.size(); ++i)
+                identities.append(selection.checked.snapshots[i].identity);
+#endif
+            setFiles(paths, {}, identities);
         });
         file->addAction(tr("&Close"), QKeySequence::Close, this, &QWidget::close);
         auto *edit = menuBar()->addMenu(tr("&Edit"));
@@ -167,11 +191,11 @@ public:
             connect(watch, &QSocketNotifier::activated, this, [this, watch, fd, drop = editor_drop{}]() mutable {
                 int ready = editor_drop_read(&drop, fd);
                 if (ready < 0) watch->setEnabled(false);
-                if (ready == 1) setFiles({QString::fromUtf8(drop.path)});
+                if (ready == 1) setFiles({QString::fromUtf8(drop.document.path)}, drop.document.identity);
             });
         }
 #endif
-        setFiles(paths);
+        setFiles(paths, identity);
     }
 };
 
@@ -179,7 +203,9 @@ int main(int argc, char **argv)
 {
     if (!prepareWayland()) return 1;
     QApplication app(argc, argv);
-    Viewer viewer(app.arguments().mid(1));
+    desk_file_identity identity{};
+    if (argc == 2 && desk_identity_parse(std::getenv(DESK_DOCUMENT_ID_ENV), &identity)) return 1;
+    Viewer viewer(app.arguments().mid(1), identity);
     viewer.show();
     return app.exec();
 }

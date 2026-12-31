@@ -89,8 +89,10 @@ static int header(struct desk_image_job *j) {
         return r->wallpaper || r->width || r->height || r->length || r->file.device || r->file.inode || r->file.size ||
             r->file.modified || r->checksum!=DESK_IMAGE_HASH_INITIAL?-1:0;
     if(j->request.operation==DESK_IMAGE_IMPORT_WALLPAPER ? !desk_wallpaper_is_custom(r->wallpaper) : r->wallpaper) return -1;
-    if((operation==DESK_IMAGE_THUMBNAIL || operation==DESK_IMAGE_IMPORT_WALLPAPER) &&
+    if((operation==DESK_IMAGE_DECODE || operation==DESK_IMAGE_THUMBNAIL || operation==DESK_IMAGE_IMPORT_WALLPAPER) &&
        (!r->file.device || !r->file.inode || !r->file.size || r->file.size>SRV_IMAGE_MAX_FILE)) return -1;
+    if(operation==DESK_IMAGE_DECODE && (j->request.file.device || j->request.file.inode) &&
+       (j->request.file.device!=r->file.device || j->request.file.inode!=r->file.inode))return -1;
     if(operation==DESK_IMAGE_DAYLIGHT && (r->width!=DESK_DAYLIGHT_WIDTH || r->height!=DESK_DAYLIGHT_HEIGHT ||
        r->file.device || r->file.inode || r->file.size || r->file.modified)) return -1;
     if(!r->width || !r->height || r->width>SRV_IMAGE_MAX_DIMENSION || r->height>SRV_IMAGE_MAX_DIMENSION ||

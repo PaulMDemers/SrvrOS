@@ -1,6 +1,7 @@
 #ifndef SRVROS_DESKTOP_FILE_H
 #define SRVROS_DESKTOP_FILE_H
 #include <stdint.h>
+#include <srvros/document_identity.h>
 #define DESK_FILE_MAGIC 0x53444633u
 #define DESK_FILE_BYTES 65536
 #define DESK_FILE_COPY_BYTES (16u*1024u*1024u)
@@ -11,7 +12,6 @@ enum desk_file_status { DESK_FILE_OK, DESK_FILE_IO, DESK_FILE_EXISTS, DESK_FILE_
     DESK_FILE_TOO_LARGE, DESK_FILE_INVALID, DESK_FILE_NOT_FOUND, DESK_FILE_BUSY };
 #define DESK_FILE_EXPECT_EXISTING 1u
 #define DESK_FILE_LIST_PAGE 2u
-struct desk_file_identity { uint64_t device,inode; };
 struct desk_file_request {
     uint32_t magic,id,operation,length,flags;
     /* LIST counts eligible entries skipped, WRITE checks existing data. */

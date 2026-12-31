@@ -23,9 +23,12 @@ static bool same_snapshot(const struct stat *a,const struct stat *b) {
     return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size &&
            a->st_mtime==b->st_mtime && (a->st_mode&S_IFMT)==(b->st_mode&S_IFMT);
 }
-static unsigned read_file(const char *path,unsigned char *data,uint32_t *length,struct stat *named) {
+static unsigned read_file(const char *path,unsigned char *data,uint32_t *length,struct stat *named,
+                          struct desk_file_identity expected) {
     struct stat st;
     if(stat(path,named)) return errno==ENOENT?DESK_FILE_NOT_FOUND:DESK_FILE_IO;
+    if((expected.device || expected.inode) &&
+       (named->st_dev!=expected.device || named->st_ino!=expected.inode))return DESK_FILE_CHANGED;
     /* open currently folds read failures into ENOENT. An existing directory
      * entry must never be mistaken for a missing file after a data I/O error. */
     int fd=open(path,O_RDONLY);if(fd<0) return DESK_FILE_IO;
@@ -146,16 +149,12 @@ static void perform(const struct desk_file_request *q,struct desk_file_response 
     if(q->operation==DESK_FILE_IDENTIFY) identify(q,r);
     else if(q->operation==DESK_FILE_READ) {
         struct stat st;
-        r->status=read_file(q->path,output,&r->length,&st);
-        if(!r->status && (q->expected.device || q->expected.inode) &&
-           (st.st_dev!=q->expected.device || st.st_ino!=q->expected.inode)) {
-            r->status=DESK_FILE_CHANGED;r->length=0;
-        }
+        r->status=read_file(q->path,output,&r->length,&st,q->expected);
         if(!r->status) r->identity=(struct desk_file_identity){st.st_dev,st.st_ino};
     } else if(q->operation==DESK_FILE_WRITE) {
         struct stat st;
         uint32_t bytes=0;
-        unsigned status=read_file(q->path,output,&bytes,&st);
+        unsigned status=read_file(q->path,output,&bytes,&st,(struct desk_file_identity){0});
         struct srv_file_change publish={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(publish),
             .operation=SRV_FILE_PUBLISH,.path=q->path,.data=input,.length=q->length};
         if(q->flags&DESK_FILE_EXPECT_EXISTING) {
@@ -177,7 +176,7 @@ static void perform(const struct desk_file_request *q,struct desk_file_response 
             long result=srv_file_change(&publish);
             if(result==SRV_FILE_CHANGED || result==SRV_FILE_EXISTS) r->status=DESK_FILE_CHANGED;
             else if(result || !storage_change_committed() ||
-                    read_file(q->path,output,&bytes,&st)!=DESK_FILE_OK ||
+                    read_file(q->path,output,&bytes,&st,(struct desk_file_identity){0})!=DESK_FILE_OK ||
                     (publish.expected_device && (st.st_dev!=publish.expected_device || st.st_ino!=publish.expected_inode)) ||
                     bytes!=q->length || memcmp(output,input,bytes)) r->status=DESK_FILE_IO;
             else r->identity=(struct desk_file_identity){st.st_dev,st.st_ino};
@@ -195,6 +194,12 @@ static void perform(const struct desk_file_request *q,struct desk_file_response 
         int fd=srv_open_mode(q->path,SRV_OPEN_READ|SRV_OPEN_DIRECTORY|SRV_OPEN_CLOEXEC);
         if(fd<0)r->status=DESK_FILE_IO;
         else {
+            if(q->expected.device || q->expected.inode) {
+                struct stat directory;
+                if(fstat(fd,&directory) || directory.st_dev!=q->expected.device || directory.st_ino!=q->expected.inode) {
+                    close(fd);r->status=DESK_FILE_CHANGED;return;
+                }
+            }
             struct desk_file_entry *entries=(struct desk_file_entry *)output;
             struct srv_dirent_info batch[SRV_DIRECTORY_BATCH_MAX];int done=0;
             uint32_t skip=q->flags==DESK_FILE_LIST_PAGE?q->list_offset:0;

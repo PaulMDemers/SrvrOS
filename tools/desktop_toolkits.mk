@@ -22,12 +22,12 @@ endif
 # SDK staging replaces the entire sysroot. Do not let a parallel Ninja
 # compile start until both the C++ headers and link response are ready.
 $(QT_EDITOR_ELF): userspace/qt/editor.cpp userspace/qt/platform.h userspace/qt/document_picker.h \
-    userspace/wayland/document_drop.h userspace/wayland/toolkit_fonts.h userspace/lib/include/srvros/document_dialog.h | $(SDK_CXX_LINK)
+    userspace/wayland/document_drop.h userspace/qt/document_identity.h userspace/lib/include/srvros/document_selection.h shared/include/srvros/document_identity.h userspace/wayland/toolkit_fonts.h userspace/lib/include/srvros/document_dialog.h | $(SDK_CXX_LINK)
 	ninja -C build/qt/native/target -j2 srvros_editor $(if $(TOOLKIT_VIEWER),srvros_viewer)
 ifneq ($(TOOLKIT_VIEWER),)
 # Serialize Ninja invocations in the same Qt build tree under parallel make.
 $(QT_VIEWER_ELF): userspace/qt/viewer.cpp userspace/qt/platform.h userspace/wayland/toolkit_fonts.h \
-    userspace/wayland/document_drop.h userspace/lib/include/srvros/desk_clipboard_formats.h | $(QT_EDITOR_ELF) $(SDK_CXX_LINK)
+    userspace/wayland/document_drop.h userspace/qt/document_identity.h userspace/lib/include/srvros/document_selection.h shared/include/srvros/document_identity.h userspace/lib/include/srvros/desk_clipboard_formats.h | $(QT_EDITOR_ELF) $(SDK_CXX_LINK)
 	ninja -C build/qt/native/target -j2 srvros_viewer
 endif
 endif

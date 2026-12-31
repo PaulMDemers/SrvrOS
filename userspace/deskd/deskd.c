@@ -15,6 +15,7 @@
 #include <srvros/desktop_wallpaper.h>
 #include <srvros/desktop_apps.h>
 #include <srvros/desktop_drop.h>
+#include <srvros/desk_handoff.h>
 #include "scene.h"
 #include <srvros/brightness_keys.h>
 #include "presentation.h"
@@ -231,6 +232,7 @@ struct client {
     int control_blocked,close_sent,pointer_cancel_pending;
     struct desk_menu_store menus;
     struct desk_clipboard_peer clipboard;
+    struct desk_file_identity launch_identity,open_identity;
     char launch_path[160];
     unsigned launch_length,launch_application,launch_intent,service_bits;
     uint64_t launch_source;
@@ -315,9 +317,11 @@ struct session {
         unsigned count,remaining;
         unsigned action,total,received,delivered;
         char text[DESK_DROP_TEXT_BYTES];
+        struct desk_file_identity identities[DESK_DROP_MAX];
         char paths[DESK_DROP_MAX][SRV_BUNDLE_PATH];
         uint64_t source,target,since;
     } drop;
+    struct desk_file_identity document_identity;
     char document_path[SRV_BUNDLE_PATH];
     struct document_choices document_options;
     struct child_record **child_records;
@@ -676,7 +680,7 @@ static void launcher_catalog(struct session *s);
 static void launcher_open(struct session *s);
 static void launcher_close(struct session *s);
 static void document_poll(struct session *s);
-static void open_builtin_document(struct session *s,unsigned application,const char *path);
+static void open_builtin_document(struct session *s,unsigned application,const char *path,struct desk_file_identity identity);
 static void calendar_open(struct session *s);
 static void calendar_close(struct session *s);
 static void calendar_today_update(struct session *s,long utc);
@@ -1138,7 +1142,7 @@ static int profile_transfer_stop_valid(const char *value) {
     return 0;
 }
 static int spawn_app_request_with_fallback(struct session *s,int application,const char *path,const char *bundle,
-                                           unsigned document_fallback) {
+                                           unsigned document_fallback,struct desk_file_identity identity) {
     s->launch_requests++;
     if(s->exiting){s->launch_refused++;return -1;}
     if(!desk_application_info(application) && !*bundle) return -1;
@@ -1157,7 +1161,7 @@ static int spawn_app_request_with_fallback(struct session *s,int application,con
                 if(life_state(&j->state)!=LIFE_IDLE)continue;
                 if(strlen(path?path:"")>=sizeof(j->path) || strlen(s->home?s->home:DESK_RAM_HOME)>=sizeof(j->home) ||
                    strlen(bundle)>=sizeof(j->bundle))break;
-                j->application=application;j->child_slot=i;j->document_fallback=document_fallback;
+                j->application=application;j->child_slot=i;j->document_fallback=document_fallback;j->identity=identity;
                 j->queued_us=(uint64_t)srv_monotonic_us();j->begin_us=j->end_us=0;
                 strcpy(j->path,path?path:"");strcpy(j->home,s->home?s->home:DESK_RAM_HOME);
                 strcpy(j->bundle,bundle);j->profile=s->profile;
@@ -1166,7 +1170,7 @@ static int spawn_app_request_with_fallback(struct session *s,int application,con
             launch_failed(s,application,SRV_ERR_AGAIN);return -1;
         }
         uint64_t began=(uint64_t)srv_monotonic_us();
-        long pid=desktop_launch_application(NULL,&application,path?path:"",bundle,&s->profile);
+        long pid=desktop_launch_application(NULL,&application,path?path:"",bundle,&s->profile,identity);
         s->last_launch_pid=pid>0?(uint64_t)pid:0;
         desk_log("desktop-launch: app=%d pid=%lld exec_us=%llu\n",application,(long long)pid,(unsigned long long)((uint64_t)srv_monotonic_us()-began));
         if(pid>0) { (*session_children(s,i))=pid;(*session_child_apps(s,i))=application;if(!s->light_trial) s->scene.notice[0]=0; }
@@ -1180,7 +1184,7 @@ static int spawn_app_request_with_fallback(struct session *s,int application,con
     return -1;
 }
 static int spawn_app_request(struct session *s,int application,const char *path,const char *bundle) {
-    return spawn_app_request_with_fallback(s,application,path,bundle,0);
+    return spawn_app_request_with_fallback(s,application,path,bundle,0,(struct desk_file_identity){0});
 }
 static void spawn_app(struct session *s,int application,const char *path) {
     spawn_app_request(s,application,path,"");
@@ -1223,25 +1227,28 @@ static void lifecycle_poll(struct session *s) {
         } else if(j->document_fallback && j->pid==SRV_ERR_INVAL && !s->exiting) {
             char path[SRV_BUNDLE_PATH];strcpy(path,j->path);
             unsigned fallback=j->document_fallback;
+            struct desk_file_identity identity=j->identity;
             life_publish(&j->state,LIFE_IDLE);
-            open_builtin_document(s,fallback,path);continue;
+            open_builtin_document(s,fallback,path,identity);continue;
         } else launch_failed(s,j->application,j->pid);
         life_publish(&j->state,LIFE_IDLE);
     }
     document_poll(s);
 }
-static int deliver_document(struct session *s,int i,const char *path) {
+static int deliver_document(struct session *s,int i,const char *path,struct desk_file_identity identity) {
     struct client *c=session_client(s,i);
     unsigned application=desktop_window_at(&s->scene,i)->application;
     size_t length=strlen(path)+1;
     if(path[0]!='/' || length>sizeof(c->open_path) || s->activation_serial==UINT64_MAX)return 0;
     size_t chunk=sizeof(((struct desk_packet *)0)->text);
     if(c->open_request || c->input_count+(length+chunk-1)/chunk+4>DESK_INPUT_QUEUE)return 0;
+    c->open_identity=identity;
     c->open_request=++s->activation_serial;c->open_since=srv_ticks();strcpy(c->open_path,path);
     focus(s,i);
     for(size_t offset=0;offset<length;) {
         struct desk_packet p=desk_packet_new(DESK_OPEN_DOCUMENT);
         unsigned n=length-offset>sizeof(p.text)?sizeof(p.text):(unsigned)(length-offset);
+        desk_handoff_set(&p,identity);
         p.serial=offset;p.height=n;p.width=offset+n==length;p.input_serial=c->open_request;
         memcpy(p.text,path+offset,n);queue_input(s,i,p);offset+=n;
     }
@@ -1249,28 +1256,29 @@ static int deliver_document(struct session *s,int i,const char *path) {
         (unsigned long long)c->open_request,(unsigned long long)c->pid,application);
     return 1;
 }
-static int route_document(struct session *s,unsigned application,const char *path) {
+static int route_document(struct session *s,unsigned application,const char *path,struct desk_file_identity identity) {
     for(int i=0;i<session_capacity(s);i++) {
         struct client *c=session_client(s,i);
         if(c->pid && !c->closing && !c->parent_window && (c->service_bits&DESK_SERVICE_OPEN_DOCUMENT) &&
-           (unsigned)desktop_window_at(&s->scene,i)->application==application && deliver_document(s,i,path))return 1;
+           (unsigned)desktop_window_at(&s->scene,i)->application==application && deliver_document(s,i,path,identity))return 1;
     }
     return 0;
 }
-static void receive_file_drop(struct session *s,int source,unsigned serial,const char *path);
+static void receive_file_drop(struct session *s,int source,unsigned serial,const char *path,struct desk_file_identity identity);
 static void receive_text_drop(struct session *s,int sender,const struct desk_packet *p);
-static void open_builtin_document(struct session *s,unsigned application,const char *path) {
-    if(application && !route_document(s,application,path))spawn_app(s,application,path);
+static void open_builtin_document(struct session *s,unsigned application,const char *path,struct desk_file_identity identity) {
+    if(application && !route_document(s,application,path,identity))
+        spawn_app_request_with_fallback(s,application,path,"",0,identity);
 }
-static void open_with_handler(struct session *s,const struct document_handler *handler,const char *path,unsigned fallback) {
-    if(!*handler->id)open_builtin_document(s,desk_application_for_path(path),path);
+static void open_with_handler(struct session *s,const struct document_handler *handler,const char *path,unsigned fallback,struct desk_file_identity identity) {
+    if(!*handler->id)open_builtin_document(s,desk_application_for_path(path),path,identity);
     else if(handler->application && handler->application!=DESK_APP_SKETCH)
-        open_builtin_document(s,handler->application,path);
+        open_builtin_document(s,handler->application,path,identity);
     else {
         const struct toolkit_app *toolkit=toolkit_by_id(handler->id);
         const char *bundle=toolkit?toolkit->root:
             handler->application==DESK_APP_SKETCH?SRV_BUNDLE_SKETCH:handler->id;
-        spawn_app_request_with_fallback(s,handler->application,path,bundle,fallback);
+        spawn_app_request_with_fallback(s,handler->application,path,bundle,fallback,identity);
     }
 }
 static void request_close(struct session *s,int i) {
@@ -2126,7 +2134,7 @@ static void document_show_options(struct session *s,const struct life_document *
     launcher_begin(s);
     if(desk_palette_choose(&s->scene.launcher,title,rows,count) &&
        desk_palette_choose(&s->scene.launcher,"Open With",rows,count)) {focus_best(s);return;}
-    s->document_options=*options;strcpy(s->document_path,job->path);
+    s->document_identity=job->identity;s->document_options=*options;strcpy(s->document_path,job->path);
     launcher_configure(s);
     if(options->preferred>=0)desk_list_select(&s->scene.launcher.list,options->preferred);
     desk_log("deskd: document-choices path=%s candidates=%u default=%s\n",job->path,options->count,
@@ -2141,9 +2149,9 @@ static void document_poll(struct session *s) {
             else if(job->action==DOCUMENT_SAVE) {
                 if(job->result) {
                     desk_log("deskd: document-default id=%s path=%s\n",*job->id?job->id:"system",job->path);
-                    open_with_handler(s,&job->preferred,job->path,desk_application_for_path(job->path));
+                    open_with_handler(s,&job->preferred,job->path,desk_application_for_path(job->path),job->identity);
                 } else document_notice(s,"The default app could not be saved. Try again.");
-            } else open_with_handler(s,&job->preferred,job->path,desk_application_for_path(job->path));
+            } else open_with_handler(s,&job->preferred,job->path,desk_application_for_path(job->path),job->identity);
         }
         life_publish(&job->state,LIFE_IDLE);
     }
@@ -2153,11 +2161,11 @@ static void document_choice(struct session *s,uint64_t id) {
     unsigned count=s->document_options.count;
     launcher_close(s);
     if(id<=count) {
-        open_with_handler(s,&s->document_options.items[id-1],path,0);return;
+        open_with_handler(s,&s->document_options.items[id-1],path,0,s->document_identity);return;
     }
     if(id>2*count+1)return;
     const char *key=id==2*count+1?"":s->document_options.items[id-count-1].id;
-    if(!life_document_submit(s->worker,DOCUMENT_SAVE,0,&s->profile,path,key))
+    if(!life_document_submit(s->worker,DOCUMENT_SAVE,0,&s->profile,path,key,s->document_identity))
         document_notice(s,"The desktop is busy. Try setting the default again.");
 }
 static void launcher_result(struct session *s,struct desk_palette_result result) {
@@ -2571,10 +2579,13 @@ static void close_client(struct session *s,int i) {
 }
 static int launch_segment(struct client *client,uint64_t sender,const struct desk_packet *p) {
     if(!p->serial) {
+        client->launch_identity=desk_handoff_get(p);
         client->launch_length=0;client->launch_application=p->value;client->launch_intent=(unsigned)p->surface;client->launch_source=sender;
     }
     if(client->launch_source!=sender)return -1;
-    if(p->serial!=client->launch_length || !p->height || p->height>sizeof(p->text) ||
+    if(!desk_identity_valid(client->launch_identity) ||
+       !desk_identity_equal(client->launch_identity,desk_handoff_get(p)) ||
+       p->serial!=client->launch_length || !p->height || p->height>sizeof(p->text) ||
        p->height>sizeof(client->launch_path)-client->launch_length ||
        p->value!=client->launch_application || p->surface!=client->launch_intent || p->width>1) {
         client->launch_length=0;return -1;
@@ -2584,6 +2595,8 @@ static int launch_segment(struct client *client,uint64_t sender,const struct des
     if(!p->width)return 0;
     unsigned length=client->launch_length;
     client->launch_length=0;
+    if(client->launch_identity.device && (client->launch_path[0]!='/' ||
+       (!client->launch_intent && !client->launch_application) || client->launch_intent==DESK_LAUNCH_TERMINAL))return -1;
     return client->launch_path[length-1]==0 && strlen(client->launch_path)==length-1?1:-1;
 }
 static struct client *terminal_launch_client(struct session *s,uint64_t pid) {
@@ -2750,7 +2763,7 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         char path[160];strcpy(path,c->open_path);c->open_request=0;
         desk_log("deskd: document-route reply pid=%llu accepted=%u\n",(unsigned long long)pid,p->value==0);
         if(p->value && !s->exiting && !c->closing) {
-            if(w->application)spawn_app(s,w->application,path);
+            if(w->application)spawn_app_request_with_fallback(s,w->application,path,"",0,c->open_identity);
             else document_notice(s,"The editor could not accept the file.");
         }
         return;
@@ -2835,12 +2848,12 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
                 unsigned app=desktop_window_at(&s->scene,i)->application;
                 if(app!=DESK_APP_FILES || c->parent_window || c->close_requested || c->launch_path[0]!='/')return;
                 if(p->surface==DESK_LAUNCH_DOCUMENT_DROP) {
-                    receive_file_drop(s,i,p->value,c->launch_path);
+                    receive_file_drop(s,i,p->value,c->launch_path,c->launch_identity);
                     return;
                 }
                 if(p->value)return;
                 unsigned action=p->surface==DESK_LAUNCH_DOCUMENT_CHOOSE?DOCUMENT_CHOOSE:DOCUMENT_OPEN;
-                if(!life_document_submit(s->worker,action,c->identity,&s->profile,c->launch_path,""))
+                if(!life_document_submit(s->worker,action,c->identity,&s->profile,c->launch_path,"",c->launch_identity))
                     document_notice(s,"The desktop is busy. Try opening the file again.");
             } else if(!c->launch_application) {
                 if(c->launch_path[0]=='/' && srv_bundle_named(c->launch_path))
@@ -2850,7 +2863,7 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
             } else if(c->launch_application==DESK_APP_SETTINGS && (!strcmp(c->launch_path,"--manage-users") || !strcmp(c->launch_path,"--change-password"))) {
                 if(s->account_session && w->application==DESK_APP_SETTINGS && s->scene.focus==i &&
                     !c->parent_window && !c->close_requested)global_menu_action(s,!strcmp(c->launch_path,"--manage-users")?GLOBAL_MANAGE_USERS:GLOBAL_CHANGE_PASSWORD);
-            } else open_builtin_document(s,c->launch_application,c->launch_path);
+            } else open_builtin_document(s,c->launch_application,c->launch_path,c->launch_identity);
         }
         return;
     }
@@ -3447,7 +3460,7 @@ static void receive_text_drop(struct session *s,int sender,const struct desk_pac
     if(s->trace)desk_log("deskd: text-drop offered serial=%u action=%u\n",s->drop.serial,s->drop.action);
     memset(s->drop.text,0,sizeof(s->drop.text));
 }
-static void receive_file_drop(struct session *s,int source,unsigned serial,const char *path) {
+static void receive_file_drop(struct session *s,int source,unsigned serial,const char *path,struct desk_file_identity identity) {
     unsigned remaining=serial>>DESK_DROP_SHIFT;
     if(s->drop.action || !s->drop.source || s->drop.serial!=(serial&DESK_DROP_SERIAL) ||
        s->drop.source!=session_client(s,source)->identity)return;
@@ -3463,6 +3476,7 @@ static void receive_file_drop(struct session *s,int source,unsigned serial,const
     if(srv_bundle_document_extension(path,ext)) {
         snprintf(word,sizeof(word)," %s ",ext);
         if(strstr(session_child_extensions(s,slot),word)) {
+            s->drop.identities[s->drop.count]=identity;
             strcpy(s->drop.paths[s->drop.count++],path);
             if(remaining) {
                 s->drop.remaining=remaining;
@@ -3471,11 +3485,11 @@ static void receive_file_drop(struct session *s,int source,unsigned serial,const
             }
             unsigned editor=*session_child_editor(s,slot);
             if(s->drop.count>1 && (!editor || editor>TOOLKIT_COUNT))return;
-            if(!deliver_document(s,i,s->drop.paths[0])) {
+            if(!deliver_document(s,i,s->drop.paths[0],s->drop.identities[0])) {
                 document_notice(s,"The editor is busy. Try again.");return;
             }
             for(unsigned n=1;n<s->drop.count;n++)
-                if(spawn_app_request(s,0,s->drop.paths[n],toolkit_apps[editor-1].root)) {
+                if(spawn_app_request_with_fallback(s,0,s->drop.paths[n],toolkit_apps[editor-1].root,0,s->drop.identities[n])) {
                     document_notice(s,"Could not launch all the selected files.");break;
                 }
             return;

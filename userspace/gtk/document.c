@@ -1,4 +1,7 @@
 #include "document.h"
+#ifdef __SRVROS__
+#include <srvros/document_selection.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <glib/gstdio.h>
@@ -11,6 +14,10 @@ static void io_error(GError **error, int code) {
 }
 
 char *document_read(const char *path, TextFormat *format, GError **error) {
+    return document_read_selected(path, format, error, (struct desk_file_identity){0});
+}
+
+char *document_read_selected(const char *path, TextFormat *format, GError **error, struct desk_file_identity identity) {
     int fd = g_open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
     if (fd < 0) {
         io_error(error, errno);
@@ -20,6 +27,12 @@ char *document_read(const char *path, TextFormat *format, GError **error) {
     if (fstat(fd, &st) || !S_ISREG(st.st_mode)) {
         close(fd);
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "Choose a regular file.");
+        return NULL;
+    }
+    if ((identity.device || identity.inode) &&
+        (identity.device != st.st_dev || identity.inode != st.st_ino)) {
+        close(fd);
+        g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The selected file changed. Select it again.");
         return NULL;
     }
     g_autoptr(GString) data = g_string_new(NULL);
@@ -64,6 +77,11 @@ char *document_read(const char *path, TextFormat *format, GError **error) {
 }
 
 gboolean document_write(const char *path, const char *text, TextFormat format, GError **error) {
+    return document_write_selected(path, text, format, NULL, error);
+}
+
+gboolean document_write_selected(const char *path, const char *text, TextFormat format,
+                                 const struct srv_document_selection *selection, GError **error) {
     g_autoptr(GString) data = g_string_new(format.bom ? "\xef\xbb\xbf" : "");
     for (const char *c = text; *c; c++) {
         if (format.crlf && *c == '\n' && (c == text || c[-1] != '\r'))
@@ -73,6 +91,14 @@ gboolean document_write(const char *path, const char *text, TextFormat format, G
             g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "File exceeds 1 MiB.");
             return FALSE;
         }
+    }
+    if (selection) {
+#ifdef __SRVROS__
+        if (!srv_document_publish(selection, path, data->str, data->len)) return TRUE;
+#endif
+        g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_FAILED,
+                            "The destination changed or could not be saved. Select it again.");
+        return FALSE;
     }
     /* Write a sibling temporary file and rename only after the write succeeds. */
     return g_file_set_contents_full(path, data->str, data->len,

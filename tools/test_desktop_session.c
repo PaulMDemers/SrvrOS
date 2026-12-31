@@ -263,7 +263,16 @@ static uint64_t sent_serials[128],sent_windows[128];
 static int send_allow=-1;
 static long execute_result=-1;
 static char executed_path[160],executed_role[32],executed_argument[160];
+static struct desk_file_identity launched_identity;
+static uint64_t launch_device=19;
+long srv_stat(const char *path,struct srv_stat *st) {
+    assert(*path=='/');*st=(struct srv_stat){.device=launch_device,.inode=57};return 0;
+}
 long srv_exec(const struct srv_exec_request *request) {
+    launched_identity=(struct desk_file_identity){0};
+    if(request->envp)for(unsigned i=0;request->envp[i];i++)
+        if(!strncmp(request->envp[i],DESK_DOCUMENT_ID_ENV "=",sizeof(DESK_DOCUMENT_ID_ENV)))
+            assert(!desk_identity_parse(request->envp[i]+sizeof(DESK_DOCUMENT_ID_ENV),&launched_identity));
     snprintf(executed_path,sizeof(executed_path),"%s",request->path);
     snprintf(executed_role,sizeof(executed_role),"%s",request->argv[1]);
     snprintf(executed_argument,sizeof(executed_argument),"%s",request->argv[2]);return execute_result;
@@ -1005,7 +1014,7 @@ static void toolkit_launcher(void) {
     assert(life_state(&worker.launch[0].state)==LIFE_QUEUED);
     assert(!strcmp(worker.launch[0].bundle,"/fat/apps/GtkEditor.app"));
     const struct document_handler qt={.id="srvros.qteditor"};
-    open_with_handler(&s,&qt,"/fat/home/Notes sample.TXT",DESK_APP_TEXT);
+    open_with_handler(&s,&qt,"/fat/home/Notes sample.TXT",DESK_APP_TEXT,(struct desk_file_identity){0});
     assert(life_state(&worker.launch[1].state)==LIFE_QUEUED);
     assert(!strcmp(worker.launch[1].bundle,"/fat/apps/QtEditor.app"));
     assert(!strcmp(worker.launch[1].path,"/fat/home/Notes sample.TXT"));
@@ -1014,7 +1023,7 @@ static void toolkit_launcher(void) {
     launcher_result(&s,(struct desk_palette_result){.id=bundle_launcher_id("srvros.imageviewer")});
     assert(!strcmp(worker.launch[2].bundle,"/fat/apps/ImageViewer.app"));
     const struct document_handler viewer={.id="srvros.imageviewer"};
-    open_with_handler(&s,&viewer,"/fat/home/Sample.PNG",DESK_APP_PREVIEW);
+    open_with_handler(&s,&viewer,"/fat/home/Sample.PNG",DESK_APP_PREVIEW,(struct desk_file_identity){0});
     assert(!strcmp(worker.launch[3].bundle,"/fat/apps/ImageViewer.app"));
     assert(!strcmp(worker.launch[3].path,"/fat/home/Sample.PNG"));
     assert(worker.launch[3].document_fallback==DESK_APP_PREVIEW);
@@ -1228,6 +1237,7 @@ static void route_from_files(struct session *s,const char *path) {
     size_t length=strlen(path)+1;
     for(size_t offset=0;offset<length;) {
         struct desk_packet p=desk_packet_new(DESK_LAUNCH);p.window=2;p.value=DESK_APP_TEXT;
+        desk_handoff_set(&p,(struct desk_file_identity){19,57});
         size_t n=length-offset>sizeof(p.text)?sizeof(p.text):length-offset;
         p.serial=offset;p.height=n;p.width=offset+n==length;
         memcpy(p.text,path+offset,n);incoming(s,42,&p);offset+=n;
@@ -1314,9 +1324,11 @@ static void editor_drop_routing(void) {
     s->worker=&worker;s->child_editor[0]=2;
     for(unsigned trial=0;trial<4;trial++) {
         pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,200,0,0);
+        desk_handoff_set(&path,(struct desk_file_identity){19,57});
         path.value=s->drop.serial|(1u<<DESK_DROP_SHIFT);
         strcpy(path.text,"/fat/notes.TXT");incoming(s,42,&path);
         assert(!s->clients[0].open_request && worker.launch[0].state==LIFE_IDLE);
+        if(trial==3)desk_handoff_set(&path,(struct desk_file_identity){20,57});
         if(trial!=0)path.value=s->drop.serial;
         if(trial!=1)strcpy(path.text,trial==2?"/fat/other.bin":"/fat/other.txt");
         incoming(s,42,&path);
@@ -1325,6 +1337,8 @@ static void editor_drop_routing(void) {
     assert(s->clients[0].open_request && !strcmp(s->clients[0].open_path,"/fat/notes.TXT"));
     assert(worker.launch[0].state==LIFE_QUEUED && !strcmp(worker.launch[0].path,"/fat/other.txt"));
     assert(!strcmp(worker.launch[0].bundle,"/fat/apps/QtEditor.app"));
+    assert(s->clients[0].open_identity.device==19 && s->clients[0].open_identity.inode==57);
+    assert(worker.launch[0].identity.device==20 && worker.launch[0].identity.inode==57);
     puts("editor-drop: PASS capture, cancellation, targeting, expiry, replay and validated file batches");
 }
 static void document_routing_failures(void) {
@@ -1338,13 +1352,14 @@ static void document_routing_failures(void) {
     for(unsigned n=0;n<c->input_count;n++) {
         const struct desk_packet *p=&c->input[(c->input_head+n)%DESK_INPUT_QUEUE];
         assert(p->type==DESK_OPEN_DOCUMENT && p->window==1 && p->input_serial==request);
+        assert(desk_handoff_get(p).device==19 && desk_handoff_get(p).inode==57);
         assert(p->serial==length && p->width==(n+1==c->input_count));
         assert(p->height && p->height<=sizeof(p->text));
         memcpy(assembled+length,p->text,p->height);length+=p->height;
     }
     assert(length==sizeof(path) && !memcmp(assembled,path,sizeof(path)));
     strcpy(path,"/changed-after-send");assert(strcmp(c->open_path,path));
-    assert(!route_document(s,DESK_APP_TEXT,"/second.txt") && c->open_request==request);
+    assert(!route_document(s,DESK_APP_TEXT,"/second.txt",(struct desk_file_identity){0}) && c->open_request==request);
     struct desk_packet reply=desk_packet_new(DESK_OPEN_DOCUMENT_REPLY);reply.serial=request;
     incoming(s,777,&reply);assert(c->open_request==request); /* Different owner. */
     reply.window=2;incoming(s,42,&reply);assert(c->open_request==request); /* Same-PID sibling. */
@@ -1359,20 +1374,33 @@ static void document_routing_failures(void) {
     incoming(s,42,&reply);assert(c->open_request==request && !strcmp(executed_path,"untouched"));
     reply.serial=request;incoming(s,42,&reply);
     assert(!c->open_request && !strcmp(executed_argument,"/refused.txt"));
+    assert(launched_identity.device==19 && launched_identity.inode==57);
     strcpy(executed_path,"untouched");incoming(s,42,&reply);assert(!strcmp(executed_path,"untouched"));
+
+    /* Same inode on a different device must not reach exec on fallback. */
+    s=route_fixture();s->clients[0].service_bits=0;
+    launch_device=20;route_from_files(s,"/changed.txt");launch_device=19;
+    assert(!strcmp(executed_path,"untouched") && !s->clients[0].open_request);
+    struct desk_packet part=desk_packet_new(DESK_LAUNCH);
+    part.value=DESK_APP_TEXT;part.height=1;part.text[0]='/';
+    desk_handoff_set(&part,(struct desk_file_identity){19,57});
+    assert(!launch_segment(&s->clients[1],42,&part));
+    part.serial=1;part.width=1;part.text[0]=0;
+    desk_handoff_set(&part,(struct desk_file_identity){20,57});
+    assert(launch_segment(&s->clients[1],42,&part)<0 && !s->clients[1].launch_length);
 
     /* Queue headroom refuses routing without consuming an ID or closing an
      * existing document. It must not partially enqueue a long path. */
     s=route_fixture();c=&s->clients[0];
     for(unsigned n=0;n<DESK_INPUT_QUEUE-4;n++)queue_input(s,0,desk_packet_new(DESK_KEY));
     unsigned queued=c->input_count;uint64_t serial=s->activation_serial;
-    assert(!route_document(s,DESK_APP_TEXT,"/pressure.txt"));
+    assert(!route_document(s,DESK_APP_TEXT,"/pressure.txt",(struct desk_file_identity){0}));
     assert(c->input_count==queued && !c->open_request && !c->closing && s->activation_serial==serial);
     c->input_count=0;s->activation_serial=UINT64_MAX;
-    assert(!route_document(s,DESK_APP_TEXT,"/exhausted.txt") && !c->open_request);
-    s->activation_serial=0;assert(!route_document(s,DESK_APP_TEXT,"relative.txt"));
+    assert(!route_document(s,DESK_APP_TEXT,"/exhausted.txt",(struct desk_file_identity){0}) && !c->open_request);
+    s->activation_serial=0;assert(!route_document(s,DESK_APP_TEXT,"relative.txt",(struct desk_file_identity){0}));
     char oversized[161];memset(oversized,'x',sizeof(oversized));oversized[0]='/';oversized[160]=0;
-    assert(!route_document(s,DESK_APP_TEXT,oversized) && !s->activation_serial);
+    assert(!route_document(s,DESK_APP_TEXT,oversized,(struct desk_file_identity){0}) && !s->activation_serial);
 
     /* A timeout is uncertain delivery, never permission to replay an Open.
      * Even a subsequent refusal of the old request cannot spawn a duplicate. */
@@ -1381,7 +1409,7 @@ static void document_routing_failures(void) {
     assert(!c->open_request && !c->service_bits && !c->closing);
     assert(strstr(s->scene.notice,"not confirmed") && !strcmp(executed_path,"untouched"));
     incoming(s,42,&reply);assert(!strcmp(executed_path,"untouched"));
-    assert(!route_document(s,DESK_APP_TEXT,"/next.txt"));
+    assert(!route_document(s,DESK_APP_TEXT,"/next.txt",(struct desk_file_identity){0}));
 
     /* Closing/exiting must not resurrect a refused target behind shutdown.
      * Incoming file-launch messages are ignored once desktop exit begins. */
@@ -1392,7 +1420,7 @@ static void document_routing_failures(void) {
     s=route_fixture();c=&s->clients[0];route_from_files(s,"/close.txt");
     reply.serial=c->open_request;c->closing=1;incoming(s,42,&reply);
     assert(!c->open_request && !strcmp(executed_path,"untouched"));
-    assert(!route_document(s,DESK_APP_TEXT,"/closing.txt"));
+    assert(!route_document(s,DESK_APP_TEXT,"/closing.txt",(struct desk_file_identity){0}));
 
     /* Fragment errors reset the sender's assembler without publishing an
      * incomplete path or spawning a fallback with untrusted trailing bytes. */
@@ -1404,8 +1432,8 @@ static void document_routing_failures(void) {
     incoming(s,42,&fragment);assert(!s->clients[1].launch_length && !c->open_request);
     fragment.serial=0;fragment.height=5;memcpy(fragment.text,"/a\0b",5);
     incoming(s,42,&fragment);assert(!c->open_request && !strcmp(executed_path,"untouched"));
-    c->parent_window=99;assert(!route_document(s,DESK_APP_TEXT,"/dialog.txt"));
-    c->parent_window=0;c->service_bits=0;assert(!route_document(s,DESK_APP_TEXT,"/unregistered.txt"));
+    c->parent_window=99;assert(!route_document(s,DESK_APP_TEXT,"/dialog.txt",(struct desk_file_identity){0}));
+    c->parent_window=0;c->service_bits=0;assert(!route_document(s,DESK_APP_TEXT,"/unregistered.txt",(struct desk_file_identity){0}));
 
     s=route_fixture();route_from_files(s,"/retired.txt");forget(s,0);
     assert(!s->clients[0].pid && strstr(s->scene.notice,"before confirming"));

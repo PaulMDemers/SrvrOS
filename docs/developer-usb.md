@@ -78,42 +78,34 @@ To finish without installing, leave the shell with `exit`, run
 
 ## Bootstrap GCC 14.4 from empty storage
 
-The Clang-enabled live USB can build its own GCC workstation and a new
-UEFI system. The only initial C++ compiler is the local SrvrOS Clang 14
-seed. Its executable, Clang and libc++ headers and license notices travel
-in `/clang.tar.xz` on the USB. Keep this image private. No GCC executable,
-compiled GNU C++ runtime, configured GCC sources, package cache or
-installed developer volume is needed. A regular live USB without the
-archive still supports the [persistent profile](#persistent-gcc-144-profile).
+Start with a standard self-hosted UEFI USB containing the live SDK,
+TinyCC, Git HTTPS and curl. A blank work volume is enough. The guest
+builds each C++ compiler from source, starting with the C implementation
+of GCC 4.2.4. The output USB can repeat this process on a new work volume.
+The installed compilers remain on the work disk.
 
-### Prepare the first boot image
+### Automated test
 
-On x86-64 Linux, use a trusted self-hosted UEFI image with the live SDK,
-TinyCC, Git HTTPS and curl. Follow the [Clang
-prerequisites](../ports/srvros/clang/PORT.md#inputs-and-replay), including
-the GCC 15 runtime notices. The following commands require mtools and
-exfatprogs. Use new output paths.
+Use x86-64 Linux with mtools, exfatprogs, QEMU, KVM and OVMF. Supply an
+ordinary USB image without a Clang archive and use a new output directory.
 
 ```sh
-tools/host-env.sh make -j2 build/clang/clang++
-mkdir -p .local/bootstrap
-tools/host-env.sh python3 -B tools/gcc_seed.py path/to/srvros.img .local/bootstrap/seed.img
-tools/host-env.sh python3 -Bu tools/gcc_bootstrap_smoke.py --kvm .local/bootstrap/seed.img .local/bootstrap/run
+tools/host-env.sh python3 -Bu tools/gcc_bootstrap_smoke.py --kvm path/to/srvros.img .local/bootstrap/run
 ```
 
 The test uses a 4 GiB RAM Q35 guest with a read-only USB and one new
 4 GiB exFAT volume with 32 KiB clusters. It clones the SrvrOS HEAD commit
 by ID, so publish that commit and its pinned submodules to GitHub first.
-The original volume starts empty. After the guest exports the new USB,
-the test checks the source blobs, compilation manifests, bundles, CA
-files and preserved Clang archive. It then boots the new USB without a
-network adapter, remounts the work disk read/write and tests the compilers
-and desktop. Keep `run/build/srvros.img` to start again on another blank
-volume. The Clang seed is carried forward by the GCC image writer.
+The test checks both images for TinyCC and rejects preinstalled C++
+compiler payloads. It verifies the empty mount, checkout contents,
+compiler stages, system compilation manifests, bundles and CA files.
+The new USB boots offline to check the installed tools and desktop,
+then boots with networking and no work disk to test onboard Git and curl.
+Keep `run/build/srvros.img` to repeat the bootstrap.
 
 ### In SrvrOS
 
-Boot the seed with working networking, entropy and a clock, plus a fresh
+Boot the live USB with working networking, entropy and a clock, plus a fresh
 exFAT disk as virtio0. The monitor commands are
 
 ```text
@@ -146,11 +138,12 @@ Start a fresh bootstrap on another empty disk if interrupted.
 GitHub supplies the OS, Apps, Widgets, Ports and their selected
 dependencies. The guest fetches the pinned Binutils 2.24 and math
 releases from GNU over HTTPS. It builds and checks those prerequisites,
-Python, SQLite, zlib, Byacc and Awk with TinyCC. Python verifies the GCC
-14.4.0 release from gcc.gnu.org against the SHA-512 in the Ports
-profile before extraction. Clang builds the SDK runtime and the first
-compiler. That GCC builds libgcc, hosted static libstdc++ and the second
-GCC. The second compiler builds the new system, including the kernel,
+Python, SQLite, zlib, Byacc, Awk and GCC 4.2.4 with TinyCC. Python
+checks both GNU compiler downloads against their pinned SHA-512 digests
+before extraction. GCC 4.2.4 builds [GCC 4.9.4](../ports/srvros/gcc49/PORT.md),
+which builds the SDK runtime and the first GCC 14.4. That GCC builds
+libgcc, hosted static libstdc++ and the second GCC 14.4. The second
+compiler builds the new system, including the kernel,
 userspace, libraries, applications, Git, curl and Limine UEFI. The
 [port scope](../ports/srvros/gcc14/PORT.md#scope) still applies.
 
