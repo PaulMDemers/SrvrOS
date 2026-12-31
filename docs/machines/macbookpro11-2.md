@@ -31,7 +31,46 @@ at CPU arm and first idle entry, outside the measured intervals. Read
 conventional PCI configuration only. Keep device and CPU policy unchanged.
 Check the same pointer and AC restores, return to console and collect
 the exit snapshot in Ubuntu. Keep the installed recovery and Ubuntu default.
-Native comparison pending.
+
+**Compared on this Mac.** Release `a7d16660e5ea4ccb` at `5811eff87`
+passed both eight-vCPU VM boots and returned a verified native exit.
+The same USB and built-in Wi-Fi were present. The Ubuntu window was
+20 seconds on battery. The complete SrvrOS CPU interval before pointer
+movement lasted 61.75 seconds and included the first panel dim.
+
+| Observation | Ubuntu | SrvrOS |
+|---|---:|---:|
+| CPU package | 3.98 W | 5.92 W |
+| CPU0 active | 0.47% | 7.74% |
+| Core C7 | 98.80% | 91.74% |
+| Package C2 | 40.62% | 91.58% |
+| Package C3 | 54.87% | 0% |
+| Package C6 and C7 | 0% | 0% |
+
+Package configuration and the three interrupt response limits matched
+at both checkpoints. All 23 PCI identities and decoded ASPM, clock PM
+and LTR settings matched. Before any Linux PCI config reads, both HDA
+controllers and four Thunderbolt downstream ports were in D3hot. All
+six were in D0 on SrvrOS. The different CPU workloads and sample lengths
+preclude assigning the 1.94 W difference to those devices or to C3.
+
+The battery service rejected a sample on unplug and another where
+remaining charge exceeded full charge by 2 mAh at 100%. Early idle ended
+without input and restarted after fresh samples. All three CPU intervals
+restored with no CPU fault. Four saved counter points cover only the
+first two intervals. The first dim lasted 16.74 seconds. The strict
+two-cycle analysis remains incomplete. The two settled bright windows
+measured 19.93 and 19.90 W from the battery, the second dimmed window
+17.84 W. Both brightness restores and smooth dragging were confirmed.
+All 547 flips latched, Wi-Fi completed DHCP and three gateway probes,
+Home synced and released, 625 prior files were unchanged and installed
+recovery verified.
+
+**Next check.** On Ubuntu only, temporarily keep each audio controller,
+the four downstream ports and then all six awake via driver runtime PM.
+Bracket with automatic power management. Measure actual device states,
+residency and package power. Restore automatic management on exit.
+No new SrvrOS image or changes to CPU, device or boot defaults.
 
 ### Battery idle before dimming · 31 December 2026
 
