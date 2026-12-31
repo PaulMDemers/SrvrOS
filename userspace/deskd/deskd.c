@@ -4304,7 +4304,6 @@ int main(int argc,char **argv) {
     bool sleep_trial=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--air72-sleep-check");
     bool ready_home=sleep_trial || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
     bool wifi_ready=daily_home || connected_trial || reconnect || ready_home;
-    if(ready_home)ordinary_lid_poll=true;
     bool home_notify=connected_power || wifi_ready;
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
@@ -4395,7 +4394,9 @@ int main(int argc,char **argv) {
     bool air71_keylight=s.air71_range || light_mode==SRV_LIGHT_AIR71_KEYLIGHT;
     bool air71_keys=air71_keylight || light_mode==SRV_LIGHT_AIR71_KEYS;
     bool air72_keys=wifi_ready && light_mode==SRV_LIGHT_DESKTOP;
+    /* Air7,1 shares --wifi-ready but has its own Home services. */
     s.sleep_profile=ready_home && air72_keys;
+    if(s.sleep_profile)ordinary_lid_poll=true;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
     struct trial_wait_stats waits={0};
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
