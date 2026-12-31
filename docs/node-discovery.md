@@ -1,5 +1,8 @@
 # PIM bootstrap, DHCPv6 prefix delegation and Node clusters (M62.10)
 
+See [M62.11](node-subnets.md) for additional delegated subnets, PIM
+neighbor address handling and the expanded ordinary-user spawn policy.
+
 This extends the [M62.9 static-RP profile](node-sparse-routing.md). The
 new network features are opt-in. The Node executable, libuv and the
 upstream test sources are unchanged.

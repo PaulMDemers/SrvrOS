@@ -332,7 +332,20 @@ static void exec_syscall_contract(void) {
     request.flags=SRV_EXEC_BACKGROUND;request.stdin_fd=-1;request.process_group=request.foreground=request.file_action_count=0;
     busy=user_safe=kill_on_wait=true;exec_private=false;unsigned spawns=exec_spawns,refreshes=exec_refreshes;
     assert(syscall_exec(&request,0)==SRV_ERR_INTR && startup_killed && exec_spawns==spawns && exec_refreshes==refreshes);
-    startup_killed=false;exec_test=false;busy=false;kill_on_wait=invalidate_on_wait=false;wait_pointer_ok=true;
+    startup_killed=false;kill_on_wait=false;
+    credentials=(struct process_credentials){.uid=1001,.gid=1001};
+    struct process_spawn_file_action actions[]={
+        {.type=SRV_SPAWN_FILE_ACTION_CHDIR,.path="/tmp"},
+        {.type=SRV_SPAWN_FILE_ACTION_OPEN,.fd=1,.path="/dev/null"}
+    };
+    request.file_actions=actions;request.file_action_count=2;
+    request.flags|=SRV_EXEC_INHERIT_FILES;
+    busy=user_safe=true;
+    assert(syscall_exec(&request,0)==88 && exec_spawns==spawns+1);
+    actions[1].type=99;
+    assert(syscall_exec(&request,0)==SRV_ERR_PERM);
+    credentials=(struct process_credentials){0};
+    exec_test=false;busy=false;kill_on_wait=invalidate_on_wait=false;wait_pointer_ok=true;
     puts("exec-prelude: PASS copied kernel snapshots, checked private result, foreign owner retained; unsupported/refused requests regain ordinary admission and refresh");
 }
 

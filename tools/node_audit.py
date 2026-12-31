@@ -36,7 +36,7 @@ def output(*args):
 
 def selected_cases(suite):
     names = []
-    for group in ('parallel', 'platform', 'ipv6', 'network'):
+    for group in ('parallel', 'platform', 'ipv6', 'network', 'process'):
         if suite in (group, 'all'):
             names.extend((FIXTURES / (group + '.txt')).read_text().split())
     if len(set(names)) != len(names):
@@ -136,13 +136,13 @@ def main():
     parser.add_argument('--qemu', default=os.environ.get('QEMU', 'qemu-system-x86_64'))
     parser.add_argument('--kvm', action='store_true')
     parser.add_argument('--timeout', type=int, default=120)
-    parser.add_argument('--suite', choices=['network', 'ipv6', 'identity', 'platform', 'parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
+    parser.add_argument('--suite', choices=['network', 'ipv6', 'process', 'identity', 'platform', 'parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
     parser.add_argument('--resume', action='store_true', help='continue a matching interrupted suite after reboot')
-    parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel, network, ipv6 or platform')
+    parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel, network, ipv6, process or platform')
     parser.add_argument('--compare', type=Path, help='fail on lost passes from an earlier JSON result')
     args = parser.parse_args()
-    if args.case and args.suite not in ('network', 'ipv6', 'platform', 'parallel'):
-        parser.error('--case requires --suite parallel, network, ipv6 or platform')
+    if args.case and args.suite not in ('network', 'ipv6', 'process', 'platform', 'parallel'):
+        parser.error('--case requires --suite parallel, network, ipv6, process or platform')
     baseline = json.loads(args.compare.read_text())['results'] if args.compare else None
     if args.timeout < 1:
         parser.error('timeout must be positive')
@@ -155,14 +155,18 @@ def main():
                   parallel_files=len(list((SOURCE / 'test/parallel').glob('test-*.*js'))),
                   fixtures={p.name: sha(p) for p in sorted(FIXTURES.iterdir()) if p.is_file()},
                   cat_sha256=sha(args.cat) if args.cat else None, selection=args.case, results={})
-    unprivileged = {'test-' + case + '.js' for group in ('network', 'ipv6')
+    unprivileged = {'test-' + case + '.js' for group in ('network', 'ipv6', 'process')
                     for case in selected_cases(group)}
     unprivileged.update(('identity', 'test-fs-access.js'))
     identity = args.suite in ('identity', 'platform', 'all') and (
         not args.case or 'test-fs-access.js' in args.case)
-    launcher = identity or args.suite in ('network', 'ipv6')
+    launcher = identity or args.suite in ('network', 'ipv6', 'process')
     if launcher:
         report['launcher_sha256'] = sha(BUILD / 'as-user')
+    helpers = {}
+    if args.suite in ('process', 'all'):
+        helpers = {name: Path('build/userspace') / (name + '.elf') for name in ('pwd', 'ls', 'echo', 'sh')}
+        report['process_helpers'] = {name: sha(path) for name, path in helpers.items()}
     checkpoint = args.out / (args.suite + '.partial')
     if args.resume:
         saved = json.loads(checkpoint.read_text())
@@ -177,12 +181,18 @@ def main():
             bundle = tmp / 'audit.app'
             bundle.mkdir()
             shutil.copytree(SOURCE / 'test/common', bundle / 'common')
+            if args.suite in ('process', 'all'):
+                (bundle / 'fixtures').mkdir()
+                for file in ('empty.js', 'child-process-echo-options.js', 'child-process-spawn-node.js',
+                             'child-process-message-and-exit.js'):
+                    shutil.copyfile(SOURCE / 'test/fixtures' / file, bundle / 'fixtures' / file)
             (bundle / 'parallel').mkdir()
             if identity:
                 shutil.copyfile(FIXTURES / 'identity.cjs', bundle / 'identity.cjs')
             for name in sorted(unprivileged - {'identity'}):
                 shutil.copyfile(SOURCE / 'test/parallel' / name, bundle / 'parallel' / name)
             programs.extend(['as-user=' + str(BUILD / 'as-user'), '--bundle=' + str(bundle)])
+        programs.extend(f'{name}={path}' for name, path in helpers.items())
         if args.cat:
             programs.append('cat=' + str(args.cat))
         subprocess.run([sys.executable, 'tools/mk_exfat_image.py', disk, *programs], check=True)
@@ -195,7 +205,7 @@ def main():
         if args.suite in ('limits', 'all'):
             shutil.copyfile(FIXTURES / 'limits.cjs', root / 'limits.cjs')
             commands['limits'] = '/vol/limits.cjs'
-        if args.suite in ('network', 'ipv6', 'platform', 'parallel', 'all'):
+        if args.suite in ('network', 'ipv6', 'process', 'platform', 'parallel', 'all'):
             if args.suite in ('platform', 'all') and not args.case:
                 shutil.copyfile(FIXTURES / 'platform.cjs', root / 'platform.cjs')
                 commands['platform'] = '/vol/platform.cjs'

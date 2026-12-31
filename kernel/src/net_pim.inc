@@ -9,7 +9,7 @@ struct pim_neighbor {
     uint32_t generation,priority;
     bool priority_present,delay_present;
     uint16_t propagation,override;
-    uint8_t secondary[4][16],count;
+    uint8_t secondary[PD_SUBNETS][16],count;
     uint64_t until;
 };
 struct pim_tree {
@@ -48,7 +48,7 @@ static const uint8_t *pim_own(bool v6,bool link) {
 }
 static bool pim_local(bool v6,const uint8_t *a) {
     for(unsigned i=0;i<2;i++) {
-        if(v6?(ip6_assigned(&interfaces[i]) && ip6_equal(interfaces[i].ip6_config.address,a)):
+        if(v6?ip6_own(&interfaces[i],a):
            link_address(i)==read_be32(a)) return true;
     }
     return false;
@@ -118,17 +118,11 @@ static struct pim_neighbor *pim_peer(bool v6,bool link,const uint8_t *target) {
     uint8_t hop[4];
     if(v6) {
         struct ip6_interface *nic=&interfaces[link];
-        if(ip6_direct(nic,target)) {
-            for(unsigned i=0;i<PIM_PEERS;i++) {
-                struct pim_neighbor *p=&neighbors[link][v6][i];
-                if(p->until<=timer_ticks()) continue;
-                for(unsigned j=0;j<p->count;j++) if(ip6_equal(p->secondary[j],target)) return p;
-            }
-            return NULL;
+        if(!ip6_direct(nic,target)) {
+            if(!ip6_global(target) || ip6_use_secondary(target)!=link ||
+               !ip6_valid(nic->ip6_config.router_until)) return NULL;
+            target=nic->ip6_config.router;
         }
-        if(!ip6_global(target) || ip6_use_secondary(target)!=link ||
-           !ip6_valid(nic->ip6_config.router_until)) return NULL;
-        target=nic->ip6_config.router;
     } else {
         uint32_t gateway=next_hop4(read_be32(target));
         if(!valid_gateway4(link,gateway)) return NULL;
@@ -137,6 +131,13 @@ static struct pim_neighbor *pim_peer(bool v6,bool link,const uint8_t *target) {
     for(unsigned i=0;i<PIM_PEERS;i++) {
         struct pim_neighbor *p=&neighbors[link][v6][i];
         if(p->until>timer_ticks() && route_equal(v6,p->address,target)) return p;
+    }
+    /* A primary always takes precedence over a Hello alias. */
+    for(unsigned i=0;i<PIM_PEERS;i++) {
+        struct pim_neighbor *p=&neighbors[link][v6][i];
+        if(p->until<=timer_ticks()) continue;
+        for(unsigned j=0;j<p->count;j++)
+            if(route_equal(v6,p->secondary[j],target)) return p;
     }
     return NULL;
 }
@@ -168,11 +169,12 @@ static bool pim_send(bool v6,bool second,uint8_t *body,unsigned n) {
     write_be16(body+2,checksum_bytes(body,n,0));
     return send_ipv4_packet_from(mac,second?second_bytes:local_ip_bytes,read_be32(pim_all4),103,body,n,1);
 }
-static bool pim_change(const struct pim_tree *t,struct pim_neighbor *peer,bool join,bool rpt) {
-    bool v6=t->v6,link=!t->second;
+static bool pim_change(const struct pim_tree *t,const struct pim_neighbor *peer,bool join,bool rpt) {
+    /* A PruneEcho names our own downstream address as upstream. */
+    bool v6=t->v6,link=peer?!t->second:t->second;
     unsigned w=v6?16:4,af=v6?2:1;
     uint8_t msg[80]={0x23};
-    msg[4]=af;copy_bytes(msg+6,peer->address,w);
+    msg[4]=af;copy_bytes(msg+6,peer?peer->address:pim_own(v6,link),w);
     msg[7+w]=1;write_be16(msg+8+w,210);
     uint8_t *g=msg+10+w,*s=g+8+w;
     g[0]=af;g[3]=8*w;copy_bytes(g+4,t->group,w);
@@ -248,7 +250,7 @@ static void pim_receive(bool v6,bool link,const uint8_t *src,const uint8_t *msg,
         unsigned hold=105,generation=0,priority=0;
         bool have_priority=false,delay=false;
         unsigned propagation=0,override=0,count=0;
-        uint8_t addresses[4][16];
+        uint8_t addresses[PD_SUBNETS][16];
         for(unsigned off=4;off<n;) {
             if(n-off<4) return;
             unsigned type=read_be16(msg+off),len=read_be16(msg+off+2);off+=4;
@@ -259,13 +261,14 @@ static void pim_receive(bool v6,bool link,const uint8_t *src,const uint8_t *msg,
                 delay=true;propagation=read_be16(msg+off)&0x7fff;override=read_be16(msg+off+2);
             }
             if(type==24) {
-                for(unsigned i=0;i<len;) {
-                    if(len-i<2 || msg[off+i+1] || (msg[off+i]!=1 && msg[off+i]!=2)) return;
-                    unsigned width=msg[off+i]==1?4:16;
-                    if(len-i<2+width) return;
-                    if(width==16 && v6 && count<4 && ip6_global(msg+off+i+2))
-                        copy_bytes(addresses[count++],msg+off+i+2,16);
-                    i+=2+width;
+                if(len%(w+2)) return;
+                for(unsigned i=0;i<len;i+=w+2) {
+                    const uint8_t *a=msg+off+i+2;
+                    if(a[-2]!=af || a[-1]) return;
+                    if(!pim_source(v6,a) || pim_local(v6,a) || route_equal(v6,a,src)) continue;
+                    unsigned j=0;
+                    while(j<count && !route_equal(v6,addresses[j],a)) j++;
+                    if(j==count && count<PD_SUBNETS) copy_bytes(addresses[count++],a,w);
                 }
             }
             if(type==19) { if(len!=4) return;priority=read_be32(msg+off);have_priority=true; }
@@ -278,8 +281,19 @@ static void pim_receive(bool v6,bool link,const uint8_t *src,const uint8_t *msg,
             hello_at[link][v6]=0;
         }
         p->delay_present=delay;p->propagation=propagation;p->override=override;
+        /* Commit ownership only after validating the entire Hello. */
         p->count=count;
-        for(unsigned i=0;i<count;i++) copy_bytes(p->secondary[i],addresses[i],16);
+        for(unsigned i=0;i<count;i++) {
+            copy_bytes(p->secondary[i],addresses[i],w);
+            for(unsigned k=0;k<PIM_PEERS;k++) {
+                struct pim_neighbor *old=&neighbors[link][v6][k];
+                if(old==p || old->until<=now) continue;
+                for(unsigned j=0;j<old->count;j++) if(route_equal(v6,old->secondary[j],addresses[i])) {
+                    copy_bytes(old->secondary[j],old->secondary[--old->count],w);
+                    break;
+                }
+            }
+        }
         p->generation=generation;p->priority=priority;p->priority_present=have_priority;
         copy_bytes(p->address,src,w);copy_bytes(p->mac,mac,6);
         p->until=hold==65535?UINT64_MAX:now+hold*100u;
@@ -331,7 +345,10 @@ static void pim_receive(bool v6,bool link,const uint8_t *src,const uint8_t *msg,
                 if(rpt) t->prunes[index]=j<joins?0:until;
                 else {
                     if(j<joins && hold) t->prune_pending=0;
-                    else if(t->joins[index]>now) t->prune_pending=now+pim_delay(v6,link);
+                    else if(t->joins[index]>now) {
+                        unsigned delay=pim_delay(v6,link);
+                        t->prune_pending=delay?now+delay:0;
+                    }
                     t->joins[index]=j<joins?until:0;
                 }
             }
@@ -477,19 +494,30 @@ static bool pim_forward(bool v6,bool link,const uint8_t *ip,unsigned n,bool dire
 }
 static void pim_poll(uint64_t now) {
     if(!pim_enabled) return;
+    if(pd.addresses_changed && pd_up<2) {
+        hello_at[!pd_up][1]=0;
+        pd.addresses_changed=false;
+    }
     for(unsigned link=0;link<2;link++) for(unsigned v6=0;v6<2;v6++) {
         for(unsigned j=0;j<PIM_PEERS;j++) {
             struct pim_neighbor *p=&neighbors[link][v6][j];
             if(p->until && p->until<=now) pim_drop(link,v6,j);
         }
         if(hello_at[link][v6]>now || (v6?interfaces[link].link_probe.state!=DAD_READY:!link_address(link))) continue;
-        uint8_t hello[56]={0x20,0,0,0,0,1,0,2,0,105,0,20,0,4,[19]=19,0,4,0,0,0,1};
+        uint8_t hello[38+18*PD_SUBNETS]={0x20,0,0,0,0,1,0,2,0,105,0,20,0,4,[19]=19,0,4,0,0,0,1};
         write_be32(hello+14,read_be32(iface_mac(&interfaces[link])+2)^pim_generation);
         write_be32(hello+26,0x20004);write_be16(hello+30,500);write_be16(hello+32,2500);
         unsigned length=34;
         if(v6 && ip6_assigned(&interfaces[link])) {
-            write_be32(hello+34,0x180012);hello[38]=2;
-            copy_bytes(hello+40,interfaces[link].ip6_config.address,16);length=56;
+            bool lan=pd_lan(&interfaces[link]);
+            length=38;
+            for(unsigned i=0;i<(lan?pd.count:1);i++) {
+                if(lan && pd.subnet[i].probe.state!=DAD_READY) continue;
+                hello[length]=2;
+                copy_bytes(hello+length+2,lan?pd.subnet[i].address:interfaces[link].ip6_config.address,16);
+                length+=18;
+            }
+            write_be32(hello+34,0x180000+length-38);
         }
         if(pim_send(v6,link,hello,length)) hello_at[link][v6]=now+3000;
     }
@@ -524,6 +552,10 @@ static void pim_poll(uint64_t now) {
     for(unsigned i=0;i<PIM_TREES;i++) {
         struct pim_tree *t=&trees[i];
         if(!t->used) continue;
+        if(t->prune_pending && t->prune_pending<=now) {
+            if(!t->wanted && !pim_change(t,NULL,false,false)) continue;
+            t->prune_pending=0;
+        }
         struct pim_neighbor *p=t->wanted && !pim_local(t->v6,t->source) &&
             (t->wildcard || pim_upstream(t->v6,!t->second,t->source))?
             pim_peer(t->v6,!t->second,t->source):NULL;

@@ -1,4 +1,6 @@
 #include <unistd.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <errno.h>
 #include <srvros/cli.h>
 #include <srvros/exec_limits.h>
@@ -5193,13 +5195,30 @@ static void close_pipeline_fds(int pipes[][2], size_t count) {
     }
 }
 
+/* Non-interactive user scripts have no job-control authority. Use
+ * child-only POSIX waits and report shell-style signal status. */
+static int script_child_mode(void) {
+    return !shell_interactive && geteuid() != 0;
+}
+
+static long wait_script_child(pid_t pid) {
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
 static void wait_pipeline_pids(long *pids, size_t count, uint64_t *last_status) {
     uint64_t interrupted_status = 0;
     uint64_t final_status = 0;
     for (size_t i = 0; i < count; i++) {
         uint64_t status = 0;
         if (pids[i] >= 0) {
-            (void)srv_wait((uint64_t)pids[i], &status, 0);
+            if (script_child_mode()) {
+                long result = wait_script_child(pids[i]);
+                status = result < 0 ? 126 : (uint64_t)result;
+            } else (void)srv_wait((uint64_t)pids[i], &status, 0);
             if (status >= 128 && interrupted_status == 0) {
                 interrupted_status = status;
             }
@@ -5212,7 +5231,7 @@ static void wait_pipeline_pids(long *pids, size_t count, uint64_t *last_status) 
 }
 
 static int open_redirection_input(const char *path) {
-    long fd = srv_open(path);
+    long fd = script_child_mode() ? srv_open_mode(path, SRV_OPEN_READ | SRV_OPEN_CLOEXEC) : srv_open(path);
     if (fd < 0) {
         print_script_context();
         cli_puts("sh: input redirect failed: ");
@@ -5224,6 +5243,7 @@ static int open_redirection_input(const char *path) {
 
 static int open_redirection_output(const char *path, int append, const char *label) {
     uint64_t flags = SRV_OPEN_WRITE | SRV_OPEN_CREATE | (append ? SRV_OPEN_APPEND : SRV_OPEN_TRUNC);
+    if (script_child_mode()) flags |= SRV_OPEN_CLOEXEC;
     long fd = srv_open_mode(path, flags);
     if (fd < 0) {
         print_script_context();
@@ -5276,6 +5296,24 @@ static long exec_external_command(const char *path,
         return -1;
     }
     argv[argc + 1] = 0;
+
+    /* A script launched by an ordinary user has no terminal to hand
+     * off. Keep its group and wait for the same-credential child. */
+    if (foreground && script_child_mode()) {
+        posix_spawn_file_actions_t actions;
+        if (posix_spawn_file_actions_init(&actions)) return -1;
+        const int redirects[] = {stdin_fd, stdout_fd, stderr_fd};
+        int error = 0;
+        for (int fd = 0; fd < 3 && !error; fd++) {
+            if (redirects[fd] >= 0)
+                error = posix_spawn_file_actions_adddup2(&actions, redirects[fd], fd);
+        }
+        pid_t pid;
+        if (!error) error = posix_spawn(&pid, path, &actions, NULL, argv, environ);
+        posix_spawn_file_actions_destroy(&actions);
+        if (error) return -1;
+        return background ? pid : wait_script_child(pid);
+    }
 
     struct srv_exec_request request = {
         .path = path,
@@ -5425,7 +5463,10 @@ static uint64_t run_pipeline(char **segments, size_t segment_count, const char *
     }
 
     for (size_t i = 0; i + 1 < segment_count; i++) {
-        if (srv_pipe(pipes[i]) < 0) {
+        /* Close both original ends at exec so a reader cannot hold its own writer. */
+        long result = script_child_mode() ?
+            srv_syscall2(SYS_PIPE2, (long)pipes[i], SRV_FD_CLOEXEC) : srv_pipe(pipes[i]);
+        if (result < 0) {
             cli_puts("sh: pipe failed\n");
             close_pipeline_fds(pipes, segment_count - 1);
             close_pipeline_redirection_fds(commands, segment_count);
@@ -5460,7 +5501,7 @@ static uint64_t run_pipeline(char **segments, size_t segment_count, const char *
             close_pipeline_fds(pipes, segment_count - 1);
             close_pipeline_redirection_fds(commands, segment_count);
             wait_pipeline_pids(pids, i, 0);
-            (void)srv_proc_group(0, 0, 1);
+            if (!script_child_mode()) (void)srv_proc_group(0, 0, 1);
             return 126;
         }
     }
@@ -5481,7 +5522,7 @@ static uint64_t run_pipeline(char **segments, size_t segment_count, const char *
         return 0;
     }
     wait_pipeline_pids(pids, segment_count, &final_status);
-    (void)srv_proc_group(0, 0, 1);
+    if (!script_child_mode()) (void)srv_proc_group(0, 0, 1);
     if(shell_interactive) { cli_puts("status ");cli_putn(final_status);cli_puts("\n"); }
     return final_status;
 }
@@ -5895,7 +5936,7 @@ static uint64_t run_command_impl(char *line, char *cwd, int background, int bypa
         cli_puts("sh: exec failed\n");
         return 126;
     }
-    (void)srv_proc_group(0, shell_pid, 1);
+    if (!script_child_mode()) (void)srv_proc_group(0, shell_pid, 1);
     if(shell_interactive) { cli_puts("status ");cli_putn((uint64_t)status);cli_puts("\n"); }
     return (uint64_t)status;
 }

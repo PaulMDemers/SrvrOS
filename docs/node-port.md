@@ -4314,6 +4314,9 @@ changes and static-RP PIM sparse mode for IPv4 and IPv6.
 The [M62.10 audit](node-discovery.md) covers DHCPv6 prefix delegation,
 PIM bootstrap and shared HTTP listeners in non-root Node clusters.
 
+The [M62.11 audit](node-subnets.md) adds multiple delegated /64s, PIM
+address lists, PruneEcho and unprivileged process and shell tests.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

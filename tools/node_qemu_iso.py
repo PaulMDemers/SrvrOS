@@ -15,6 +15,7 @@ ROUTING = (" srvros.eth0=dhcp srvros.eth1=dhcp srvros.pim=ssm"
 SPARSE = (" srvros.eth1=10.42.7.15 srvros.dhcp6=eth0 srvros.dhcp6=eth1 srvros.pim=sm")
 BOOTSTRAP = SPARSE + " srvros.crp=eth1"
 DELEGATE = (" srvros.eth1=10.42.7.15 srvros.pd=eth0 srvros.pim=sm"
+            " srvros.pd-subnet=7 srvros.pd-subnet=7 srvros.pd-subnet=255 srvros.pd-subnet=256"
             " srvros.bsr=eth0 srvros.crp=eth0")
 REMOTE_RP = " srvros.rp4=198.51.100.44 srvros.rp6=2001:db8:7::44"
 LOCAL_RP = " srvros.rp4=10.0.2.15 srvros.rp6=2001:db8:1::15"

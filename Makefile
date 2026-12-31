@@ -6275,7 +6275,7 @@ $(NODE_RUNTIME_BUILD)/audit.iso: $(IMAGE) tools/node_qemu_iso.py tools/displayd_
 	$(PYTHON) tools/node_qemu_iso.py $@ --clean
 
 .PHONY: audit-node
-audit-node: $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/audit.iso $(NODE_RUNTIME_BUILD)/as-user
+audit-node: $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/audit.iso $(NODE_RUNTIME_BUILD)/as-user $(USER_LS) $(USER_PWD) $(USER_ECHO) $(USER_SH)
 	$(PYTHON) tools/node_audit.py --node $< --iso $(NODE_RUNTIME_BUILD)/audit.iso $(NODE_APP_FLAGS)
 
 include ports/srvros/awk/build.mk

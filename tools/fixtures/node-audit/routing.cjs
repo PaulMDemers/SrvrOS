@@ -22,6 +22,9 @@ async function main () {
   if (process.argv[2] === 'delegate') {
     assert.ok(eth1.some(a => a.cidr === '2001:db8:3200::1/64'))
     assert.ok(!eth0.some(a => a.address.startsWith('2001:db8:3200:')))
+    console.log('delegated router ready')
+    await send('2001:db8:3200:7::80', 'udp6', 'subnet7')
+    await send('2001:db8:3200:ff::80', 'udp6', 'subnet255')
     console.log('delegated router address passed')
     return
   }

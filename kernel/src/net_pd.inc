@@ -1,10 +1,11 @@
 /* One requesting router IA_PD. Keep its timers and server independent
- * from IA_NA. The first /64 goes to the other Ethernet segment. */
+ * from IA_NA. All selected /64s share the downstream link. */
 static struct {
     struct dh6_client client;
-    uint8_t bits;
+    uint8_t bits,count;
+    struct { uint8_t address[16];struct dad_probe probe; } subnet[PD_SUBNETS];
     uint64_t preferred,advertise;
-    bool published;
+    bool published,addresses_changed;
     struct { uint8_t address[16],mac[6];uint64_t until; } host[32];
     struct { uint8_t frame[1514];uint16_t size;uint64_t until; } pending[4];
     unsigned cursor;
@@ -12,20 +13,40 @@ static struct {
 static bool pd_lan(struct ip6_interface *nic) {
     return pd_up<2 && nic==&interfaces[!pd_up];
 }
+static struct dad_probe *pd_probe(const uint8_t *target) {
+    for(unsigned i=0;i<pd.count;i++)
+        if(ip6_equal(target,pd.subnet[i].address)) return &pd.subnet[i].probe;
+    return NULL;
+}
+static const uint8_t *pd_router(const uint8_t *address) {
+    for(unsigned i=0;i<pd.count;i++) {
+        if(pd.subnet[i].probe.state!=DAD_READY) continue;
+        unsigned j=0;
+        while(j<8 && address[j]==pd.subnet[i].address[j]) j++;
+        if(j==8) return pd.subnet[i].address;
+    }
+    return NULL;
+}
 static uint32_t pd_seconds(uint64_t until,uint64_t now) {
     return until>now?(uint32_t)((until-now)/1000000):0;
 }
 static void pd_advertise(struct ip6_interface *lan,uint64_t now,bool withdraw) {
     if(!iface_mac(lan) || lan->link_probe.state!=DAD_READY) return;
-    uint8_t ra[56]={134,[4]=64,[16]=1,1,[24]=3,4,64,192};
+    uint8_t ra[24+32*PD_SUBNETS]={134,[4]=64,[16]=1,1};
     uint32_t valid=withdraw?0:pd_seconds(lan->ip6_config.prefix_until,now);
     uint32_t preferred=withdraw?0:pd_seconds(pd.preferred,now);
     if(ip6_valid(interfaces[pd_up].ip6_config.router_until))
         write_be16(ra+6,valid>180?180:valid);
     copy_bytes(ra+18,iface_mac(lan),6);
-    write_be32(ra+28,valid);write_be32(ra+32,preferred);
-    copy_bytes(ra+40,lan->ip6_config.address,8);
-    if(discovery_send(lan,lan->ip6_link,all_nodes,ra,sizeof(ra))) {
+    unsigned n=24;
+    for(unsigned i=0;i<pd.count;i++) {
+        if(pd.subnet[i].probe.state!=DAD_READY) continue;
+        write_be32(ra+n,0x030440c0);
+        write_be32(ra+n+4,valid);write_be32(ra+n+8,preferred);
+        copy_bytes(ra+n+16,pd.subnet[i].address,8);
+        n+=32;
+    }
+    if(n>24 && discovery_send(lan,lan->ip6_link,all_nodes,ra,n)) {
         pd.published=!withdraw;
         pd.advertise=now+1000000ull*(valid>=120?60:valid>6?valid/2:3);
     }
@@ -37,11 +58,28 @@ static void pd_withdraw(uint64_t now) {
     lan->prefix_probe.state=DAD_PENDING;
     clear_bytes((uint8_t *)pd.host,sizeof(pd.host));
     clear_bytes((uint8_t *)pd.pending,sizeof(pd.pending));
-    pd.published=false;pd.advertise=0;
+    pd.addresses_changed=true;
+    pd.count=0;pd.published=false;pd.advertise=0;
 }
-static void pd_poll(struct ip6_interface *nic,uint64_t now) {
+static void pd_poll(struct ip6_interface *nic,uint64_t now,bool drained) {
     if(pd_up>=2 || !interfaces[1].mac) return;
     if(pd_lan(nic)) {
+        if(!ip6_valid(nic->ip6_config.prefix_until)) return;
+        if(nic->prefix_probe.state==DAD_PENDING) {
+            unsigned ready=pd.count;
+            bool waiting=false;
+            for(unsigned i=0;i<pd.count;i++) {
+                struct dad_probe *probe=&pd.subnet[i].probe;
+                dad_poll(nic,probe,pd.subnet[i].address,now,drained);
+                if(probe->state==DAD_READY && ready==pd.count) ready=i;
+                if(probe->state==DAD_PENDING || probe->state==DAD_WAIT) waiting=true;
+            }
+            if(waiting) return;
+            if(ready==pd.count) { nic->prefix_probe.state=DAD_DUPLICATE;return; }
+            copy_bytes(nic->ip6_config.address,pd.subnet[ready].address,16);
+            nic->prefix_probe.state=DAD_READY;
+            pd.addresses_changed=true;
+        }
         if(ip6_assigned(nic) && now>=pd.advertise) pd_advertise(nic,now,false);
         return;
     }
@@ -130,15 +168,30 @@ static void pd_input(const uint8_t *udp,unsigned n) {
         }
         return;
     }
-    if(ip6_direct(&interfaces[pd_up],a)) return;
+    uint8_t routers[PD_SUBNETS][16];
+    unsigned count=0;
+    for(unsigned i=0;i<pd_count;i++) {
+        if(prefix[8]>48 && pd_ids[i]>=(1u<<(64-prefix[8]))) continue;
+        uint8_t *r=routers[count];
+        copy_bytes(r,a,16);
+        write_be16(r+6,read_be16(a+6)|pd_ids[i]);r[15]=1;
+        if(!ip6_direct(&interfaces[pd_up],r)) count++;
+    }
+    if(!count) return;
+    bool changed=pd.count!=count;
+    for(unsigned i=0;!changed && i<count;i++)
+        if(!ip6_equal(pd.subnet[i].address,routers[i])) changed=true;
     copy_bytes(c->server,server,size);c->server_len=size;
     copy_bytes(c->offer,a,16);pd.bits=prefix[8];
     if(c->phase==D6_SOLICIT) { dh6_begin(c,D6_REQUEST,now);return; }
     struct ip6_interface *lan=&interfaces[!pd_up];
-    uint8_t router[16];copy_bytes(router,a,16);router[15]=1;
-    if(!ip6_equal(lan->ip6_config.address,router) || !ip6_valid(lan->ip6_config.prefix_until)) {
+    if(changed || !ip6_valid(lan->ip6_config.prefix_until)) {
         pd_withdraw(now);
-        copy_bytes(lan->ip6_config.address,router,16);
+        pd.count=count;
+        for(unsigned i=0;i<count;i++) {
+            copy_bytes(pd.subnet[i].address,routers[i],16);
+            pd.subnet[i].probe.state=DAD_PENDING;
+        }
     }
     lan->ip6_config.on_link=true;
     lan->ip6_config.prefix_until=now+1000000ull*valid;
@@ -149,7 +202,7 @@ static void pd_input(const uint8_t *udp,unsigned n) {
     c->phase=D6_BOUND;
 }
 
-/* Only forward traffic to and from the advertised /64. Keep learned LAN
+/* Only forward traffic to and from advertised /64s. Keep learned LAN
  * neighbors separate from the permanent userspace address namespace. */
 static void pd_resolved(struct ip6_interface *lan,const uint8_t *target,const uint8_t *mac) {
     if(!pd_lan(lan) || !ip6_direct(lan,target)) return;
@@ -170,7 +223,7 @@ static void pd_forward(struct ip6_interface *nic,const uint8_t *frame,unsigned n
     struct ip6_interface *lan=&interfaces[!pd_up],*wan=&interfaces[pd_up];
     const uint8_t *ip=frame+14,*src=ip+8,*dst=ip+24;
     if(!ip6_assigned(lan) || !ip6_global(src) || !ip6_global(dst) || ip[7]<2 ||
-       ip6_equal(src,lan->ip6_config.address) || ip6_equal(dst,lan->ip6_config.address) ||
+       pd_probe(src) || pd_probe(dst) ||
        (ip6_assigned(wan) && (ip6_equal(src,wan->ip6_config.address) ||
         ip6_equal(dst,wan->ip6_config.address)))) return;
     const uint8_t *mac=NULL;
@@ -195,7 +248,7 @@ static void pd_forward(struct ip6_interface *nic,const uint8_t *frame,unsigned n
             uint8_t group[16],ns[32]={135,[24]=1,1};
             solicited_node(group,dst);
             copy_bytes(ns+8,dst,16);copy_bytes(ns+26,iface_mac(lan),6);
-            if(!discovery_send(lan,lan->ip6_config.address,group,ns,sizeof(ns))) return;
+            if(!discovery_send(lan,pd_router(dst),group,ns,sizeof(ns))) return;
             copy_bytes(pd.pending[i].frame,frame,n+54);
             pd.pending[i].size=n+54;pd.pending[i].until=now+1000000;
             break;

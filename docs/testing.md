@@ -721,6 +721,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   use `--suite identity` to run as UID 1001 or `--suite ipv6` for six socket cases.
   The [M62.10 network suite](node-discovery.md) expands `--suite network`
   to 70 files and covers prefix delegation, PIM bootstrap and Node clusters.
+  The [M62.11 process suite](node-subnets.md) adds 20 files under UID 1001.
+  Use `--suite process --cat build/userspace/cat.elf` with the guest shell,
+  echo, ls and pwd helpers. The same guide covers multi-subnet and PIM checks.
   See [M62.9](node-sparse-routing.md) for DHCPv6, runtime routes and static-RP PIM-SM.
   See [M62.8](node-routing-control.md) for DHCPv4 and querier election. Both network
   groups run as UID 1001. Run

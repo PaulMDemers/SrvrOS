@@ -33,14 +33,15 @@ class NodeAudit(unittest.TestCase):
         self.assertEqual(audit.regressions(before, {'udp': {'status': 'fail'}}), ['udp'])
         self.assertFalse(audit.regressions(before, {'udp': {'status': 'pass'}}))
 
-    def test_combined_manifest_preserves_both_groups(self):
+    def test_combined_manifest_preserves_all_groups(self):
         original = audit.selected_cases('parallel')
         extra = audit.selected_cases('platform')
         self.assertTrue(original and extra)
         self.assertFalse(set(original) & set(extra))
         ipv6 = audit.selected_cases('ipv6')
         self.assertTrue(ipv6)
-        self.assertEqual(audit.selected_cases('all'), original + extra + ipv6 + audit.selected_cases('network'))
+        self.assertEqual(audit.selected_cases('all'), original + extra + ipv6 +
+                         audit.selected_cases('network') + audit.selected_cases('process'))
 
     def test_regressions_include_missing_skipped_and_timed_out_files(self):
         previous = {name: {'status': 'pass'} for name in 'abcd'}

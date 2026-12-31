@@ -56,8 +56,11 @@ static bool ip6_scoped(const uint8_t *a) {
     for(unsigned i=2;i<8;i++) if(a[i]) return false;
     return true;
 }
+static const uint8_t *pd_router(const uint8_t *address);
+static bool pd_lan(struct ip6_interface *nic);
 static bool ip6_direct(struct ip6_interface *nic,const uint8_t *a) {
     if(!ip6_assigned(nic)) return false;
+    if(pd_lan(nic)) return pd_router(a)!=NULL;
     if(auto6[nic!=interfaces]) {
         if(!ip6_valid(nic->ip6_config.network_until)) return false;
         for(unsigned i=0;i<8;i++) if(a[i]!=nic->ip6_config.network[i]) return false;
@@ -72,6 +75,11 @@ static bool ip6_equal(const uint8_t *a,const uint8_t *b) {
     for(unsigned i=0;i<16;i++) if(a[i]!=b[i]) return false;
     return true;
 }
+static bool ip6_own(struct ip6_interface *nic,const uint8_t *a) {
+    if(!ip6_assigned(nic)) return false;
+    const uint8_t *own=pd_lan(nic)?pd_router(a):nic->ip6_config.address;
+    return own && ip6_equal(a,own);
+}
 static bool ip6_routed_key(uint32_t id) {
     struct ip6_interface *nic=ip6_iface(id);
     unsigned i=(id&~SRV_IP6_ALT)-SRV_IP6_LINK-1;
@@ -81,8 +89,7 @@ static bool ip6_local(uint32_t id) {
     struct ip6_interface *nic=ip6_iface(id);
     if(!SRV_IP6_KEY(id)) return false;
     return id==SRV_IP6_LOOP || (id&~SRV_IP6_ALT)==SRV_IP6_LINK ||
-        (ip6_routed_key(id) && ip6_assigned(nic) &&
-         ip6_equal(nic->ip6_peers[(id&~SRV_IP6_ALT)-SRV_IP6_LINK-1].address,nic->ip6_config.address));
+        (ip6_routed_key(id) && ip6_own(nic,nic->ip6_peers[(id&~SRV_IP6_ALT)-SRV_IP6_LINK-1].address));
 }
 static struct ip6_peer *ip6_peer(uint32_t id) {
     struct ip6_interface *nic=ip6_iface(id);
@@ -191,7 +198,9 @@ static bool ip6_emit_from(struct ip6_interface *nic,const uint8_t *source,const 
 static bool ip6_emit(struct ip6_interface *nic,const uint8_t *mac,const uint8_t *dst,uint8_t next,
                      const uint8_t *body,uint16_t n,uint8_t hops) {
     if(!dst || nic->link_probe.state!=DAD_READY || (ip6_wide(dst) && !ip6_assigned(nic))) return false;
-    return ip6_emit_from(nic,ip6_wide(dst)?nic->ip6_config.address:nic->ip6_link,mac,dst,next,body,n,hops);
+    const uint8_t *router=pd_lan(nic)?pd_router(dst):NULL;
+    const uint8_t *source=router?router:ip6_wide(dst)?nic->ip6_config.address:nic->ip6_link;
+    return ip6_emit_from(nic,source,mac,dst,next,body,n,hops);
 }
 
 static void solicited_node(uint8_t dst[16],const uint8_t *target) {
@@ -227,8 +236,8 @@ static void discovery_poll(struct ip6_interface *nic,bool drained) {
     dad_poll(nic,&nic->link_probe,nic->ip6_link,now,drained);
     if(nic->link_probe.state!=DAD_READY) return;
     dh6_poll(nic,now);
-    pd_poll(nic,now);
-    if(ip6_valid(nic->ip6_config.prefix_until)) dad_poll(nic,&nic->prefix_probe,nic->ip6_config.address,now,drained);
+    pd_poll(nic,now,drained);
+    if(!pd_lan(nic) && ip6_valid(nic->ip6_config.prefix_until)) dad_poll(nic,&nic->prefix_probe,nic->ip6_config.address,now,drained);
     if(pd_lan(nic) || ip6_valid(nic->ip6_config.router_until)) { nic->rs_sent=0;return; }
     if(nic->rs_sent<3 && now>=nic->next_rs) {
         static const uint8_t routers[16]={0xff,2,[15]=2};
@@ -245,6 +254,7 @@ static bool dad_input(struct ip6_interface *nic,const uint8_t *ip,const uint8_t 
     const uint8_t *src=ip+8,*dst=ip+24,*target=msg+8;
     if(n<24 || ip[7]!=255 || msg[1] || (msg[0]!=135 && msg[0]!=136)) return false;
     struct dad_probe *probe=ip6_equal(target,nic->ip6_link)?&nic->link_probe:
+        pd_lan(nic)?pd_probe(target):
         ip6_valid(nic->ip6_config.prefix_until) && ip6_equal(target,nic->ip6_config.address)?&nic->prefix_probe:NULL;
     if(!probe) return false;
     bool ns=msg[0]==135;
@@ -382,7 +392,7 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
         pim_receive(true,nic!=interfaces,src,data,n,frame+6);
         return;
     }
-    bool global=ip6_assigned(nic) && ip6_equal(dst,nic->ip6_config.address);
+    bool global=ip6_own(nic,dst);
     bool unicast=ip6_equal(dst,nic->ip6_link) || global;
     bool multicast=ip6_multicast(dst) && ip[6]==IP_PROTO_UDP;
     if(!local) {
@@ -390,7 +400,7 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
            mac_equals(frame+6,iface_mac(nic))) return;
         if(ip[6]==58 && dad_input(nic,ip,data,n)) return;
         if(nic->link_probe.state!=DAD_READY || ip6_equal(src,ip6_loop) || ip6_equal(src,nic->ip6_link) ||
-           (ip6_assigned(nic) && ip6_equal(src,nic->ip6_config.address))) return;
+           ip6_own(nic,src)) return;
         if(ip[6]==17 && read_be16(data+2)==546 && (auto6[nic!=interfaces] || pd_up==(unsigned)(nic!=interfaces)) &&
            ip6_equal(dst,nic->ip6_link) && (ip6_scoped(src) || ip6_global(src))) {
             if(pd_up==(unsigned)(nic!=interfaces) && n>=12 && (read_be32(data+8)&0xffffff)==pd.client.xid)
@@ -410,7 +420,7 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
         }
         if(ip[6]==58 && ip[7]==255 && n>=24 && !data[1]) {
             if(data[0]==135 && (ip6_equal(data+8,nic->ip6_link) ||
-               (ip6_assigned(nic) && ip6_equal(data+8,nic->ip6_config.address)))) {
+               ip6_own(nic,data+8))) {
                 uint8_t na[32]={136,[4]=0x60,[24]=2,[25]=1};
                 copy_bytes(na+8,data+8,16);copy_bytes(na+26,iface_mac(nic),6);
                 if(ip6_scoped(src) || ip6_global(src))
@@ -434,7 +444,7 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
            (unicast && global!=ip6_global(src))) return;
         if(ip[6]==58 && data[0]==128 && !data[1]) {
             uint8_t reply[1460];copy_bytes(reply,data,n);reply[0]=129;
-            (void)ip6_emit(nic,frame+6,src,58,reply,n,64);
+            (void)ip6_emit_from(nic,global?dst:nic->ip6_link,frame+6,src,58,reply,n,64);
             return;
         }
     }

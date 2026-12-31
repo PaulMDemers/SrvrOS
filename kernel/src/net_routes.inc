@@ -10,6 +10,9 @@ static uint32_t link_mask[2]={0xffffff00u,0xffffff00u};
 static uint32_t lease_gateway[2];
 static bool auto4[2],auto6[2],pim_enabled,pim_sm;
 static uint8_t rp[2][16];
+/* Subnet zero is implicit. Extra IDs select /64s within one IA_PREFIX. */
+#define PD_SUBNETS 8
+static unsigned pd_ids[PD_SUBNETS],pd_count;
 static unsigned pd_up=2,bsr_link=2,crp_link=2;
 
 static bool token_starts(const char *s,const char *prefix) {
@@ -106,12 +109,22 @@ static void add_route6(const char *p) {
 }
 static void boot_routes(const char *line) {
     clear_bytes((uint8_t *)rp,sizeof(rp));
+    pd_count=1;
     pd_up=bsr_link=crp_link=2;
     pim_sm=false;
     count4=count6=0;auto4[0]=auto4[1]=auto6[0]=auto6[1]=pim_enabled=false;
     for(const char *p=line;p && *p;) {
         if(token_is(p,"srvros.eth0=dhcp")) auto4[0]=true;
         if(token_is(p,"srvros.eth1=dhcp")) auto4[1]=true;
+        if(token_starts(p,"srvros.pd-subnet=") && pd_count<PD_SUBNETS) {
+            const char *q=p+sizeof("srvros.pd-subnet=")-1;
+            unsigned id;
+            if(route_number(&q,65535,&id) && token_end(*q)) {
+                unsigned i=0;
+                while(i<pd_count && pd_ids[i]!=id) i++;
+                if(i==pd_count) pd_ids[pd_count++]=id;
+            }
+        }
         if(token_is(p,"srvros.pd=eth0")) pd_up=0;
         if(token_is(p,"srvros.pd=eth1")) pd_up=1;
         if(token_is(p,"srvros.dhcp6=eth0")) auto6[0]=true;

@@ -1587,6 +1587,8 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     if(!copy_from_user(&request,user_request,sizeof(request))) return SRV_ERR_FAULT;
     struct process *caller=process_current();
     bool isolated=process_get_credentials(caller).uid!=0;
+    bool ordinary_child=!scope_token && request.flags==(SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES) &&
+        !request.foreground && !request.process_group;
     if(isolated) {
         const uint64_t terminal_flags=SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES|
             SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK;
@@ -1594,9 +1596,8 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
             if(process_scope_display_allowed(caller) || request.stdin_fd!=-1 ||
                request.stdout_fd!=-1 || request.stderr_fd!=-1 || request.process_group ||
                request.foreground || request.file_action_count) return SRV_ERR_PERM;
-        } else if(!scope_token && request.flags==(SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES) &&
-                  !request.foreground && !request.process_group) {
-            /* Same-credential POSIX child. Only close and dup2 below, with
+        } else if(ordinary_child) {
+            /* Ordered POSIX actions run under inherited credentials, with
              * no terminal or process-group authority. */
         } else if(scope_token || !gui_scoped_member(process_pid(caller)) ||
                   (request.flags&~terminal_flags)) return SRV_ERR_PERM;
@@ -1614,7 +1615,8 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
         request.file_action_count*sizeof(file_actions[0]))) return SRV_ERR_FAULT;
     if(isolated)for(uint64_t i=0;i<request.file_action_count;i++)
         if(file_actions[i].type!=SRV_SPAWN_FILE_ACTION_DUP2 &&
-           file_actions[i].type!=SRV_SPAWN_FILE_ACTION_CLOSE) return SRV_ERR_PERM;
+           file_actions[i].type!=SRV_SPAWN_FILE_ACTION_CLOSE &&
+           !(ordinary_child && srv_spawn_action_has_path(file_actions[i].type))) return SRV_ERR_PERM;
     for(uint64_t i=0;i<request.file_action_count;i++) if(srv_spawn_action_has_path(file_actions[i].type)) {
         error=copy_exec_string(file_actions[i].path,action_paths[i],sizeof(action_paths[i]),SRV_ERR_NAMETOOLONG);
         if(error) return error;
