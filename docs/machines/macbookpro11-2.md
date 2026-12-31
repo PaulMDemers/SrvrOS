@@ -35,15 +35,40 @@ The built-in radio associated, completed DHCP and returned all three
 gateway probes. All mappings retired. The exit verified, all 629 prior
 files were intact and the installed recovery matched the archive.
 
-**Next check.** On the same #821 base, allow the existing three-tick
-network worker wait on Pro11,2 only during the battery CPU idle interval.
-The shared Haswell adapter currently opts out. Use the Pro CPU policy,
-the adapter and host fixtures. Keep the existing traffic, socket, lease
-renewal, loss and pending-work checks. Do not alter other models, the
-STA service sequence or the shared network stack. Compare worker rate,
-active CPU and power with the same RAM accounting marker, display setting
-and one battery interval. Check AC restore, Wi-Fi and clean shutdown.
-Retain the verified fallback and return to Ubuntu.
+**Native result.** Release `51304cc4c2ea3073` at `195c5be75` passed both
+eight-vCPU VM cases and returned a verified 101.519 s battery interval.
+The comparison uses the same account of thread reference cycles as
+`8faf87cbc60f4704`. The new release allows the existing three-tick
+receive wait after 500 ms of quiet during Pro11,2 battery CPU idle.
+No shared network or STA service timing changes were needed.
+
+| Idle reading | Previous | Adaptive |
+|---|---:|---:|
+| net-wifi turns per second | 99.86 | 60.98 |
+| net-wifi share of CPU0 capacity | 5.823% | 4.153% |
+| CPU0 active | 7.78% | 6.28% |
+| Core C7 | 91.69% | 93.20% |
+| Package C2 | 91.53% | 93.05% |
+| Package C3, C6 and C7 | 0% | 0% |
+| Package power | 5.92 W | 5.91 W |
+| Battery at selected brightness | 19.93 W | 19.95 W |
+| Battery after dimming | 17.86 W | 17.89 W |
+
+The worker ran 38.9% less frequently. Neither battery window showed
+a measurable saving. The new windows span 26.19 and 28.92 seconds.
+Both CPU and graphics power settings restored. All 486 flips latched.
+The saved network joined automatically, completed DHCP and answered
+three gateway probes. There were no reported losses. The operator
+confirmed Wi-Fi remained connected, brightness returned on AC and
+Text dragged smoothly. Home synced and released, all 633 prior USB
+files were intact and installed recovery matched its archive.
+
+**Next check.** Reuse the installed image and collect a fresh session.
+After the initial gateway check, use Settings to disconnect the saved
+network for one battery interval and reconnect on AC. Verify the
+absence of net-wifi turns during idle and check for a second successful
+association. This isolates the cost of a live connection. A disconnected
+adapter can still draw power.
 
 ### CPU0 activity during battery idle · 31 December 2026
 
