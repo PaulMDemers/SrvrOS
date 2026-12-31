@@ -23,11 +23,11 @@ long srv_file_reserve_append_ram(int fd,uint64_t capacity) {
 }
 long srv_file_verify(const struct srv_file_verify_request *q) {
     struct stat st;
-    assert(q->abi_version==SRV_ABI_VERSION && q->struct_size==sizeof(*q) && !q->reserved);
+    assert(q->abi_version==SRV_ABI_VERSION && q->struct_size==sizeof(*q) && q->expected_device);
     int fd=open(q->path,O_RDONLY);if(fd<0)return SRV_ERR_IO;
     int result=0;
     if(fstat(fd,&st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_size!=q->length ||
-       (uint64_t)st.st_ino!=q->expected_inode || (uint64_t)st.st_mtime!=q->expected_mtime)result=-1;
+       (uint64_t)st.st_dev!=q->expected_device || (uint64_t)st.st_ino!=q->expected_inode || (uint64_t)st.st_mtime!=q->expected_mtime)result=-1;
     unsigned char bytes[4096];uint64_t offset=0;
     while(!result && offset<q->length) {
         size_t length=q->length-offset;if(length>sizeof(bytes))length=sizeof(bytes);
@@ -42,11 +42,28 @@ long srv_getpid(void) { return getpid(); }
 long srv_ticks(void) { return 12345; }
 long srv_sync(void) { sync_calls++;return injected_sync && sync_calls==(unsigned)injected_sync?-1:0; }
 long srv_file_change(const struct srv_file_change *q) {
-    struct stat st;if(injected_rename) return SRV_FILE_EXISTS;
+    struct stat st;
+    if(stat(q->path,&st) || (uint64_t)st.st_dev!=q->expected_device || (uint64_t)st.st_ino!=q->expected_inode || (uint64_t)st.st_size!=q->expected_size || (uint64_t)st.st_mtime!=q->expected_mtime) return SRV_FILE_CHANGED;
+    if(q->operation==SRV_FILE_UNLINK)return unlink(q->path);
     assert(q->operation==SRV_FILE_RENAME);
-    if(stat(q->path,&st) || (uint64_t)st.st_ino!=q->expected_inode || (uint64_t)st.st_size!=q->expected_size || (uint64_t)st.st_mtime!=q->expected_mtime) return SRV_FILE_CHANGED;
+    if(injected_rename) return SRV_FILE_EXISTS;
     if(!stat(q->destination,&st)) return SRV_FILE_EXISTS;
     return rename(q->path,q->destination);
+}
+/* Replace the temporary name after verification, keeping the original
+ * inode live so the replacement cannot accidentally reuse it. */
+static void replace_temp(void *context,unsigned phase,uint64_t bytes) {
+    (void)bytes;
+    if(phase!=CAPTURE_RENAME)return;
+    const char *temp=context;
+    char held[192];snprintf(held,sizeof(held),"%s.held",temp);
+    assert(!rename(temp,held));
+    int source=open(held,O_RDONLY),fd=open(temp,O_WRONLY|O_CREAT|O_EXCL,0600);
+    assert(source>=0 && fd>=0);
+    unsigned char block[4096];ssize_t count;
+    while((count=read(source,block,sizeof(block)))>0)assert(write(fd,block,(size_t)count)==count);
+    assert(!count && !close(source) && !close(fd));
+    assert(!unlink(held));
 }
 static unsigned phases,last_phase;static uint64_t progress_bytes;
 static void progress(void *context,unsigned phase,uint64_t bytes) {
@@ -62,6 +79,8 @@ int main(void) {
     assert(reserve_calls==1 && reserve_result<0); /* Old-kernel refusal is harmless. */
     assert((phases&(1u<<CAPTURE_TEMP_VERIFY)) && (phases&(1u<<CAPTURE_FINAL_VERIFY)) && (phases&(1u<<CAPTURE_RENAME)) && progress_bytes==sizeof(data));struct stat st;assert(!stat(path,&st) && st.st_size==sizeof(data));
     assert(capture_save(path,data,sizeof(data))==DESK_CAPTURE_EXISTS);assert(!unlink(path));
+    assert(capture_save_progress(path,data,sizeof(data),replace_temp,temp)==DESK_CAPTURE_IO);
+    assert(stat(path,&st)<0 && !stat(temp,&st) && st.st_size==sizeof(data) && !unlink(temp));
     injected_write=1;assert(capture_save(path,data,sizeof(data))==DESK_CAPTURE_IO && stat(path,&st)<0 && stat(temp,&st)<0);injected_write=0;
     injected_read=1;assert(capture_save(path,data,sizeof(data))==DESK_CAPTURE_IO && stat(path,&st)<0 && stat(temp,&st)<0);injected_read=0;
     sync_calls=0;injected_sync=1;assert(capture_save(path,data,sizeof(data))==DESK_CAPTURE_IO && stat(path,&st)<0 && stat(temp,&st)<0);injected_sync=0;

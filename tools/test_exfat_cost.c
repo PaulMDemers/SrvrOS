@@ -5,6 +5,7 @@
 #define SRVROS_EXFAT_HOST_TEST
 #define SRVROS_EXFAT_COST_TEST
 #include "../kernel/src/fs/exfat.c"
+#include "exfat_no_heap.h"
 static uint64_t clock_us=1000000;static bool fail;static unsigned lines;
 uint64_t timer_monotonic_us(void){return clock_us;}
 bool block_read(struct block_device *d,uint64_t o,void *p,uint64_t n){(void)d;(void)o;memset(p,0,n);clock_us+=10;return !fail;}

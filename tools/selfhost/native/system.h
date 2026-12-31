@@ -7,7 +7,7 @@ static const char *zparts;
 static void system_file(const char *path)
 {
     char *dst=fmt("system/%s",path);
-    if (!ends(path,".c")) copy(path,dst);
+    if (system_gcc || !ends(path,".c")) copy(path,dst);
     else {
         readall(source(path),buf,FILE_LIMIT);
         prefix(dst,"#include \"compat.h\"\n");
@@ -247,7 +247,7 @@ static void program(const char *name,int gui)
         args=groups(name,flags,paths,n);
         flags="";
     }
-    if (!gui && strcmp(name,"srvapp") && strcmp(name,"clear") && strcmp(name,"sh")) {
+    if (!system_gcc && !gui && strcmp(name,"srvapp") && strcmp(name,"clear") && strcmp(name,"sh")) {
         flags=*flags?fmt("%s -nostdlib",flags):"-nostdlib";
         extra="obj/base.o";
     }
@@ -267,7 +267,7 @@ static void prepare_system(void)
     readall("system/compat.h",buf,FILE_LIMIT);
     put("system/compat.h",fmt("%s\n#define __builtin_nanf(x) ((float)__builtin_nan(x))\n",buf));
 
-    command("-I../bootstrap -r","obj/base.o",base_objects);
+    if (!system_gcc) command("-I../bootstrap -r","obj/base.o",base_objects);
     system_file(UP "stb/stb_image.h");
     walk("userspace/wifihttpprobe",1,system_headers);
     walk(UP "linenoise",1,system_headers);

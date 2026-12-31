@@ -112,9 +112,12 @@ change is not presented as saved. Confirmed preferences are restored on the next
 desktop launch after the asynchronous preference load completes.
 
 The desktop starts at the inherited boot resolution. The MacBookPro11,2 and
-MacBookPro12,1 profiles suggest 2× at 2560 × 1600 and larger. Native scaling
-on MacBookPro12,1 still needs verification. The generic default is 1×. For an
-explicit startup override, pass `--scale=1` or `--scale=2`:
+MacBookPro12,1 profiles suggest 2× at 2560 × 1600 and larger. The
+[MacBookPro12,1 Home profile](machines/macbookpro12-1.md#2026-12-27--double-buffered-home)
+uses hardware double buffering by default on its verified internal panel.
+It keeps the inherited mode and falls back to scanline scheduling if the
+second surface is unavailable. The generic scale default is 1×.
+Use `--scale=1` or `--scale=2` for an explicit startup override.
 
 ```text
 run /fat/bin/deskd --scale=2

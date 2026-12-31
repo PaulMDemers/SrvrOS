@@ -3,6 +3,748 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Qt editor startup at 512 MiB
+
+2026-12-31. OS `f39c1c29b`, ports `718555fd0ce`, Apps `cfd3576dd00`
+and UI `85cc018b3` on `device/macbookair7-1/qt-startup-512`.
+Reproduce the Qt startup fault with GTK and Files on the full desktop.
+Check physical frame and heap use during launch. Verify any change on
+disposable Q35 disks with 512 MiB and both editor launch orders.
+
+With the original desktop archive the Qt client faulted at RIP
+`0xc71740` writing `0x118c000`. The allocator refused one user frame at
+the 64 MiB floor with 1,575 frames still free below it. The diagnostic
+kernel used the same merged source with temporary serial instrumentation.
+Kept the allocator limits unchanged.
+
+Rebuilt the kernel and ISO using the previously staged Ctrl+S userspace
+and disk. The toolkit ISO now stores 127,095,808 of the 268,435,456
+disk bytes and maps the zero suffix read-only. Free frames on the
+attached-disk boot rose from 34,482 to 68,851. Both `--save-conflict`
+directions passed at 512 MiB. The diskless guest mounted the entire
+live volume, reached 137,928 KiB used in both copy cycles and returned
+from 3,772 general frames to 308 each time. The interleaved append
+test recovered 256 frames and preserved its neighbour. Host archive,
+mapping, fault, PMM, heap, RAM disk and guard checks passed after adding
+the shared header path to four VMM test recipes. GNU tar reproduced the
+full disk byte for byte. No physical boot.
+
+## Ordinary GTK and Qt saves
+
+2026-12-31. OS `6eab10a87fa`, ports `718555fd0ce`, Apps `cfd3576dd00`
+and UI `85cc018b3` on `device/macbookair7-1/editor-save-identity`.
+Keep the opened or committed snapshot through Ctrl+S. Check for
+replacement, removal and changes to the original bytes under the
+filesystem gate, including equal-size edits within a timestamp tick.
+
+Rebuilt the kernel, SDK, GTK editor, Qt editor and viewer, desktop and
+installer images. Reused the staged toolkit libraries and ran the
+generated Qt client compile and link commands. Both directions of
+`--save-conflict` passed on 768 MiB Q35 guests with the release kernel.
+Checked the two saved files after shutdown, including CRLF, UTF-8,
+two saves by the other editor, conflict recovery via Save As and another
+Ctrl+S. On the 512 MiB full image with Files and GTK already running,
+the Qt child exited with signal 11 before opening a window. The initial
+free count fell from 67,443 frames in the earlier text-transfer image
+to 34,482 here. Increasing guest memory allowed the test to run. The
+cause of the 512 MiB failure remains unconfirmed.
+
+At 512 MiB both `--documents` and `--live-documents` passed, as did
+`--windows` with each standalone editor. Reused the original Files
+selection after an ordinary save. Text startup traces split the
+preference reset message in two different places. The test now checks
+that the saved handler was removed from the stopped disk and that Text
+read the expected length. Host checks passed for GTK document I/O, saved
+state, guarded publish, file verification, syscall I/O, chooser, picker
+and documentation. No physical boot.
+
+## GTK and Qt dialog identity
+
+2026-12-31. Starting from OS `59ba273609f`, Apps `cfd3576dd00`, UI
+`85cc018b3` and ports `5e4a42051` on `device/macbookair7-1/dialog-identity`.
+Preserve Open and Save As selections through the Wayland chooser,
+GTK and Qt adapters and the bundled editors.
+
+Applied both dialog patches with zero fuzz. Recompiled the changed GTK
+and Qt Widgets objects with their generated build commands, updated the
+native archives and relinked the clients. Rebuilt the kernel, SDK,
+bridge and desktop bundles. Version 3 returns one checked snapshot per
+path. Guarded publication checks absence or device, inode, size and
+mtime and supports the editors' 1 MiB limit. Ordinary Save on a named
+document continues to use the toolkit writer.
+
+Host checks passed for dialog versions 1–3, GTK document I/O, file
+changes, file verification, syscall I/O, chooser, picker, launch owner,
+the Wayland harness and docs. Disposable QEMU runs passed for
+`--gtk-editor --windows`, `--editor --windows` and `--viewer --clipboard`
+with the rebuilt kernel. Qt lost filename preselection when switching
+to a QFileDialog instance. Selecting the current path explicitly fixed
+the failure and the unmodified clipboard assertion passed on rerun.
+Host tests covered changes during overwrite confirmation. The guest
+checks covered saving, cancellation, reopening and viewer pixels.
+No physical boot. After fast-forwarding the bases to OS `baf934b6e`
+and ports `ad86e0d`, reran the targeted host and documentation checks.
+The pinned SrvrPorts merge `718555fd0ce` matches the tested tree from
+`1346fc259ac`.
+
+## Identity-preserving document handoffs
+
+2026-12-31. Local OS and Apps changes over OS `5b2352d9b`, Apps
+`a530811d6`, UI `85cc018b3` and ports `5e4a42051` on
+`device/macbookair7-1/document-handoffs`. Desktop launches, running
+services, Open With, default handlers and file drops carry the selected
+device and inode. Receivers recheck the opened object. Independently
+issued GTK and Qt file chooser replies still carry paths. Handlers
+that ignore the startup tag get only the launcher's preflight check.
+
+The desktop host suite, launcher and lifecycle tests, GTK document
+checks and documentation checks passed. Rebuilt the live ISO and
+installation image. Stopped a full Qt library rebuild after SDK staging.
+Used Ninja's generated compile and link commands for the editor and
+viewer with the existing native Qt libraries. Rebuilt the GTK editor
+and the bridge. No physical boot.
+
+QEMU on disposable images passed saved handler choices, GTK and Qt
+drops, unsaved replacement cancellation, multiple marked files and PNG
+viewer checks. GTK saves replace the original inode. The first Open With
+run exposed a stale Files row. The updated check verifies its rejection,
+refreshes and reselects before reopening. Find opened a content match
+in Text and revealed its parent in Files. Guest fsck and offline
+allocation checks passed on the search fixture. The profile-free
+Open With test passed too. The lifecycle fixture routed documents to
+running Text and Preview processes and retained unsaved sibling edits.
+The Sketch test verified drawing pixels, saved BMPs and the handoff
+from Preview to Sketch. SrvrApps merge `cfd3576dd00` has the same tree
+as the tested application changes in `a40708b350d`.
+
+## Desktop file identity
+
+2026-12-30 to 2026-12-31. Guest checks used the file identity changes
+over OS `1e15e25987f`, Apps `ad5f2b90788` and UI `7ddcbd3e60e`
+with ports `5e4a4205183`. The desktop host suite and file-operation
+checks passed again on OS baseline `6b06883623e` with the exact trees
+merged in Apps `a530811d6ac` and UI `85cc018b36d`.
+The desktop uses device and inode together in listings, chooser
+snapshots, search results, properties, saved documents, preferences
+and wallpaper jobs. Kernel changes guard file publication, mutation,
+temporary cleanup and media verification. Runtime identities are never
+persisted as mount identifiers.
+
+The desktop host suite and 34 standalone SrvrUI core tests passed.
+Host checks covered device-only changes with identical inode numbers,
+alias selection, stale worker replies, byte-identical temporary name
+replacement, guarded mutations, old directory record packing,
+reserved append, file verification and the profile request adapter.
+
+QEMU on disposable disks passed desktop application saves and
+preferences, content search, and two-window Files transfers. The
+transfer harness now waits for the original window to regain focus
+after canceling a picker. Both search and transfer passed guest fsck
+and offline allocation checks. The capture media test exposed a busy
+temporary file with an open reader. With guarded unlink, all seven
+media cases passed, including retained readers and corruption. Rebuilt
+the live ISO and installation image and passed the QEMU screenshot
+workflow, including exact pixel and stored BMP checks and Preview.
+The installed ext4 system and exFAT workspace passed QEMU boots in
+both disk orders, with offline checks of the document and preferences.
+The wrong type, ID, format, dirty journal and bad checksum refusals
+passed, along with console enrollment and sign-in. All disks were
+disposable. No physical boot was attempted.
+
+## Per-volume inode identity
+
+2026-12-30. Based on OS `86d0f7ec2`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. The VFS now allocates ordinary
+inodes separately per mount. Runtime device numbers travel through
+stat, descriptors and streams. Existing exFAT metadata stays unchanged.
+The shell and copy utility compare both parts of the identity.
+
+On disposable media, the original two-volume failure reproduced before
+the fix. Independent writes and remounts in both orders passed afterward.
+Host checks covered VFS, process, file streams, filesystem dispatch, FAT,
+ext2, ISO 9660, exFAT sidecars, 54 replay interruptions and 158 undo
+interruptions. All 17 guest profile stream tests and the focused offline
+export regression passed. Rebuilt the x86_64 desktop ISO and the separate
+ext4 installation image.
+
+QEMU TCG passed with exFAT and ext4 system disks, each paired with an
+exFAT workspace. Both disk orders passed the alias, legacy stat buffer,
+persistence and open-unlink checks. The workspace mounted read-write
+on all four desktop boots. Offline additions and interrupted-update
+recovery passed on exFAT. The ext4 run also passed the five recovery
+refusals and console enrollment and sign-in. No physical trial.
+
+## Offline additions and workspace admission
+
+2026-12-30. Based on OS `1422097e0`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. On
+`device/macbookair7-1/exfat-workspace-inodes`, the host driver
+reproduced the previous read-only mount from the retained disk pair.
+After adding two files offline, `/fat/.srvros` and `/fat/.srvros/meta`
+took the saved inode numbers of `/work/bin` (527) and `/work` (526).
+The metadata subtree has no saved inode records of its own. Boot-local
+allocation for that subtree restored writable admission on the same
+images. The two-volume regression failed on the merged kernel and passed
+with the change. Real collisions still block writable admission.
+
+[Installed QEMU tests](../disk-installation.md#testing-installed-disks)
+passed clean offline additions (`proof-83jrv4db`) and offline additions
+followed by an interrupted replacement (`proof-r0rm6cea`). Both reversed
+disk order, mounted `/work` writable and preserved the checked workspace
+identities, document and preferences. The second also verified rollback
+and unchanged disks on wrong identity and log damage. Evidence is under
+`build/review/installed-ext4`. The undo and replay sweeps passed 158 and
+54 interruptions respectively. No physical disk or native boot was used.
+
+## Identity-bound exFAT root recovery
+
+2026-12-30. Based on OS `1e25acabb`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. On
+`device/macbookair7-1/exfat-root-replay`, the selected exFAT system
+partition can [roll back an interrupted update](../disk-installation.md#automatic-recovery-at-boot)
+before init. The host tests verified retry after a torn rollback with
+both metadata policies. The sign-in policy refused a missing sidecar
+without writes. Generic clean and authenticated mounts still refused
+replay. Metadata restore, installed-root admission, exFAT undo and replay,
+ext2, ext3 and ext4 host checks passed.
+
+The QEMU TCG run `build/review/installed-ext4/proof-bcohohs5` passed
+publication and both desktop boots. Wrong identity and corrupt log copies
+halted before init with both disk hashes unchanged. After reversing disk
+order, the guest restored the interrupted file before mounting `ahci1p2`.
+The neighbour, saved document, preferences and writable workspace survived.
+Both offline allocation checks passed. The default ext4 TCG run
+`build/review/installed-ext4/proof-pp68x0v5` passed two desktop boots,
+five refusal cases including a dirty journal, enrollment, sign-in and
+reboot. All tests used disposable images.
+
+An early KVM attempt stalled in firmware. In an earlier TCG fixture,
+adding files offline to the root after assigning workspace identities
+led to a read-only `/work` on reboot. A clean control reproduced this
+without a journal rollback (`build/provision/control-qm1tcfoj`).
+The passing fixture creates both files before the first boot and only
+interrupts a replacement between boots. Investigate the independent
+offline addition case before relying on that workflow.
+
+## Persistent exFAT provisioning and journal I/O
+
+2026-12-30. Based on OS `f036b600e`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. On
+`device/macbookair7-1/exfat-install-journal`, [exFAT installation](../disk-installation.md#fresh-exfat-installation)
+now provisions a separate 264 MiB system image from the 256 MiB desktop
+template. Ext4 remains the default. An identity-bound boot still requires
+a clean root. All 111 installation tests passed with
+`SRVROS_EXHAUSTIVE_IO_TEST=1`, including template and copy changes,
+interrupted publication and inspection of a used installation. The host
+I/O matrix passed 8 controls, 11 baselines and 442 fault cases. All 300
+eligible stages reconciled and 142 refused without stage changes.
+The selector and installed exFAT admission checks also passed.
+
+For a 128 KiB file replaced with 320.5 KiB on 64 KiB clusters, the host
+driver recorded 1,657,396 bytes written, down from 1,984,548. On a 4 KiB
+block device this took 109 calls instead of 800. The final images matched
+the previous writer on both device sizes. An interruption just after dirty
+publication needed no home writes during recovery. The update sweep
+passed 158 interruptions and replay passed 54, including repeated tears.
+These counts reflect fewer write boundaries. The padded-FAT tests used
+643 direct records and 3842 records through the block cache.
+
+QEMU/KVM passed two desktop boots with the same system selected on
+`ahci0p2` and then `ahci1p2`. The saved document and preferences survived.
+Both extracted partitions retained the version 2 marker and passed the
+allocation check. Evidence is in `build/review/installed-ext4/proof-llwz9kqn`.
+The Q35 replay smoke test rolled back a dirty AHCI volume before mounting
+`/fat`, launched both editors and the image viewer, and verified restored
+and adjacent file contents and writable admission after shutdown.
+All tests used disposable images. No physical installation or boot.
+
+## Managed exFAT mount recovery
+
+2026-12-30. Based on OS `668e7c539`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/exfat-mount-replay`, a managed writable mount
+checks a private view of the previous filesystem before rolling back.
+The host tests passed 179 update interruptions and 57 interruptions
+during recovery. Repeated tears recovered both automatically and
+offline. Invalid records and a damaged allocation graph were refused
+without writes. Clean, authenticated, portable and read-only admission
+also refused replay.
+
+The [larger log](../testing.md#testing-exfat-replacement-recovery)
+handled 770 records directly and 3842 through the production block
+cache with padded FATs and 512-byte and 4096-byte device blocks.
+A 2 MiB payload plus metadata exceeded the 4096-record limit without
+writing. The legacy 512-record limit remains in force on existing logs.
+
+The rebuilt Q35 guest rolled back a dirty AHCI copy of the desktop
+before mounting `/fat` writable. GTK Editor, Qt Editor and Image Viewer
+exited cleanly. The guest reported no leaks or allocation errors.
+The post-run check verified the original and neighbouring files,
+exfatprogs and SrvrOS writable admission. Early fixtures used the
+wrong metadata prefix and then a conflicting root inode. The final
+fixture matches the guest's root and mountpoint. The launcher check
+now waits for asynchronous bundle discovery. The standard diskless
+desktop passed both live growth cycles, each returning to 306 general
+frames, and reclaimed 256 frames in the interleaved deletion check.
+
+Live growth, boot checks, inspection, the direct I/O fixtures and all
+three populated save comparisons passed. In the unjournaled contiguous
+append comparison, generic repair left allocation errors in 81 of 131
+injected cuts. The comparison matched those gaps against the eager FAT
+writer. This remains a limitation on ordinary media. No physical disk
+or native power-cut test was used.
+
+## exFAT replacement recovery
+
+2026-12-29. Based on OS `32a1cae1d` with Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/exfat-cow-recovery`, a torn directory write
+published a new valid length with the old cluster pointer. The
+[opt-in undo log](../testing.md#testing-exfat-replacement-recovery)
+restored the complete pre-update image in this case. Of 179 host
+interruptions, nine retained the old filesystem, 158 rolled back
+and 12 had committed the new filesystem. Reordered sectors, a second
+update and a replacement with permissions also recovered. A write
+beyond the 512-sector staging limit produced no writes or flushes.
+
+Ordinary exFAT images passed the live growth, entry, crash and append
+tests. The rebuilt diskless desktop passed both large-file cycles
+(306 to 3770 to 306 general frames) and the interleaved deletion
+returned 256 frames with its neighbour intact. The AHCI viewer passed
+on the second run. The first displayed the dropped image and retired
+the window but timed out waiting for the child exit. The journal
+tests used disposable host images. There was no native boot or physical
+power-cut test.
+
+## Combined writes and exFAT filename recovery
+
+2026-12-29. Based on OS `493af53cb`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/live-extend-repair`, exFAT admits a mixed
+overwrite and extension in one operation. The integrated RAM fixture
+verified no writes, length change or cursor movement at zero through
+three available frames. At four frames the request succeeded with
+heap allocation disabled. A second extension reused an existing page.
+Remount verified both files and the allocation graph. The RAM and
+combined fixtures passed under ASan and UBSan. Stream checks passed
+through 67,174,424 bytes, including fragmented range and fault tests.
+
+The 182 append fault cases reproduced four filename losses after
+generic offline repair. The [copy-only recovery tool](../testing.md#recovering-a-torn-exfat-append)
+restored all four from the untouched torn images. The complete file
+and neighbouring bytes matched on contiguous and fragmented layouts
+at both 4 KiB and 128 KiB cluster sizes. The tool refused torn
+copy-on-write replacements, bad checksums, allocation leaks and digest
+mismatches. It cannot reconstruct a name after generic repair removes
+it.
+
+The 512 MiB diskless Q35 desktop passed. Both large file cycles used
+306, then 3770, then 306 general frames. The interleaved deletion
+returned 256 frames with its neighbour intact. The AHCI viewer test
+passed without a live RAM reservation. No physical media or native
+boot was tested.
+
+## Live write memory estimates
+
+2026-12-29. Based on OS `9901e1e36`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/live-growth-estimates`, range edits on the
+writable RAM image count missing pages under filesystem ownership.
+Stream writes and verified whole-buffer appends charge only the suffix.
+A changed prefix retains the complete replacement budget. New file
+initialization and combined overwrite/extend requests still use
+conservative estimates.
+
+The integrated test appended 512 bytes to a new 8 KiB cluster with
+one free frame, then reused the same page without another frame. An
+edit crossing a page boundary on a fresh boot snapshot needed two,
+then one, then zero frames. A changed prefix was refused without writes
+under the frame cap. Remount verified contents and permissions. The
+sustained-growth fixture still completed 32 reclamation cycles. The
+RAM and integrated fixtures passed under ASan and UBSan.
+
+All 182 simulated append fault cases preserved committed payload sectors.
+Four torn directory entry writes reproduced the existing filename loss
+after offline repair on both the append and replacement paths. These
+checks do not establish crash-atomic directory updates.
+
+The 512 MiB diskless Q35 desktop passed both large-file cycles at 306,
+then 3770, then 306 general frames. The interleaved deletion returned
+256 frames and preserved its neighbour. The AHCI viewer smoke passed
+without live RAM reservations. No physical media or native boot was
+tested.
+
+## Sustained live filesystem growth
+
+2026-12-29. Based on OS `885ef1724`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/live-growth-admission`, live exFAT holds payload
+frames separately from metadata backing before marking the disk dirty.
+A failed reservation leaves the writable mount clean. A genuine marker
+failure still quarantines it. Whole-file admission budgets the entire
+replacement, so a prefix-preserving append may be refused early.
+
+With physical frame availability capped after setup, the host RAM overlay
+created 13 directories before a clean refusal. After deletion it completed
+32 more create/delete cycles with the heap disabled. It retried a file
+creation, stream append and in-place edit, recovered from a refused table
+expansion, and added 56 long names across directory and sidecar cluster
+boundaries. Remount verified the contents, permissions and allocation
+graph. RAM and combined address and undefined-behavior sanitizer checks
+passed, along with stream allocation tests and 493 simulated exFAT
+growth, retirement and recovery fault cases.
+
+The 512 MiB diskless Q35 guest passed the desktop smoke. Both large-file
+cycles used 306, then 3770, then 306 general frames. The interleaved delete
+returned 256 frames with the neighbouring file intact. The AHCI viewer
+test mounted the attached disk without RAM reservations and passed.
+No physical media or native boot was tested.
+
+## Live directory growth and metadata replacement
+
+2026-12-29. Based on OS `546ec1346`, Apps `ad5f2b9`, UI `7ddcbd3e6`
+and ports `20aa037`. On `device/macbookair7-1/live-mutation-pressure`,
+the writable live mount prepares two 16 KiB work buffers and capacity
+for up to 16 more nodes. The VFS capacity is shared. A separate 144 KiB
+frame reserve covers directory growth and internal metadata replacement
+when ordinary frame allocation fails. Reclamation refills it first.
+
+With heap allocation disabled after mount, the file-backed driver grew
+the root and a subdirectory in separate tests, created a directory and
+replaced the sidecar repeatedly. Both remounts verified contents, mode,
+an unrelated file and the allocation graph. The VFS fixture failed the
+third block allocation and verified rollback of the first two. RAM
+sanitizer checks covered reserve exhaustion, rollback and repeated
+refill. All 493 simulated exFAT growth, retirement and recovery fault
+cases passed.
+
+The 512 MiB Q35 diskless guest prepared 249 metadata pages and 36 growth
+frames. Both large-file cycles used 306, then 3770, then 306 general
+frames. Deleting the interleaved file returned 256 frames and preserved
+its neighbour. Both editors and Image Viewer passed. The AHCI guest
+mounted the attached disk without the live reserve and passed the
+viewer test. No physical media or native boot was tested.
+
+## Live filesystem metadata under memory pressure
+
+2026-12-29. Based on OS `1b33b8edd`, Apps `ad5f2b9`, UI `7ddcbd3e6`
+and ports `20aa037`. On `device/macbookair7-1/live-metadata-pressure`,
+writable RAM mount admission prepares private copies of the existing
+volume flags, FAT, system streams and directories. File data remains lazy.
+Directory growth, replacement sidecars and VFS buffers may still need
+memory.
+
+The host fixture rolled back every injected reservation failure. With
+all test frames occupied and heap allocations disabled, it updated the
+dirty flag, directory entry, FAT and allocation bitmap and cleared the
+dirty flag. The mount driver verified refusal, retry and rejection of
+invalid media without issuing writes. Boot geometry, block, cache,
+POSIX capture and RAM sanitizer checks passed, along with 350 simulated
+exFAT write and flush fault cases.
+
+The 512 MiB diskless Q35 guest reserved 249 pages (996 KiB). General
+frame counts went from 270 to 3734 and back to 270 on both large-file
+cycles. The interleaved delete returned 256 frames with its neighbour
+intact. Both editors and Image Viewer launched and exited. The AHCI
+guest mounted the attached disk without preparing RAM metadata and
+passed the viewer test. No physical media or native boot was tested.
+
+## Fragmented file reclamation under memory pressure
+
+2026-12-29. Started on OS `b60337487` and integrated `8a6b2be6c` with
+Apps `ad5f2b9`, UI `7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/fragmented-ram-reclaim`, exFAT borrows one existing
+cache slot for the allocation maps while releasing live RAM clusters.
+With the FAT and bitmap already private, two host passes each returned
+five data frames from a full eight-frame pool without requesting heap
+or frame allocations. A neighbouring file survived. Failure on the
+second bitmap write returned no frames. The cache, bitmap and POSIX
+capture tests and 350 simulated exFAT fault cases passed.
+
+The 512 MiB diskless Q35 test recovered 3464 frames on each large copy
+and delete cycle. The interleaved append test returned 256 frames for
+the 1 MiB file and compared the surviving file byte for byte. Both
+editors and Image Viewer opened and exited. Physical hardware was
+not tested.
+
+## Live RAM reclamation
+
+2026-12-29. Based on OS `39070680d` with Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On `device/macbookair7-1/live-ram-reclaim`,
+the RAM overlay returns private frames after exFAT releases clusters.
+Host tests passed for cache invalidation, zero reads on reuse, allocation
+failure, the last alias, fragmented chains and failed bitmap publication.
+The block RAM tests also passed with ASan and UBSan. The exFAT crash
+and retirement suites passed 350 simulated write and flush fault cases.
+
+In a 512 MiB diskless Q35 guest, two copy, compare and delete cycles
+restored 137984 KiB free on the live filesystem. General frame counts
+were 26 → 3492 → 28 and 28 → 3492 → 28. Each deletion returned 3464
+frames (13856 KiB). Both editors and Image Viewer then launched and
+exited cleanly. A separate AHCI guest mounted the attached disk, accepted
+an image drop and offered the viewer through Open With. Preview remained
+the default. No physical boot or media test was performed.
+
+## Live filesystem capacity
+
+2026-12-29. Based on OS `11d7337cf`, Apps `ad5f2b9`, UI `7ddcbd3e6`
+and ports `20aa037`. On `device/macbookair7-1/live-capacity`, doubling
+the standard exFAT image to 256 MiB raised free space from 8.3 to 134.8 MiB
+with both editors and Image Viewer. The ISO grew from 160 to 288 MiB.
+The diskless guest allocates private pages on first write.
+
+The 512 MiB Q35 guest reached 137872 KiB used, compared the temporary
+copy byte for byte, recovered the initial free space after deletion and
+launched all three apps. The AHCI guest mounted the attached disk and
+passed the viewer test. The USB image's GPT data partition matched the
+live volume byte for byte. No physical media or hardware was tested.
+
+Host RAM tests passed under ASan and UBSan, including allocation failure.
+The live, default, capture, probe and compact filesystems passed exFAT
+checks. The 160 MiB ext4 image passed e2fsck and matched the live image's
+toolkit binaries, manifests and shared fonts.
+
+## Desktop Image Viewer
+
+2026-12-29. Integrated on OS `47d672713` with SrvrApps `ad5f2b9`
+(the tested `52bc938` tree), UI `7ddcbd3e6` and ports `20aa037`. The
+Files, desktop session, Wayland harness and documentation checks passed.
+
+2026-12-27. OS `96494a827`, ports `20aa037`, Apps `3077f72a7` and
+UI `7ddcbd3e6` with local changes on `device/macbookair7-1/desktop-image-viewer`
+and `codex/viewer-open-with` in SrvrApps. Files uses the full desktop chooser
+when the compact dialog has no room for optional handlers. The standard
+images include Image Viewer when the Qt media profile is staged.
+
+Both the 512 MiB diskless Q35 guest and a disposable UEFI ext4 installation
+launched the three toolkit apps from the palette, opened and dismissed
+their dialogs and exited cleanly. The AHCI `--viewer` test rendered the
+same sample PNG through a drop and Open With, kept Preview as default
+and preserved the original bytes. Release bridge, client, manifest and
+shared font bytes matched across images. Filesystem checks passed with
+8.3 MiB free on the 128 MiB exFAT disk and 20.4 MiB free on ext4.
+The host Files and desktop session tests and the AHCI `--live-documents`
+regression passed. No physical boot.
+
+## Native Qt media and desktop integration
+
+2026-12-27. OS `57e76524a` and ports `20313d4` include the merged
+toolkit interoperability work. The clean Qt 6.10.2 media build linked
+all five executables with PNG, list, tree and table support enabled.
+The follow-up branches are `device/macbookair7-1/qt-media` and
+`codex/qt-media`. The OS pins ports `20aa037`, matching tested tree
+`93427f1`, Apps `3077f72a7` and UI `7ddcbd3e6`. They add the static Compose plugin and a sixth
+executable, the optional Image Viewer.
+
+The 512 MiB Q35 guest passed `--clipboard --viewer`. Qt decoded GTK's
+PNG and GTK checked a changed pixel in the new Qt encoding. The viewer
+opened the sample through the native picker and rendered 2048, 512 and
+2048 sample pixels at full size, after zooming out and after paste.
+The separate `--viewer --calculator` and QtCore checks passed.
+
+Both editors saved `é©` in the `--compose` guest. Use right Alt with
+backslash on keyboards without Menu. The `--settings` image had only
+shared fonts. A ten-character selection at 16, 20 and 16 pixels measured
+101, 121 and 101 pixels in GTK and 97, 121 and 97 in Qt. Both desktop
+bundles passed host inspection. The combined `--qt --editor --gtk-editor
+--windows --gtk-deps` regression also passed. Physical acceptance remains
+open.
+
+## Toolkit interoperability
+
+2026-12-27. OS base `e535e6341`, ports base `da2ed04`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. The private Wayland bridges and deskd transfer an atomic
+selection with a plain-text prefix for older peers. Separate Linux GTK
+and Qt clients typed é and exchanged UTF-8, HTML, URI and PNG in both
+directions. The native `--clipboard` probes in one Q35 desktop returned
+the same four types from Qt to GTK after starting with a GTK copy.
+Qt relayed the PNG bytes and GTK checked the decoded pixel.
+
+The combined 512 MiB Q35 run passed `--windows --gtk-deps --gtk-editor
+--calculator --editor`. It verified the 101-key XKB map, window behavior,
+GIF decoding, two PNG exports, both editor workflows and the Qt Base
+Calculator example, including 9 + 7. Rebuilt the desktop worker, SDK and
+bridge, linked the new Qt clients against the staged Widgets archives
+and compiled the expanded Qt PNG, list, tree and table units separately.
+The next checkpoint above covers full linking and live Settings changes.
+
+## Content-based MIME detection
+
+2026-12-27. OS base `e272ff217`, ports `da2ed04`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. The desktop worker now samples file prefixes on demand for
+specific MIME filters. Rebuilt the SDK, worker, bridge and desktop bundles.
+The worker, pool and document protocol fixtures passed with address and
+undefined behavior sanitizers. Temporary GTK and Qt probes in a disposable
+512 MiB Q35 guest selected an extensionless UTF-8 note and a longer text
+file named `c.png`. They excluded PNG and PDF signatures named `a.txt`
+and `d.txt`. Qt then returned only `a.txt` for `image/png`. Both standard
+editors passed the focused Q35 Wayland smoke test, including Open, Save
+As and cancellation. No physical staging.
+
+## MIME and filename filters
+
+2026-12-27. OS base `2fab7d4be`, ports `18b18e9`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. Both patch stacks applied without fuzz to verified sources.
+Rebuilt the SDK, affected native libraries, static clients and editor
+bundles. Temporary probes in a disposable Q35 guest returned `b.md` and
+`c.TXT` from a folder also containing `a.png` and `d.bin`. GTK combined
+`[a-c].md` with `text/plain`. The combined run was interrupted during Qt.
+The standalone Qt retry passed `text/*`, then switched the same dialog
+to `[a-c].md [!z].TXT` and verified that the MIME selection cleared.
+Socket and matcher checks passed with address and undefined behavior
+sanitizers. Both Linux bridge tests and the focused Q35 editor regressions
+passed. No physical staging.
+
+## Advanced file selection
+
+2026-12-27. OS base `b73879500`, ports `f396cdf`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. Rebuilt the SDK, affected GTK and Qt units, static clients
+and desktop bundles. Both patch sets applied without fuzz. Temporary GTK
+and Qt probe clients in a disposable 512 MiB Q35 guest chose `/fat/choices`,
+switched from All to Documents, marked `b.md` and `c.txt`, and verified
+both paths and the filter through the toolkit APIs. The initial GTK
+trial warned about missing icons and volume information. Keeping filters
+on GtkFileChooserNative removed both warnings on retest. The standard
+editors passed focused Open, Save As, clipboard and cancellation tests.
+No physical staging.
+
+## Toolkit file choosers
+
+2026-12-27. OS base `7b5eb295d`, ports base `95b16b6`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. Both port patch sets applied without fuzz. Enabled
+QFileDialog, rebuilt the affected native Qt Widgets and GTK units and
+relinked the static clients. Linux GTK and Qt bridge tests passed.
+The focused 512 MiB Q35 run with both editors passed Open, Save As,
+basename selection, clipboard transfer, cancellation, persisted byte
+checks and window retirement. A separate GtkFileChooserDialog trial
+passed with a missing hicolor icon warning. GtkFileChooserNative avoids
+constructing that fallback widget for simple requests. No physical staging.
+
+## Shared document dialogs
+
+2026-12-27. OS base `4e1651f5b`, ports `95b16b6`, Apps `3077f72a7`, UI
+`7ddcbd3e6`. Both editors use the native desktop picker through a private
+Wayland bridge channel. The Linux GTK and Qt bridge tests and SDK socket
+fixture passed. Rebuilt the SDK, Qt editor, GTK editor and bridge. The
+disposable 512 MiB Q35 run with `--windows --qt --editor --gtk-editor`
+passed folder navigation, mouse selection, absolute paths, Save As
+cancellation, clipboard transfer between dialogs, retry after a missing
+Open target, byte checks and window retirement. Text teardown split the
+demo's keyboard message in an earlier run. The completed run checked the
+focus count on shortcuts before and after Text (2 then 3).
+No physical staging.
+
+## Wayland surface trees and pointer images
+
+2026-12-27. OS base `214e6c7ac`, ports `af230d9`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. The Linux GTK and Qt bridges and the desktop host tests
+passed, including packet ordering, bitmap replacement, retirement and
+clipped redraw. A disposable 512 MiB Q35 run with `--windows --qt --editor
+--gtk-editor` exercised the three-level subsurface example, a leaf entry
+at local (3, 4), the custom hotspot, icon movement and removal on release.
+GTK and Qt fullscreen repaints were visible at 1.03 s and 0.83 s.
+The focused guest also checks that removing the final child restores
+partial publication. A captured serial interruption between the compositor
+name and its retirement record passed replay with exact PID matching.
+No physical staging.
+
+## Wayland resize and frame damage
+
+2026-12-27. OS base `465612c3d`, ports `af230d9`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. The Qt port changes unlink the Wayland backing file
+before resizing it. Recompiled the affected Qt Wayland unit, rebuilt the
+static archive and relinked the greeting and editor clients. In an isolated
+512 MiB Q35 run the Qt editor's first full-size buffer arrived 7.46 s after
+F11 and the new canvas was visible at 15.56 s. With early unlink the
+corresponding observations were 0.41 s and 0.89 s. These are host wall
+times including input and screenshot polling, not hardware measurements.
+
+The [combined guest run](../wayland.md#window-controls) with `--qt` added
+passed after the damage changes. GTK took 1.10 s and Qt took 0.85 s to
+show the full canvas. The test compared the entire 480×320 client before,
+during and after a 12×8 update. The demo's initial resize screenshot can
+still show the padded previous frame while the compositor catches up.
+Host checks passed for 1× and 2× cache updates, invalid bounds, failed copy
+isolation, desktop session, scene, overdraw, GUI, desk-app, Linux GTK and
+Qt bridges and documentation. Verified both clients and bridges in the
+desktop exFAT image. No physical staging.
+
+## Wayland desktop integration
+
+2026-12-27. OS base `d2db8a691`, ports `78ccd53`, Apps `3077f72a7`,
+UI `7ddcbd3e6`. Scope covers xdg-shell window requests, dialog and popup
+handling, cursor feedback, editor file selection and bridge repaint work.
+Built the toolkit desktop ISO and checked both editor clients and bridges
+against the staged bundles in the exFAT image. The host session, scene,
+overdraw, GUI and desk-app tests and the Linux GTK and Qt bridge tests
+passed. GTK to Qt and Qt to GTK copy and move passed on disposable Q35
+disks before the final independent child-surface adjustment.
+
+In Q35, a fullscreen configure alone left a stale 480×320 frame visible
+while Qt prepared its new canvas. The [window test](../wayland.md#window-controls)
+now waits for a 1280×800 buffer and samples the screen beyond the previous
+bounds. The isolated Qt run took about eight seconds from the first
+full-size buffer to visible repaint. The combined 512 MiB Q35 run passed
+with `--windows --gtk-editor --editor` after waiting for editor focus on
+dialog dismissal. It covered window state and interactive resize, child
+stacking, cursor changes, both editors' fullscreen pixels, browsing and
+saved file contents. Native idle waits appeared for all four clients.
+No physical staging.
+
+## Native Qt selection transfers
+
+2026-12-27. OS base `51c7b2c33`, ports `78ccd53`. A clean Qt 6.10.2
+Widgets build linked the editor with QDrag, the Wayland client and
+xdg-shell plugins. Verified the packaged client against the runtime
+segments of the new executable.
+
+On the first Qt to GTK move, GTK saved the text but Qt retained the
+selection. The bridge now leaves the pointer without an extra button
+release during export. The 512 MiB Q35 [transfer tests](../wayland.md#selected-text)
+passed in both directions on disposable AHCI disks. Both destinations
+saved two copies of `café` and both sources lost exactly one selection
+with CRLF intact. Local drags and marked files passed. See
+`build/review/desktop-toolkits/{gtk-to-qt,qt-to-gtk}/text-transfer.log`.
+No physical staging.
+
+## Cross-application selections
+
+2026-12-27. OS `cdd4ded7d`, Apps `3077f72a7`, UI `7ddcbd3e6`,
+ports `78ccd53` with the companion OS changes. The GUI, Files,
+lifecycle wait, desktop session and Linux Wayland socket tests passed.
+The Linux GTK and Qt bridge checks passed. Linux Qt received UTF-8
+through an offer and sent the same bytes back via QDrag.
+
+The 512 MiB Q35 [selection transfer](../wayland.md#selected-text)
+test passed on the toolkit ISO. Two independent GTK processes copied
+then moved `café` using separate Wayland seats. The disposable AHCI
+disk contained both inserts and one source deletion with CRLF intact.
+GTK tracks the original range because its queued deletion can outlive
+the drag selection. See `build/review/desktop-toolkits/text-transfer.log`
+and `build/review/qt-widgets/transfer.log`.
+
+The clean `--build drag-probe` compiled the native Qt drag, Widgets,
+Wayland plugin and editor objects with QDrag enabled. The guest still
+uses the earlier Qt archives. The new Qt port requires a full static
+library build and mixed GTK/Qt guest validation.
+No physical staging.
+
+## General Wayland drag and drop
+
+2026-12-26. OS base `7a0b472bf`, Apps `3077f72a7`, UI `7ddcbd3e6` and
+ports `f50e279` with the companion OS changes. The toolkit ISO, Files,
+desktop session and connection tests passed. Linux bridge tests covered
+Wayland data devices at versions 1 and 3. Rebuilt the Qt editor against
+the staged native archives.
+
+The 512 MiB Q35 [drag test](../wayland.md#selected-text) copied `café`
+in GTK and Qt, opened two marked files in separate Qt windows and
+checked both saved files on a temporary AHCI disk, including CRLF.
+Loading the second editor exposed a frame timeout. The connection now
+checks for the matching release before failing an overdue frame.
+Evidence is in `build/review/desktop-toolkits/drag-data.log` and the
+selection and additional-document screenshots. No physical trial.
+
 ## Files to editor drag and drop
 
 2026-12-26. Base OS `936265a67`, Apps `16bacfa48` with companion Files

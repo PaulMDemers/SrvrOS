@@ -484,8 +484,8 @@ static void worker(void *arg) {
         periodic_attempt();
     }
 }
-static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void),
-                         bool force_during_motion,bool pro121_idle) {
+static bool start_snapshots(uint64_t limit,bool retain,bool rolling,bool pro121_idle,
+                            uint64_t *capture_start) {
     if(enabled || busy || wifi_capture_parked || !workspace_active()) return false;
     if(limit>SRVROS_BOOTLOG_CAPACITY && !bootlog_extend_capture_to(limit)) {
         console_write("workspace-log: REFUSED extended capture prefix lost\n");
@@ -517,8 +517,10 @@ static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_f
     }
     end(flags);
     if(!ok || !created) { console_write("workspace-log: cannot create session directory\n");return false; }
-    console_printf("workspace-log: directory=%s periodic_seconds=10\n",directory);
-    uint64_t capture_start=timer_ticks();
+    if(capture_start) {
+        console_printf("workspace-log: directory=%s periodic_seconds=10\n",directory);
+        *capture_start=timer_ticks();
+    } else console_printf("workspace-log: directory=%s periodic=off\n",directory);
     buffer_only=false;
     retain_checkpoints=retain;checkpoint=0;ecam_saved=window_saved=false;stolen_progress_saves=0;
     sidecar_pcm.owner=sidecar_pcm.handle=sidecar_pcm.first.at=sidecar_pcm.last.at=0;
@@ -548,6 +550,19 @@ static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_f
 #endif
     }
 #endif
+    return true;
+}
+/* Native Unified Home runs before init. Keep USB logging outside the
+ * live display lifetime and commit exit.log to this session at teardown. */
+bool workspace_log_start_pro112_home(void) {
+    if(!start_snapshots(BOOTLOG_EXTENDED_CAPTURE_CAPACITY,false,false,false,NULL))return false;
+    defer_snapshot=NULL;
+    return true;
+}
+static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void),
+                         bool force_during_motion,bool pro121_idle) {
+    uint64_t capture_start;
+    if(!start_snapshots(limit,retain,rolling,pro121_idle,&capture_start))return false;
     if(!started) started=scheduler_spawn("workspace-log",worker,NULL);
     defer_snapshot=recent_frame;
     timed_capture=force_during_motion;

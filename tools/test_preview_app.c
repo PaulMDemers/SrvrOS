@@ -4,6 +4,12 @@
 #include <assert.h>
 #include <srvros/desktop_apps.h>
 #include <sys/mman.h>
+static unsigned sketch_launches;
+int desk_app_launch_file(struct desk_app *window,unsigned application,const char *path,struct desk_file_identity identity) {
+    assert(window==&app.window && application==DESK_APP_SKETCH && !strcmp(path,"/fat/pictures/test.png"));
+    assert(identity.device==12 && identity.inode==11);
+    sketch_launches++;return 0;
+}
 long srv_ticks(void) { return 0; }
 void srv_puts(const char *text) { (void)text; }
 int desk_file_job_start(struct desk_file_job *j,unsigned op,const char *path,
@@ -22,7 +28,7 @@ int main(void) {
     assert(desk_application_for_path("/fat/Photo.JPEG")==DESK_APP_PREVIEW && desk_application_for_path("/fat/Photo.PNG")==DESK_APP_PREVIEW);
     assert(desk_application_for_path("/fat/Photo.bmp")==DESK_APP_PREVIEW && desk_application_for_path("/fat/Photo.png.txt")==DESK_APP_TEXT);
     assert(desk_application_for_path("/folder.png/file")==DESK_APP_TEXT && desk_application_for_path("plain")==DESK_APP_TEXT);
-    struct desk_file_entry records[3]={{.name="z.txt",.inode=2,.size=12},{.name="folder",.inode=3,.directory=1},{.name="a.txt",.inode=1,.size=0}};
+    struct desk_file_entry records[3]={{.name="z.txt",.device=12,.inode=2,.size=12},{.name="folder",.device=12,.inode=3,.directory=1},{.name="a.txt",.device=12,.inode=1,.size=0}};
     assert(desk_listing_decode(app.entries,app.items,app.details,records,sizeof(records),3)==3);
     assert(app.entries[0].directory && !strcmp(app.entries[1].name,"a.txt") && !strcmp(app.details[2],"12 bytes"));
     struct desk_file_entry saved[3];memcpy(saved,app.entries,sizeof(saved));
@@ -37,12 +43,13 @@ int main(void) {
     app.window.width=760;app.window.height=520;app.window.focused=1;layout();
     assert(app.buttons[0].enabled && !app.buttons[1].enabled && !app.buttons[2].enabled);
     app.image_job.busy=1;layout();assert(!app.buttons[0].enabled && app.buttons[1].enabled);
-    app.image_job.busy=0;app.image_job.ready=1;app.image_job.response=(struct desk_image_response){.width=64,.height=48};
+    app.image_job.busy=0;app.image_job.ready=1;app.image_job.response=(struct desk_image_response){.width=64,.height=48,.file={11,300,20,12}};
     app.image_job.pixels=pixels(64,48);strcpy(app.pending_path,"/fat/pictures/test.png");image_finish(1);
     assert(app.pixels && app.view.pixels==app.pixels && app.view.width==64 && app.view.height==48 && app.title_dirty);
     assert(!strcmp(app.path,app.pending_path) && app.buttons[2].enabled && app.view.focused);
     uint32_t *original=app.pixels;app.image_job.response.status=DESK_IMAGE_FORMAT;image_finish(1);
     assert(app.pixels==original && app.view.pixels==original && strstr(app.status,"decoded"));
+    edit_in_sketch();assert(sketch_launches==1);
     image_finish(-1);assert(app.pixels==original && strstr(app.status,"previous image"));
     app.image_job.response=(struct desk_image_response){.width=128,.height=128};app.image_job.pixels=pixels(128,128);app.image_job.ready=1;
     strcpy(app.pending_path,"/fat/second.png");image_finish(1);assert(app.pixels!=original && app.view.width==128);

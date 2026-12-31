@@ -11,10 +11,12 @@
 #define PAGE_SIZE 4096
 #define VMM_MAX_ADDRESS_SPACES 64
 #define VMM_MAX_KERNEL_MAPPINGS 128
-/* A 4 KiB leaf table spans 2 MiB. The user range through USER_TLS_LIMIT
- * needs 928 leaf tables plus two directories and a PDPT. Keep tracking
- * allocation-free on the fault path even for large native links. */
-#define VMM_MAX_TRACKED_TABLES 1024
+#include "user_layout.h"
+/* One root, one PDPT, one directory per GiB and a leaf per 2 MiB.
+ * Keep tracking allocation-free on the fault path. */
+#define USER_TABLES(shift) ((USER_TLS_LIMIT + (1ull << (shift)) - 1) >> (shift))
+#define VMM_MAX_TRACKED_TABLES (2 + USER_TABLES(30) + USER_TABLES(21))
+_Static_assert(USER_TLS_LIMIT <= (1ull << 39), "user range needs another PDPT");
 #define VMM_PAGE_TABLE_MIN_PHYSICAL 0x2000000ull
 
 enum reserved_mutation {RESERVED_MAP,RESERVED_REMOVE,RESERVED_PROTECT,RESERVED_ROOT,RESERVED_SWITCH};
@@ -176,6 +178,7 @@ static uint64_t active_address_space(void) {
 #if !defined(SRVROS_VMM_HOST_TEST) || defined(SRVROS_VMM_FILE_PAGES_TEST)
 #include "file_pages.h"
 #include "file_pages.inc"
+#include "boot_image.inc"
 #endif
 
 static bool is_kernel_virtual(uint64_t virtual_address) {

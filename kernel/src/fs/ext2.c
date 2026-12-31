@@ -51,6 +51,7 @@ struct entry {
     char path[];
 };
 struct volume {
+    struct vfs_inode_space vfs_inodes;
     struct block_device *device;
     uint64_t claim;
     bool ready,active,types,writable,failed,ext3;
@@ -728,6 +729,7 @@ bool ext4_inspect_files(struct block_device *d,const char *path,ext4_visit_fn vi
 #include "ext4_fast_commit.inc"
 
 static bool publish(struct volume *v) {
+    fs_bind_vfs();
     for(uint64_t i=0;i<vfs_count();i++) {
         const struct vfs_node *node=vfs_node_at(i);
         if(under(node->path,v->path) ||
@@ -751,7 +753,7 @@ static bool publish(struct volume *v) {
 #endif
             vfs_namespace_set_links(ext4_links);
     }
-    fs_bind_vfs();v->ready=true;
+    v->ready=true;
     return true;
 }
 /* Reuse the ordinary ext4 entry, lease and stream implementation, but
@@ -945,6 +947,9 @@ static bool mount_ext3(const char *path,struct block_device *d,enum fs_admission
     return mount_classic(path,d,policy,SRV_MOUNT_EXT3);
 }
 static bool mount_ext4(const char *path,struct block_device *d,enum fs_admission policy) {
+    /* Keep the ext4 journal and orphan checks mandatory for installed roots. */
+    if(policy==FS_INSTALLED)policy=FS_CLEAN;
+    if(policy==FS_INSTALLED_AUTH)policy=FS_AUTHENTICATED;
     return mount_classic(path,d,policy,SRV_MOUNT_EXT4);
 }
 static bool unmount_classic(const char *path) {
@@ -977,7 +982,7 @@ static bool describe(unsigned i,struct fs_volume *out,unsigned kind) {
     if(i>=SRV_MOUNT_VOLUME_MAX || !mounts[i].device ||
        mounts[i].ext3!=(kind==SRV_MOUNT_EXT3) || mounts[i].ext4!=(kind==SRV_MOUNT_EXT4)) return false;
     struct volume *v=mounts+i;
-    *out=(struct fs_volume){.path=v->path,.source=v->device->name,.ready=v->ready,
+    *out=(struct fs_volume){.inodes=&v->vfs_inodes,.path=v->path,.source=v->device->name,.ready=v->ready,
         .files=v->files,.allocation_unit=v->unit,.writable=can_write(v)};
     return true;
 }

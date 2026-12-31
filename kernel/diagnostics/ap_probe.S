@@ -39,6 +39,27 @@ ap_probe_entry:
     mov %rax, 96(%r12)
     shr $24, %ebx
     mov %rbx, 88(%r12)
+#ifdef SRVROS_PRO112_PEERS
+    cmpq $0, 104(%r12)
+    je .peer_caps_done /* VM uses PAUSE, no MSR or MONITOR. */
+    cmp $0x40661, %eax
+    jne .bad
+    and $0x80000088, %ecx
+    cmp $0x88, %ecx
+    jne .bad
+    mov $5, %eax
+    xor %ecx, %ecx
+    cpuid
+    cmp $0x42120, %edx
+    jne .bad
+    cmp $3, %ecx
+    jne .bad
+    cmp $64, %eax
+    jne .bad
+    cmp $64, %ebx
+    jne .bad
+.peer_caps_done:
+#endif
     xor %r13d, %r13d
     xor %r15d, %r15d
     cmpq $0, 168(%r12)
@@ -125,12 +146,47 @@ ap_probe_entry:
     mov $0x10, %eax
 .park_wait:
 #endif
+#ifdef SRVROS_PRO112_PEERS
+    test %r13, %r13
+    jz .peer_wait
+    cmp $-2, %r13
+    je .peer_wait
+    inc %r15
+    cmp $1000000, %r15
+    ja .bad
+    /* Open/restore parks in C6. Only an owned low-ratio
+     * transition selects C7s until the next mailbox command. */
+    mov $0x20, %eax
+    test $1, %r13
+    jnz .peer_wait
+    cmpq $1, 280(%r12)
+    jne .peer_wait
+    mov $0x32, %eax
+.peer_wait:
+#endif
     mwait /* Monitored BSP store is the wake source. IF remains clear. */
     jmp .loop
 .pause:
     pause
     jmp .loop
 .command:
+#ifdef SRVROS_PRO112_PEERS
+    /* Even commands lower, odd commands restore. The close command
+     * can follow any state. Only restore may overtake a timed-out lower. */
+    cmp $-2, %r14
+    je .peer_command
+    lea 1(%r13), %rax
+    cmp %rax, %r14
+    je .peer_command
+    test $1, %r14
+    jz .bad
+    inc %rax
+    cmp %rax, %r14
+    jne .bad
+.peer_command:
+    xor %r15d, %r15d
+#include "pro112_ratio.inc"
+#else
     cmp $32, %r13
     jae .deep_command
     lea 1(%r13), %rax
@@ -138,6 +194,7 @@ ap_probe_entry:
     jne .bad
     cmp $32, %r14
     ja .bad
+#endif
     mov %r14, %r13
     mov %r14, 64(%r12)
     jmp .loop
@@ -448,6 +505,9 @@ ap_probe_entry:
     movq $2, 80(%r12)
     jmp .fault_park
 .retire:
+#ifdef SRVROS_PRO112_PEERS
+    call .peer_undo
+#endif
 #ifdef SRVROS_AIR71_C7S
     mov 64(%r12), %rax
     mov %rax, 296(%r12)

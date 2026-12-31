@@ -155,7 +155,7 @@ def stage(dest, tools):
             raise ValueError(f"unexpected product {p}")
 
 
-def initialize_metadata(image, mount="/devkit"):
+def initialize_metadata(image, mount="/devkit", executable_prefixes=()):
     """Assign the new workspace stable IDs apart from volatile boot mounts."""
     # A live image allocates low inode numbers during startup, including
     # for transient log updates. Their count can differ between boots.
@@ -172,6 +172,8 @@ def initialize_metadata(image, mount="/devkit"):
         records = ["SRVROSMETA1\n"]
         def visit(path, directory):
             mode, links = (0o40755, 2) if directory is not None else (0o100644, 1)
+            if directory is None and path.startswith(executable_prefixes):
+                mode = 0o100755
             inode = (1 << 28) + len(records)
             records.append(f"{path}\t{inode}\t{mode}\t{links}\t0\t0\t0\t0\t0\n")
             if directory is None:

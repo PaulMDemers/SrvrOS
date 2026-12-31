@@ -53,7 +53,7 @@ static unsigned char *read_file(const char *path,size_t limit,size_t *length){
     struct stat before,after;require(!fstat(fd,&before)&&S_ISREG(before.st_mode)&&before.st_nlink==1&&before.st_size>=0&&(uint64_t)before.st_size<=limit,"invalid file type, links or size");
     size_t n=(size_t)before.st_size,done=0;unsigned char *p=allocate(n+1);
     while(done<n){ssize_t r=read(fd,p+done,n-done);if(r<0&&errno==EINTR)continue;require(r>0,"incomplete file read");done+=(size_t)r;}
-    unsigned char extra;require(read(fd,&extra,1)==0&&!fstat(fd,&after)&&after.st_size==before.st_size&&after.st_ino==before.st_ino&&after.st_mtime==before.st_mtime,"file changed during read");require(!close(fd),"read close failed");p[n]=0;*length=n;return p;
+    unsigned char extra;require(read(fd,&extra,1)==0&&!fstat(fd,&after)&&after.st_size==before.st_size&&after.st_dev==before.st_dev&&after.st_ino==before.st_ino&&after.st_mtime==before.st_mtime,"file changed during read");require(!close(fd),"read close failed");p[n]=0;*length=n;return p;
 }
 static void flush_all(void){
 #ifdef SRVROS_PROFILE_HOST_TEST

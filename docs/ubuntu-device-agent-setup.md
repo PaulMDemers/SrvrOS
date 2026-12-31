@@ -438,15 +438,96 @@ actual workspace partition-table type. Startup does not adjust the panel;
 Settings offers 5–100% only when the captured mode and period still match.
 Physical visible adjustment remains a separate acceptance check.
 
-On the captured MacBookPro11,2 board, build `make pro112-home` and stage
-with `python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"`.
-This selects [offline Unified Home](machines/macbookpro11-2.md#standard-offline-unified-home)
-with 2× page flipping, accelerated input, brightness, speaker controls
-and automatic read-only battery, CPU and dual-fan monitoring. Allow about
-15 seconds for the first percentage in the menu bar and System → Sensors.
-The monitor starts with Home and stops at exit. Keep the internal display active and
-the USB workspace attached. Use the exact-stage VM and recovery checks
-before installing a new release.
+On the configured MacBookPro11,2, ordinary `make` builds the private
+[Unified Home desktop](machines/macbookpro11-2.md#current-handoff) with
+built-in BCM4360 Wi-Fi alongside the generic ISO. To update just Home,
+stage it and check both VM boots, use the usual commands.
+
+```sh
+make pro112-home
+python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"
+tools/trial qualify retina --uuid "$SRVROS_USB_UUID"
+```
+
+No Wi-Fi flags are needed. Verify the same release ID in both stages
+and check recovery before installing the qualified stage. Keep the
+internal display active and the USB workspace attached. Home retains
+2× page flipping, accelerated input, brightness, speaker controls and
+read-only battery, CPU and dual-fan monitoring. Allow about 15 seconds
+for the first percentage in the menu bar and System → Sensors.
+
+On battery, the menu bar shows power draw while it gathers readings
+for a remaining-time estimate. Pro11,2 private Wi-Fi Home
+starts CPU and graphics idle after 15 seconds without input on battery.
+It requests 1.2 GHz across all eight threads and C7s during idle waits.
+Graphics can idle between frames. The screen stays at the selected
+level until a minute of inactivity. Input or AC restores the original
+frequency requests and selected brightness from either stage.
+
+To repeat the [Pro11,2 battery idle test](machines/macbookpro11-2.md#battery-idle-before-dimming--31-december-2026),
+start on AC, wait for Ping OK and the battery percentage, set brightness
+near 60% and unplug power. Check that the screen stays bright for
+about a minute. Wait 45 seconds after dimming. Move the
+pointer, check brightness and drag Text briefly. Let the screen dim
+again. Wait another 45 seconds and reconnect power without touching
+the keyboard or trackpad. Check that brightness returns and AC appears.
+Use Return to console and collect the session.
+
+Run `python3 tools/pro112_cpu.py SESSION/exit.log` to compare measured
+frequency, core and package residency, and draw across both dim
+periods and the active interval between them. Check the restored
+ratios for all eight threads. For early idle, compare the two
+`windows` pairs at selected and dimmed brightness. The short active
+interval between them has no settled battery reading.
+`rc6_pct_of_gaps` estimates the share of time the graphics engine
+spent in RC6 while the wake request was released. An invalid counter
+returns null. Use `python3 tools/pro112_battery.py SESSION/exit.log`
+to compare draw before and during the first dim, including the screen
+and graphics changes.
+
+[Pro11,2 lid sleep](machines/macbookpro11-2.md#lid-suspend-to-idle-in-unified-home--27-december-2026)
+uses suspend-to-idle. Keep the USB drive connected. For a repeat check,
+wait for Ping OK, close the lid, reopen and check the same desktop and
+Wi-Fi. Repeat after reconnection. Use Return to console to save
+`exit.log`. Check both `pro112-s2idle: cycle=` and `pro112-awake:`
+records along with DHCP and gateway replies for each wake. The initial
+boot snapshot precedes the live desktop.
+
+**One-time setup on a matching board.** Run
+`make pro112-home-wifi BCM4360_STA="$local_sta_object"` with the local
+amd64 Broadcom STA object. This verifies the driver and stores it under
+`~/.local/share/srvros/private/pro112-home/`. Keep that directory and
+the separate wrapping key below across updates. Both survive
+`make distclean`. Run `make test-pro112-wifi` to check the controller.
+
+Without this setup, Home on the captured board defaults to the offline
+desktop. For an explicit offline test on this Mac, build
+`make pro112-battery-desktop` and prefix the qualification command with
+`SRVROS_PRO112_UNIFIED=1 SRVROS_PRO112_BATTERY_DESKTOP=1`.
+
+The Pro controller uses the measured 02:00.0 endpoint and checks the
+STA board identity before radio startup. It uses polling and the shared
+Haswell DMA path. Release `29a9e1c833a69ad5` saved the network on one
+boot and joined automatically on the next. Both boots passed WPA2,
+DHCP and the gateway check on the [physical Mac](machines/macbookpro11-2.md#current-handoff).
+Independent recovery from a hardware stall remains untested. The VM covers
+the desktop without a physical radio.
+
+In the saved Wi-Fi build, select a WPA2 Personal network in Settings →
+Wi-Fi, click **Save & join**, type the password and press Enter.
+**Connect** alone still joins once. **Ping OK** indicates three gateway
+replies. Use SrvrOS → Return to console to save logs and return to Ubuntu.
+Boot with the same USB workspace attached. The controller looks for
+saved networks and joins automatically. Settings opens if a choice is
+needed. To remove an entry, disconnect, select the network and click
+**Forget**.
+
+After a successful connection the controller stores the network name,
+channel and derived WPA2 key in a wrapped profile on the USB workspace
+at `/work/srvros-work/pro112-networks-v1.bin`. Up to eight networks fit.
+Keep `~/.local/share/srvros/private/pro112-wifi-v1.key` across rebuilds.
+The private image contains the wrapping key. Keep the kernel and its
+EFI copies private and keep the USB profile out of diagnostic archives.
 
 Use `--desktop-volume "$SRVROS_USB_UUID" --desktop-retina` for the Pro's
 attended default-scale trial. It requests the 2880 × 1800 panel mode and
@@ -1151,7 +1232,11 @@ not be checked. Mount or capacity refusal is not a pass. This complements fsck;
 it is not a complete filesystem certification or power-loss atomicity test.
 
 Do not run repair flags automatically after a failed test. Preserve the failure
-report and investigate the write path. For proven orphan allocations, first
+report and investigate the write path. If a torn append left a directory
+checksum mismatch, generic repair can delete the name. Before modifying
+anything, preserve an untouched image and check whether the
+[copy-only append recovery procedure](testing.md#recovering-a-torn-exfat-append)
+applies. For proven orphan allocations, first
 preserve boot/FAT/all allocated clusters outside `build`, rehearse
 `fsck.exfat -y -s` on a disposable copy, and verify every existing file's bytes and
 the recovered `LOST+FOUND` contents. Recheck unchanged source media before any

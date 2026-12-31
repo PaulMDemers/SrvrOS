@@ -23,7 +23,7 @@ static bool bcm_desktop_start(void) {return foreground && workspace_active();}
 static bool bcm_desktop_stop(void) {
     return __atomic_load_n(&done,__ATOMIC_ACQUIRE) && clean;
 }
-static void air62_wifi_foreground(void) {
+static void haswell_wifi_foreground(void) {
     clean=foreground();
     __atomic_store_n(&done,true,__ATOMIC_RELEASE);
 }
@@ -48,8 +48,18 @@ bool air_bcm4360_home_exited(void) {
     return bcm_is_owner() && bcm_state()==BCM_RUNNING && bcm_desktop_stop();
 }
 
+#ifdef SRVROS_PRO112_WIFI
+bool pro112_wifi_sleep(bool closed) {
+    /* A failed initial attach can still launch an offline desktop. */
+    if (!bcm_job.started) return pro112_wifi_idle();
+    return pro112_wifi_waiting(closed);
+}
+bool pro112_wifi_run(bool (*launch)(void)) {
+    if(!launch || foreground || !display_profile_is_pro112_board())return false;
+#else
 bool air62_wifi_run(bool (*launch)(void)) {
     if(!launch || foreground || !display_profile_is_air62_wifi_board())return false;
+#endif
     foreground=launch;
     if(xhci_keyboard_count() && workspace_active() && net_device_registry_empty()) {
         /* Probe while there is still just one address space. The STA
@@ -60,8 +70,14 @@ bool air62_wifi_run(bool (*launch)(void)) {
         if(!air_bcm4360_retired())halt_forever();
         if(attached)bcm_controller_run(NULL,NULL,NULL,true);
     }
-    if(!air62_wifi_status().retired || (bcm_state()!=BCM_OFF && bcm_state()!=BCM_DONE)) {
-        console_write("Air6,2 Wi-Fi retirement failed. Power off manually.\n");
+#ifdef SRVROS_PRO112_WIFI
+    air_bcm4360_result();
+    bool idle=pro112_wifi_idle();
+#else
+    bool idle=air62_wifi_status().retired;
+#endif
+    if(!idle || (bcm_state()!=BCM_OFF && bcm_state()!=BCM_DONE)) {
+        console_write("BCM4360 Wi-Fi retirement failed. Power off manually.\n");
         console_sync();
         halt_forever();
     }

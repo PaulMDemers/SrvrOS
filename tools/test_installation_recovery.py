@@ -2,12 +2,15 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest import mock
 import uuid
 
+import exfat_undo
 import installation_image as image
+from test_storage_leases import empty_image
 import profile_stream_fixture as stream_fixture
 from test_installation_profile import sparse_builder
 from test_installation_image import exfat_fixture
@@ -45,8 +48,64 @@ class RecoveryTests(unittest.TestCase):
     def prepare(self, with_profile=False):
         extra = dict(profile_bundle=self.bundle, profile_home='/fat/home/alice', profile_alias='alice',
                      profile_uid=1001, profile_gid=1001, profile_driver=self.driver) if with_profile else {}
-        return image.prepare(self.target, self.kernel, self.boot, self.exfat, self.init,
+        return image.prepare(self.target, self.kernel, self.boot, self.exfat, self.init, keep_exfat_layout=True,
                              identity_bound=True, **extra)
+
+    def test_auto_journal_reconciles_and_binds_both_sources(self):
+        self.exfat.write_bytes(empty_image(4 << 20).data)
+        original = image.source(self.exfat)
+        plan = image.prepare(self.target, self.kernel, self.boot, self.exfat, self.init, identity_bound=True)
+        staged = self.target / 'system.exfat'
+        self.assertEqual(plan['sources']['exfat_template'], original)
+        self.assertEqual(plan['sources']['exfat'], image.source(staged))
+        self.assertEqual(plan['layout']['exfat']['size_bytes'], original['size'] + exfat_undo.LARGE_GAP)
+        with staged.open('rb') as stream:
+            boot, _, sector, _ = exfat_undo.boot_region(stream, False)
+            self.assertEqual(struct.unpack_from('<16sI', boot, 9 * sector), (exfat_undo.UNDO_GUID, 2))
+        self.assertEqual(image.inspect(self.target)['state'], 'prepared')
+        for path in (self.exfat, staged):
+            with path.open('r+b') as f:
+                f.seek(-1, 2)
+                last = f.read(1)
+                f.seek(-1, 2)
+                f.write(bytes([last[0] ^ 1]))
+            with self.assertRaisesRegex(ValueError, 'source changed'):
+                image.apply(self.target)
+            self.assertFalse((self.target / 'in-progress.json').exists())
+            with path.open('r+b') as f:
+                f.seek(-1, 2)
+                f.write(last)
+        with mock.patch.object(image.usb, 'build_image', side_effect=sparse_builder):
+            with self.assertRaises(Interrupted):
+                image.apply(self.target, checkpoint=stop_at('verified'))
+        self.assertEqual(image.inspect(self.target)['state'], 'verified')
+        image.reconcile(self.target)
+        self.assertEqual(image.inspect(self.target)['state'], 'ready')
+        self.assertEqual(image.data_digest(self.target / 'image.img', plan['layout']), image.digest(staged))
+        self.assertEqual(image.source(self.exfat), original)
+
+    def test_existing_journals_preserved_and_invalid_sources_refused(self):
+        self.exfat.write_bytes(empty_image(4 << 20).data)
+        for large in (False, True):
+            source = self.root / f'managed-{large}'
+            exfat_undo.transform('provision', self.exfat, source, mountpoint='/fat', large=large)
+            target = self.root / f'prepared-{large}'
+            plan = image.prepare(target, self.kernel, self.boot, source, self.init)
+            self.assertEqual(plan['sources']['exfat'], image.source(source))
+            self.assertNotIn('exfat_template', plan['sources'])
+            self.assertFalse((target / 'system.exfat').exists())
+        for marker, flags in ((b'other', 0), (exfat_undo.UNDO_GUID, 0), (b'', 2)):
+            data = bytearray(empty_image(4 << 20).data)
+            data[9*512:9*512+len(marker)] = marker
+            data[106] = flags
+            exfat_undo.write_boot_regions(data)
+            self.exfat.write_bytes(data)
+            with self.assertRaises(ValueError):
+                image.prepare(self.target, self.kernel, self.boot, self.exfat, self.init)
+            self.assertFalse(self.target.exists())
+            self.assertEqual(self.exfat.read_bytes(), data)
+        with self.assertRaisesRegex(ValueError, 'requires --exfat'):
+            image.prepare(self.target, self.kernel, self.boot, init=self.init, keep_exfat_layout=True)
 
     def stage(self, where, profile=False):
         self.prepare(profile)
@@ -60,7 +119,7 @@ class RecoveryTests(unittest.TestCase):
                 for p in self.target.iterdir()}
 
     def test_console_auth_interrupted_publication_reconciles(self):
-        plan=image.prepare(self.target,self.kernel,self.boot,self.exfat,self.init,
+        plan=image.prepare(self.target,self.kernel,self.boot,self.exfat,self.init, keep_exfat_layout=True,
                            identity_bound=True,console_auth=True)
         with mock.patch.object(image.usb,'build_image',side_effect=sparse_builder):
             with self.assertRaises(Interrupted):

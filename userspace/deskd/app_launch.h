@@ -14,9 +14,11 @@
  * separate from both built-in application numbers and profile lookups. */
 static const struct toolkit_app {
     const char *root, *id, *name;
+    int text_drop;
 } toolkit_apps[] = {
-    {SRV_BUNDLE_SYSTEM_ROOT "/GtkEditor.app", "srvros.gtkeditor", "GTK Editor"},
-    {SRV_BUNDLE_SYSTEM_ROOT "/QtEditor.app", "srvros.qteditor", "Qt Editor"},
+    {SRV_BUNDLE_SYSTEM_ROOT "/GtkEditor.app", "srvros.gtkeditor", "GTK Editor", 1},
+    {SRV_BUNDLE_SYSTEM_ROOT "/QtEditor.app", "srvros.qteditor", "Qt Editor", 1},
+    {SRV_BUNDLE_SYSTEM_ROOT "/ImageViewer.app", "srvros.imageviewer", "Image Viewer", 0},
 };
 #define TOOLKIT_COUNT (sizeof(toolkit_apps) / sizeof(toolkit_apps[0]))
 #define LAUNCHER_APP_SLOTS (DESK_APP_COUNT + SRV_BUNDLE_PROFILE_MAX + TOOLKIT_COUNT)
@@ -104,7 +106,7 @@ static void document_options(const struct srv_profile_session *profile,const cha
     unsigned count=desk_application_handlers(path,apps,DESK_APP_COUNT);
     for(unsigned i=0;i<count;i++)builtin_document_handler(&options->items[options->count++],apps[i]);
     if(resolve_document_handler(profile,"srvros.sketch",path,&options->items[options->count]))options->count++;
-    /* Preserve the built-in ranking. Optional editors participate only
+    /* Preserve the built-in ranking. Optional apps participate only
      * for extensions advertised by their currently installed manifests. */
     for(unsigned i=0;i<TOOLKIT_COUNT;i++)
         if(resolve_document_handler(profile,toolkit_apps[i].id,path,&options->items[options->count]))options->count++;
@@ -139,7 +141,7 @@ static unsigned released_bundle_application(const char *path) {
 
 static long desktop_launch_application_unlocked(struct desk_launch_owner *owner,int *application,
                                        const char *path,const char *bundle_path,
-                                       const struct srv_profile_session *profile) {
+                                       const struct srv_profile_session *profile,struct desk_file_identity identity) {
     struct srv_bundle bundle;
     const struct desk_application_info *info=desk_application_info(*application);
     int explicit_bundle=!!*bundle_path;
@@ -170,18 +172,24 @@ static long desktop_launch_application_unlocked(struct desk_launch_owner *owner,
         }
     }
     if(!program)return SRV_ERR_INVAL;
-    long pid=owner && owner->pid?desk_launch_owner_launch_bundle(owner,program,role,path,root,profile):
-        desk_launch_exec(program,role,path,root,profile);
+    /* Check even for bundles that do not consume the startup tag. */
+    if(identity.device || identity.inode) {
+        struct srv_stat current;
+        if(!desk_identity_valid(identity) || *path!='/' || srv_stat(path,&current) ||
+           current.device!=identity.device || current.inode!=identity.inode)return SRV_ERR_NOENT;
+    }
+    long pid=owner && owner->pid?desk_launch_owner_launch_bundle(owner,program,role,path,root,profile,identity):
+        desk_launch_exec(program,role,path,root,profile,identity);
     if(pid>0 && *root)desk_log("desktop-bundle: launched id=%s root=%s\n",bundle.id,root);
     return pid;
 }
 
 static long desktop_launch_application(struct desk_launch_owner *owner,int *application,
                                        const char *path,const char *bundle_path,
-                                       const struct srv_profile_session *profile) {
+                                       const struct srv_profile_session *profile,struct desk_file_identity identity) {
     int lock = srv_profile_has_store(profile) ? srv_bundle_launch_lock(profile->home, bundle_path) : SRV_BUNDLE_NO_LOCK;
     if (lock == SRV_BUNDLE_LOCK_ERROR) return SRV_ERR_IO;
-    long pid = desktop_launch_application_unlocked(owner, application, path, bundle_path, profile);
+    long pid = desktop_launch_application_unlocked(owner, application, path, bundle_path, profile,identity);
     if (pid == SRV_ERR_NOEXEC && lock >= 0 && srv_package_recover_launch(profile->home, bundle_path, lock))
         desk_log("desktop-bundle: restored previous release of %s after launch failure\n", bundle_path);
     if (lock >= 0) close(lock);

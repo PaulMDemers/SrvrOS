@@ -83,7 +83,13 @@ static void display_layout(struct session *s,unsigned old_scale,int old_width,in
             if(before.views[slot].w)w->restore=fit_view(w->restore,old,view);
             for(unsigned side=DESKTOP_TILE_LEFT;side<=DESKTOP_TILE_RIGHT;side++)
                 if(desktop_place_in(old,w->restore,side,&placed) && !memcmp(&placed,&previous,sizeof(placed)))mode=side;
-            (void)desktop_place_in(view,w->restore,mode,&target);
+            if((w->maximized&DESK_WINDOW_FULLSCREEN) && view.w>=280 && view.h>=240 &&
+               view.w<=DESK_MAX_WIDTH && view.h<=DESK_MAX_HEIGHT)
+                target=(struct desk_rect){view.x-1,view.y-44,view.w+2,view.h+45};
+            else {
+                w->maximized=DESK_WINDOW_MAXIMIZED;
+                (void)desktop_place_in(view,w->restore,mode,&target);
+            }
         }
         w->frame=target;
         if(old_scale!=session_scale(s) || previous.w!=target.w || previous.h!=target.h || c->awaiting) {

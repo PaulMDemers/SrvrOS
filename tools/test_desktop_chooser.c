@@ -23,8 +23,8 @@ static uint64_t open_picker(int mode) {
     return chooser.pending_id;
 }
 static void response(void) {
-    const struct desk_file_entry listing[]={{.name="z.txt",.inode=1,.size=37},
-        {.name="Folder",.directory=1,.inode=2},{.name="a.txt",.inode=3}};
+    const struct desk_file_entry listing[]={{.name="z.txt",.device=12,.inode=1,.size=37},
+        {.name="Folder",.directory=1,.device=12,.inode=2},{.name="a.txt",.device=12,.inode=3}};
     memcpy(job.incoming,listing,sizeof(listing));
     job.response=(struct desk_file_response){.id=job.request.id,.length=sizeof(listing),.count=3};job.busy=0;
 }
@@ -63,6 +63,7 @@ int main(void) {
     assert(items[0].folder && !strcmp(items[1].label,"a.txt") && !strcmp(items[2].label,"z.txt"));
     strcpy(picker.target,"/fat/sub/../a.txt");assert(action(DESK_PICKER_ACCEPT)==DESK_CHOOSER_ACCEPTED);
     assert(!chooser.active && selected.mode==DESK_PICKER_OPEN && !strcmp(selected.path,"/fat/a.txt"));
+    assert(selected.identity.device==12 && selected.identity.inode==3);
     strcpy(picker.target,"/changed");assert(!strcmp(selected.path,"/fat/a.txt"));
     assert(action(DESK_PICKER_ACCEPT)==DESK_CHOOSER_REFUSED);
     uint64_t third=open_picker(DESK_PICKER_SAVE);response();
@@ -71,7 +72,7 @@ int main(void) {
     assert(!desk_chooser_browse(&chooser));response();job.response.status=1;
     assert(desk_chooser_finish(&chooser,chooser.pending_id,1)==DESK_CHOOSER_ERROR && chooser.active);
     assert(!desk_chooser_browse(&chooser));response();
-    struct desk_file_entry bad={.name="../bad",.inode=1};memcpy(job.incoming,&bad,sizeof(bad));
+    struct desk_file_entry bad={.name="../bad",.device=12,.inode=1};memcpy(job.incoming,&bad,sizeof(bad));
     job.response.length=sizeof(bad);job.response.count=1;original=entries[0];
     assert(desk_chooser_finish(&chooser,chooser.pending_id,1)==DESK_CHOOSER_ERROR);
     assert(!memcmp(&original,&entries[0],sizeof(original)));
@@ -82,6 +83,7 @@ int main(void) {
     assert(!memcmp(&selected,&prior,sizeof(prior)) && chooser.active);
     strcpy(picker.target,"/fat/new.txt");assert(action(DESK_PICKER_ACCEPT)==DESK_CHOOSER_ACCEPTED);
     assert(selected.mode==DESK_PICKER_SAVE && !strcmp(selected.path,"/fat/new.txt"));
+    assert(!selected.identity.device && !selected.identity.inode);
     /* Folder selection requires a completed directory listing and cannot
      * accept a stale browse target, a file row, or an initial/failed path. */
     assert(!desk_chooser_open(&chooser,DESK_PICKER_FOLDER,"/fat",""));
@@ -113,7 +115,7 @@ int main(void) {
     response();assert(desk_chooser_finish(&chooser,folder_id,1)==DESK_CHOOSER_DISCARDED);
     /* Real namespace aliases are distinct directory choices, not duplicate IDs. */
     assert(!desk_chooser_open(&chooser,DESK_PICKER_FOLDER,"/","") && !desk_chooser_browse(&chooser));
-    const struct desk_file_entry aliases[]={{.name="fat",.directory=1,.inode=77},{.name="usr",.directory=1,.inode=77}};
+    const struct desk_file_entry aliases[]={{.name="fat",.directory=1,.device=12,.inode=77},{.name="usr",.directory=1,.device=12,.inode=77}};
     memcpy(job.incoming,aliases,sizeof(aliases));job.response=(struct desk_file_response){.length=sizeof(aliases),.count=2};job.busy=0;
     assert(desk_chooser_finish(&chooser,chooser.pending_id,1)==DESK_CHOOSER_READY);
     assert(chooser.count==2 && items[0].id!=items[1].id);

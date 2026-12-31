@@ -684,6 +684,23 @@ static void lease_client(struct net_bounded_probe *p) {
             wifi_service_link(home.owner,&home,epoch+home.rejections,state);
             health_at=now+500000;
         }
+#ifdef SRVROS_PRO112_WIFI
+        if (lid_requested112() && lease_idle(&secret.wire.data,epoch)) {
+            struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
+                .owner=home.owner,.generation=epoch+home.rejections,.index=SRV_WIFI_NONE};
+            if (wifi_service_request(SRV_WIFI_DISCONNECT,&r)==SRV_WIFI_OK &&
+                wifi_service_take(home.owner,&home,&home.command)) {
+                home.disconnect=home.command.operation==SRV_WIFI_DISCONNECT;
+                if (home.disconnect && personal.index<personal.count &&
+                    (profiles.saved&(1u<<personal.index))) {
+                    r.generation++;
+                    r.index=personal.index;
+                    resume112=r;
+                }
+                break;
+            }
+        }
+#endif
         if((lease.expired || profile_link_missing(now)) && lease_idle(&secret.wire.data,epoch)) {
             const struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
                 .owner=home.owner,.generation=epoch+home.rejections,.index=SRV_WIFI_NONE};

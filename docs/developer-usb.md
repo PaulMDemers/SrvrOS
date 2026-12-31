@@ -57,6 +57,10 @@ tools on PATH and provides the following commands.
 | Command | Effect |
 | --- | --- |
 | `srvr build app Sketch` | Compile and inspect the bundle in the persistent SrvrApps checkout. |
+| `srvr build app Sketch gcc` | Use GCC 14.4 with the persistent SDK to rebuild and inspect Sketch. |
+| `srvr check gcc` | Build and run C17, C++17, hosted C++ and C++23 checks with the installed GCC. |
+| `srvr prepare gcc` | In a fresh session, stage the current checkout for a GCC system build. |
+| `srvr build gcc` | Compile the kernel, system, UEFI loader, applications and bundles with GCC and produce the USB image. |
 | `srvr prepare` | In a fresh session, stage the current matched checkouts into the RAM SDK. |
 | `srvr build` | Rebuild the complete self-hosting image from the staged SDK. |
 | `srvr build kernel` | Compile changed SDK kernel units with the live compiler and relink. |
@@ -71,6 +75,154 @@ to keep under `/out` before restarting.
 To finish without installing, leave the shell with `exit`, run
 `workspace sync` and `workspace unmount`, and wait for
 `USB writes disabled` before shutting down.
+
+## Bootstrap GCC 14.4 from empty storage
+
+Start with a standard self-hosted UEFI USB containing the live SDK,
+TinyCC, Git HTTPS and curl. A blank work volume is enough. The guest
+builds each C++ compiler from source, starting with the C implementation
+of GCC 4.2.4. The output USB can repeat this process on a new work volume.
+The installed compilers remain on the work disk.
+
+### Automated test
+
+Use x86-64 Linux with mtools, exfatprogs, QEMU, KVM and OVMF. Supply an
+ordinary USB image without a Clang archive and use a new output directory.
+
+```sh
+tools/host-env.sh python3 -Bu tools/gcc_bootstrap_smoke.py --kvm path/to/srvros.img .local/bootstrap/run
+```
+
+The test uses a 4 GiB RAM Q35 guest with a read-only USB and one new
+4 GiB exFAT volume with 32 KiB clusters. It clones the SrvrOS HEAD commit
+by ID, so publish that commit and its pinned submodules to GitHub first.
+The test checks both images for TinyCC and rejects preinstalled C++
+compiler payloads. It verifies the empty mount, checkout contents,
+compiler stages, system compilation manifests, bundles and CA files.
+The new USB boots offline to check the installed tools and desktop,
+then boots with networking and no work disk to test onboard Git and curl.
+Keep `run/build/srvros.img` to repeat the bootstrap.
+
+### In SrvrOS
+
+Boot the live USB with working networking, entropy and a clock, plus a fresh
+exFAT disk as virtio0. The monitor commands are
+
+```text
+mount exfat virtio0 /out
+run /fat/bin/sh
+```
+
+Confirm the mount reported `mode=rw`. In the guest shell, replace
+`COMMIT` with the full ID of a tested SrvrOS revision.
+
+```sh
+export PATH=/fat/bin:/
+dhcp
+git clone --revision=COMMIT https://github.com/PaulMDemers/SrvrOS.git /out/os
+sh /out/os/tools/selfhost/native/fetch.sh single
+sh /out/os/tools/selfhost/native/gcc-bootstrap.sh
+sh /out/os/tools/selfhost/native/prepare.sh single gcc
+sh /build/sdk/gcc.sh
+/build/sdk/system/mkiso export-usb
+cp /build/sdk/system/selector.efi /out/sdk/selector.efi
+exit
+```
+
+Run `fsck /out` and `sync` at the monitor. The exported image is
+`/out/srvros.img`. To reuse the compiler after reboot, mount the same
+disk at `/out` and run `sh /out/sdk/port/verify.sh`. The usual
+`/out/sdk/stage2/gcc` and `g++` paths apply. Keep the full workspace.
+Start a fresh bootstrap on another empty disk if interrupted.
+
+GitHub supplies the OS, Apps, Widgets, Ports and their selected
+dependencies. The guest fetches the pinned Binutils 2.24 and math
+releases from GNU over HTTPS. It builds and checks those prerequisites,
+Python, SQLite, zlib, Byacc, Awk and GCC 4.2.4 with TinyCC. Python
+checks both GNU compiler downloads against their pinned SHA-512 digests
+before extraction. GCC 4.2.4 builds [GCC 4.9.4](../ports/srvros/gcc49/PORT.md),
+which builds the SDK runtime and the first GCC 14.4. That GCC builds
+libgcc, hosted static libstdc++ and the second GCC 14.4. The second
+compiler builds the new system, including the kernel,
+userspace, libraries, applications, Git, curl and Limine UEFI. The
+[port scope](../ports/srvros/gcc14/PORT.md#scope) still applies.
+
+## Persistent GCC 14.4 profile
+
+Use the output directory of a verified
+[GCC rebuild](../ports/srvros/gcc14/PORT.md), including its receipt and
+unmounted disk. Use a separate, trusted disk with installed port receipts
+for the existing developer commands. The first command below uses the
+[GNU Binutils release](../ports/srvros/binutils245/PORT.md) to build
+the new assembler and linker. The second creates a fresh work volume
+with the verified GCC front ends, static C++ runtime, development
+headers and receipt-checked tools. Use fresh output directories.
+
+```sh
+tools/host-env.sh python3 -B tools/binutils245_smoke.py --kvm \
+    live.img path/to/rebuild binutils-2.45.1.tar.xz .local/bfd245
+tools/host-env.sh python3 -Bu tools/gcc_system_smoke.py --kvm \
+    --tools path/to/ports/work.exfat live.img path/to/rebuild \
+    .local/bfd245/work.exfat .local/gcc-system
+```
+
+Use a published SrvrOS checkout with its matched gitlinks. The guest
+fetches that revision from GitHub. Each build starts by staging source
+from the checkouts. The second boot uses the saved development disk
+offline to rebuild the system. The third boot checks the resulting
+kernel and desktop. The host supplies QEMU and copies the exported
+images for the next boot. The toolchain remains on the development
+disk. The generated UEFI live images do not embed GCC. Keep a hardware
+or virtio entropy source available even offline. Curl initializes TLS
+during its build check.
+
+The check compares both image files and both selectors byte for byte.
+With `--tools` the last boot also compiles `srvrports` from the checkout
+and installs it under `/out/local/bin`. For manual staging with installed
+packages, run the following after the fetch to add the manager.
+
+```sh
+cd /out/os
+export inc=-I/out/ports/srvros/portkit
+export manager=/out/local/bin/srvrports
+/out/sdk/stage2/gcc $inc -Ikernel/include -o $manager tools/portkit/srvrports.c kernel/src/sha256.c
+$manager list
+```
+
+For manual replay add `--stage-only` to the second command. Boot the
+live image, mount the new disk at `/out`, run
+`sh /out/sdk/port/gcc-install.sh`, then follow the
+[single-disk fetch procedure](selfhost.md). After the dependency fetch
+use the following commands in a fresh session with the disk mounted.
+
+```sh
+sh /out/os/tools/selfhost/native/prepare.sh single gcc
+sh /build/sdk/gcc.sh
+/build/sdk/system/mkiso export-usb
+```
+
+The export writes `/out/srvros.img`. Preserve earlier images elsewhere
+before exporting again. The GCC build also produces a separate
+`/build/sdk/system/selector.efi` from the same Limine objects. Save that
+file before ending a manual session. The automated check saves both
+outputs together in each build's log directory. To assemble and test
+the second generation on a single removable disk image, use the matched
+selector and the workspace created with `--tools`.
+
+```sh
+tools/host-env.sh python3 -B tools/developer_usb.py \
+    --image .local/gcc-system/boot1/srvros.img \
+    --selector .local/gcc-system/boot1/selector.efi \
+    --workspace .local/gcc-system/work.exfat --output .local/gcc-system/developer.img
+tools/host-env.sh python3 -B tools/developer_usb_smoke.py --kvm --gcc --catalog \
+    .local/gcc-system/developer.img .local/gcc-system/cold-boots
+```
+
+The workstation shell selects
+`/out/sdk/stage2/gcc` and `g++` via PATH, CC and CXX. The original
+tool versions remain in `/out/local/bin`. The GCC system build uses the
+freshly built libraries under `/build/sdk/lib`. The incremental TinyCC
+kernel cache and BIOS CD recipes are separate from this UEFI profile.
 
 ## Reuse a kernel build after reboot
 

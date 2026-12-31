@@ -28,6 +28,14 @@ class BatteryInfo(unittest.TestCase):
         lines.append("pro112-power-end: phase=3 samples=3 rejected=0 reads=8 ac=5 dc=3 partial=0 fan_half=0 state=4")
         live = "\n".join(lines)
         self.assertEqual(analyze(live, desktop=True)["desktop"]["battery_reads"], 3)
+        light = (live.replace("transactions=57", "transactions=58") +
+                 "\npro112-keylight: checked=1 match=1 flags=0x0000000000000050 first=1 up=3 down=1 "
+                 "slider=1 peak=96 level=0 auto_off=1 errors=0")
+        self.assertEqual(analyze(light, desktop=True)["fan_pairs"], 11)
+        for old, new in [("checked=1", "checked=0"), ("level=0", "level=32"),
+                         ("errors=0", "errors=1"), ("transactions=58", "transactions=57")]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                analyze(light.replace(old, new), desktop=True)
         for old, new in [("dc=3", "dc=0"), ("phase=3", "phase=1"), ("ac1=0", "ac1=1"),
                          ("rejected=0", "rejected=1"), ("state=4", "state=2")]:
             with self.subTest(old=old), self.assertRaises(ValueError):

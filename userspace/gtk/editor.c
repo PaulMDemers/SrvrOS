@@ -5,6 +5,9 @@
 #include <glib-unix.h>
 #endif
 #include "dialogs.h"
+#ifdef __SRVROS__
+#include <srvros/document_state.h>
+#endif
 #include "document.h"
 #include <string.h>
 
@@ -20,12 +23,61 @@ typedef struct {
     GtkLabel *status;
     char *path, *query, *saved;
     TextFormat format;
+    struct srv_document_state *state;
     GQueue undo, redo;
     gboolean busy;
 #ifdef SRVROS_GTK_BUNDLE
     struct editor_drop drop;
 #endif
 } Editor;
+
+#ifdef SRVROS_GTK_BUNDLE
+/* GDK Wayland queues a DELETE request but retires the drag selection
+ * synchronously on dnd-finished. Track the actual source range so a late
+ * request cannot delete whatever the user selects next. */
+typedef struct {
+    GtkTextBuffer *buffer;
+    GtkTextMark *first, *last;
+    char *text;
+} DragRange;
+
+static void free_drag_range(gpointer data) {
+    DragRange *range = data;
+    gtk_text_buffer_delete_mark(range->buffer, range->first);
+    gtk_text_buffer_delete_mark(range->buffer, range->last);
+    g_object_unref(range->buffer);
+    g_free(range->text);
+    g_free(range);
+}
+
+static void finish_drag(GdkDragContext *context, DragRange *range) {
+    if (gdk_drag_context_get_selected_action(context) != GDK_ACTION_MOVE) return;
+    GtkTextIter a, b;
+    gtk_text_buffer_get_iter_at_mark(range->buffer, &a, range->first);
+    gtk_text_buffer_get_iter_at_mark(range->buffer, &b, range->last);
+    if (gtk_text_iter_compare(&a, &b) >= 0) return;
+    g_autofree char *current = gtk_text_buffer_get_text(range->buffer, &a, &b, TRUE);
+    if (!strcmp(current, range->text))
+        gtk_text_buffer_delete_interactive(range->buffer, &a, &b, TRUE);
+}
+
+static void begin_drag(GtkWidget *widget, GdkDragContext *context, Editor *e) {
+    GtkTextIter a, b;
+    if (!gtk_text_buffer_get_selection_bounds(e->buffer, &a, &b)) return;
+    DragRange *range = g_new0(DragRange, 1);
+    range->buffer = g_object_ref(e->buffer);
+    range->first = gtk_text_buffer_create_mark(e->buffer, NULL, &a, FALSE);
+    range->last = gtk_text_buffer_create_mark(e->buffer, NULL, &b, TRUE);
+    range->text = gtk_text_buffer_get_text(e->buffer, &a, &b, TRUE);
+    g_object_set_data_full(G_OBJECT(context), "editor-drag", range, free_drag_range);
+    g_signal_connect(context, "dnd-finished", G_CALLBACK(finish_drag), range);
+}
+
+static void drag_delete(GtkWidget *widget, GdkDragContext *context, gpointer data) {
+    if (g_object_get_data(G_OBJECT(context), "editor-drag"))
+        g_signal_stop_emission_by_name(widget, "drag-data-delete");
+}
+#endif
 
 static char *contents(Editor *e) {
     GtkTextIter start, end;
@@ -110,14 +162,20 @@ static int prompt(Editor *e, const char *heading, const char *message, const cha
 }
 
 static gboolean save(Editor *e, gboolean as) {
-    g_autofree char *path = as || !e->path ? choose_document(e->window, e->path, TRUE) : g_strdup(e->path);
+    g_autofree struct srv_document_selection *selection = NULL;
+    g_autofree char *path = as || !e->path ? choose_document(e->window, e->path, TRUE, &selection) : g_strdup(e->path);
     if (!path) return FALSE;
-    if (g_strcmp0(path, e->path) && g_file_test(path, G_FILE_TEST_EXISTS) &&
+#ifdef __SRVROS__
+    gboolean replace = selection && selection->snapshots[0].identity.device;
+#else
+    gboolean replace = g_strcmp0(path, e->path) && g_file_test(path, G_FILE_TEST_EXISTS);
+#endif
+    if (replace &&
         prompt(e, "Replace file?", "Replace the existing file with this document?",
                "_Replace", FALSE) != GTK_RESPONSE_ACCEPT) return FALSE;
     g_autofree char *text = contents(e);
     g_autoptr(GError) error = NULL;
-    if (!document_write(path, text, e->format, &error)) {
+    if (!document_write_selected(path, text, e->format, selection, e->state, &error)) {
         prompt(e, "Cannot save", error->message, "_Close", FALSE);
         return FALSE;
     }
@@ -136,17 +194,25 @@ static gboolean may_replace(Editor *e) {
     return response == GTK_RESPONSE_REJECT || (response == GTK_RESPONSE_ACCEPT && save(e, FALSE));
 }
 
-static void load(Editor *e, gboolean fresh, const char *document) {
+static void load(Editor *e, gboolean fresh, const char *document, struct desk_file_identity identity) {
     if (!may_replace(e)) return;
     g_autofree char *path = NULL;
     g_autofree char *text = NULL;
     TextFormat format = {0};
-    if (fresh) text = g_strdup("");
-    else {
-        path = document ? g_strdup(document) : choose_document(e->window, e->path, FALSE);
+    if (fresh) {
+#ifdef __SRVROS__
+        srv_document_reset(e->state);
+#endif
+        text = g_strdup("");
+    } else {
+        g_autofree struct srv_document_selection *selection = NULL;
+        path = document ? g_strdup(document) : choose_document(e->window, e->path, FALSE, &selection);
+#ifdef __SRVROS__
+        if (selection) identity = selection->snapshots[0].identity;
+#endif
         if (!path) return;
         g_autoptr(GError) error = NULL;
-        text = document_read(path, &format, &error);
+        text = document_read_selected(path, &format, &error, identity, e->state);
         if (!text) {
             prompt(e, "Cannot open", error->message, "_Close", FALSE);
             return;
@@ -206,7 +272,7 @@ static gboolean closing(GtkWidget *window, GdkEvent *event, Editor *e) {
     return stop;
 }
 
-typedef enum { NEW, OPEN, SAVE, SAVE_AS, QUIT, UNDO, REDO, CUT, COPY, PASTE, ALL, FIND, NEXT } Action;
+typedef enum { NEW, OPEN, SAVE, SAVE_AS, QUIT, UNDO, REDO, CUT, COPY, PASTE, ALL, FIND, NEXT, FULLSCREEN } Action;
 typedef struct { const char *label, *shortcut; Action id; } Item;
 
 static void activate(GtkMenuItem *item, Editor *e) {
@@ -218,7 +284,7 @@ static void activate(GtkMenuItem *item, Editor *e) {
     }
     e->busy = TRUE;
     switch (action) {
-        case NEW: case OPEN: load(e, action == NEW, NULL); break;
+        case NEW: case OPEN: load(e, action == NEW, NULL, (struct desk_file_identity){0}); break;
         case SAVE: case SAVE_AS: save(e, action == SAVE_AS); break;
         case FIND: case NEXT: find(e, action == FIND); break;
         case CUT: g_signal_emit_by_name(e->view, "cut-clipboard"); break;
@@ -227,6 +293,11 @@ static void activate(GtkMenuItem *item, Editor *e) {
         case ALL: g_signal_emit_by_name(e->view, "select-all", TRUE); break;
         case UNDO: restore(e, &e->undo, &e->redo); break;
         case REDO: restore(e, &e->redo, &e->undo); break;
+        case FULLSCREEN:
+            if (gdk_window_get_state(gtk_widget_get_window(GTK_WIDGET(e->window))) & GDK_WINDOW_STATE_FULLSCREEN)
+                gtk_window_unfullscreen(e->window);
+            else gtk_window_fullscreen(e->window);
+            break;
         case QUIT: break;
     }
     e->busy = FALSE;
@@ -251,13 +322,21 @@ static void menu(Editor *e, GtkWidget *bar, GtkAccelGroup *keys, const char *nam
 }
 
 #ifdef SRVROS_GTK_BUNDLE
+static gboolean resized_text(gint fd, GIOCondition events, gpointer data) {
+    int size = editor_text_size(fd);
+    if (size < 0) return G_SOURCE_REMOVE;
+    if (size) g_object_set(gtk_settings_get_default(), "gtk-font-name",
+                           size == 20 ? "DejaVu Sans 15" : "DejaVu Sans 12", NULL);
+    return G_SOURCE_CONTINUE;
+}
+
 static gboolean dropped(gint fd, GIOCondition events, gpointer data) {
     Editor *e = data;
     int ready = editor_drop_read(&e->drop, fd);
     if (ready < 0) return G_SOURCE_REMOVE;
     if (ready && !e->busy && !gtk_grab_get_current()) {
         e->busy = TRUE;
-        load(e, FALSE, e->drop.path);
+        load(e, FALSE, e->drop.document.path, e->drop.document.identity);
         e->busy = FALSE;
     }
     return G_SOURCE_CONTINUE;
@@ -276,6 +355,10 @@ int main(int argc, char **argv) {
                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(style);
     Editor e = {0};
+#ifdef __SRVROS__
+    struct srv_document_state state = {0};
+    e.state = &state;
+#endif
     e.window = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
     gtk_window_set_decorated(e.window, FALSE);
     gtk_window_set_default_size(e.window, 480, 320);
@@ -295,6 +378,7 @@ int main(int argc, char **argv) {
         {"_Paste", "<Control>v", PASTE}, {"Select _All", "<Control>a", ALL}, {0}});
     menu(&e, bar, keys, "_Search", (Item[]){
         {"_Find…", "<Control>f", FIND}, {"Find _Next", "F3", NEXT}, {0}});
+    menu(&e, bar, keys, "_View", (Item[]){{"_Full Screen", "F11", FULLSCREEN}, {0}});
     g_object_unref(keys);
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_box_pack_start(GTK_BOX(box), scroll, TRUE, TRUE, 0);
@@ -307,6 +391,10 @@ int main(int argc, char **argv) {
     gtk_text_view_set_top_margin(e.view, 12);
     gtk_text_view_set_bottom_margin(e.view, 12);
     e.buffer = gtk_text_view_get_buffer(e.view);
+#ifdef SRVROS_GTK_BUNDLE
+    g_signal_connect(e.view, "drag-begin", G_CALLBACK(begin_drag), &e);
+    g_signal_connect(e.view, "drag-data-delete", G_CALLBACK(drag_delete), NULL);
+#endif
     e.status = GTK_LABEL(gtk_label_new(NULL));
     gtk_widget_set_margin_end(GTK_WIDGET(e.status), 12);
     gtk_widget_set_margin_top(GTK_WIDGET(e.status), 5);
@@ -325,14 +413,21 @@ int main(int argc, char **argv) {
     gtk_widget_grab_focus(GTK_WIDGET(e.view));
     if (argc == 2) {
         e.busy = TRUE;
-        load(&e, FALSE, argv[1]);
+        struct desk_file_identity identity;
+        if (desk_identity_parse(g_getenv(DESK_DOCUMENT_ID_ENV), &identity)) return 1;
+        load(&e, FALSE, argv[1], identity);
         e.busy = FALSE;
     }
 #ifdef SRVROS_GTK_BUNDLE
+    int sizes = editor_channel_fd(EDITOR_SIZE_ENV);
+    if (sizes >= 0) g_unix_fd_add(sizes, G_IO_IN | G_IO_HUP | G_IO_ERR, resized_text, NULL);
     int fd = editor_drop_fd();
     if (fd >= 0) g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, dropped, &e);
 #endif
     gtk_main();
+#ifdef __SRVROS__
+    srv_document_reset(e.state);
+#endif
     g_queue_clear_full(&e.undo, free_revision);
     g_queue_clear_full(&e.redo, free_revision);
     g_free(e.saved);

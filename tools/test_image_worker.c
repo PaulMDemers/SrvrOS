@@ -22,12 +22,18 @@ static void remove_fixture(void) {
     struct desk_image_request q={.operation=DESK_IMAGE_IMPORT_WALLPAPER};
     strcpy(q.path,"tools/fixtures/images/pattern.png");
     struct desk_image_response r={0};uint32_t *pixels=NULL;
+    struct stat source;assert(!stat(q.path,&source));
+    q.file.device=source.st_dev+1;q.file.inode=source.st_ino;
+    assert(load(home,&q,&pixels,&r)==DESK_IMAGE_IO && !pixels);
+    q.file.device=source.st_dev;
     assert(load(home,&q,&pixels,&r)==DESK_IMAGE_OK && r.wallpaper==DESK_WALLPAPER_CUSTOM_FIRST && r.file.inode);
     image_decode_free(pixels);
     q.operation=DESK_IMAGE_REMOVE_WALLPAPER;q.wallpaper=r.wallpaper;q.file=r.file;
     strcpy(q.path,home);
     q.wallpaper=1;assert(change_wallpaper(&q)==DESK_IMAGE_INVALID);
-    q.wallpaper=r.wallpaper;q.file.size++;
+    q.wallpaper=r.wallpaper;q.file.device++;
+    assert(change_wallpaper(&q)==DESK_IMAGE_WALLPAPER_CHANGED);
+    q.file=r.file;q.file.size++;
     assert(change_wallpaper(&q)==DESK_IMAGE_WALLPAPER_CHANGED);
     q.file=r.file;q.operation=DESK_IMAGE_CHECK_WALLPAPER;
     assert(change_wallpaper(&q)==DESK_IMAGE_OK);
@@ -77,6 +83,8 @@ int main(void) {
     struct desk_image_response response;
     for(unsigned i=0;i<4;i++) {
         uint32_t *p=NULL;assert(!load_fixture(paths[i],DESK_IMAGE_DECODE,&p,&response));
+        struct stat decoded;assert(!stat(paths[i],&decoded));
+        assert(response.file.device==decoded.st_dev && response.file.inode==decoded.st_ino);
         assert(p && response.width==(i==3?1600u:19u) && response.height==(i==3?1000u:13u));image_decode_free(p);
     }
     uint32_t *p=NULL;

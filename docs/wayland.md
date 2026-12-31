@@ -4,7 +4,7 @@ This experimental bridge runs one software-rendered Wayland client per
 SrvrOS application bundle. Each client can create multiple xdg-shell windows. The standard desktop can
 include the [GTK and Qt editors](#desktop-image) when the ports are built.
 The bridge is a development target for
-trusted clients. The guest tests cover the C demo, Weston and static
+trusted clients. The guest tests cover the C demo, Weston, GTK 3 and static
 Qt Widgets applications. The Linux host runs the Qt applications against
 a test desktop. A separate QtCore test runs without opening a window.
 
@@ -74,7 +74,12 @@ Click inside the lake or press Space to switch scenes. D selects day and N
 selects night. Press Enter to edit the window title, type US ASCII and press
 Enter to repaint the scene with the new title. Backspace deletes a character, Ctrl+U clears the draft and
 Escape cancels editing. Outside the editor, Escape closes the application.
-Use the native window controls to resize. Press Ctrl+Alt+Esc to end the
+M toggles maximize, F toggles fullscreen and I minimizes the window.
+Press R and drag inside the window to resize from its bottom right corner.
+P toggles a 12×8 pixel marker to test partial updates.
+S cycles the sample child through drawing, clipping, restacking and removal.
+With the pointer inside, T requests a text cursor and B selects a bitmap.
+Press G and then drag inside the window to exercise a local drag icon. Press Ctrl+Alt+Esc to end the
 desktop session. At the next prompt run
 `run /fat/bin/deskd --bundle /fat/apps/Weston.app` for the upstream sample.
 
@@ -85,32 +90,89 @@ is a statically linked SrvrOS Wayland executable. Only the native bridge
 owns a [desktop connection](desktop-connections.md). It launches the child
 with one inherited Unix stream endpoint in `WAYLAND_SOCKET`. The other
 endpoint is registered once with libwayland-server. Bundled clients also
-receive `SRVROS_BUNDLE_ROOT` to locate their resources. No desktop admission
-rules change. There is no system listener or general peer authentication.
+receive `SRVROS_BUNDLE_ROOT` to locate their resources. The bridge opts in to managed window state. There is no system listener or general peer authentication.
 
 [bridge.c](../userspace/wayland/bridge.c) maps each xdg_toplevel to a
 native window. A top-level with a parent becomes a native modal dialog,
-with one child allowed per parent and one level of nesting. Native opens
+with one live child per parent and up to two levels of nesting. Native opens
 are serialized. Each window has its own configure serial, buffer snapshot,
 output membership and frame callback. The bridge routes keyboard and
 pointer events by window. Desktop context actions become right-clicks
 or Menu key events. Both scroll axes use the native logical deltas.
 An unanswered close request is canceled after two seconds so an editor
-can ask whether to save. It uses a 10 ms event loop timeout since
-the native combined GUI wait set cannot watch sockets. The bridge copies
-committed XRGB8888 or premultiplied ARGB8888 rows from a read-only pool
-before returning the buffer to the client. Popups blend over their parent. Top-level alpha is flattened against black.
+can ask whether to save. When idle, the bridge waits for native GUI input
+and the private Wayland stream together. SrvrOS implements this socket
+pair as a duplex pipe. A 100 ms deadline services connector discovery.
+In-flight transfers and busy connections use a 10 ms fallback.
+
+The bridge snapshots committed XRGB8888 or premultiplied ARGB8888 pixels
+before releasing the shared buffer. For unchanged, unscaled, unrotated
+buffers it copies the bounding rectangle of pending surface damage.
+First frames, mapping changes and missing damage use a full snapshot.
+For a single layer matching the desktop canvas, the bridge accumulates
+changes through publication and clips composition, surface upload, desktop
+cache updates and scene damage to that rectangle. Multiple layers, geometry
+changes and retries use full frames. Popups blend
+over their parent. Top-level alpha is flattened against black.
 The last snapshot is clipped or padded during resize. A frame callback
 indicates native submission. It provides no scanout timestamp. On shutdown
 the bridge drains native releases and the close acknowledgement before
 disposing of the canvas.
 
+### Window controls
+
+The bridge requests maximize, restore, fullscreen and minimize from deskd.
+Initial state travels with the open request. Later state changes return
+through a native configure or a state update at the current generation.
+Fullscreen uses the output containing the window. The output argument
+is advisory. If that display exceeds native surface limits the current
+mode is retained. Minimized windows return via Alt+Tab. Interactive
+resize requires a current pointer press on that window and a matching
+native capture. Native bounds and memory limits still apply.
+
+The [subcompositor](../userspace/wayland/subsurface.h) supports nested
+children of toplevels and popups within the twelve surface slots. Create
+parents first. Positions are relative to each parent. The native canvas
+clips the tree, so a child can extend outside its immediate parent. Drawing
+and input follow the same stacking order. Changes to position and stacking
+latch with the parent commit. A synchronized ancestor also holds updates
+from desynchronized descendants.
+
+Cursor shape and bitmap requests require the latest pointer enter serial.
+Text, link, crosshair, copy, move, unavailable and edge resize shapes map
+to native cursors. The [bridge](../userspace/wayland/pointer_image.h)
+snapshots shared memory images before releasing them. The desktop accepts
+premultiplied ARGB cursor and drag images up to 64×64 logical pixels, with
+offsets limited to 64 pixels per axis. Larger images fall back to native
+shapes. A null pointer surface hides the cursor until another selection
+or pointer leave.
+
+Run the following after building the toolkit desktop image.
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --windows --gtk-editor --editor --kernel build/kernel/srvros.elf
+```
+
+The Alpine Lake client tests a child drawing independently before the
+parent commits, clipped stacking above and below the parent, fullscreen from maximized,
+restoring both states, minimize and reactivation, and a bottom-right
+resize. In the editors use **View → Full Screen** or **F11** to enter
+and leave fullscreen. The guest test checks both transitions and samples
+the painted canvas outside the original window. It reports elapsed host
+time from F11 to the first full-size buffer and to a visible repaint.
+Screen capture polling adds up to a sampling interval to the latter.
+The test also compares every pixel of the demo before and after adding
+and removing a small marker. In the editors it browses from
+`/fat/tmp` to `/fat` and back before saving and reopening each document.
+
 ### Menus and clipboard
 
 Menus use xdg_positioner and xdg_popup v1. The bridge anchors and clips
-a chain of popups within its native parent. Pointer coordinates follow the
-topmost hit surface, and a button drag keeps its original target. An
-outside press dismisses a grabbed popup and consumes the matching release.
+a chain of popups within its native parent. It applies requested flips,
+slides and size constraints in that order. Pointer coordinates follow the
+topmost hit surface. A button press keeps its original target until
+release or the start of a data-device drag. An outside press dismisses
+a grabbed popup and consumes the matching release.
 
 The bridge copies a surface's [input region](../userspace/wayland/input_region.h)
 when requested and applies it on the next commit. Up to 64 rectangle
@@ -122,30 +184,102 @@ Opaque hints still allow arbitrary regions.
 The [data device](../userspace/wayland/clipboard.c) uses the desktop's
 focused-window clipboard protocol. The bridge offers a fresh snapshot on
 focus and requests a copy from the selected source over a pipe. It accepts
-plain text with a 64 KiB limit. Transfers are nonblocking. Focus changes
-invalidate old offers, input serials and pending transfers. The desktop
-retains completed copies after the client exits. This is a v1 clipboard
-subset. General Wayland drag-and-drop, primary selection, rich text and
-image paste remain unsupported. The desktop provides a separate
-[local file drop](#local-file-drops) for the bundled editors.
+plain UTF-8 text, HTML, RTF, URI lists, PNG and JPEG. The bridge fetches
+one representation at a time, preferring an explicit UTF-8 target for text.
+A single publication holds up to 256 KiB in total, including at most 64 KiB
+of plain text. The bridge and desktop pass encoded bytes unchanged. They do
+not parse markup, load URLs, convert images or synthesize missing formats.
+
+The desktop stages the entire snapshot before replacing the previous copy.
+A stalled source, an oversized representation or an invalid transfer cannot
+publish a partial snapshot. Transfers are nonblocking. Focus changes
+invalidate the bridge's active offers and input serials. A completed copy
+outlives the source. Clients using the original clipboard API get just the
+plain-text prefix, empty for an image-only selection. A native client can
+opt into the larger buffer and format table through
+[desk_clipboard.h](../userspace/lib/include/srvros/desk_clipboard.h).
+Primary selection is still separate work. The bundled editors edit plain
+text, so use a client accepting rich data when testing images or markup.
+
+Run the following with Linux GTK 3 and Qt 6 Wayland development files.
+The test uses separate processes, each with its own bridge. The desktop
+fixture saves the completed snapshot between launches, then checks both
+directions for text, HTML, URI and decoded PNG pixels. Pass
+`--gtk-prefix` and `--qt-prefix` for private tool installations.
+
+```sh
+tools/host-env.sh python3 tools/wayland_clipboard_smoke.py
+```
+
+For native coverage, build the matching Qt Widgets and GTK 3 targets and run
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --clipboard --kernel build/kernel/srvros.elf
+```
+
+This uses the editor bundle slots on a disposable disk for two test clients.
+GTK publishes four formats. Qt verifies the text, HTML, local URI and PNG
+signature, then copies the selection back. The base Qt build relays the PNG
+bytes. GTK decodes the returned image and checks its dimensions and color.
+The media profile decodes the GTK image and sends a new PNG with a changed
+pixel. Use `--clipboard --viewer` to require that pixel at GTK.
+Run the clipboard probes separately from `--gtk-editor`, `--editor`,
+`--compose`, `--settings` and `--save-demo`.
+The ordinary editor bundles and release image are unchanged by the test.
+
+### Wayland drag offers
+
+The private seat advertises `wl_data_device_manager` up to version 3.
+A drag must match the originating surface and the active pointer press.
+The [drag handler](../userspace/wayland/drag.c) sends separate offers as
+the pointer enters and leaves surfaces. It forwards the destination's
+file descriptor to the source for the requested MIME type. The offer
+can carry UTF-8 text, a multi-item `text/uri-list` or other formats
+understood by the client. Up to 32 distinct MIME names of 127 bytes
+each are retained. The bridge does not parse or fetch dropped URLs.
+
+Version 3 defaults to copy. Shift requests a move when the source
+and destination both support it. Older protocol versions use copy.
+Escape, loss of focus and source retirement cancel a pending drag.
+Clipboard offers have a separate lifetime. While the source holds native
+capture, its drag icon moves with the pointer beneath the copy or move
+indicator. Release or cancellation removes the icon.
+
+Each bundled process has a private Wayland server. The desktop relays
+[plain text](#selected-text) between editor processes. Other MIME types
+remain within the client. Files uses [local file drops](#local-file-drops).
+The socket fixture
+in `tools/test_wayland_clipboard.c` runs with versions 1 and 3 as part
+of the Linux bridge smoke tests.
 
 ## Desktop image
 
 Build the [GTK 3 port](#native-gdk-and-gtk-3-on-wayland) and the
 [Qt Widgets clients](#native-qt-widgets-window) in the same checkout first.
-Then run the following to require both editors and test the release ISO.
+For **Image Viewer**, use the [Qt media profile](#qt-image-viewer)
+when building Qt. Then run the following to require both editors and
+test the release ISO.
 
 ```sh
 tools/host-env.sh make -j3 DESKTOP_TOOLKITS=1 all
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --attached
+# With the Qt media profile
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --viewer
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --live-documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents
 tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drag-data
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer gtk-to-qt
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer qt-to-gtk
 ```
 
 The default `DESKTOP_TOOLKITS=auto` includes both editors when both
-ports and the Wayland bridge dependencies are staged. A fresh checkout
+ports and the Wayland bridge dependencies are staged. It adds
+`/fat/apps/ImageViewer.app` when the current Qt build also provides the
+`srvros_viewer` target and executable. A reduced Widgets build still
+ships the editors alone, even if an older viewer binary remains. A fresh checkout
 still builds the base desktop without downloading toolkit sources. Set
 `DESKTOP_TOOLKITS=0` to build the base image even with the ports present.
 The selection affects the standard exFAT volume in the live ISO and the
@@ -154,13 +288,20 @@ keep their own bundle lists. The Hello programs remain test fixtures.
 
 At the `srv>` prompt run `run /fat/bin/deskd --apps` if the desktop
 is not already active. Press Super+Space and search for **GTK Editor**
-or **Qt Editor**.
+or **Qt Editor**. On the media build, search for **Image Viewer** to
+launch the viewer without a file. You can also open a PNG from Files
+with **Ctrl+Shift+O** or drop it onto the viewer. The built-in Preview
+remains the default. A live session opens the full chooser directly when
+the built-in choices already fill the compact dialog. The `--viewer` test
+opens a PNG with a space and uppercase extension both ways, checks the
+pixels and verifies that the original file stayed unchanged.
+
 The desktop checks the system bundles in its background catalog worker.
-The two entries use the existing private Wayland bridge and keep the
+The toolkit apps use the existing private Wayland bridge and keep the
 built-in Text editor as the default document handler. They take no
-profile installation slots. Their bundle roots are `/fat/apps/GtkEditor.app`
-and `/fat/apps/QtEditor.app`. If the in-tree Qt editor sources change,
-the build uses Ninja to refresh the staged client. Keep the same host
+profile installation slots. The editor bundle roots are `/fat/apps/GtkEditor.app`
+and `/fat/apps/QtEditor.app`. When a staged Qt client changes,
+the build uses Ninja to refresh it. Keep the same host
 tools and library path available as for the Qt Widgets build.
 
 In Files select a document and press **Ctrl+Shift+O** for **Open With**.
@@ -182,16 +323,39 @@ The profile test also exercises reopening with Enter and changing defaults.
 
 The first toolkit ISO boot entry and the diskless QEMU launch targets
 set `srvros.ram-fallback=on`. When there is no AHCI or VirtIO system
-disk, the kernel mounts a writable 128 MiB RAM copy of the embedded
-system volume. The original image stays immutable. Files on that copy
-disappear at reboot. An attached disk retains precedence. A failed disk
-mount, explicit read-only trial or failed RAM allocation does not enable
-the fallback. On read-only media the bridge cannot create a private
-runtime directory, so the editors need a writable system volume.
+disk, the kernel mounts a writable 256 MiB exFAT volume. The embedded
+image stays immutable. The toolkit ISO stores the boot disk as a GNU
+sparse tar member when it can omit at least 1 MiB of trailing zeros.
+The kernel maps the stored prefix and a shared read-only zero page
+for the rest before launching applications. This keeps free disk space
+from consuming the RAM needed to start both editors, including when an
+attached disk supplies the root. The standalone `build/initramfs.tar`
+and the disk image remain full size.
+
+A 512 KiB page map tracks private 4 KiB pages.
+The RAM disk prepares existing filesystem metadata at mount and allocates
+file data on first write. Changes disappear at reboot. When exFAT releases
+clusters after deletion, replacement or truncation, private frames first
+refill the [directory and sidecar reserve](development.md) and then
+return to the allocator. Released pages read as zeros.
+The embedded image, page map and live metadata still consume memory.
+Available RAM can limit writes before the disk is full.
+
+An attached disk retains precedence. A failed disk mount, explicit read-only
+trial or failed RAM allocation does not enable the fallback. On read-only
+media the bridge cannot create a private runtime directory, so the toolkit
+apps need a writable system volume.
 
 The [launcher test](../tools/desktop_toolkit_smoke.py) boots the standard
-ISO without an attached data disk. It opens each editor from the palette,
-opens and dismisses Find, and checks both the bridge and client exits.
+ISO without an attached data disk. It checks the metadata and growth
+reservations, reusable work buffers and live volume geometry, then twice
+copies and compares application bytes past the former 128 MiB limit.
+After each deletion it checks filesystem space with `df` and frame
+recovery with `memstat`. It also creates a second file between two writes
+to the first, deletes the first file and verifies that the second remains
+intact. It launches the toolkit apps selected by the image build, opens
+and dismisses Find in both editors and Open in
+Image Viewer, then checks for clean bridge and client exits.
 With `--attached` it repeats the test on a disposable AHCI copy and checks
 the mount source. To test an installed system, build `make install-image`,
 set `OVMF_CODE` and `OVMF_VARS` as described in the
@@ -201,6 +365,25 @@ The test creates a disposable ext4 installation and boots it through UEFI.
 See `build/review/desktop-toolkits/` for each mode's log and the latest
 screenshots.
 
+### Desktop text size
+
+The two system editors receive the desktop text preference from their
+bridge over a separate nonblocking pipe. Changing Settings between 16 and
+20 logical pixels updates the editor font and interface. Qt also recalculates
+its four-space tab stops. The desktop still scales the final canvas. The
+setting leaves output scale unchanged.
+
+The standard toolkit disk places DejaVu Sans, DejaVu Sans Mono and their
+license in `/fat/share/fonts`. The two editors share that directory.
+Standalone bundles still include both faces and work on disks without
+the shared set. For a custom image, pair `wayland_bundles.py --shared-fonts`
+with `mk_exfat_image.py --toolkit-fonts`.
+
+Run `tools/host-env.sh python3 tools/wayland_smoke.py --settings` to test
+both running editors. The fixture omits their private font copies. It
+changes the Settings preference from 16 to 20 and back to 16 and measures
+the width of the same ten selected characters after each change.
+
 ### Local file drops
 
 Place an editor beside Files. Drag a single supported text file from its
@@ -209,18 +392,51 @@ to open it in that window. Escape during the drag cancels it. If there
 are unsaved changes, use the usual Save, Discard or Cancel prompt.
 The source stays in place and the default application stays unchanged.
 
-The compositor chooses the target at release. Files returns the captured
-row's absolute path with a single-use release serial. The compositor
-checks the window identity, hit position, focus and handler extension
-before using the existing open-document transport. The private bridge
-queues one fixed-size path on a nonblocking pipe to its own editor.
-An acknowledgement means queued for the editor. The editor validates the
-file and handles unsaved work. No clipboard data is read or replaced.
+For a group, focus the list and use **Ctrl+Space** on each file to
+mark up to four on the current page. The Kind column shows **Marked**.
+Drag any marked row. That file goes to the window under the pointer.
+Each other marked file opens in a new window of the same editor, in
+list order. Drag an unmarked file to open it alone. Escape clears the
+marks outside a drag. Refresh, navigation and sorting clear them too.
+Other commands still act on the current row only.
 
-This targets the two bundled editors only. It does not accept directories,
-multiple items, remote URLs or dragged text selections. The `--drops`
-test uses real pointer input on an attached temporary disk and checks
-the saved bytes after both editors run.
+The desktop validates the release serial, destination identity, focus
+and all extensions before opening anything. Unsupported types reject the
+group. The editor checks readability and UTF-8 after delivery, so an
+individual read or launch can still fail. The private bridge forwards
+the first absolute path and its device and inode through a nonblocking
+pipe (SRVROS_DOCUMENT_V2_FD). Additional launches and Open With pass
+the pair via SRVROS_DOCUMENT_ID. GTK Editor, Qt Editor and Qt Image
+Viewer compare it with the opened file before reading, including after
+an unsaved-work prompt. If the name now points elsewhere, select the
+file again. This does not detect in-place edits. The operation leaves
+the clipboard unchanged.
+
+### Selected text
+
+Select text and drag it to copy. Hold Shift during the drag to request
+a move. For a drop into another bundled editor, the desktop binds the
+release to the originating window and the window under the pointer.
+The bridge reads at most 4 KiB of UTF-8 text and sends ordered chunks.
+The desktop checks the complete selection before offering it to the
+destination. The clipboard and private Wayland sockets remain separate.
+
+The receiver must read the offer and finish the drop. While the source
+waits, the bridge sends pointer leave without a button release. An extra
+release would end Qt's drag loop before the result arrives. Only a matching
+acknowledgement lets the source finish a move. After five seconds without
+confirmation the source cancels. A lost reply can leave a copy in both
+documents. Unsupported formats and oversized selections are declined.
+
+GTK uses its Wayland data device. Qt needs the drag-enabled static
+libraries from the [Qt port](../ports/srvros/qtbase/PORT.md). An older
+Qt bundle without `QDrag` supports only local text copies. The `--drops`
+test covers replacement prompts and saves. The `--drag-data` test covers
+marked rows and local copies. The `--text-transfer` test defaults to two
+GTK processes. Pass `gtk-to-qt` or `qt-to-gtk` to select different toolkits.
+Each run checks the offer and completion serials for a copy and a move,
+then reads both saved files from the disposable disk to verify UTF-8,
+source deletion and CRLF preservation.
 
 ## Display output
 
@@ -326,9 +542,21 @@ before interpreting a regular key.
 
 The bridge ignores unknown usages and duplicate presses. Seat v1 and v2
 clients own repetition. The demo implements single presses only. The current
-layout covers US typing, navigation, F1–F12, modifiers, Menu and keypad
-Enter. Full keypad support, other layouts, Compose, input methods and
-keymap switching remain open.
+map covers US typing, navigation, F1–F12, modifiers, Menu and numeric
+keypad digits and operators. The keypad always enters numbers.
+
+Press **Ctrl+Shift+Space** to switch between US and US extended for the
+current bridge. In the extended layout, hold right Alt and press E for é,
+Shift+N for Ñ or 5 for €. Left Alt keeps its shortcut behavior. Right
+Alt with apostrophe or grave sends a dead key, and Menu sends Multi_key.
+In GTK and Qt, press right Alt with apostrophe, release both keys, then
+press E for é. Press Menu or right Alt with backslash, then O and C for ©.
+GTK uses its simple
+input context. Qt uses its static Compose plugin and the UTF-8 table
+from the pinned libxkbcommon archive. Rebuild the Wayland port before Qt
+to stage the Compose API and table. The `--compose` smoke test saves both
+sequences from each editor and checks the UTF-8 bytes on disk.
+The layout survives focus changes and resets on the next app launch.
 
 ## Client-side text
 
@@ -338,7 +566,7 @@ family and shares the selected file mapping and face index between HarfBuzz
 and FreeType. The demo shapes each UTF-8 line as a separate horizontal
 run, measures advances to fit long titles, and blends grayscale glyph
 coverage into the padded XRGB buffer. Day and night have different Arabic
-greetings. The editor still accepts US ASCII only.
+greetings. The demo input field still accepts US ASCII only.
 
 This software is based in part on the work of the FreeType Team. The
 demo bundle carries the library and font licenses in `Contents/resources`.
@@ -480,7 +708,7 @@ The client picks the first free name from `/fat/tmp/lake-1.png` through
 `lake-99.png`, writes RGB through GdkPixbuf and GIO, then reopens the
 PNG and checks each row. The smoke test reads both files back from exFAT
 and compares them with the corresponding QEMU frames. Find them under
-`build/review/wayland/`. Only the built-in PNG codec is enabled.
+`build/review/wayland/`. The demo also decodes a one-pixel GIF with the built-in loader and checks its RGB value.
 
 The GTK probe uses host headers for GDK and GTK with the other SDK
 dependencies supplied by the ATK and GdkPixbuf prefix.
@@ -528,13 +756,10 @@ tools/host-env.sh python3 tools/wayland_smoke.py --gtk-editor --kernel build/ker
 
 Boot the saved ISO with its matching exFAT disk and enter
 `run /fat/bin/deskd --bundle /fat/apps/GtkEditor.app`. The editor uses
-a wrapping GtkTextView, File, Edit and Search menus, and modal GTK dialogs.
+a wrapping GtkTextView, File, Edit, View and Search menus, and modal GTK dialogs.
 
 * Ctrl+N, Ctrl+O, Ctrl+S and Ctrl+Shift+S start, open, save and save as.
-  The [compact chooser](../userspace/gtk/dialogs.c) fits the 420×240
-  child window. It lists non-hidden entries starting in `/fat/tmp` or
-  the current file's folder. Double-click a folder, use Up or type a
-  name or path under `/fat`. Enter accepts the name and Escape cancels.
+  Open and Save As use the [native desktop dialogs](#desktop-document-dialogs).
 * Ctrl+X, Ctrl+C, Ctrl+V and Ctrl+A use GTK's plain-text actions and
   the desktop clipboard (64 KiB). Ctrl+Z and Ctrl+Shift+Z step through
   up to 32 edits or 4 MiB of snapshots per direction.
@@ -544,15 +769,209 @@ a wrapping GtkTextView, File, Edit and Search menus, and modal GTK dialogs.
 
 [Document I/O](../userspace/gtk/document.c) accepts regular UTF-8 files
 up to 1 MiB including the optional byte order mark. It rejects embedded
-NULs, preserves a BOM and uniform CRLF line endings, and saves using
-a sibling temporary file and rename. There is no autosave or recovery
-journal. The Linux GTK test covers encoding, file limits and replacement.
+NULs and preserves a BOM and uniform CRLF line endings. On SrvrOS
+both Save and Save As use
+[guarded publication](#preserve-a-selection-through-file-io).
+There is no autosave or recovery journal. The Linux GTK test covers
+encoding, file limits and replacement.
 
 The guest test copies a multiline selection, changes focus through Find,
 pastes, clicks Save in the File menu, replaces and reopens the file,
 and checks the saved bytes on disk. It also checks undo, redo, cutting a
 search result, cancelling a destructive action and closing all windows.
 Frames and serial output are under `build/review/wayland/`.
+
+## Desktop document dialogs
+
+Both bundled editors use the same SrvrUI file picker as native desktop
+apps. It starts in the current document's folder or `/fat/tmp`. Double-click
+a folder to enter it, press Alt+Up to go up a level or Ctrl+L to edit the
+folder. F5 reloads the listing. In Open, Tab moves from the list to Name.
+Enter a filename or path under `/fat` and press Enter. Escape cancels.
+Save As selects the current basename for replacement. Cut, copy and paste
+use the desktop clipboard and accept single-line text.
+
+Native Wayland clients can include the [SDK header](../userspace/lib/include/srvros/document_dialog.h)
+and call the same dialog from their UI thread while their window has focus.
+
+```c
+char selected[SRV_DOCUMENT_PATH];
+int result = srv_document_dialog(SRV_DOCUMENT_OPEN, current_path, selected);
+```
+
+Pass `NULL` for an untitled document or a directory ending in a slash
+to choose the starting folder. Use `SRV_DOCUMENT_SAVE_AS` for a destination.
+A return value of 1 supplies a path, 0 means the user canceled and -1
+indicates failure. Only a successful selection
+changes the output buffer. The caller handles unsaved edits, overwrite
+confirmation, file contents and atomic replacement.
+
+The [bridge](../userspace/wayland/dialog_service.c) attaches a modal to
+the focused desktop window. Each client inherits a private sequenced
+socket in `SRVROS_DIALOG_FD`. One synchronous call can be outstanding per
+bridge. The bridge continues dispatching GUI events while `deskfs` lists
+folders and checks targets. It drains any canceled operation and retires
+the modal before replying. The chooser limits paths to 159 bytes and the
+Name field to 95 bytes. It hides dot entries and reports partial listings
+when the worker reaches its limits. The volume restriction is a browsing
+policy. Normal filesystem permissions still apply.
+
+### Standard toolkit entry points
+
+Rebuild the [GTK 3](../ports/srvros/gtk3/PORT.md) and
+[Qt Widgets](../ports/srvros/qtbase/PORT.md) ports with the matched SDK
+and relink static clients. The editors now use toolkit calls. Applications
+do not need to read the descriptor or call the SDK directly.
+
+* GTK 3 routes local Open, Save and Select Folder requests from
+  `GtkFileChooserNative` and unshown `GtkFileChooserDialog` instances
+  passed to `gtk_dialog_run()`. Retrieve the result with
+  `gtk_file_chooser_get_filename()` after an affirmative response.
+* Qt uses a `QPlatformFileDialogHelper` for `QFileDialog`, including
+  `getOpenFileName()` and `getSaveFileName()`. The editor passes
+  `DontConfirmOverwrite` because it confirms replacement itself.
+
+Use `gtk_file_chooser_set_select_multiple()` with Open and retrieve
+`gtk_file_chooser_get_filenames()`, or call `QFileDialog::getOpenFileNames()`.
+Press Space on a file or click Mark to toggle it. Open returns up to 16
+marked files in listing order after the worker checks every path. With
+no marks, Open returns the single chosen file. Changing the directory or
+filter and refreshing the list clear marks. For a single existing folder,
+use `GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER` or
+`QFileDialog::getExistingDirectory()`. Enter the desired folder and
+activate **Choose folder** to return the displayed directory.
+
+### Preserve a selection through file I/O
+
+Use the [selection SDK](../userspace/lib/include/srvros/document_selection.h)
+with `version = SRV_DOCUMENT_BOUND` (3) and `srv_document_select_bound()`.
+A positive return fills `srv_document_selection`. Each path has a snapshot
+at the same index with device, inode, size and modification time. The
+snapshot comes from the worker's final check, including for typed paths.
+Cancel and error leave the caller's output untouched.
+
+The GTK chooser stores a copy under `SRV_DOCUMENT_SELECTION_KEY` as
+GObject data. Copy it or take ownership before releasing the chooser.
+For Qt, keep the QFileDialog instance and read its QByteArray property
+with the same key after acceptance. Check the length before copying.
+Static Qt convenience calls return only paths. A URL changed by adding
+a default suffix has no snapshot for that new name.
+
+Use `srv_document_matches()` to check mode, index and path. For Open,
+compare the device and inode with the opened descriptor before reading.
+For Save As, keep the original selection through overwrite confirmation
+and call `srv_document_publish()` with the same path. The kernel checks
+the snapshot and writes up to 1 MiB under one namespace lock. A zero
+snapshot means the name was absent and permits creation only. On failure
+keep the unsaved document and let the user choose again. The snapshot
+cannot detect edits that preserve identity, size and modification time.
+
+For repeated saves, keep one zero-initialized
+[`srv_document_state`](../userspace/lib/include/srvros/document_state.h)
+per document. Call `srv_document_begin_read()` and `srv_document_finish_read()`
+on the same descriptor. Supply the original bytes before removing a BOM
+or converting line endings. Pass the chooser selection to `srv_document_save()`
+for Save As and NULL for Ctrl+S. Reset the state on New and close.
+
+The bundled GTK and Qt editors keep up to 1 MiB of original bytes.
+Ctrl+S checks the path, device, inode, size, modification time and those
+bytes. The kernel compares and writes under the same filesystem gate
+and returns the committed snapshot for the next save. If another editor
+changed the file, the original name disappeared or now points elsewhere,
+the editor keeps your edits. Use Save As with a new name to keep both
+versions.
+
+### Filename and MIME filters
+
+The numbered button cycles through up to eight named groups. A file
+appears if it matches any of the group's six possible rules. Folders
+stay visible and a typed path can still select a file outside the active
+filter. These rules only affect the listing.
+
+* Filename patterns are case-sensitive. `*` matches any sequence and
+  `?` matches one Unicode character. Use `[abc]`, `[0-9]` and `[!0-9]`
+  for sets, inclusive ranges and exclusions. A leading caret inside a
+  set also negates it. Backslash quotes the next character. Ranges use
+  Unicode scalar order. There is no locale folding or normalization.
+* MIME rules prefer a recognized content type over the filename.
+  For example, a PNG named `photo.txt` matches `image/png` and `image/*`.
+  When detection is inconclusive, the picker compares the last extension
+  with the [SDK table](../userspace/lib/include/srvros/document_rules.h)
+  using ASCII case folding. `application/octet-stream` and `*/*` include
+  all files. A filename pattern in the same group can independently match
+  the name even when the content differs.
+
+When a specific MIME group becomes active, the bridge sends a read-only
+`DESK_FILE_IDENTIFY` batch to the matching `deskfs` worker. The UI stays
+responsive while the worker checks the listing. Escape cancels selection
+and the bridge drains the outstanding response. Switching filters reuses
+type hints until refresh or navigation. Name-only and unrestricted groups
+need no content reads. Deploy the worker and bridge together.
+
+The [detector](../userspace/deskfs/content.h) compares up to 512 bytes
+per file with common image, audio, video, PDF and archive signatures.
+It also recognizes HTML, XML and SVG prefixes and checks for printable
+UTF-8 text. For longer text, the sample must contain at least two spaces,
+tabs or newlines. Generic text keeps more specific text extensions such as
+`.md` or `.json`. Detection is a browsing hint and cannot verify a file's
+integrity or safety.
+
+Opening a file can create a whole-file snapshot on SrvrOS. The worker
+therefore attempts at most 64 candidates in listing order, each at most
+2 MiB, with an 8 MiB cumulative budget based on listed sizes. It skips
+hidden entries, folders, symbolic links and files whose identity, size
+or modification time has changed. Unreadable, skipped or unrecognized
+files keep extension matching. Only type hints return to the bridge.
+
+GTK applications can mix `gtk_file_filter_add_pattern()` and
+`gtk_file_filter_add_mime_type()` in a single GtkFileFilter. Read the
+chosen group with `gtk_file_chooser_get_filter()`. Qt applications can
+call `setMimeTypeFilters()`, `selectMimeTypeFilter()` and
+`selectedMimeTypeFilter()` on QFileDialog. Calling `setNameFilters()`
+replaces the MIME list. Unknown MIME types, malformed patterns, named
+POSIX classes and oversized requests use toolkit fallbacks.
+
+The [extended SDK](../userspace/lib/include/srvros/document_selection.h)
+also supports path-only version 2 requests. Initialize a zeroed request with
+`version = 2`, a mode, an optional starting path and optional named
+filters. Append rules with `srv_document_pattern()` or
+`srv_document_mime()` and check for a negative return before showing
+the dialog. Labels hold up to 55 bytes and patterns up to 63 bytes.
+`srv_document_select()` returns the path count, zero on cancellation or
+a negative value on error. Only success replaces the result. The bridge
+continues to handle version 1 clients.
+
+On Linux, `tools/host-env.sh make test-document-dialog` exercises all three
+wire versions over a socket pair, including invalid replies, cancellation
+and the arguments passed to guarded publication.
+It also runs with `make test-file-picker`. To repeat the advanced guest
+scenario, use a folder containing `a.png`, `b.md`, `c.txt` and `d.bin`.
+Choose that directory with the toolkit folder API, then pass it to
+multi-file Open with All (`*`) and Documents (`*.txt`, `*.md`) groups.
+Cycle to Documents, mark both visible rows and accept. Verify the two
+returned paths and the Documents filter through the toolkit getters.
+
+For a content check, give a PNG a `.txt` suffix, give a plain text
+document a `.png` suffix and add an extensionless UTF-8 note. Start
+with All Files, then select `text/*`. Only the note and the renamed
+text document should appear. Switching to `image/png` should reveal
+only the renamed PNG. Use F5 after replacing a file to refresh its hint.
+The worker and transport fixtures can also run independently on Linux.
+
+```sh
+tools/host-env.sh make build/tests/deskfs-host build/tests/file-pool-host
+build/tests/deskfs-host
+build/tests/file-pool-host
+```
+
+The bridge passes the validated desktop home and XDG profile paths to
+the child and retains its private temporary directory. Linux host tests
+continue to exercise their toolkit-local dialogs.
+
+Run `tools/host-env.sh python3 tools/wayland_smoke.py --windows --gtk-editor --editor --kernel build/kernel/srvros.elf`
+with both native editors staged. The test reopens Save As, copies the
+selected basename, edits it and cancels. Subsequent saves and reads check
+that cancellation preserved the editor's original path.
 
 ## Qt Widgets bring-up
 
@@ -574,7 +993,8 @@ clicks **Say hello**, checks the changed title and heading pixels, and
 captures the 640×400 repaint. The editor test compares actual clipboard
 and file bytes, scrolls a multiline document, invokes the context menu,
 uses File → Save, reopens the file and exercises Find and close cancellation.
-The [socket test](../tools/test_wayland_clipboard.c) checks focus loss,
+The transfer test inserts UTF-8 through a Wayland offer and drags it back
+through Qt's QDrag. The [socket test](../tools/test_wayland_clipboard.c) checks focus loss,
 stale offers, unsupported MIME types, timeouts and the size boundary.
 See `build/review/qt-widgets/` for frames and wire logs. These tests use
 Linux Qt, libwayland and fonts.
@@ -583,9 +1003,8 @@ The last command generates target headers and compiles the same client
 with the SrvrOS SDK. It stops before linking. The QEMU test exercises
 requests observed from Qt through Alpine Lake, including the named seat,
 opaque regions, size hints, origin-aligned window geometry, cursor shape
-and a null attachment after destroying the xdg role. Native window sizing
-and the native arrow remain in control. The bridge accepts opaque-region
-hints and continues to copy full frames. It rejects window margins.
+and a null attachment after destroying the xdg role. The bridge accepts
+opaque-region hints and rejects window margins.
 
 ### Native Qt event loop
 
@@ -634,19 +1053,63 @@ At the serial prompt run `run /fat/bin/deskd --bundle /fat/apps/HelloQt.app`.
 Type a name and press Return or click **Say hello**. An empty field
 uses SrvrOS as the name.
 
+### Qt image viewer
+
+After building the SDK and Wayland dependencies, run the following.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build media
+tools/host-env.sh python3 tools/wayland_smoke.py --viewer --clipboard
+```
+
+The media profile enables bundled libpng and the list, tree and table
+widgets. The optional [viewer](../userspace/qt/viewer.cpp) accepts PNG
+paths, supports multi-file Open, and puts the original image on the
+clipboard. Ctrl+0 fits to the window and Ctrl+1 restores the actual size.
+Use Ctrl+Plus or Ctrl+Minus for zoom. Files must fit in 8 MiB and decoded
+images and scaled views in 4,194,304 pixels, with an 8192-pixel edge
+limit. The clipboard allows up to 256 KiB of encoded PNG.
+
+The guest opens a generated PNG with the native chooser and checks the
+rendered color area at full and half scale, then again after pasting.
+This smoke runs a private test image. Rebuild the [standard desktop
+image](#desktop-image) after staging the media profile to ship the viewer
+with the release bridge and shared fonts.
+
+### Upstream Qt Calculator
+
+Build the Qt Widgets targets and run the following to try the Calculator
+example from the pinned Qt Base source. The optional test bundle includes
+the upstream button and calculator classes, their license and the
+[SrvrOS launcher](../userspace/qt/calculator.cpp). The standard desktop
+keeps its built-in Calculator.
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --calculator --kernel build/kernel/srvros.elf
+```
+
+The guest enters 16, clears the display with Escape, then enters 9 + 7
+and presses Return. The display must match the first result. Add
+`--save-demo` with a fresh directory to keep the test image. Launch it
+with `run /fat/bin/deskd --bundle /fat/apps/QtCalculator.app`.
+
 ### Qt text editor
 
-The [editor](../userspace/qt/editor.cpp) uses QPlainTextEdit with File
-and Edit menus. It supports Ctrl+N/O/S, Save As, undo and redo, cut, copy,
-paste, select all, Ctrl+F and F3. Open and Save As use a typed path.
+The [editor](../userspace/qt/editor.cpp) uses QPlainTextEdit with File,
+Edit and View menus. It supports Ctrl+N/O/S, Save As, undo and redo, cut, copy,
+paste, select all, Ctrl+F and F3. Open and Save As use the
+[shared desktop picker](#desktop-document-dialogs).
 Use `/fat/tmp/doc` on the disposable disk. The editor accepts UTF-8 files
-up to 1 MiB without NUL bytes and uses QSaveFile for replacement. Closing,
+up to 1 MiB without NUL bytes. On SrvrOS it uses
+[guarded publication](#preserve-a-selection-through-file-io). Closing,
 opening or starting a new document prompts for unsaved changes.
 
 Use `--editor` to add `QtEditor.app` to the test image. The guest test
 copies two lines, opens Find in a separate native window, returns focus,
 pastes the desktop snapshot and opens a popup menu. It saves through the
-Save As dialog, replaces the file, then reopens it and copies the text.
+Save As dialog, copies the selected name, cancels a second Save As and
+replaces the original file. Open rejects a missing file before the test
+pastes the copied name, reopens the document and copies its contents.
 It checks the file on disk after shutdown. With the saved preview, launch `run /fat/bin/deskd --bundle /fat/apps/QtEditor.app`.
 
 ## Limits
@@ -659,6 +1122,6 @@ volume, capped at 16 MiB per pool. Logical buffers are limited to 1440×900.
 This proof does not qualify arbitrary clients, real hardware, sustained
 performance, unrestricted popup placement or accelerated rendering.
 
-The C demo and native Qt client use libxkbcommon with the seat's US
-keymap. Other layouts, Compose and input method editors are outside the
+The C demo and native Qt client use libxkbcommon. Custom Compose tables,
+system-wide layout settings and input method editors are outside the
 tested subset. Continue to use trusted clients in a disposable guest.

@@ -37,7 +37,8 @@ def shell(wait, serial, output):
 def boot(disk, logs, task, kvm=True):
     logs.mkdir()
     def workflow(qmp, wait, serial, evidence, output):
-        if (b"init: guest-built system" not in output or
+        if (not any(marker in output for marker in
+                    (b"init: guest-built system", b"init: guest-built GCC system")) or
                 b"workspace: ready at /out/srvros-work" not in output or
                 b"exfat: mounted /out from usb0p5" not in output):
             raise RuntimeError("missing developer boot or workspace")
@@ -97,19 +98,22 @@ def check_tools(run):
     run("cd /out/srvros-work")
 
 
-def exercise(disk, logs, kvm, kernel, catalog):
+def exercise(disk, logs, kvm, kernel, catalog, gcc=False):
     count = 0
 
     def tools(run, output):
         nonlocal count
         run("git -C /out/os rev-parse HEAD")
+        if gcc:
+            run("gcc -dumpfullversion", b"14.4.0")
+            run("srvr check gcc", b"GCC14_REBUILD_OK", 1800)
+        run("gcc -O2 -o hello /out/ports/srvros/gcc/probe.c")
+        run("./hello", b"GCC_NATIVE_42")
+        run("srvr build app Sketch gcc" if gcc else "srvr build app Sketch", b"Sketch.app")
         if catalog:
             check_tools(run)
         else:
             run("srvrports check gcc", b"checked gcc")
-        run("srvr build app Sketch", b"Sketch.app")
-        run("gcc -O2 -o hello /out/ports/srvros/gcc/probe.c")
-        run("./hello", b"GCC_NATIVE_42")
         run("echo developer-persisted > marker")
         if kernel:
             first = run("srvr build kernel clean", b"kernel cache saved", 1200)
@@ -121,6 +125,8 @@ def exercise(disk, logs, kvm, kernel, catalog):
 
     def reopen(run, output):
         run("cat marker", b"developer-persisted")
+        if gcc:
+            run("g++ -dumpfullversion", b"14.4.0")
         run("./hello", b"GCC_NATIVE_42")
         if kernel:
             warm = run("srvr build kernel", f"compiled=0 reused={count}".encode(), 600)
@@ -149,11 +155,12 @@ if __name__ == "__main__":
     parser.add_argument("--kvm", action="store_true")
     parser.add_argument("--kernel", action="store_true")
     parser.add_argument("--catalog", action="store_true")
+    parser.add_argument("--gcc", action="store_true", help="test the persistent GCC 14 profile")
     args = parser.parse_args()
     if not args.image.is_file():
         parser.error("expected a regular developer image")
     args.logs.mkdir(parents=True)
     copy = args.logs.resolve()/"test.img"
     shutil.copyfile(args.image, copy)
-    exercise(copy, args.logs, args.kvm, args.kernel, args.catalog)
+    exercise(copy, args.logs, args.kvm, args.kernel, args.catalog, args.gcc)
     print("Developer USB cold boots passed", flush=True)

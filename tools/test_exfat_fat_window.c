@@ -4,6 +4,7 @@
 #include <string.h>
 #define SRVROS_EXFAT_HOST_TEST
 #include "../kernel/src/fs/exfat.c"
+#include "exfat_no_heap.h"
 static uint8_t disk[34*1024*1024],out[16384];
 static unsigned reads,fat_reads,writes;static uint64_t last_offset,last_bytes,prefix_bytes;
 static bool read_fail,write_fail,reenter;

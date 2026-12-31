@@ -19,6 +19,9 @@ enum rh_failure { RH_OK,
 #ifdef SRVROS_PRO112_MOTION
                   DRAW_STOP, SECOND_STALE, MID_COUNT, LATE_SECOND,
 #endif
+#ifdef SRVROS_PRO112_INTERACTIVE
+                  RESUME_TIMEOUT,
+#endif
                   FINAL_DRIFT };
 static enum rh_failure fail;
 static unsigned writes,posts;
@@ -45,7 +48,7 @@ bool pro112_pinned(uint64_t base,uint64_t ticket) {
 }
 bool pro112_pin_flush(uint64_t base,uint64_t ticket) { return pro112_pinned(base,ticket); }
 static uint32_t rh112_read(unsigned n) {
-    assert(n<=WORDS112+1 && requests==1 && disables==1);
+    assert(n<=WORDS112+1 && (requests&1) && disables==1);
     bool wrong=(fail==BEFORE && !writes && n==LIVE) || (fail==GUARD && n==0) ||
         (fail==BOUND && posts==1 && n==WORDS112) || (fail==AFTER && posts==2 && n==1);
 #ifdef SRVROS_PRO112_FLIP
@@ -59,7 +62,7 @@ static uint32_t rh112_read(unsigned n) {
     return live_table[SLOT112-1+n]^wrong;
 }
 static void rh112_store(unsigned k,uint32_t word) {
-    assert(requests==1 && disables==1 && park112.verified==2 && k<WORDS112);
+    assert((requests&1) && disables==1 && park112.verified==2 && k<WORDS112);
     assert(slot[COUNT(pages)+11+k/1024]==BASE+0x250000+4096*(k/1024));
     assert(writes<2*RAM112_PAGES);
     unsigned page=writes<RAM112_PAGES ? writes : 2*RAM112_PAGES-1-writes;
@@ -151,6 +154,9 @@ static void wake_test112(void) {
     assert(pro112_bind_begin(0x800000,1));
     for (fail=RH_OK;fail<=FINAL_DRIFT;fail++) {
         reset_park();
+#ifdef SRVROS_PRO112_INTERACTIVE
+        lose_resume=fail==RESUME_TIMEOUT;
+#endif
 #ifdef SRVROS_PRO112_LIVE
         memset(&live112,0,sizeof(live112));
 #endif
@@ -185,6 +191,13 @@ static void wake_test112(void) {
             assert(!memcmp(live_table,entries112,sizeof(live_table)));
             continue;
         }
+#ifdef SRVROS_PRO112_INTERACTIVE
+        if (fail==RESUME_TIMEOUT) {
+            assert(!clean && live112.uncertain && !rh112.restored && !live112.retired);
+            assert(requests==3 && fp112.latches==3 && fp112.arms==3);
+            continue;
+        }
+#endif
         if (fail==LOST_TOKEN) {
             assert(!clean && !rh112.restored && fp112.latches==1);
             continue;
@@ -240,7 +253,14 @@ static void wake_test112(void) {
             assert(fp112.last[0]-fp112.latch[0]==300 && fp112.last[1]-fp112.latch[1]==3);
 #endif
             assert(rh112.done && rh112.tables==2 && rh112.checks==3 && posts==2 && writes==2*RAM112_PAGES);
-            assert(disables==1 && requests==2 && !memcmp(live_table,entries112,sizeof(live_table)));
+#ifdef SRVROS_PRO112_INTERACTIVE
+            assert(live112.intervals==3 && live112.gaps==307 && live112.off_us>=163000000);
+            assert(live112.rc6_ticks>=81000000 && live112.rc6_invalid==2);
+            assert(live112.idle==GT112_HELD && !live112.off_at && requests==616);
+#else
+            assert(requests==2);
+#endif
+            assert(disables==1 && !memcmp(live_table,entries112,sizeof(live_table)));
             for (unsigned i=0;i<COUNT(slot);i++) assert(!slot[i]);
         } else if (fail<BEFORE) assert(!requests && !disables && !writes);
         else {

@@ -15,34 +15,55 @@ static inline bool desk_dim_battery(const struct srv_battery_status *s,uint64_t 
 struct desk_dim_timer {
     uint64_t since,last,retry,shortest_us;
     unsigned dims,input_restores;
-    bool dimmed,refused;
+    bool dimmed,refused,early,early_refused;
 };
 
 /* Count only uninterrupted idle time on fresh battery power. A failed
  * optional dim is not retried until activity or a change of power. */
-static inline void desk_dim_tick(struct desk_dim_timer *d,const struct srv_battery_status *s,
-    uint64_t now,uint64_t input,bool exiting,bool (*change)(bool))
+static inline void desk_idle_tick(struct desk_dim_timer *d,const struct srv_battery_status *s,
+    uint64_t now,uint64_t input,bool exiting,bool (*change)(bool),bool (*begin)(void))
 {
     bool eligible=!exiting && now>=d->last && input<=now && desk_dim_battery(s,now);
     d->last=now;
     bool activity=eligible && input>d->since;
     if (!eligible || !d->since || activity) {
         d->since=eligible?now:0;
-        d->refused=false;
+        d->refused=d->early_refused=false;
     }
     bool dim=d->since && now-d->since>=60000000;
     if (d->retry && now<d->retry && d->retry-now<=1000000) return;
     d->retry=0;
-    if (dim==d->dimmed || (dim && d->refused)) return;
+    /* Both stages share one clock and one restore. A provider without
+     * early idle still gets its ordinary one-minute dim request. */
+    if (!dim && !d->dimmed) {
+        if (d->since && now-d->since>=15000000) {
+            if (begin && !d->early && !d->early_refused) {
+                d->early=begin();
+                d->early_refused=!d->early;
+            }
+            return;
+        }
+        if (!d->early) return;
+    }
+    if (dim && (d->dimmed || d->refused)) return;
     if (change(dim)) {
         if (dim) {
             uint64_t idle=now-d->since;
             if (!d->dims || idle<d->shortest_us) d->shortest_us=idle;
             ++d->dims;
-        } else if (activity) ++d->input_restores;
+        } else {
+            if (activity && d->dimmed) ++d->input_restores;
+            d->early=false;
+        }
         d->dimmed=dim;
     } else if (dim) d->refused=true;
     else d->retry=now+1000000;
+}
+
+static inline void desk_dim_tick(struct desk_dim_timer *d,const struct srv_battery_status *s,
+    uint64_t now,uint64_t input,bool exiting,bool (*change)(bool))
+{
+    desk_idle_tick(d,s,now,input,exiting,change,0);
 }
 
 /* Discharge trial only. The desktop owns the two changes, never the

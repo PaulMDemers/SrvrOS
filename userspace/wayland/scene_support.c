@@ -64,7 +64,22 @@ static void focus_changed(AtkObject *object, const char *state, gboolean set, gp
     g_object_unref(states);
 }
 
+/* A 1x1 GIF with a two-entry palette and pixel index zero. Exercise the
+ * static loader without installing an external module cache. */
+static gboolean check_gif(void) {
+    static const guint8 gif[] = {
+        'G','I','F','8','9','a', 1,0,1,0, 0x80,0,0,
+        0x23,0x34,0x45, 0,0,0,
+        0x2c, 0,0,0,0, 1,0,1,0, 0, 2,2,0x44,1,0,0x3b
+    };
+    g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_data(gif, sizeof(gif), NULL);
+    g_autoptr(GdkPixbuf) image = gdk_pixbuf_new_from_stream(stream, NULL, NULL);
+    return image && gdk_pixbuf_get_width(image)==1 && gdk_pixbuf_get_height(image)==1 &&
+           !memcmp(gdk_pixbuf_read_pixels(image), gif+13, 3);
+}
+
 void scene_init(void) {
+    fprintf(stderr, "wldemo: GIF pixel %s\n", check_gif() ? "verified" : "FAIL");
     scene = g_object_new(lake_image_get_type(), NULL);
     g_signal_connect(scene, "notify", G_CALLBACK(changed), NULL);
     g_signal_connect(scene, "state-change::focused", G_CALLBACK(focus_changed), NULL);

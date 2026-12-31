@@ -67,7 +67,7 @@ static void positioner(Client *c, Resource *r, uint32_t id) {
     wl_resource_set_implementation(pos, &impl, p, position_free);
 }
 
-static int place_axis(const struct positioner *p, int vertical, int origin, int extent) {
+static int place_axis(const struct positioner *p, int vertical, int origin, int extent, uint32_t *configured) {
     /* Anchor and gravity share the same enumeration. */
     static const int direction[2][9] = {
         {0, 0, 0, -1, 1, -1, -1, 1, 1},
@@ -83,6 +83,18 @@ static int place_axis(const struct positioner *p, int vertical, int origin, int 
         int64_t flip = start + length * (1 - anchor) / 2 - offset - size * (1 + gravity) / 2;
         if (flip >= 0 && flip + size <= extent) at = flip;
     }
+    /* Prefer a complete flip, then sliding, then resizing. Constrain the
+     * remaining result to the native canvas even for extreme offsets. */
+    if (p->constraints & (XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X << vertical)) {
+        if (at + size > extent) at = extent - size;
+        if (at < 0) at = 0;
+    }
+    if (extent > 0 && (p->constraints & (XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_X << vertical))) {
+        if (at < 0 && at + size > 0) { size += at; at = 0; }
+        if (at >= 0 && at < extent && at + size > extent) size = extent - at;
+        if (size > extent) size = extent;
+    }
+    *configured = (uint32_t)size;
     if (at + size > extent) at = extent - size;
     return at < 0 ? 0 : (int)at;
 }

@@ -31,6 +31,9 @@ struct slot {
     uint64_t stack_top;
     uint64_t c3_mode, armed, done, deep_count, early, tsc_delta, c3_delta;
     uint64_t config_before, config_after, c3_cap;
+#ifdef SRVROS_PRO112_PEERS
+    uint64_t original, reduced, restored, final, owned, misc, shadow, c7_delta;
+#endif
 #ifdef SRVROS_AIR71_DEPTH
     uint64_t c6_delta, hint;
 #ifdef SRVROS_AIR71_C7S

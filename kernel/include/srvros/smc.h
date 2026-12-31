@@ -70,6 +70,12 @@ bool smc_pro121_power_init(bool read_light, bool keyboard);
 /* Read-only MSLD probe. The shared Pro8,1 worker must yield before a read. */
 bool smc_lid_probe_start(void);
 bool smc_lid_probe_read(uint8_t *closed);
+/* CPU0, IRQs masked. Request or consume one Pro11,2 worker sample.
+ * Lid returns 0 open, 1 closed, -2 busy, -1 unavailable. */
+int smc_pro112_lid(void);
+/* Synchronous reads only while the scheduler and SMC worker are parked. */
+int smc_pro112_lid_parked(void);
+bool smc_pro112_keyboard_sleep(bool dark);
 struct battery_service_status;
 void smc_battery_status(struct battery_service_status *);
 bool smc_quiesce(void); /* Stop admitting reads and drain any in-flight transaction. */

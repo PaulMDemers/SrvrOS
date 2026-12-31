@@ -47,7 +47,7 @@ static void wallpaper_removal_order(void) {
     s.preferences.value.image_wallpaper=DESK_WALLPAPER_CUSTOM_FIRST;
     s.preferences.writable=1;s.preferences.status=DESK_PREF_SAVED;
     struct desk_packet p=desk_packet_new(DESK_WALLPAPER_REMOVE);p.serial=12;p.value=DESK_WALLPAPER_CUSTOM_FIRST;
-    const struct desk_wallpaper_file file={7,600,30};memcpy(p.text,&file,sizeof(file));
+    const struct desk_wallpaper_file file={7,600,30,12};memcpy(p.text,&file,sizeof(file));
     wallpaper_removal_start(&s,0,&p,1);
     assert(wallpaper_checks==1 && s.wallpaper_removal.phase==WALLPAPER_REMOVAL_CHECK);
     wallpaper_completed=1;wallpaper_removal_tick(&s,2);
@@ -263,7 +263,16 @@ static uint64_t sent_serials[128],sent_windows[128];
 static int send_allow=-1;
 static long execute_result=-1;
 static char executed_path[160],executed_role[32],executed_argument[160];
+static struct desk_file_identity launched_identity;
+static uint64_t launch_device=19;
+long srv_stat(const char *path,struct srv_stat *st) {
+    assert(*path=='/');*st=(struct srv_stat){.device=launch_device,.inode=57};return 0;
+}
 long srv_exec(const struct srv_exec_request *request) {
+    launched_identity=(struct desk_file_identity){0};
+    if(request->envp)for(unsigned i=0;request->envp[i];i++)
+        if(!strncmp(request->envp[i],DESK_DOCUMENT_ID_ENV "=",sizeof(DESK_DOCUMENT_ID_ENV)))
+            assert(!desk_identity_parse(request->envp[i]+sizeof(DESK_DOCUMENT_ID_ENV),&launched_identity));
     snprintf(executed_path,sizeof(executed_path),"%s",request->path);
     snprintf(executed_role,sizeof(executed_role),"%s",request->argv[1]);
     snprintf(executed_argument,sizeof(executed_argument),"%s",request->argv[2]);return execute_result;
@@ -280,6 +289,47 @@ long srv_wait(uint64_t pid,uint64_t *status,uint64_t flags) {
         assert(terminal_snapshot && pid==42);worker_reaps++;*status=0;return 42;
     }
     *status=waited_status;return !alive?(reaped?-1:(long)pid):0;
+}
+static void pro112_wifi_startup(void) {
+    static struct lifecycle_worker jobs;
+    static struct session s;
+    s.worker=&jobs;s.pro112_home=true;s.scene.apps=1;s.scene.focus=-1;
+    desk_damage_init(&s.damage,1440,900);desk_menu_init(&s.scene.menu);
+    strcpy(s.scene.clock,"12:34");
+    struct desk_rect w=desktop_wifi_rect(1440,s.scene.clock);
+    wifi_mock=(struct srv_wifi_snapshot){.owner=1,.adapter="Broadcom BCM4360",.flags=SRV_WIFI_SCANNING};
+    wifi_update(&s);
+    assert(global_click(&s,w.x+8,17) && global_click(&s,w.x+8,17));
+    assert(s.wifi_requested && !s.launch_requests && !strcmp(s.scene.wifi,"Opening…"));
+    s.retina_wifi=s.retina_wifi_prompt=true;
+    wifi_update(&s);
+    wifi_mock.flags=SRV_WIFI_READY|SRV_WIFI_PROFILES|SRV_WIFI_CONNECTING;
+    wifi_update(&s);
+    assert(!s.launch_requests && !s.pro112_ready && s.retina_wifi_prompt);
+    wifi_mock.flags=SRV_WIFI_READY|SRV_WIFI_PROFILES|SRV_WIFI_CONNECTED;
+    s.gateway_started=true;s.gateway_pid=42;
+    alive=1;
+    wifi_update(&s);
+    assert(!s.launch_requests && !s.pro112_ready && !s.retina_wifi_prompt);
+    alive=0;
+    wifi_update(&s);
+    assert(!s.gateway_pid && s.launch_requests==1 && s.pro112_ready && !s.wifi_requested);
+    assert(jobs.launch[0].application==DESK_APP_SETTINGS && !strcmp(jobs.launch[0].path,"--wifi"));
+    assert(global_click(&s,w.x+8,17));
+    wifi_update(&s);
+    assert(s.launch_requests==1);
+    wifi_mock.flags=SRV_WIFI_DISCONNECTING;
+    wifi_update(&s);
+    assert(s.pro112_ready); /* Keep polling during the lid disconnect. */
+    life_publish(&jobs.launch[0].state,LIFE_IDLE);
+    s.retina_wifi_prompt=true;
+    wifi_mock.flags=SRV_WIFI_READY|SRV_WIFI_PROFILES|SRV_WIFI_FAILED;
+    assert(global_click(&s,w.x+8,17));
+    wifi_update(&s);
+    assert(s.launch_requests==2 && !s.wifi_requested && !s.retina_wifi_prompt);
+    alive=1;
+    wifi_mock=(struct srv_wifi_snapshot){0};
+    puts("PASS Pro11,2 early Wi-Fi click, autojoin, gateway and single Settings launch");
 }
 static void asynchronous_client_termination(void) {
     struct lifecycle_worker w={0};struct session s={.worker=&w};
@@ -333,8 +383,18 @@ int desk_send(uint64_t target,const struct desk_packet *p) {
     }
     assert(sends<128);sent_windows[sends]=p->window;sent_serials[sends]=p->serial;sent_values[sends]=p->value;sent[sends++]=p->type; return 0;
 }
+static unsigned patch_scale,patch_value;
 int gui_surface_copy(uint64_t id,uint64_t x,uint64_t y,uint64_t w,uint64_t h,uint32_t *p,uint64_t stride) {
-    assert(id==7 && !x && !y && stride==w);
+    assert(id==7 && stride==w);
+    if(patch_scale) {
+        assert(x==3*patch_scale && y==4*patch_scale && w==5*patch_scale && h==6*patch_scale);
+        for(uint64_t i=0;i<w*h;i++) {
+            p[i]=patch_value;
+            if(copy_failure && i==w*h/2)return -1;
+        }
+        return 0;
+    }
+    assert(!x && !y);
     for (uint64_t i=0;i<w*h/2;i++) p[i]=0x123456;
     if (copy_failure) return -1;
     for (uint64_t i=w*h/2;i<w*h;i++) p[i]=0x123456;
@@ -563,6 +623,29 @@ static void pointer_cancel_keeps_keyboard(void) {
     assert(sent_serials[1]==91 && sent_serials[2]==92);
     sends=0;now=1;
 }
+static void pro112_battery_ui(void) {
+    static struct session s;
+    s.pro112_home=true;
+    desk_damage_init(&s.damage,1440,900);
+    battery_mock=(struct srv_battery_status){.size=sizeof(battery_mock),.version=SRV_BATTERY_VERSION,
+        .state=SRV_BATTERY_ACTIVE,.flags=SRV_BATTERY_VALID|SRV_BATTERY_FRESH,
+        .valid=SRV_BATTERY_SOC_VALID|SRV_BATTERY_CURRENT_VALID|SRV_BATTERY_VOLTAGE_VALID|SRV_BATTERY_CAPACITY_VALID,
+        .epoch=1,.soc=75,.voltage_uv=12000000,.current_ua=-1500000,
+        .capacity_unit=SRV_BATTERY_CAPACITY_UAH,.remaining_capacity=5400000,.full_capacity=7200000};
+    for(unsigned i=1;i<=11;i++) {
+        battery_mock.sampled_us=i*1000000ull;
+        battery_mock.generation=i;
+        battery_update(&s,1);
+        if(i==1)assert(!strcmp(s.scene.battery,"75% 18.0 W"));
+    }
+    assert(!strcmp(s.scene.battery,"75% ~3h36m") && s.estimate_samples==1);
+    battery_mock.flags|=SRV_BATTERY_AC_PRESENT;
+    battery_update(&s,1);
+    assert(!strcmp(s.scene.battery,"AC · 75%") && !s.runtime.mw && !s.runtime.minutes);
+    battery_mock=(struct srv_battery_status){0};
+    puts("PASS Pro11,2 battery watts, runtime estimate and AC reset");
+}
+
 static void battery_ui_notifications(void) {
     static struct session s;
     cache_free(&s);memset(&s,0,sizeof(s));assert(srv_profile_session_init(&s.profile,DESK_RAM_HOME,NULL));s.scene.apps=1;s.scene.focus=-1;
@@ -756,6 +839,154 @@ static void output_view_tests(void) {
     assert(view_count==2 && delivered_view.x==701 && s.clients[0].generation==1);
     forget(&s,0);
 }
+static void commit_damage_tests(void) {
+    for(unsigned scale=1;scale<=2;scale++) {
+        struct session s={.scene={.focus=-1},.children={42},.scale=scale};
+        assert(srv_profile_session_init(&s.profile,DESK_RAM_HOME,NULL));
+        alive=1;queue_full=copy_failure=sends=0;send_allow=-1;
+        desk_damage_init(&s.damage,1280,800);
+        struct desk_packet p=desk_packet_new(DESK_OPEN);p.width=400;p.height=280;
+        incoming(&s,42,&p);service(&s);
+        struct desktop_window *w=&s.scene.windows[0];
+        struct desk_rect body=desktop_body(w->frame);
+        p=desk_packet_new(DESK_COMMIT);p.generation=1;p.surface=7;p.value=scale;
+        p.width=400;p.height=280;
+        struct desk_commit_rect r={DESK_COMMIT_RECT_V1,3,4,5,6};
+        for(unsigned pass=0;pass<4;pass++) {
+            /* First frame and overflow both force complete copies. */
+            if(pass==1)r.width=UINT32_MAX;
+            else r.width=5;
+            memcpy(p.text,&r,sizeof(r));
+            const uint32_t *before=w->pixels;
+            patch_scale=pass>=2?scale:0;
+            patch_value=pass==2?0xabcdef:0x101010;
+            copy_failure=pass==3;p.serial++;s.damage.count=0;
+            incoming(&s,42,&p);
+            if(pass<2)assert(w->pixels && w->pixels!=before);
+            else {
+                assert(w->pixels==before);
+                if(pass==2) {
+                    struct desk_rect clip=s.damage.rects[0];
+                    assert(s.damage.count==1 && clip.x==body.x+3 && clip.y==body.y+4 && clip.w==5 && clip.h==6);
+                } else assert(s.clients[0].closing);
+                for(unsigned y=0;y<280*scale;y++)for(unsigned x=0;x<400*scale;x++) {
+                    int changed=x>=3*scale && x<8*scale && y>=4*scale && y<10*scale;
+                    assert(before[y*400*scale+x]==(changed?0xabcdef:0x123456));
+                }
+            }
+            service(&s);
+        }
+        patch_scale=copy_failure=0;forget(&s,0);cache_free(&s);
+    }
+    puts("desktop-damage: PASS bounds, scaled cache patches and failed copy isolation");
+}
+
+static void pointer_image_tests(void) {
+    struct session s={.scene={.focus=-1},.children={42}};
+    desk_damage_init(&s.damage,800,600);
+    int before=allocations-frees;
+    struct client *c=&s.clients[0];
+    c->pid=42;c->window=1;c->generation=3;c->report_state=1;
+    struct desk_packet p=desk_packet_new(DESK_WINDOW_REQUEST);
+    p.width=DESK_WINDOW_BITMAP;p.value=DESK_SHAPE_BITMAP;
+    p.generation=3;p.serial=10;p.x=-2;p.y=-3;
+    struct desk_pointer_chunk block={.width=7,.height=3,.pixels={0xff204060}};
+    memcpy(p.text,&block,sizeof(block));
+    incoming(&s,43,&p);assert(!c->upload.pixels);
+    p.generation=2;incoming(&s,42,&p);assert(!c->upload.pixels);
+    p.generation=3;incoming(&s,42,&p);
+    assert(c->upload.pixels && !c->bitmap.pixels);
+    p.height=19;incoming(&s,42,&p);assert(!c->bitmap.pixels);
+    p.height=20;p.serial=11;incoming(&s,42,&p);assert(!c->bitmap.pixels);
+    p.serial=10;incoming(&s,42,&p);
+    assert(!c->upload.pixels && c->bitmap.pixels && c->bitmap.pixels[20]==block.pixels[0]);
+    assert(c->pointer_shape==DESK_SHAPE_BITMAP && c->bitmap.x==-2 && c->bitmap.y==-3);
+    s.scene.pointer_image=&c->bitmap;
+    p.serial=12;p.height=0;p.value=DESK_SHAPE_DRAG;
+    incoming(&s,42,&p);assert(c->upload.pixels && c->bitmap.pixels && c->pointer_shape==DESK_SHAPE_BITMAP);
+    p.width=DESK_WINDOW_CURSOR;p.value=DESK_SHAPE_ARROW;incoming(&s,42,&p);
+    assert(!s.scene.pointer_image && !c->bitmap.pixels && !c->upload.pixels);
+    p.width=DESK_WINDOW_BITMAP;p.value=DESK_SHAPE_BITMAP;
+    block.width=DESK_BITMAP_LIMIT+1;memcpy(p.text,&block,sizeof(block));
+    incoming(&s,42,&p);assert(!c->upload.pixels);
+    block.width=7;memcpy(p.text,&block,sizeof(block));
+    incoming(&s,42,&p);assert(c->upload.pixels);
+    forget(&s,0);assert(allocations-frees==before);
+    puts("desktop-pointer: PASS sender, generation, atomic upload, replacement and retirement");
+}
+
+static void nested_window_tests(void) {
+    struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
+    alive=1;queue_full=0;send_allow=-1;sends=0;
+    desk_damage_init(&s.damage,1280,800);
+    struct desk_packet q=desk_packet_new(DESK_OPEN);
+    q.value=DESK_OPEN_CONNECTION|DESK_OPEN_WINDOW_STATE;q.width=400;q.height=280;
+    for(int n=0;n<3;n++) {
+        q.window=n+1;q.generation=n;
+        incoming(&s,42,&q);service(&s);
+        assert(s.clients[n].pid==42 && s.scene.focus==n && window_root(&s,n)==0);
+        q.value|=DESK_OPEN_MODAL;
+    }
+    q.window=4;q.generation=3;
+    incoming(&s,42,&q);service(&s);
+    assert(!s.clients[3].pid);
+    minimize(&s,2);assert(s.scene.focus<0);
+    for(int n=0;n<3;n++)assert(s.scene.windows[n].minimized);
+    focus(&s,0);assert(s.scene.focus==2);
+    for(int n=0;n<3;n++)assert(!s.scene.windows[n].minimized);
+    forget(&s,2);assert(s.scene.focus==1);
+    forget(&s,1);assert(s.scene.focus==0);
+    forget(&s,0);
+}
+
+static void window_state_tests(void) {
+    struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
+    alive=1;queue_full=0;send_allow=-1;sends=0;
+    desk_damage_init(&s.damage,1280,800);
+    struct desk_packet q=desk_packet_new(DESK_OPEN);
+    q.value=DESK_OPEN_CONNECTION|DESK_OPEN_WINDOW_STATE;q.width=400;q.height=280;
+    q.surface=DESK_WINDOW_MAXIMIZED;
+    incoming(&s,42,&q);service(&s);
+    struct desktop_window *w=&s.scene.windows[0];
+    struct client *c=&s.clients[0];
+    assert(w->maximized==DESK_WINDOW_MAXIMIZED && w->restore.w==402 && w->restore.h==325);
+    assert(sent[1]==DESK_CONFIGURE && sent_serials[1]==DESK_WINDOW_MAXIMIZED);
+    struct desk_rect placed=w->frame,normal=w->restore;
+    w->visible=1;c->awaiting=0;
+    q=desk_packet_new(DESK_WINDOW_REQUEST);
+    q.width=q.value=DESK_WINDOW_FULLSCREEN;
+    incoming(&s,43,&q);assert(w->maximized==DESK_WINDOW_MAXIMIZED);
+    incoming(&s,42,&q);
+    assert(w->maximized==(DESK_WINDOW_FULLSCREEN|DESK_WINDOW_MAXIMIZED));
+    struct desk_rect body=desktop_body(w->frame);
+    assert(!body.x && !body.y && body.w==1280 && body.h==800);
+    assert(desktop_fullscreen_at(&s.scene,0,0) && hit(&s,1279,799)==0);
+    assert(!global_click(&s,640,780));
+    uint64_t generation=c->generation;
+    incoming(&s,42,&q);assert(generation==c->generation);
+    q.value=0;incoming(&s,42,&q);
+    assert(!memcmp(&w->frame,&placed,sizeof(placed)) && w->maximized==DESK_WINDOW_MAXIMIZED);
+    q.width=DESK_WINDOW_MAXIMIZED;incoming(&s,42,&q);
+    assert(!w->maximized && !memcmp(&w->frame,&normal,sizeof(normal)));
+    service(&s);c->awaiting=0;
+    s.pointer_buttons=MOUSE_LEFT;
+    pointer_at(&s,120,160,MOUSE_LEFT,1);
+    assert(c->press_serial);
+    q.width=0;q.height=10;q.serial=c->press_serial+1;q.generation=c->generation;
+    incoming(&s,42,&q);assert(!s.requested_edges);
+    q.serial=c->press_serial;q.height=7;
+    incoming(&s,42,&q);assert(!s.requested_edges);
+    q.height=10;incoming(&s,42,&q);
+    assert(s.requested_edges==(DESKTOP_RESIZE_RIGHT|DESKTOP_RESIZE_BOTTOM));
+    s.requested_edges=0;incoming(&s,42,&q);assert(!s.requested_edges);
+    pointer_cancel(&s);
+    q=desk_packet_new(DESK_WINDOW_REQUEST);
+    q.width=q.value=DESK_WINDOW_MINIMIZE;
+    incoming(&s,42,&q);assert(w->minimized && s.scene.focus<0);
+    focus(&s,0);assert(!w->minimized);
+    forget(&s,0);
+}
+
 static void toolkit_launcher(void) {
     static struct lifecycle_worker worker;
     struct session s={.scene={.focus=-1,.apps=1},.worker=&worker};
@@ -763,6 +994,9 @@ static void toolkit_launcher(void) {
     launcher_catalog(&s);
     assert(s.scene.launcher.count==DESK_APP_COUNT);
     s.toolkit_mask=3;
+    launcher_catalog(&s);
+    assert(s.scene.launcher.count==DESK_APP_COUNT+2);
+    s.toolkit_mask=7;
     s.bundle_catalog.count=SRV_BUNDLE_PROFILE_MAX;
     for(unsigned i=0;i<SRV_BUNDLE_PROFILE_MAX;i++) {
         snprintf(s.bundle_catalog.items[i].id,SRV_BUNDLE_ID,"org.example.app%u",i);
@@ -780,11 +1014,20 @@ static void toolkit_launcher(void) {
     assert(life_state(&worker.launch[0].state)==LIFE_QUEUED);
     assert(!strcmp(worker.launch[0].bundle,"/fat/apps/GtkEditor.app"));
     const struct document_handler qt={.id="srvros.qteditor"};
-    open_with_handler(&s,&qt,"/fat/home/Notes sample.TXT",DESK_APP_TEXT);
+    open_with_handler(&s,&qt,"/fat/home/Notes sample.TXT",DESK_APP_TEXT,(struct desk_file_identity){0});
     assert(life_state(&worker.launch[1].state)==LIFE_QUEUED);
     assert(!strcmp(worker.launch[1].bundle,"/fat/apps/QtEditor.app"));
     assert(!strcmp(worker.launch[1].path,"/fat/home/Notes sample.TXT"));
     assert(worker.launch[1].document_fallback==DESK_APP_TEXT);
+    assert(!strcmp(s.scene.launcher.items[DESK_APP_COUNT+2].label,"Image Viewer"));
+    launcher_result(&s,(struct desk_palette_result){.id=bundle_launcher_id("srvros.imageviewer")});
+    assert(!strcmp(worker.launch[2].bundle,"/fat/apps/ImageViewer.app"));
+    const struct document_handler viewer={.id="srvros.imageviewer"};
+    open_with_handler(&s,&viewer,"/fat/home/Sample.PNG",DESK_APP_PREVIEW,(struct desk_file_identity){0});
+    assert(!strcmp(worker.launch[3].bundle,"/fat/apps/ImageViewer.app"));
+    assert(!strcmp(worker.launch[3].path,"/fat/home/Sample.PNG"));
+    assert(worker.launch[3].document_fallback==DESK_APP_PREVIEW);
+    assert(!toolkit_by_id(viewer.id)->text_drop);
     s.toolkit_mask=0;
     launcher_catalog(&s);
     assert(s.scene.launcher.count==DESK_APP_COUNT+SRV_BUNDLE_PROFILE_MAX);
@@ -1074,11 +1317,53 @@ static void route_from_files(struct session *s,const char *path) {
     size_t length=strlen(path)+1;
     for(size_t offset=0;offset<length;) {
         struct desk_packet p=desk_packet_new(DESK_LAUNCH);p.window=2;p.value=DESK_APP_TEXT;
+        desk_handoff_set(&p,(struct desk_file_identity){19,57});
         size_t n=length-offset>sizeof(p.text)?sizeof(p.text):length-offset;
         p.serial=offset;p.height=n;p.width=offset+n==length;
         memcpy(p.text,path+offset,n);incoming(s,42,&p);offset+=n;
     }
 }
+static void text_drop_routing(void) {
+    struct session *s=route_fixture();
+    s->scene.focus=1;
+    s->clients[0].pid=s->children[0]=77;s->children[1]=42;
+    s->scene.windows[0].frame.x=620;
+    for(int i=0;i<2;i++) {
+        s->scene.windows[i].application=0;
+        s->child_editor[i]=i+1;
+        strcpy(s->child_extensions[i]," txt ");
+    }
+    struct desk_packet packet=desk_packet_new(DESK_TEXT_DROP);
+    packet.window=2;packet.width=90;packet.value=DESK_DROP_MOVE;
+    memset(packet.text,'a',sizeof(packet.text));
+    s->modifiers=SRV_KEY_SHIFT;
+    struct client *dest=&s->clients[0];
+    for(int attempt=0;attempt<4;attempt++) {
+        pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,200,0,0);
+        assert(s->drop.source==2 && s->drop.target==1 && s->drop.action==DESK_DROP_MOVE);
+        packet.serial=s->drop.serial;packet.height=0;
+        incoming(s,42,&packet);
+        assert(!dest->input_count);
+        packet.height=attempt==0?87:88;
+        if(attempt==1)packet.text[0]=(char)0xff;
+        if(attempt==2)dest->identity++;
+        incoming(s,42,&packet);
+        if(attempt==2)dest->identity--;
+        packet.text[0]='a';
+        if(attempt!=3)assert(!dest->input_count);
+    }
+    assert(dest->input_count==2 && dest->input[1].height==88);
+    assert(dest->input[0].x==79 && dest->input[0].y==96);
+    struct desk_packet ack=desk_packet_new(DESK_TEXT_DROP);
+    ack.value=DESK_DROP_MOVE;ack.serial=packet.serial;ack.window=2;
+    incoming(s,42,&ack);assert(s->drop.source && s->scene.focus==1);
+    ack.window=1;incoming(s,77,&ack);
+    assert(!s->drop.source && s->scene.focus==0);
+    unsigned count=s->clients[1].input_count;
+    incoming(s,77,&ack);assert(count==s->clients[1].input_count);
+    puts("text-drop: PASS validated chunks, destination coordinates, authenticated completion and replay");
+}
+
 static void editor_drop_routing(void) {
     struct session *s=route_fixture();
     s->scene.focus=1;
@@ -1115,7 +1400,26 @@ static void editor_drop_routing(void) {
     assert(!s->drop.source && !s->scene.focus);
     s->clients[0].open_request=0;s->scene.focus=1;
     incoming(s,42,&path);assert(!s->clients[0].open_request); /* replay */
-    puts("editor-drop: PASS capture, cancellation, hit testing, stale windows, expiry, extensions and single delivery");
+    static struct lifecycle_worker worker;
+    s->worker=&worker;s->child_editor[0]=2;
+    for(unsigned trial=0;trial<4;trial++) {
+        pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,200,0,0);
+        desk_handoff_set(&path,(struct desk_file_identity){19,57});
+        path.value=s->drop.serial|(1u<<DESK_DROP_SHIFT);
+        strcpy(path.text,"/fat/notes.TXT");incoming(s,42,&path);
+        assert(!s->clients[0].open_request && worker.launch[0].state==LIFE_IDLE);
+        if(trial==3)desk_handoff_set(&path,(struct desk_file_identity){20,57});
+        if(trial!=0)path.value=s->drop.serial;
+        if(trial!=1)strcpy(path.text,trial==2?"/fat/other.bin":"/fat/other.txt");
+        incoming(s,42,&path);
+        if(trial!=3)assert(!s->clients[0].open_request && !s->drop.source && worker.launch[0].state==LIFE_IDLE);
+    }
+    assert(s->clients[0].open_request && !strcmp(s->clients[0].open_path,"/fat/notes.TXT"));
+    assert(worker.launch[0].state==LIFE_QUEUED && !strcmp(worker.launch[0].path,"/fat/other.txt"));
+    assert(!strcmp(worker.launch[0].bundle,"/fat/apps/QtEditor.app"));
+    assert(s->clients[0].open_identity.device==19 && s->clients[0].open_identity.inode==57);
+    assert(worker.launch[0].identity.device==20 && worker.launch[0].identity.inode==57);
+    puts("editor-drop: PASS capture, cancellation, targeting, expiry, replay and validated file batches");
 }
 static void document_routing_failures(void) {
     struct session *s=route_fixture();
@@ -1128,13 +1432,14 @@ static void document_routing_failures(void) {
     for(unsigned n=0;n<c->input_count;n++) {
         const struct desk_packet *p=&c->input[(c->input_head+n)%DESK_INPUT_QUEUE];
         assert(p->type==DESK_OPEN_DOCUMENT && p->window==1 && p->input_serial==request);
+        assert(desk_handoff_get(p).device==19 && desk_handoff_get(p).inode==57);
         assert(p->serial==length && p->width==(n+1==c->input_count));
         assert(p->height && p->height<=sizeof(p->text));
         memcpy(assembled+length,p->text,p->height);length+=p->height;
     }
     assert(length==sizeof(path) && !memcmp(assembled,path,sizeof(path)));
     strcpy(path,"/changed-after-send");assert(strcmp(c->open_path,path));
-    assert(!route_document(s,DESK_APP_TEXT,"/second.txt") && c->open_request==request);
+    assert(!route_document(s,DESK_APP_TEXT,"/second.txt",(struct desk_file_identity){0}) && c->open_request==request);
     struct desk_packet reply=desk_packet_new(DESK_OPEN_DOCUMENT_REPLY);reply.serial=request;
     incoming(s,777,&reply);assert(c->open_request==request); /* Different owner. */
     reply.window=2;incoming(s,42,&reply);assert(c->open_request==request); /* Same-PID sibling. */
@@ -1149,20 +1454,33 @@ static void document_routing_failures(void) {
     incoming(s,42,&reply);assert(c->open_request==request && !strcmp(executed_path,"untouched"));
     reply.serial=request;incoming(s,42,&reply);
     assert(!c->open_request && !strcmp(executed_argument,"/refused.txt"));
+    assert(launched_identity.device==19 && launched_identity.inode==57);
     strcpy(executed_path,"untouched");incoming(s,42,&reply);assert(!strcmp(executed_path,"untouched"));
+
+    /* Same inode on a different device must not reach exec on fallback. */
+    s=route_fixture();s->clients[0].service_bits=0;
+    launch_device=20;route_from_files(s,"/changed.txt");launch_device=19;
+    assert(!strcmp(executed_path,"untouched") && !s->clients[0].open_request);
+    struct desk_packet part=desk_packet_new(DESK_LAUNCH);
+    part.value=DESK_APP_TEXT;part.height=1;part.text[0]='/';
+    desk_handoff_set(&part,(struct desk_file_identity){19,57});
+    assert(!launch_segment(&s->clients[1],42,&part));
+    part.serial=1;part.width=1;part.text[0]=0;
+    desk_handoff_set(&part,(struct desk_file_identity){20,57});
+    assert(launch_segment(&s->clients[1],42,&part)<0 && !s->clients[1].launch_length);
 
     /* Queue headroom refuses routing without consuming an ID or closing an
      * existing document. It must not partially enqueue a long path. */
     s=route_fixture();c=&s->clients[0];
     for(unsigned n=0;n<DESK_INPUT_QUEUE-4;n++)queue_input(s,0,desk_packet_new(DESK_KEY));
     unsigned queued=c->input_count;uint64_t serial=s->activation_serial;
-    assert(!route_document(s,DESK_APP_TEXT,"/pressure.txt"));
+    assert(!route_document(s,DESK_APP_TEXT,"/pressure.txt",(struct desk_file_identity){0}));
     assert(c->input_count==queued && !c->open_request && !c->closing && s->activation_serial==serial);
     c->input_count=0;s->activation_serial=UINT64_MAX;
-    assert(!route_document(s,DESK_APP_TEXT,"/exhausted.txt") && !c->open_request);
-    s->activation_serial=0;assert(!route_document(s,DESK_APP_TEXT,"relative.txt"));
+    assert(!route_document(s,DESK_APP_TEXT,"/exhausted.txt",(struct desk_file_identity){0}) && !c->open_request);
+    s->activation_serial=0;assert(!route_document(s,DESK_APP_TEXT,"relative.txt",(struct desk_file_identity){0}));
     char oversized[161];memset(oversized,'x',sizeof(oversized));oversized[0]='/';oversized[160]=0;
-    assert(!route_document(s,DESK_APP_TEXT,oversized) && !s->activation_serial);
+    assert(!route_document(s,DESK_APP_TEXT,oversized,(struct desk_file_identity){0}) && !s->activation_serial);
 
     /* A timeout is uncertain delivery, never permission to replay an Open.
      * Even a subsequent refusal of the old request cannot spawn a duplicate. */
@@ -1171,7 +1489,7 @@ static void document_routing_failures(void) {
     assert(!c->open_request && !c->service_bits && !c->closing);
     assert(strstr(s->scene.notice,"not confirmed") && !strcmp(executed_path,"untouched"));
     incoming(s,42,&reply);assert(!strcmp(executed_path,"untouched"));
-    assert(!route_document(s,DESK_APP_TEXT,"/next.txt"));
+    assert(!route_document(s,DESK_APP_TEXT,"/next.txt",(struct desk_file_identity){0}));
 
     /* Closing/exiting must not resurrect a refused target behind shutdown.
      * Incoming file-launch messages are ignored once desktop exit begins. */
@@ -1182,7 +1500,7 @@ static void document_routing_failures(void) {
     s=route_fixture();c=&s->clients[0];route_from_files(s,"/close.txt");
     reply.serial=c->open_request;c->closing=1;incoming(s,42,&reply);
     assert(!c->open_request && !strcmp(executed_path,"untouched"));
-    assert(!route_document(s,DESK_APP_TEXT,"/closing.txt"));
+    assert(!route_document(s,DESK_APP_TEXT,"/closing.txt",(struct desk_file_identity){0}));
 
     /* Fragment errors reset the sender's assembler without publishing an
      * incomplete path or spawning a fallback with untrusted trailing bytes. */
@@ -1194,8 +1512,8 @@ static void document_routing_failures(void) {
     incoming(s,42,&fragment);assert(!s->clients[1].launch_length && !c->open_request);
     fragment.serial=0;fragment.height=5;memcpy(fragment.text,"/a\0b",5);
     incoming(s,42,&fragment);assert(!c->open_request && !strcmp(executed_path,"untouched"));
-    c->parent_window=99;assert(!route_document(s,DESK_APP_TEXT,"/dialog.txt"));
-    c->parent_window=0;c->service_bits=0;assert(!route_document(s,DESK_APP_TEXT,"/unregistered.txt"));
+    c->parent_window=99;assert(!route_document(s,DESK_APP_TEXT,"/dialog.txt",(struct desk_file_identity){0}));
+    c->parent_window=0;c->service_bits=0;assert(!route_document(s,DESK_APP_TEXT,"/unregistered.txt",(struct desk_file_identity){0}));
 
     s=route_fixture();route_from_files(s,"/retired.txt");forget(s,0);
     assert(!s->clients[0].pid && strstr(s->scene.notice,"before confirming"));
@@ -1740,6 +2058,7 @@ int main(int argc,char **argv) {
     assert(loop_max==700000);
     buffer_budget();resize_refusal();overlapping_resize_refusal();resize_hit_stacking();
     idle_admission();
+    pro112_battery_ui();
     battery_ui_notifications();
     pointer_cancel_keeps_keyboard();
     struct session s={.scene={.focus=-1},.children={42}};assert(srv_profile_session_init(&s.profile,DESK_RAM_HOME,NULL));
@@ -2116,7 +2435,7 @@ int main(int argc,char **argv) {
     retired_cache_reuse();
     clipboard_client_retirement();
     delayed_control_delivery();
-    output_view_tests();
+    output_view_tests();window_state_tests();nested_window_tests();commit_damage_tests();pointer_image_tests();
     toolkit_launcher();
     connection_lifetime();
     shutdown_dialog_lifetime();
@@ -2125,8 +2444,10 @@ int main(int argc,char **argv) {
     dynamic_registry();
     document_routing_failures();
     editor_drop_routing();
+    text_drop_routing();
     wallpaper_removal_order();
     wifi_input_edges();
+    pro112_wifi_startup();
     sound_menu_controls();
     puts("desktop-session: PASS stale resize release, queue retry, partial-copy isolation, dead/unresponsive/already-reaped client cleanup");
     return 0;

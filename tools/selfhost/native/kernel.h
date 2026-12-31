@@ -59,7 +59,7 @@ static void expand_isr(void)
 static void kernel_file(const char *path)
 {
     char *dst=fmt("kernel/%s",path);
-    if (ends(path,".h") || ends(path,".inc")) copy(path,dst);
+    if (system_gcc || ends(path,".h") || ends(path,".inc")) copy(path,dst);
     else if (ends(path,".c") || ends(path,".S")) {
         readall(source(path),buf,FILE_LIMIT);
         if (ends(path,"/isr.S")) expand_isr();
@@ -71,8 +71,10 @@ static void kernel_visit(const char *p)
 {
     if (ends(p,".inc") || ends(p,".h")) kernel_file(p);
     if (!starts(p,"kernel/src/") && !starts(p,UP "uacpi/source/")) return;
-    WORDS(skip,"s3_wake.S s3_fixture.c intel_bdw_blitter.c intel_bdw_blitter_image.c intel_bdw_command_traffic.c")
-        if (!strcmp(leaf(p),skip)) return;
+    if (!system_gcc) {
+        WORDS(skip,"s3_wake.S s3_fixture.c intel_bdw_blitter.c intel_bdw_blitter_image.c intel_bdw_command_traffic.c")
+            if (!strcmp(leaf(p),skip)) return;
+    }
     if (ends(p,".c") || ends(p,".S")) kernel_file(p);
 }
 
@@ -121,6 +123,28 @@ static void prepare_kernel(void)
         kernel_file(fmt(PORT "uacpi/%s",p));
         add(&sources,PORT "uacpi/%s\n",p);
     }
-    add(&sources,"no_s3.c\nabi.S\nva_list.c\n");
+    if (!system_gcc) add(&sources,"no_s3.c\nabi.S\nva_list.c\n");
+    else {
+        copy("kernel/linker.ld","kernel/linker.ld");
+        put("kernel/kernel.rsp","-std=gnu11 -DSRVROS_SELFHOST -mno-red-zone -mcmodel=kernel "
+            "-mno-80387 -mno-mmx -fno-pic -fno-pie -nostdinc -I. -Ishared/include "
+            "-Ikernel/include -I/out/sdk/work/include -I../include -I" UP "uacpi/include\n");
+        struct list build={0},link={0};
+        add(&build,"set -e\ncd /build/sdk/kernel\ncc=" CC "\n");
+        add(&link,"-nostdlib -static -T linker.ld -Wl,--gc-sections,--wrap=uacpi_notify_all "
+                  "-o srvros.elf\n");
+        int index=0;
+        WORDS(unit,sources.data) {
+            const char *options=starts(unit,"ports/") ? "-DUACPI_REDUCED_HARDWARE -DUACPI_NATIVE_MMIO " : "";
+            WORDS(name,"arch/x86_64/fpu.c arch/x86_64/fpu_selftest.c arch/x86_64/signal_context.c "
+                       "arch/x86_64/signal_state.c console.c display_access.c memory/mem.c latency.c")
+                if (!strcmp(unit,fmt("kernel/src/%s",name))) options="-mno-sse -mno-sse2 ";
+            add(&build,"echo KERNELCC %s\n$cc @kernel.rsp %s-c -o obj/k%d.o %s\n",unit,options,index,unit);
+            add(&link,"obj/k%d.o\n",index++);
+        }
+        add(&build,"$cc @link.rsp\necho GCC_KERNEL_READY %d\n",index);
+        put("kernel/build.sh",build.data);
+        put("kernel/link.rsp",link.data);
+    }
     put("kernel/sources",sources.data);
 }

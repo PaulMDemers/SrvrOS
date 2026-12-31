@@ -151,8 +151,8 @@ static void bcm_controller_run(uint8_t pmk[32],uint8_t nonce[32],uint8_t *next,b
 #endif
 #ifdef SRVROS_AIR61_WIFI
             if(bcm_job.started)air61_wifi_foreground();
-#elif defined(SRVROS_AIR62_WIFI)
-            if(bcm_job.started)air62_wifi_foreground();
+#elif defined(SRVROS_AIR62_WIFI) || defined(SRVROS_PRO112_WIFI)
+            if(bcm_job.started)haswell_wifi_foreground();
 #endif
 #ifdef SRVROS_AIR72_S3_HOME
             if(home_sleep_requested && bcm_job.started) {

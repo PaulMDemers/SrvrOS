@@ -28,6 +28,21 @@ void desk_chooser_cancel(struct desk_chooser *c) {
     if(!c || !c->picker)return;
     c->active=0;desk_picker_focus(c->picker,0);
 }
+struct desk_file_identity desk_chooser_identity(const struct desk_chooser *c,const char *path) {
+    if(c && c->active && !c->pending && c->count>0 && c->picker->listed && path) {
+        const char *leaf=strrchr(path,'/');
+        size_t n=leaf?(size_t)(leaf-path):0;
+        if(!n)n=1; /* Root retains its slash. */
+        if(leaf && strlen(c->picker->directory)==n && !memcmp(path,c->picker->directory,n)) {
+            for(int i=0;i<c->count;i++) {
+                const struct desk_file_entry *entry=&c->entries[i];
+                if(!strcmp(entry->name,leaf+1))
+                    return (struct desk_file_identity){entry->device,entry->inode};
+            }
+        }
+    }
+    return (struct desk_file_identity){0};
+}
 int desk_chooser_action(struct desk_chooser *c,struct desk_picker_result result,
     struct desk_chooser_selection *selection) {
     if(!c || !c->active)return DESK_CHOOSER_REFUSED;
@@ -41,6 +56,7 @@ int desk_chooser_action(struct desk_chooser *c,struct desk_picker_result result,
     struct desk_chooser_selection chosen={.mode=c->picker->mode};
     if(!memchr(c->picker->target,0,sizeof(c->picker->target)))return DESK_CHOOSER_REFUSED;
     if(desk_path_normalize(chosen.path,sizeof(chosen.path),c->picker->target))return DESK_CHOOSER_REFUSED;
+    chosen.identity=desk_chooser_identity(c,chosen.path);
     *selection=chosen;desk_chooser_cancel(c);return DESK_CHOOSER_ACCEPTED;
 }
 int desk_chooser_finish(struct desk_chooser *c,uint64_t id,int result) {

@@ -208,12 +208,13 @@ static void dynamic_queues(void) {
 }
 
 static unsigned dim_calls;
-static bool air72_board,pro112_board;
+static bool air72_board,pro112_board,pro121_present;
+bool display_present_active(void) { return pro121_present; }
 bool display_profile_is_pro112_board(void) { return pro112_board; }
 bool display_profile_is_air72_board(void) { return air72_board; }
 static int panel=14;
 int display_present_brightness(uint64_t pid,unsigned percent) {
-    assert(pid==1 && (air62_board || air72_board || pro112_board));
+    assert(pid==1 && (air62_board || air72_board || pro112_board || pro121_present));
     if(percent) panel=(int)percent;
     return panel;
 }
@@ -252,10 +253,18 @@ static void protocol_tests(void) {
     pro112_board=true;gui_light_pro112();
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_PRO112_KEYS);
     assert(gui_brightness(50)==50 && gui_brightness(SRV_LIGHT_DIM)==45);
-    assert(gui_brightness(SRV_LIGHT_RAISE)==50 && gui_brightness(SRV_LIGHT_KBD_DIM)==-1);
-    current_pid=2;assert(gui_brightness(10)==-1);current_pid=1;
+    assert(gui_brightness(SRV_LIGHT_RAISE)==50);
+    assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32 && gui_brightness(SRV_LIGHT_KBD_DIM)==0);
+    assert(gui_brightness(SRV_LIGHT_KBD_SET+255)==255 && gui_brightness(SRV_LIGHT_KBD_QUERY)==85);
+    assert(gui_brightness(SRV_LIGHT_KBD_SET+256)==-1);
+    current_pid=2;
+    assert(gui_brightness(10)==-1 && gui_brightness(SRV_LIGHT_KBD_SET+16)==-1);
+    assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==-1);
+    current_pid=1;
     assert(gui_brightness(0)==50 && brightness_calls==2);
-    gui_light_stop();pro112_board=false;
+    struct gui_light_stats pro112=gui_light_stop();
+    assert(pro112.kbd_dim==1 && pro112.kbd_raise==1 && gui_brightness(SRV_LIGHT_KBD_QUERY)==-1);
+    pro112_board=false;
     gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
     assert(gui_brightness(SRV_LIGHT_DIM)==-1);
     gui_light_air61();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
@@ -284,8 +293,15 @@ static void protocol_tests(void) {
     gui_light_stop();
     gui_light_pro121();
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_PRO121_KEYS);
+    assert(gui_brightness(0)==14 && brightness_calls==3);
+    panel=50;pro121_present=true;
+    assert(gui_brightness(0)==50 && gui_brightness(55)==55 && panel==55 && brightness_calls==3);
+    current_pid=2;assert(gui_brightness(60)==-1 && panel==55);current_pid=1;
     assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32 && !gui_brightness(SRV_LIGHT_KBD_DIM));
     assert(gui_brightness(SRV_LIGHT_DIM)==-1 && gui_brightness(SRV_LIGHT_KBD_SET+32)==-1);
+    pro121_present=false;
+    assert(gui_brightness(0)==14 && brightness_calls==4);
+    brightness_calls=2;
     gui_light_stop();
     air62_board=true;
     gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==1);
@@ -357,6 +373,17 @@ static void protocol_tests(void) {
     bad=packet_message(DESK_OPEN_REPLY,0,0,0);assert(gui_send(&bad)==-1);
     bad=packet_message(DESK_CLOSE_ACK,0,0,0);assert(gui_send(&bad)==-1);
     bad=packet_message(DESK_OUTPUT_VIEW,0,0,0);assert(gui_send(&bad)==-1);
+    bad=packet_message(DESK_WINDOW_STATE,0,0,0);assert(gui_send(&bad)==-1);
+    bad=packet_message(DESK_WINDOW_REQUEST,0,0,0);assert(gui_send(&bad)==0);
+    current_pid=1;assert(gui_recv(&temp)==1);
+    bad=packet_message(DESK_WINDOW_REQUEST,2,0,0);assert(gui_send(&bad)==-1);
+    bad=packet_message(DESK_WINDOW_STATE,2,0,0);assert(gui_send(&bad)==0);
+    current_pid=2;assert(gui_recv(&temp)==1);
+    bad=packet_message(DESK_WINDOW_STATE+1,0,0,0);assert(gui_send(&bad)==-1);
+    bad=packet_message(DESK_TEXT_DROP,0,0,0);assert(gui_send(&bad)==0);
+    current_pid=1;assert(gui_recv(&temp)==1);
+    bad=packet_message(DESK_TEXT_DROP,2,0,0);assert(gui_send(&bad)==0);
+    current_pid=2;assert(gui_recv(&temp)==1);
     bad=packet_message(DESK_DISPLAY_STATE,0,0,0);assert(gui_send(&bad)==-1);
     bad=commit; ((struct desk_packet *)bad.text)->value=3;assert(gui_send(&bad)==-1);
     bad=commit; ((struct desk_packet *)bad.text)->value=2;assert(gui_send(&bad)==-1);

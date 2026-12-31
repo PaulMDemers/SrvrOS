@@ -1,14 +1,437 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-19. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-31. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
-Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
-Wi-Fi passed their release checks through the same hub.**
+Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
+WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
+Two consecutive lid closes suspended Home to idle. Opening the lid resumed
+the same desktop and restored Wi-Fi each time. Private Wi-Fi Home also
+passed two consecutive battery idle cycles. CPU and graphics idle
+start after 15 seconds, the screen dims after one minute, and input
+or AC restores the original settings.
+Edimax, Realtek and Netgear USB Wi-Fi passed their release checks through
+the same hub.**
 
 The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Battery idle before dimming · 31 December 2026
+
+**Verified on this Mac.** Release `30889afdf3a29d06` at `0735bffbb`
+used the same integration base and companion revisions as
+`9136fa38c5d22f04`. Both boots of the new release were archived and
+replayed separately. The table compares the complete two-cycle session
+with the preceding release, using the same battery sample windows
+and the same selected brightness (about 60%). Wi-Fi and USB stayed on.
+
+| Restore | Before dim, previous → new | Dimmed, previous → new | CPU package before dim, previous → new |
+|---|---:|---:|---:|
+| Pointer | 22.99 → 19.94 W | 17.92 → 17.87 W | 9.32 → 5.92 W |
+| AC | 22.69 → 19.89 W | 17.87 → 17.82 W | 8.93 → 5.89 W |
+
+At selected brightness the two windows averaged 12.8% lower draw.
+Each window spans 26–29 seconds of samples. Dimmed draw was essentially
+unchanged. The separate single-cycle boot measured 19.92 W before
+dimming and 17.86 W after. These short intervals do not establish runtime.
+
+CPU and graphics idle began about 45 seconds before each panel dim.
+The operator confirmed the one-minute dim, both brightness restores
+and smooth Text dragging. Active clocks were 1200 → 3691 → 1200 MHz.
+All eight requests restored and the seven peers stopped. Core C7
+covered 91.89% and 92.18% of the two idle periods. Package C2 covered
+91.73% and 92.02%, with no C3/C6/C7. Graphics RC6 covered 99.87% of
+released time. All 620 flips latched in the two-cycle boot.
+
+Both boots returned all three gateway probes and synced and released
+Home. Both exit snapshots verified. All 617 pre-existing workspace
+files were intact and the installed recovery matched its archive.
+The earlier USB descriptor warnings on slots 3 and 4 persisted.
+The remaining power question is what limits package residency beyond C2
+on the connected desktop.
+
+### Deeper battery idle · 31 December 2026
+
+**Verified on this Mac.** Release `9136fa38c5d22f04` at `49c37380e`
+used main through `5b2352d9b`. The operator confirmed both restores
+and smooth dragging. The two dim intervals lasted 56.32 and 52.76 s.
+
+| Restore | Active MHz | Core C7 | Package C2 | Package W | Battery W |
+|---|---:|---:|---:|---:|---:|
+| Pointer | 1200 | 92.36% | 92.20% | 5.91 | 17.92 |
+| AC | 1200 | 91.99% | 91.84% | 5.92 | 17.87 |
+
+Package C3/C6/C7 remained zero. The graphics wake request was released
+for 99.54% of dimmed time, with RC6 counted for 99.87% of those gaps.
+There were 30 releases over 109.08 seconds, down from 202 over 99.81 s.
+The battery readings bracket the previous 17.90–17.91 W, so there
+is no clear whole-machine improvement at the same dim level.
+The first selected-brightness idle window averaged 22.99 W (9.32 W
+package). All eight ratios restored. All seven peers stopped. All
+707 flips latched, three gateway probes returned, and Home synced and
+released the workspace. Exit replay and recovery verified.
+
+### Automatic battery idle · 30 December 2026
+
+**Verified on this Mac.** Release `b5995e42c0ea222b` at `fa3f46d98`
+uses the private Wi-Fi Home build with main through `1422097e0`, Apps
+`ad5f2b907`, UI `7ddcbd3e6` and Ports `5e4a42051`. The attended trial
+added only the checklist. Home parks the seven secondary threads,
+requests 1.2 GHz across all eight on battery dim and uses C6 for idle
+waits on the boot core. The policy follows each dim and restore.
+
+| Interval | Active MHz | Boot core C6 | Package W | Battery W |
+|---|---:|---:|---:|---:|
+| Dim until pointer input | 1200 | 90.51% | 6.00 | 17.90 |
+| Bright between dims | 3681 | 0% | 9.50 | 22.66 |
+| Dim until AC | 1200 | 89.79% | 6.01 | 17.91 |
+
+All eight frequency requests restored. The operator confirmed both
+brightness restores and smooth Text dragging. The three unused cores
+spent nearly the whole session in C6. Package C6 stayed at zero.
+The longest of 9,832 idle waits was 9,916 µs. All peers stopped and
+the maximum acknowledgement time was 23 µs. All three gateway probes
+returned, Home synced and released the workspace, the exit snapshot
+replayed and the installed recovery verified. Draw includes the screen,
+graphics and workload changes. These readings cover short intervals.
+
+For the hardware check follow the two-cycle procedure in the
+[Ubuntu device guide](../ubuntu-device-agent-setup.md) and run
+`python3 tools/pro112_cpu.py SESSION/exit.log`. The earlier timed
+comparisons below remain reproducible with the same reader.
+
+**Coordinated scaling verified on hardware.** Release `18bffd9e7fabe72b`
+at `a33ccc3a5` delivered 3668 MHz initially and 1197, 1200 and 1200 MHz
+while scaled. C6 residency reached 90.60% on the boot core. Package
+draw in that phase was 5.97 W and battery draw was 17.89 W, compared
+with 6.67 W and 18.69 W for the same phase with CPU0-only requests
+and seven parked threads. All eight ratios restored from 12 to 37.
+All peers stopped, the longest response was 22 µs and the exit
+snapshot replayed. Brightness restore and dragging were confirmed.
+
+### Deep core idle and coordinated clock requests · 30 December 2026
+
+**Core C6 verified in the private trial.** Release `a026d0b6dbd0fa6d`
+at `68fb6f2d3` parked all seven peers and restored the original CPU0
+request. All seven replied and stopped, with 22 µs maximum acknowledgement
+time. The three unused cores spent nearly 100% of the session in C6.
+The boot core reached 92.48% C3 then 92.69% C6 in their respective
+35-second windows. Package C3/C6 residency remained zero. In the C6
+window package draw was 6.67 W and whole-machine draw was 18.69 W,
+down from 9.28 W and 20.81 W on the CPU0-only trial. Active frequency
+was still 3666–3700 MHz. Input restored brightness, Text dragged smoothly,
+Wi-Fi answered all three gateway checks, the exit log replayed and the
+installed recovery verified.
+
+**Previous comparison on draft #804.** Hold the four intervals, graphics, periodic
+wake, firmware settings and source base fixed. Test whether a 1.2 GHz
+request on all eight logical CPUs lowers measured active frequency.
+Coordinate through the private AP mailbox and CPU0 policy callbacks.
+Verify local readbacks, restore on completion or cancellation and
+recheck on teardown. Scope covers the peer assembly, policy, host tests
+and log reader. No AP performance writes in virtual guests. Keep the
+same pin set for comparison, separate from exFAT and compiler work on
+main through `95e018f3f`. Retain `a026d0b6dbd0fa6d` in the local
+archive and `b9104e58fb899f42` as the boot recovery.
+
+### CPU frequency and deeper idle · 29 December 2026
+
+**CPU0 alone had no effect.** Release `1cbff7c074e715d6` at `ae42dd891`
+completed all four phases. The ratio request changed from 37 to 12 and
+back. Active MHz were 3471, 3470, 3472 and 3472. Package draw was
+9.33, 9.28, 9.30 and 9.28 W. C3 and C6 residency stayed at zero despite
+3491 and 3497 waits. Longest wait was 9649 µs. The operator confirmed
+brightness restore and smooth dragging. The exit snapshot verified,
+Wi-Fi retired and recovery remained intact.
+
+**Previous trial design.** Keep the same source baseline and four phases to test
+whether other hardware threads block the change. Use a separate Pro11,2
+ELF using the existing ECAM MP request, private AP stacks, the existing AP entry
+and bounded mailbox protocol. Check all eight APIC IDs. Park IDs 1–7
+using monitored C6 waits, measure residency and require terminal
+acknowledgements. No scheduling or frequency writes on secondary threads.
+Use a virtual smoke test for startup and retirement. Ordinary Home
+keeps its existing AP startup behavior. Scope covers the diagnostic link,
+AP assembly, Home hooks, explicit staging and CPU log reader on PR #804.
+Upstream through `493af53cb` concerns exFAT, separate from this comparison.
+
+On `546ec1346` with Apps `ad5f2b907`, UI `7ddcbd3e6`
+and Ports `20aa037c4`, measure the effect of a lower CPU0 performance
+request and then C3 and C6 idle hints on the same dimmed desktop.
+The last build sampled about 3.47 GHz while active. On this i7-4870HQ,
+Ubuntu exposes 800–3700 MHz and C3/C6 via MWAIT 0x10/0x20.
+CPUID signature 0x40661 and leaf 5 (64, 64, 3, 0x42120) were captured
+locally. The last two dimmed windows averaged 9.24 and 9.34 W package.
+
+Limit changes to an explicitly marked private Home trial. Use the
+Pro11,2 dim and restore callbacks and a private scheduler object. Run
+35 seconds each at the initial ratio with HLT, 1.2 GHz requested with
+HLT, then that request with C3 and C6. Check actual APERF/MPERF,
+package energy, battery drain and hardware residency separately.
+Keep the periodic wake timer, firmware limits, CPU voltages, other
+processors, fan policy and display timing unchanged. Restore the
+original ratio on completion, activity, AC, lid sleep or exit. Stop
+on unsupported capabilities, unexpected readback or wake failure.
+
+Start on AC with USB, saved Wi-Fi and the internal display. Unplug,
+leave the Mac untouched through dimming and 150 more seconds, check
+pointer response, reconnect AC and use Return to console. Keep
+`17859b8f653e0bd1` and recovery `b9104e58fb899f42`.
+
+### CPU package idle power · 29 December 2026
+
+**Sustained mode verified on this Mac.** Installed release
+`17859b8f653e0bd1` from `2572067cc` passed both Retina VM boots and
+two battery dim intervals in session `session-000663cbfb8285a8-00`.
+The operator confirmed normal brightness on pointer activity and on
+reconnecting AC, plus a smooth Text window drag. Home now releases
+graphics forcewake between verified frames throughout each dim
+interval and reacquires it before the next flip, restore or teardown.
+
+| Restore trigger | Dim interval | Battery before → dimmed | Package before → dimmed |
+| --- | ---: | ---: | ---: |
+| Pointer | 43.64 s | 22.45 → 19.66 W | 10.77 → 9.24 W |
+| AC | 28.02 s | 22.40 → 19.79 W | 10.75 → 9.34 W |
+
+For each interval compare 35 to 5 seconds before dimming with 3 to
+33 seconds after, ending at least one second before restore. These
+windows include the effects of both dimming and graphics idle. The
+fixed-brightness comparison below isolates the graphics change.
+CPU frequency, scheduler, fan and charging policy were unchanged.
+
+The wake request was released for 69.92 of 71.66 dimmed seconds
+(97.57%) across 156 gaps. Reacquisition and validation took at most
+209 µs. All 773 frames and the final restore latched. One input report
+was outside the fixed pointer profile. This short session did not test
+the ten-minute input workload. All 205 battery samples passed. Home
+synced and released USB. All four logs matched on replay and all 589
+prior files were unchanged. Recovery `b9104e58fb899f42` verified.
+Keep the earlier comparison and battery archives.
+
+**Verified a one-minute comparison on battery.** Release `622436800ff11f20`
+from `ebb926d37` passed both VM boots. Session `session-000663cbad3ff4ac-00`
+kept the internal panel dimmed during all three windows with USB and
+built-in Wi-Fi connected. The operator confirmed brightness and dimming.
+
+| Graphics wake request | Sample span | Battery | Package | CPU0 active |
+| --- | ---: | ---: | ---: | ---: |
+| Held before | 28.43 s | 22.71 W | 10.81 W | 7.52% |
+| Released between frames | 26.43 s | 20.86 W | 9.26 W | 7.34% |
+| Held again | 22.07 s | 22.69 W | 10.83 W | 7.92% |
+
+Battery draw fell 1.85 W (8.1%) and package power fell 1.55 W (14.3%)
+during the comparison. CPU0 active time changed by 0.18 percentage points.
+The third window starts three seconds after the final reacquisition
+and ends one second before input. This measures short-term draw.
+Neither full-charge runtime nor GPU sleep residency was measured.
+
+The request was released for 59.21 of 60.20 seconds across 122 gaps.
+Maximum reacquisition and validation took 208 µs. All 935 desktop frames
+and the final restore latched. The first decoder misread one completed
+drag as a lost frame. The corrected `tools/pro112_battery.py --processor`
+checks submissions, checkpoints and latches. All four snapshots matched
+on replay, all 585 prior files were unchanged, Home synced and released
+USB, and recovery `b9104e58fb899f42` verified.
+
+Base `47d672713`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `20aa037c4`.
+
+### Battery runtime and idle dimming · 27 December 2026
+
+**Verified on this Mac.** Release `2e58a75da16bc99b` from `554bda67d`
+passed both Retina VM boots and matched the installed image. The operator
+confirmed the battery display, idle dim and brightness restoration.
+Session `session-000663a5ab81b760-00` recorded AC → battery → AC,
+one dim after 60.01 seconds idle and one input restore. The estimate
+cleared on AC. All 210 battery samples passed.
+
+| Idle on battery | Sample span | Battery power | CPU package power |
+| --- | ---: | ---: | ---: |
+| Selected brightness | 26.21 s | 24.68 W | 10.72 W |
+| Dimmed | 28.94 s | 22.62 W | 10.71 W |
+
+With USB attached and built-in Wi-Fi connected, the observed reduction
+was 2.06 W (8.3%). This short comparison establishes neither full-charge
+runtime nor estimate accuracy. CPU policy, fan control and firmware sleep
+were unchanged. Investigate idle CPU package power separately.
+
+The panel retired cleanly and Home synced and released the USB mount.
+All four snapshots matched on replay, all 581 prior files were unchanged
+and recovery `b9104e58fb899f42` verified. Retain lid release
+`a523fd40bb1a3003` as well.
+
+Base `601458c29`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `da2ed04f3`.
+
+### Lid suspend-to-idle in Unified Home · 27 December 2026
+
+**Verified twice on this Mac.** Release `a523fd40bb1a3003` from
+`f69c90cc7` passed both Retina VM boots and matched the installed image.
+The operator confirmed wake and automatic Wi-Fi reconnection on both
+lid opens. Session `session-000663a3928717f2-00` recorded both cycles
+in desktop PID 1 with no restart or restore failure.
+
+| Cycle | Suspended | CPU halts | Frame at wake | DHCP | Gateway replies |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 11.5 s | 1,150 | 53 | ACK | 3/3 |
+| 2 | 14.7 s | 1,470 | 476 | ACK | 3/3 |
+
+The built-in BCM4360 joined the saved network at startup and after each
+wake. All three leases completed, with no profile writes or link losses.
+The desktop presented 248 further frames after the second wake, 724 in
+total with zero drops. The display retired cleanly, Home synced and
+released the USB mount, and Ubuntu returned. All four logs matched on
+replay. All 577 prior files were unchanged. Recovery `b9104e58fb899f42`
+matched its archive. Keep the earlier `8dba542880f65b1b` archive too.
+
+**Scope.** AC and USB attached. This is suspend-to-idle with a timed
+lid read. Firmware S3 and battery savings remain unverified. The
+keyboard light stayed at zero. The broader checklist still lacks the
+early Wi-Fi menu and hotkey markers. Confirm the early click separately
+before declaring the startup freeze resolved.
+
+Base `c2e1ee9fb`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`.
+The SMC worker verified the one-byte `MSLD` descriptor and open state.
+
+**First physical attempt incomplete.** On release `3ddbae50e642c632`
+(`7bc902254`) opening the Wi-Fi list a few seconds into startup left
+the desktop visible with no input. The lid had never been closed.
+No new session survived. All 577 prior USB files matched the baseline.
+The specific cause remains unconfirmed.
+
+The retry queues early clicks through discovery, autojoin and the
+gateway check. The SMC worker supplies fresh lid samples between
+telemetry transactions. Only the parked loop polls the lid synchronously.
+The initial USB snapshots precede display entry. Use `exit.log` for
+the desktop, lid and reconnect records.
+
+### Keyboard backlight in Unified Home · 27 December 2026
+
+**Verified on this Mac.** Installed release `8dba542880f65b1b` from
+`edbb637b3` matched the VM-qualified image. The operator confirmed visible
+changes with F5, F6 and the Settings slider. Session
+`session-000663a230c113a7-00` recorded 24 increases and 19 decreases,
+reached 255 and returned to zero on exit with no light errors.
+The slider confirmation comes from the operator. This session's
+`slider=0` counter recorded no separate slider command.
+
+Built-in BCM4360 Wi-Fi reconnected automatically, completed WPA2 and DHCP
+and received three of three gateway replies. The SMC completed 28 fan
+pairs and 20 battery samples without failures or rejected samples. All
+four logs verified on replay. All 573 prior workspace files were unchanged.
+Ubuntu returned with no pending one-shot boot. Installed recovery
+`b9104e58fb899f42` matched its private archive.
+
+Base `90b3ae707`, Apps `3077f72a7`, UI `7ddcbd3e6`, Ports `95b16b60e`.
+Ubuntu exposed `smc::kbd_backlight` and reported 0 → 32 → 0. Both inventory
+passes found a two-byte `LKSB` of type `{lkb`. Unified Home verified the
+write-only descriptor with flags `0x50` after reading both fans. The
+worker leaves brightness untouched until the first explicit command.
+F6 raises the level, F5 lowers it and Settings → Devices offers the full
+0–255 range. Ordinary desktop staging matched both Retina VM checks.
+SMC, desktop, GUI, Wi-Fi and profile key tests passed.
+
+The baseline `d43e2c59673ce497` from main `1069b2d19` passed two native
+boots with the built-in BCM4360. The first saved a network, the second
+autojoined. Both completed WPA2 and DHCP and received 3/3 gateway replies.
+Keep that private archive and pinned recovery `b9104e58fb899f42`.
+
+### Standard Home update on main · 27 December 2026
+
+[PR #783](https://github.com/PaulMDemers/SrvrOS/pull/783) brings the
+controller and Home selection to `ba9d76d80` with Apps `3077f72a7`,
+UI `7ddcbd3e6` and Ports `78ccd539c`. The experimental diagnostics
+remain separate.
+
+A fresh checkout at `6d6ba4b7e` reused the existing driver and produced
+the same compiled profile key as the tested device build. Ordinary
+`make` built the generic ISO and the private Home kernel. Desktop
+staging and Retina qualification selected the same private release
+`d43e2c59673ce497`. Both VM boots passed, including file and screenshot
+persistence and clean unmount with the workspace attached. The host
+checks passed for Pro11,2 and the four Air profiles, along with 445
+staging and 75 trial tests. Physical radio evidence remains on installed
+release `29a9e1c833a69ad5` below.
+
+### Standard Home with built-in Wi-Fi · 27 December 2026
+
+Local commit `6e08b19a4` on `91b45e3c0`, main `d2db8a691` reviewed.
+On this configured Mac, `make`, `make pro112-home`, ordinary desktop
+staging and Retina qualification now select the saved Wi-Fi build.
+The [local driver and wrapping key](../ubuntu-device-agent-setup.md)
+survive a clean build. The generic ISO stays separate.
+
+With the old radio build outputs set aside, ordinary `make` rebuilt the
+kernel byte for byte against native release `29a9e1c833a69ad5`. The EFI
+loader and all 153 initramfs entries matched. The boot configurations
+differed only by release ID. Standard staging and qualification produced
+the same release `cde3eae7f011fbe5`. Both VM checks passed with the USB
+workspace present and missing. The installed image and recovery
+`b9104e58fb899f42` remain unchanged. The two native boots below cover
+the physical radio.
+
+### Saved Wi-Fi in Unified Home · 27 December 2026
+
+Local commit `c26648e29` on `0b567bc6a`, main `d2db8a691` reviewed.
+The [private build](../ubuntu-device-agent-setup.md) enables the existing
+BCM4360 profile store with a Pro-specific wrapping key and USB file.
+Choose **Save & join** once. Later boots try the saved network before
+opening Settings. **Connect** still supports one-time use.
+
+**Installed and verified on this Mac** with private release
+`29a9e1c833a69ad5`. The operator confirmed both boots. The first
+session (`session-00066397ee134595-00`) saved one profile. The next
+(`session-00066397f1cca6b5-00`) joined automatically with one saved
+profile and no further save. Both used the built-in BCM4360, completed
+WPA2 and DHCP, received three of three gateway replies, and shut down
+cleanly. Neither reported a profile error or connection loss.
+
+Both sessions matched the same pre-boot record. Separate archive replays
+verified all eight logs. The USB profile was 544 bytes with no temporary
+file left over. All 556 prior workspace files were unchanged. The installed
+image and recovery `b9104e58fb899f42` matched their private archives.
+Keep the USB workspace attached on future boots. Forget and link-loss
+recovery have been tested in the controller model.
+
+### Built-in Wi-Fi in Unified Home · 27 December 2026
+
+**Working session-only release `aa304d442c7d9aeb` from `4b75087e6`.** The
+operator confirmed Wi-Fi worked. Session `session-00066397c3c442d3-00`
+used the built-in BCM4360 at 02:00.0. The normal Retina path completed
+both graphics checks and displayed 982 frames. Settings offered 13
+networks. The manual WPA2 join completed on channel 6, all 36 protected
+receive frames validated, DHCP configured the interface and the gateway
+answered three of three pings. This checks the local network only.
+
+The connection remained active until Home exited. The controller stopped,
+cleared its lease, removed the keys and retired. The desktop exited cleanly
+and the USB workspace synced and unmounted. All four archived logs matched
+on replay, all 552 prior workspace files were unchanged, and the installed
+current and recovery payloads matched the external archive. Keep this
+private image archived. Passwords last one session in that release.
+
+Local commit `6b9a608b3` on `31728aff6`, main `51c7b2c33` reviewed.
+The [experimental Home build](../ubuntu-device-agent-setup.md) matches
+02:00.0 and STA 106b:0134 rev 2420. It opens Settings, accepts a session
+password and tests the gateway after DHCP. This build uses the polling
+Haswell driver with its own DMA pool, separate from the supervised RX
+model. Hardware recovery from a stalled device remains unproven.
+
+Release `854fd522c9e551c4` passed both VM boots, then returned to
+Ubuntu before desktop or radio startup on this Mac. Matched session
+`session-0006639782b15dfe-00` recorded 61 page tables and 75,536 µs
+before allocation, past the 75,000 µs limit. No target reads or writes.
+Input and the USB workspace were ready. Recovery `b9104e58fb899f42`
+and the 548 prior workspace files were verified on return.
+
+Local follow-up `4b75087e6` moves the private kernel's 64 process
+records to direct-mapped RAM. The kernel's mapped span drops from
+45 to 32 two-MiB regions. A clean first-pass timeout before publication
+can use the boot framebuffer for Settings. The graphics deadlines and
+flip admission are unchanged. The STA reports bus 2 and leaves the
+D11 interrupt mask unchanged during polled startup. The timeout model,
+manual WPA2 join, DHCP, disconnect and reconnect tests passed.
+Release `aa304d442c7d9aeb` also passed both VM boots with 88 desktop
+frames in the workspace case. The VM has no BCM4360.
 
 ### Automatic battery monitoring
 
@@ -103,7 +526,9 @@ failure stops the worker without attempting another command.
 ### Standard offline Unified Home
 
 On MacBookPro11,2 with board `Mac-3CBD00234E554E41`, ordinary desktop
-staging selects the [tested offline Unified Home recipe](#offline-unified-home-on-the-internal-display).
+staging selects [Home with saved Wi-Fi](#current-handoff) when the private
+driver package is configured. Other installations of this board use the
+[tested offline recipe](#offline-unified-home-on-the-internal-display).
 Build with the pinned Apps, UI and Ports checkouts. Use the compact UUID
 of the prepared USB workspace. The following commands build and stage
 only. They do not install, arm a boot or change the Ubuntu default.

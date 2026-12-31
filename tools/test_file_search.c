@@ -8,8 +8,8 @@ static struct desk_search_entry entries[DESK_SEARCH_LIMIT],before[DESK_SEARCH_LI
 static size_t length(void) { return sizeof(payload.header)+payload.header.count*sizeof(*payload.entries); }
 static void valid(void) {
     memset(&payload,0,sizeof(payload));payload.header=(struct desk_search_header){DESK_SEARCH_MAGIC,DESK_SEARCH_VERSION,2,0,10,2,0};
-    payload.entries[0]=(struct desk_search_entry){.path="/fat/home/Report.txt",.inode=1,.size=42};
-    payload.entries[1]=(struct desk_search_entry){.path="/fat/home/Reports",.inode=2,.directory=1};
+    payload.entries[0]=(struct desk_search_entry){.path="/fat/home/Report.txt",.device=12,.inode=1,.size=42};
+    payload.entries[1]=(struct desk_search_entry){.path="/fat/home/Reports",.device=12,.inode=2,.directory=1};
 }
 static void rejects(void) { struct desk_search_header old=header;memcpy(before,entries,sizeof(before));assert(desk_file_search_decode(&header,entries,&payload,length(),"/fat/home","report",0)<0);assert(!memcmp(&old,&header,sizeof(old)) && !memcmp(before,entries,sizeof(before))); }
 static void content_valid(void) {
@@ -66,6 +66,7 @@ int main(void) {
     content_valid();content_rejects(1,DESK_SEARCH_NAME,"unrelated");
     valid();content_rejects(1,DESK_SEARCH_CONTENTS,"report");
     content_valid();payload.entries[0].directory=1;content_rejects(1,DESK_SEARCH_CONTENTS,"x");
+    content_valid();payload.entries[0].device=0;content_rejects(1,DESK_SEARCH_CONTENTS,"x");
     content_valid();payload.entries[0].inode=0;content_rejects(1,DESK_SEARCH_CONTENTS,"x");
     content_valid();payload.entries[0].reserved=1;content_rejects(1,DESK_SEARCH_CONTENTS,"x");
     content_valid();payload.entries[0].size=DESK_SEARCH_CONTENT_FILE_BYTES;assert(content_decode(1,DESK_SEARCH_CONTENTS,"x")==1);

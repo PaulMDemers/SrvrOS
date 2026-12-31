@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the private Wayland bridge in a disposable native desktop guest."""
 import argparse
+from functools import partial
 import os
 from pathlib import Path
 import re
@@ -11,12 +12,12 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 from desktop_foundation_smoke import QMP
 from displayd_frame_smoke import choose_port, connect_serial, stop_process
 from displayd_resolution_smoke import build_iso
 from exfat_test_image import ExfatFixture
-from wayland_bundles import (BUILD, CAIRO, GTK, GTK_DEPS, PANGO, QT_CLIENT, QT_EDITOR,
+from wayland_bundles import (BUILD, CAIRO, GTK, GTK_DEPS, PANGO, QT_CLIENT, QT_EDITOR, QT_CALCULATOR, QT_CLIPBOARD, QT_VIEWER,
                              bundle, compile_bridge, compile_gtk, package_flags)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +27,16 @@ def check_retirements(output, expected=3):
     # client messages interrupting a retirement line. Keep the required
     # deskd text, exact PID and ordering checks even for split records.
     message = rb'(?:wayland: child reaped status=0|(?:app-timing|app-phase-sched|text-runtime): [^\r\n]{1,512})\r?\n'
-    records = re.sub(rb'(deskd: retir[^\r\n]{0,24}?)(?:' + message + rb'){1,8}', rb'\1', output)
+    # If retirement itself interrupted an app-phase-sched field, require
+    # both parts of that field and the same PID in the timing message.
+    burst = rb'(?:' + message + rb'){0,7}app-phase-sched: pid='
+    configure = rb'\r?\n(?:wayland-test: configured \d+x\d+ fullscreen=[01]\r?\n)?'
+    records = re.sub(rb'deskd: retired pid=' + burst + rb'(\d+) role=2 [^\r\n]{1,512} [a-z_]+\1'
+                     + configure + rb'(?==\d+ )', rb'deskd: retired pid=\1\n', output)
+    records = re.sub(rb'deskd: retir' + burst + rb'ed pid=(\d+)' + configure
+                     + rb'(?=\1 role=2 window=\d+ stage=)', rb'deskd: retired pid=\1\n', records)
+    records = re.sub(rb'(deskd: retir[^\r\n]{0,24}?)(?:' + message + rb'){1,8}', rb'\1', records)
+    records = re.sub(rb'deskdwayland: child reaped status=0\r?\n(?=: retired pid=)', b'deskd', records)
     retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
     exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
     if len(exits) != expected or len(set(exits)) != expected or retired != exits:
@@ -42,6 +52,8 @@ def check_window_lifetimes(output):
     timing = rb'(?:app-timing|app-phase-sched): pid=\d+ role=2 [^\r\n]{1,512}'
     launches = re.sub(rb'(launch: app=\d+ pid=\d*)(?:' + timing + rb'\r?\n){1,8}'
                       + timing + rb'?(?=\d+ exec_us=\d+ async=yes)', rb'\1', output)
+    launches = re.sub(rb'(launch: app=\d+ pid=\d+ exec_us=\d+ async=)(?:'
+                      + timing + rb'\r?\n){1,8}(?=yes\r?\n)', rb'\1', launches)
     launched = re.findall(rb'launch: app=\d+ pid=(\d+) exec_us=\d+ async=yes', launches)
     opened = re.findall(rb'deskd: opened pid=(\d+) window=0 ', output)
     adopted = re.findall(rb'app-timing: pid=(\d+) role=2 window=1 stage=canvas-adopt edge=end', output)
@@ -60,7 +72,7 @@ def graphics_flags(prefix, option):
     return package_flags(prefix, option, packages)
 
 
-def compile_guests(tmp, qt=False, graphics=None, gtk=False, gtk_editor=False):
+def compile_guests(tmp, qt=False, graphics=None, gtk=False, gtk_editor=False, windows=False):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
     fonts = ROOT / 'build/fonts'
@@ -68,7 +80,7 @@ def compile_guests(tmp, qt=False, graphics=None, gtk=False, gtk_editor=False):
         compile_gtk(tmp)
     if gtk_editor:
         compile_gtk(tmp, True)
-    trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt or gtk or gtk_editor else []
+    trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt or gtk or gtk_editor or windows else []
     compile_bridge(tmp, BUILD, trace)
     for name, src, side in [('demo', 'userspace/wayland/demo.c', 'client'),
                             ('wlkeys', 'tools/test_wayland_keyboard.c', None),
@@ -118,6 +130,8 @@ def check_image(name, sky, lake, scale=1):
 
 
 def check_scene_support(output, volume):
+    if b'wldemo: GIF pixel verified' not in output:
+        raise RuntimeError('Missing built-in GIF pixel check')
     # Text takes focus between the two exports. Check ATK observer events
     # in order, independently of the Wayland keyboard and frame logs.
     for marker in (b'image 480x320', b'focused=1',
@@ -187,6 +201,32 @@ def check_text(name, pango=False):
         return title.tobytes()
 
 
+VIEWER_COLOR = (29, 178, 91)
+
+
+def check_viewer(shot, name, expected):
+    for _ in range(10):
+        shot(name)
+        with Image.open(OUT / f'{name}.ppm') as image:
+            pixels = dict((rgb, n) for n, rgb in image.getcolors(image.width * image.height))
+            if pixels.get(VIEWER_COLOR, 0) == expected:
+                image.save(OUT / f'{name}.png')
+                return
+    raise RuntimeError(f'Missing {expected} image pixels in {name}')
+
+
+def selection_width(name):
+    # Compare selected and unselected text in the focused window. Ignore
+    # the desktop clock, dock, caret blink and isolated antialiased pixels.
+    with Image.open(OUT / f'{name}.ppm') as plain, Image.open(OUT / f'{name}-selected.ppm') as selected:
+        box = (0, 90, 960, 640)
+        delta = ImageChops.difference(plain.crop(box), selected.crop(box)).convert('L')
+        mask = delta.point(lambda value: 255 if value > 40 else 0)
+        selected.save(OUT / f'{name}.png')
+        return max(mask.crop((0, y, mask.width, y + 1)).histogram()[255]
+                   for y in range(mask.height))
+
+
 def gtk_heading(shot, name, previous=None):
     # Opening the desktop window and setting its title can both precede
     # presentation. Wait for the greeting pixels, independent of caret blink.
@@ -223,21 +263,37 @@ def check_qt_frame(name):
         return title.tobytes(), heading.tobytes(), text.tobytes()
 
 
-def disk(tmp, qt=False, editor=False, graphics=None, gtk=False, gtk_editor=False):
+def disk(tmp, qt=False, editor=False, graphics=None, gtk=False, gtk_editor=False, calculator=False, clipboard=False,
+         shared_fonts=False, viewer=False):
     programs = ['deskd', 'deskclient', 'deskfs', 'desktools', 'deskfind-worker', 'srvapp', 'sh']
     # Static toolkit clients and their resources need the larger desktop image.
+    package = partial(bundle, tmp, shared_fonts=shared_fonts)
     extras = []
     if gtk:
-        extras.append(bundle(tmp, 'HelloGtk', 'gtk', GTK))
+        extras.append(package('HelloGtk', 'gtk', GTK))
     if gtk_editor:
-        extras.append(bundle(tmp, 'GtkEditor', 'gtk-editor', GTK))
+        extras.append(package('GtkEditor', 'gtk-editor', GTK))
     if qt:
-        extras.append(bundle(tmp, 'HelloQt', QT_CLIENT))
+        extras.append(package('HelloQt', QT_CLIENT))
+    if clipboard:
+        # Use the catalog's recognized bundle roles only on this disposable disk.
+        compile_gtk(tmp, clipboard=True)
+        extras.append(package('GtkEditor', 'gtk-clipboard', GTK))
+        extras.append(package('QtEditor', QT_CLIPBOARD))
+    if viewer:
+        extras.append(package('ImageViewer', QT_VIEWER))
+        samples = tmp / 'samples'
+        samples.mkdir()
+        Image.new('RGB', (64, 32), VIEWER_COLOR).save(samples / 'sample.png')
+        extras.append(f'--wallpapers={samples}')
+    if calculator:
+        extras.append(package('QtCalculator', QT_CALCULATOR))
     if editor:
-        extras.append(bundle(tmp, 'QtEditor', QT_EDITOR))
+        extras.append(package('QtEditor', QT_EDITOR))
     subprocess.run([sys.executable, ROOT / 'tools/mk_exfat_image.py', tmp / 'disk.exfat',
                     *(extras or ['--compact-desktop']),
-                    bundle(tmp, 'Wayland', 'demo', graphics), bundle(tmp, 'Weston', 'weston-simple-shm'),
+                    *(['--toolkit-fonts'] if shared_fonts else []),
+                    package('Wayland', 'demo', graphics), package('Weston', 'weston-simple-shm'),
                     '--bundle=build/app-bundles/Text.app',
                     f'wlkeys={BUILD / "wlkeys"}',
                     f'wlbridge={BUILD / "bridge"}', f'wlbad={BUILD / "invalid"}',
@@ -254,10 +310,18 @@ def main():
     parser.add_argument('--pango', action='store_true', help='use native Pango layout with Cairo')
     parser.add_argument('--cairo', action='store_true', help='draw Alpine Lake with native Cairo and Pixman')
     parser.add_argument('--qt', action='store_true', help='also exercise the static Qt Widgets client')
+    parser.add_argument('--clipboard', action='store_true', help='exchange rich selections between native toolkit probes')
+    parser.add_argument('--viewer', action='store_true', help='open, scale and copy an image with Qt')
+    parser.add_argument('--compose', action='store_true', help='save composed text in both native editors')
+    parser.add_argument('--settings', action='store_true', help='change document text size in both running editors')
+    parser.add_argument('--calculator', action='store_true', help='exercise the upstream Qt Calculator example')
     parser.add_argument('--editor', action='store_true', help='exercise the static Qt text editor')
     parser.add_argument('--kernel', type=Path, help='stage this kernel in the disposable ISO')
+    parser.add_argument('--windows', action='store_true', help='exercise client window requests on the default display')
     parser.add_argument('--extend', action='store_true', help='exercise VirtIO hotplug with a Wayland client')
     args = parser.parse_args()
+    if args.extend and args.windows:
+        parser.error('--windows expects the default single display')
     graphics = PANGO if args.pango else CAIRO if args.cairo else None
     if args.gtk_deps:
         graphics = GTK_DEPS
@@ -265,17 +329,29 @@ def main():
     if args.extend and not os.environ.get('SRVROS_WAYLAND_DBUS'):
         os.execvp('dbus-run-session', ['dbus-run-session', '--', 'env', 'SRVROS_WAYLAND_DBUS=1',
                                        sys.executable, *sys.argv])
-    if (args.gtk or args.gtk_editor) and not (GTK / 'lib/libgtk-3.a').is_file():
+    gtk_editor = args.gtk_editor or args.settings or args.compose
+    qt_editor = args.editor or args.settings or args.compose
+    if (args.gtk or gtk_editor or args.clipboard) and not (GTK / 'lib/libgtk-3.a').is_file():
         parser.error('first run ports/srvros/gtk3/configure.py')
-    if (args.qt and not QT_CLIENT.is_file()) or (args.editor and not QT_EDITOR.is_file()):
+    if args.clipboard and (gtk_editor or qt_editor or args.save_demo):
+        parser.error('--clipboard uses test clients in the editor slots and cannot save an editor image')
+    if args.clipboard and not QT_CLIPBOARD.is_file():
+        parser.error('build the srvros_clipboard target first')
+    if args.viewer and not QT_VIEWER.is_file():
+        parser.error('build the Qt media profile first')
+    if args.calculator and not QT_CALCULATOR.is_file():
+        parser.error('build the srvros_calculator target first')
+    if (args.qt and not QT_CLIENT.is_file()) or (qt_editor and not QT_EDITOR.is_file()):
         parser.error('first run ports/srvros/qtbase/configure.py --build widgets')
     if args.save_demo and args.save_demo.exists():
         parser.error(f'{args.save_demo} already exists')
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
         tmp = Path(work)
-        compile_guests(tmp, args.qt or args.editor, graphics, args.gtk, args.gtk_editor)
-        disk(tmp, args.qt, args.editor, graphics, args.gtk, args.gtk_editor)
+        compile_guests(tmp, args.qt or qt_editor or args.calculator or args.clipboard or args.viewer,
+                       graphics, args.gtk, gtk_editor, args.windows)
+        disk(tmp, args.qt, qt_editor, graphics, args.gtk, gtk_editor, args.calculator, args.clipboard,
+             shared_fonts=args.settings, viewer=args.viewer)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
         iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
@@ -343,6 +419,42 @@ def main():
                     qmp.call('human-monitor-command', {'command-line': f'sendkey {keys}'})
                     time.sleep(.3)
 
+                def browse_folders(name):
+                    key('alt-up')
+                    wait(b'wayland-test: native picker mode=2 path=/fat\r')
+                    shot(name + '-root')
+                    for code in ('ctrl-l', 'slash', 'f', 'a', 't', 'slash', 't', 'm', 'p', 'ret'):
+                        key(code)
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
+                    shot(name + '-tmp')
+
+                def check_fullscreen(name):
+                    began = time.monotonic()
+                    key('f11')
+                    wait(b'wayland-test: configured 1280x800 fullscreen=1')
+                    # deskd can publish a padded snapshot while the client
+                    # reallocates the old 480x320 backing store. A configure
+                    # alone does not prove the editor painted the new size.
+                    wait(b'wayland-test: fullscreen buffer 1280x800')
+                    received = time.monotonic()
+                    frame = name + '-fullscreen'
+                    deadline = time.monotonic() + 25
+                    while True:
+                        shot(frame)
+                        with Image.open(OUT / f'{frame}.ppm') as image:
+                            if all(min(image.getpixel(point)) > 200 for point in
+                                   ((1200, 120), (640, 680), (1200, 710))):
+                                visible = time.monotonic()
+                                print(f'{name} fullscreen buffer after {received-began:.3f}s, '
+                                      f'visible after {visible-began:.3f}s', flush=True)
+                                image.save(OUT / f'{frame}.png')
+                                break
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError(f'{name} did not paint the fullscreen canvas')
+                    key('f11')
+                    wait(b'wayland-test: configured 480x320 fullscreen=0')
+                    time.sleep(.8)
+
                 wait(b'srv> ', 100)
                 if args.gtk:
                     serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/HelloGtk.app\n')
@@ -377,6 +489,8 @@ def main():
                     wait(b'deskd: opened pid=')
                     wait(b'wayland-test: clipboard read 0 bytes')
                     shot('gtk-editor')
+                    if args.windows:
+                        check_fullscreen('gtk-editor')
                     key('g')
                     wait(b'wayland-test: title=[*Untitled ')
                     for code in ('t', 'k', 'ret', 'o', 's', 'ctrl-a', 'ctrl-c'):
@@ -401,13 +515,22 @@ def main():
                     qmp.mouse(31, 81)
                     qmp.mouse(0, 0, 1)
                     qmp.mouse(0, 0, 0)
-                    wait(b'wayland-test: title=[Save As]', 8)
                     wait(b'parent=1')
-                    wait(b'wayland-test: clipboard read 6 bytes')
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
                     shot('gtk-save')
+                    if args.windows:
+                        browse_folders('gtk-picker')
                     for code in ('n', 'o', 't', 'e', 'ret'):
                         key(code)
                     wait(b'wayland-test: title=[note ', 8)
+                    # Reopening GtkFileChooserNative should select the basename.
+                    # Cancel after editing it, then save to the original path.
+                    key('ctrl-shift-s')
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
+                    key('ctrl-c')
+                    key('z')
+                    key('esc')
+                    wait(b'wayland-test: clipboard read 4 bytes')
                     key('x')
                     wait(b'wayland-test: title=[*note ')
                     key('ctrl-z')
@@ -419,15 +542,14 @@ def main():
                     key('ctrl-n')
                     wait(b'wayland-test: title=[Untitled ')
                     key('ctrl-o')
-                    wait(b'wayland-test: title=[Open]', 8)
                     wait(b'parent=1')
-                    wait(b'wayland-test: clipboard read 6 bytes')
+                    wait(b'wayland-test: native picker mode=1 path=/fat/tmp')
                     shot('gtk-open')
-                    # Select the saved note in the first row, then click Open.
-                    qmp.mouse(10, 12)
+                    # The private runtime folder sorts ahead of note.
+                    qmp.mouse(12, 76)
                     qmp.mouse(0, 0, 1)
                     qmp.mouse(0, 0, 0)
-                    qmp.mouse(325, 149)
+                    qmp.mouse(350, 201)
                     qmp.mouse(0, 0, 1)
                     qmp.mouse(0, 0, 0)
                     wait(b'wayland-test: title=[note ', 8)
@@ -460,15 +582,178 @@ def main():
                     records = output[start:]
                     exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', records)
                     retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
-                    if len(exits) != 1 or retired != exits * 6 or b'CRITICAL' in records:
+                    if len(exits) != 1 or retired != exits * 7 or b'CRITICAL' in records:
                         raise RuntimeError('GTK editor retirement or toolkit failure')
                     for name in ('editor', 'find', 'paste', 'menu', 'save', 'open', 'reopened', 'unsaved'):
                         with Image.open(OUT / f'gtk-{name}.ppm') as frame:
                             frame.save(OUT / f'gtk-{name}.png')
 
+                def launch_editor(toolkit, title):
+                    key('meta_l-spc')
+                    wait(b'launcher opened')
+                    for char in toolkit.lower() + ' editor':
+                        key('spc' if char == ' ' else char)
+                    key('ret')
+                    wait(b'desktop-bundle: launched', 30)
+                    wait(title, 75)
+                    wait(b'wayland-test: clipboard read', 40)
+                    time.sleep(.6)
+                if args.compose:
+                    for bundle_name, filename in (('GtkEditor', 'g'), ('QtEditor', 'q')):
+                        serial.sendall(f'run /fat/bin/deskd --bundle /fat/apps/{bundle_name}.app\n'.encode())
+                        wait(b'wayland-test: title=[Untitled ', 60)
+                        wait(b'wayland-test: clipboard read 0 bytes')
+                        time.sleep(.6)
+                        for code in ('ctrl-shift-spc', 'alt_r-apostrophe', 'e', 'alt_r-backslash', 'o', 'c'):
+                            key(code)
+                        wait(b'wayland-test: title=[*Untitled')
+                        shot(f'{bundle_name}-compose')
+                        key('ctrl-s')
+                        wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
+                        key(filename)
+                        key('ret')
+                        wait(f'wayland-test: title=[{filename} '.encode())
+                        key('meta_l-w')
+                        wait(b'wayland: child reaped status=0')
+                        wait(b'deskd: child-exit')
+                        exit_desktop()
+
+                if args.settings:
+                    serial.sendall(b'run /fat/bin/deskd --apps-trace\n')
+                    wait(b'desktools: starting role=text', 60)
+                    wait(b'deskd: commit')
+                    pointer = [24, 56]
+
+                    def click(x, y):
+                        qmp.mouse(x - pointer[0], y - pointer[1])
+                        pointer[:] = [x, y]
+                        qmp.mouse(0, 0, 1)
+                        qmp.mouse(0, 0, 0)
+                        time.sleep(.35)
+
+                    click(790, 750)
+                    wait(b'desktools: starting role=settings')
+                    wait(b'deskd: commit')
+                    click(403, 164)  # Document text size tab
+                    shot('settings-initial')
+                    for toolkit in ('gtk', 'qt'):
+                        launch_editor(toolkit, b'wayland-test: title=[Untitled ')
+                        for _ in range(10):
+                            key('m')
+                        wait(b'wayland-test: title=[*Untitled')
+                        widths = []
+                        for size, x in ((16, None), (20, 233), (16, 110)):
+                            if x:
+                                key('alt-tab')
+                                wait(b'deskd: switcher activated')
+                                click(x, 264)
+                                wait(f'status=1 text={size} offset=0'.encode())
+                                key('alt-tab')
+                                wait(b'wayland-test: clipboard read')
+                                time.sleep(.6)
+                            name = f'{toolkit}-size-{len(widths)}-{size}'
+                            key('ctrl-end')
+                            shot(name)
+                            key('ctrl-a')
+                            shot(name + '-selected')
+                            widths.append(selection_width(name))
+                        print(f'{toolkit} selection widths at 16/20/16 px: {widths}', flush=True)
+                        if not (85 <= widths[0] <= 110 and widths[1] >= widths[0] * 1.15
+                                and abs(widths[2] - widths[0]) <= 2):
+                            raise RuntimeError(f'{toolkit} did not track the desktop text size')
+                        # GTK records individual edits. Qt groups consecutive typing.
+                        for _ in range(10 if toolkit == 'gtk' else 1):
+                            key('ctrl-z')
+                        wait(b'wayland-test: title=[Untitled ')
+                        key('meta_l-w')
+                        wait(b'wayland: child reaped status=0')
+                        wait(b'deskd: child-exit')
+                    exit_desktop()
+
+                if args.clipboard:
+                    start = len(output)
+                    serial.sendall(b'run /fat/bin/deskd --apps-trace\n')
+                    wait(b'desktools: starting role=text', 60)
+                    wait(b'deskd: commit')
+
+                    launch_editor('GTK', b'wayland-test: title=[GTK clipboard]')
+                    key('c')
+                    wait(b'wayland-test: clipboard wrote 5 bytes')
+                    launch_editor('Qt', b'wayland-test: title=[Qt clipboard]')
+                    key('p')
+                    wait(b'Qt received all formats')
+                    key('c')
+                    wait(b'wayland-test: clipboard wrote 5 bytes')
+                    key('meta_l-w')
+                    # GTK can regain focus before the Qt bridge reaps its child.
+                    wait(b'wayland-test: clipboard read 5 bytes')
+                    key('p')
+                    if args.viewer:
+                        # The media profile must encode its own changed pixel.
+                        wait(b'GTK decoded Qt PNG')
+                    wait(b'GTK received all formats')
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    exit_desktop()
+                    if output[start:].count(b'wayland: child reaped status=0') != 2:
+                        raise RuntimeError('Missing clean clipboard client exits')
+
+                if args.viewer:
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/ImageViewer.app\n')
+                    wait(b'wayland-test: title=[Image Viewer]', 60)
+                    wait(b'wayland-test: clipboard read 0 bytes')
+                    key('ctrl-o')
+                    wait(b'wayland-test: native picker mode=1 path=/fat/tmp')
+                    key('tab')
+                    for char in '/fat/share/wallpapers/sample.png':
+                        key({'/': 'slash', '.': 'dot'}.get(char, char))
+                    key('ret')
+                    wait(b'wayland-test: title=[sample.png 100%')
+                    check_viewer(shot, 'viewer-open', 64 * 32)
+                    key('ctrl-c')
+                    wait(b'wayland-test: clipboard wrote 0 bytes')
+                    key('ctrl-minus')
+                    wait(b'wayland-test: title=[sample.png 50%')
+                    check_viewer(shot, 'viewer-half', 32 * 16)
+                    key('ctrl-v')
+                    wait(b'wayland-test: title=[Clipboard 100%')
+                    check_viewer(shot, 'viewer-pasted', 64 * 32)
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    exit_desktop()
+
+                if args.calculator:
+                    start = len(output)
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/QtCalculator.app\n')
+                    wait(b'wayland-test: title=[Calculator]', 45)
+                    wait(b'deskd: opened pid=', 30)
+                    wait(b'wayland-test: clipboard read 0 bytes')
+                    def display(name):
+                        shot(name)
+                        with Image.open(OUT / f'{name}.ppm') as image:
+                            image.save(OUT / f'{name}.png')
+                            return image.crop((336, 110, 507, 153)).tobytes()
+                    zero = display('calculator-zero')
+                    key('1')
+                    key('6')
+                    expected = display('calculator-16')
+                    key('esc')
+                    if expected == zero or display('calculator-clear') != zero:
+                        raise RuntimeError('Calculator did not enter and clear a number')
+                    for code in ('9', 'shift-equal', '7', 'ret'):
+                        key(code)
+                    if display('calculator-sum') != expected:
+                        raise RuntimeError('Calculator did not render 9 + 7 as 16')
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    exit_desktop()
+                    check_retirements(output[start:], expected=1)
+
                 desktop_start = len(output)
                 serial.sendall(b'run /fat/bin/wlkeys\n')
-                wait(b'wlkeys: PASS 85 keys, modifiers and focus reset')
+                wait(b'wlkeys: PASS 101 keys, modifiers and focus reset')
                 wait(b'exited status=0')
                 wait(b'srv> ')
                 serial.sendall(b'run /fat/bin/wlbridge /fat/bin/wlbad\n')
@@ -493,6 +778,73 @@ def main():
                     check_cairo('day')
                 check_image('day', (245, 141, 101), (39, 135, 154))
                 check_text('day', args.pango)
+                if args.windows:
+                    # Native content starts at (33, 108). Check every pixel
+                    # of the client, including the unaffected background.
+                    with Image.open(OUT / 'day.ppm') as initial:
+                        original = initial.crop((33, 108, 513, 428))
+                    for name in ('marked', 'cleared'):
+                        key('p')
+                        wait(b'wayland-test: damage 80,60 12x8')
+                        wait(b'wldemo: frame 480x320 night=0 released=1')
+                        shot('damage-' + name)
+                        expected = original.copy()
+                        if name == 'marked':
+                            expected.paste((239, 45, 180), (80, 60, 92, 68))
+                        with Image.open(OUT / f'damage-{name}.ppm') as frame:
+                            if frame.crop((33, 108, 513, 428)).tobytes() != expected.tobytes():
+                                raise RuntimeError(f'Incorrect partial frame when {name}')
+
+                    def wait_pixel(name, point, color, visible=True):
+                        deadline = time.monotonic() + 4
+                        while True:
+                            shot(name)
+                            with Image.open(OUT / f'{name}.ppm') as image:
+                                if (image.getpixel(point) == color) == visible:
+                                    return
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError(f'Unexpected pixel in {name}')
+
+                    key('s')
+                    wait_pixel('layer-desync', (42, 112), (239, 45, 180))
+                    with Image.open(OUT / 'layer-desync.ppm') as frame:
+                        if frame.getpixel((42, 115)) == (50, 235, 133):
+                            raise RuntimeError('Desynchronized leaf escaped synchronized parent')
+                    for name in ('above', 'below', 'removed'):
+                        key('s')
+                        wait(b'wldemo: frame 480x320 night=0 released=1')
+                        wait_pixel('layer-' + name, (42, 128), (239, 45, 180), name == 'above')
+                        with Image.open(OUT / f'layer-{name}.ppm') as frame:
+                            if (frame.getpixel((42, 128)) == (239, 45, 180)) != (name == 'above'):
+                                raise RuntimeError(f'Unexpected child stacking at {name}')
+                            for point, color in [((51, 126), (34, 170, 242)),
+                                                 ((67, 132), (50, 235, 133))]:
+                                if (frame.getpixel(point) == color) != (name == 'above'):
+                                    raise RuntimeError(f'Unexpected descendant stacking at {name}')
+                        if name == 'above':
+                            qmp.mouse(60 - 24, 132 - 56)
+                            wait(b'wldemo: leaf enter 3,4')
+                            qmp.mouse(24 - 60, 56 - 132)
+                    # Removing the last descendant must restore partial
+                    # publication for the single remaining layer.
+                    for _ in range(2):
+                        key('p')
+                        wait(b'wayland-test: damage 80,60 12x8')
+                        wait(b'wldemo: frame 480x320 night=0 released=1')
+                    for command, size, state in [
+                            ('m', '1262x623', 'max=1 fullscreen=0'),
+                            ('f', '1280x800', 'max=1 fullscreen=1'),
+                            ('f', '1262x623', 'max=1 fullscreen=0'),
+                            ('m', '480x320', 'max=0 fullscreen=0')]:
+                        key(command)
+                        wait(f'wldemo: size {size} {state}'.encode())
+                        wait(f'wldemo: frame {size} night=0 released=1'.encode())
+                        if size == '1280x800':
+                            shot('fullscreen')
+                    key('i')
+                    wait(b'wldemo: keyboard leave')
+                    key('alt-tab')
+                    wait(b'wldemo: keyboard enter')
                 qmp.mouse(154, 145)
                 qmp.mouse(0, 0, 1)
                 qmp.mouse(0, 0, 0)
@@ -507,14 +859,19 @@ def main():
                 def shortcut(letter, shift, caps, night):
                     key(('shift-' if shift else '') + letter)
                     upper = shift ^ caps
-                    wait(f'wldemo: scene shortcut uppercase={upper} shift={shift} caps={caps}'.encode())
+                    wait(f'wldemo: scene shortcut uppercase={upper} shift={shift} caps={caps} entries='.encode())
+                    begin = consumed
                     wait(f'night={night} released=1'.encode())
+                    entries = re.match(rb'(\d+)\r?\n', output[begin:consumed])
+                    if not entries:
+                        raise RuntimeError('Missing keyboard entry count')
+                    return int(entries[1])
 
                 shortcut('d', 1, 0, 0)
                 shortcut('n', 0, 0, 1)
                 key('caps_lock')
                 shortcut('d', 0, 1, 0)
-                shortcut('n', 1, 1, 1)
+                before_text = shortcut('n', 1, 1, 1)
                 key('caps_lock')
                 # Exercise the client-side text field, Ctrl+U, Backspace and punctuation.
                 key('ret')
@@ -540,7 +897,6 @@ def main():
                     wait(b'wldemo: GdkPixbuf 2.44.8 verified 480x320 /fat/tmp/lake-1.png')
                     wait(b'wldemo: frame 480x320 night=1 released=1')
                 # Launch native Text from the dock while the Wayland surface is mapped.
-                text_start = len(output)
                 qmp.mouse(0, 0, 1)
                 qmp.mouse(0, 0, 0)
                 wait(b'desktools: starting role=text')
@@ -550,24 +906,62 @@ def main():
                 check_image('together', (18, 32, 61), (22, 66, 88))
                 key('ctrl-q')
                 wait(b'deskd: child-exit')
-                # The client rejects any second enter without a valid leave.
-                # Check the new enter after launching Text. Its startup logs
-                # can interleave with individual bytes of the leave message.
-                if b'wldemo: keyboard enter' not in output[text_start:]:
-                    wait(b'wldemo: keyboard enter')
-                shortcut('d', 0, 0, 0)
+                # Text's worker timings can split either focus message.
+                # The client rejects duplicate enters and keys outside focus.
+                # Require a new enter on the first shortcut after Text exits.
+                if shortcut('d', 0, 0, 0) <= before_text:
+                    raise RuntimeError('Wayland did not regain keyboard focus after Text')
                 shortcut('n', 0, 0, 1)
                 key('meta_l-alt-down')
                 wait(b'wldemo: frame 1262x623 night=1 released=1')
-                shot('resized')
+                # A callback means the bridge submitted the frame. The
+                # compositor may still be displaying the padded old image
+                # while allocating a spare cache for the new geometry.
+                deadline = time.monotonic() + 5
+                while True:
+                    shot('resized')
+                    try:
+                        check_image('resized', (18, 32, 61), (22, 66, 88), 4)
+                        break
+                    except RuntimeError:
+                        if time.monotonic() >= deadline:
+                            raise
                 if graphics:
                     check_cairo('resized')
-                check_image('resized', (18, 32, 61), (22, 66, 88), 4)
                 check_text('resized', args.pango)
                 if args.gtk_deps:
                     key('ctrl-s')
                     wait(b'wldemo: GdkPixbuf 2.44.8 verified 1262x623 /fat/tmp/lake-2.png')
                     wait(b'wldemo: frame 1262x623 night=1 released=1')
+                if args.windows:
+                    key('m')
+                    wait(b'wldemo: size 480x320 max=0 fullscreen=0')
+                    wait(b'wldemo: frame 480x320 night=1 released=1')
+                    qmp.mouse(178 - 490, 201 - 750)
+                    shot('cursor-arrow')
+                    key('t')
+                    shot('cursor-text')
+                    with Image.open(OUT / 'cursor-arrow.ppm') as arrow, Image.open(OUT / 'cursor-text.ppm') as text:
+                        box = (155, 178, 202, 225)
+                        if arrow.crop(box).tobytes() == text.crop(box).tobytes():
+                            raise RuntimeError('Changing pointer shape did not repaint the cursor')
+                    key('b')
+                    wait_pixel('cursor-bitmap', (174, 195), (100, 243, 57))
+                    key('g')
+                    qmp.mouse(0, 0, 1)
+                    wait_pixel('icon-start', (198, 217), (228, 112, 35))
+                    qmp.mouse(32, 24)
+                    wait_pixel('icon-moved', (230, 241), (228, 112, 35))
+                    qmp.mouse(0, 0, 0)
+                    wait_pixel('icon-released', (230, 241), (228, 112, 35), False)
+                    qmp.mouse(-32, -24)
+                    key('r')
+                    qmp.mouse(0, 0, 1)
+                    wait(b'resizing=1')
+                    qmp.mouse(60, 40)
+                    qmp.mouse(0, 0, 0)
+                    wait(b'wldemo: size 540x360 max=0 fullscreen=0 resizing=0')
+                    shot('client-resize')
                 close_start = len(output)
                 key('meta_l-w')
                 wait(b'wayland: child reaped status=0')
@@ -679,6 +1073,9 @@ def main():
                     wait(b'wayland-test: title=[Untitled ')
                     wait(b'deskd: opened pid=')
                     wait(b'wayland-test: clipboard read 0 bytes')
+                    if args.windows:
+                        time.sleep(.6)
+                        check_fullscreen('qt-editor')
                     key('q')
                     wait(b'wayland-test: title=[*Untitled')
                     for code in ('t', 'ret', 'o', 's', 'ctrl-a', 'ctrl-c'):
@@ -703,13 +1100,32 @@ def main():
                     shot('editor-menu')
                     key('esc')
                     key('ctrl-s')
-                    wait(b'wayland-test: title=[Save As]')
                     wait(b'parent=1')
-                    wait(b'wayland-test: clipboard read 5 bytes')
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
+                    if args.windows:
+                        browse_folders('qt-picker')
                     path = ('slash', 'f', 'a', 't', 'slash', 't', 'm', 'p', 'slash', 'd', 'o', 'c', 'ret')
                     for code in path:
                         key(code)
-                    wait(b'wayland-test: title=[doc ')
+                    # The clipboard refresh and the client's title change
+                    # can arrive in either order after the native modal closes.
+                    def wait_for_document(clipboard_size):
+                        start = consumed
+                        wait(b'wayland-test: title=[doc ')
+                        marker = f'wayland-test: clipboard read {clipboard_size} bytes'.encode()
+                        if marker not in output[start:consumed]:
+                            wait(marker)
+
+                    wait_for_document(5)
+                    # Cancel a second Save As with a different name. The
+                    # next regular Save must still replace the original.
+                    key('ctrl-shift-s')
+                    wait(b'wayland-test: native picker mode=2 path=/fat/tmp')
+                    # The current basename is preselected in the native field.
+                    key('ctrl-c')
+                    key('z')
+                    key('esc')
+                    wait(b'wayland-test: clipboard read 3 bytes')
                     # Replace the same file, reopen it in a clean document
                     # and verify the resulting selection through deskd.
                     key('x')
@@ -719,12 +1135,16 @@ def main():
                     key('ctrl-n')
                     wait(b'wayland-test: title=[Untitled ')
                     key('ctrl-o')
-                    wait(b'wayland-test: title=[Open]')
                     wait(b'parent=1')
-                    wait(b'wayland-test: clipboard read 5 bytes')
-                    for code in path:
+                    wait(b'wayland-test: native picker mode=1 path=/fat/tmp')
+                    # A missing file must leave the picker open for correction.
+                    for code in ('tab', 'z', 'z', 'z', 'ret'):
                         key(code)
-                    wait(b'wayland-test: title=[doc ')
+                    wait(b'wayland-test: picker kept invalid target open')
+                    # The file name copied during Save As survives cancellation.
+                    for code in ('ctrl-a', 'ctrl-v', 'ret'):
+                        key(code)
+                    wait_for_document(3)
                     key('ctrl-a')
                     key('ctrl-c')
                     wait(b'wayland-test: clipboard wrote 12 bytes')
@@ -734,11 +1154,11 @@ def main():
                     wait(b'deskd: child-exit')
                     wait(b'status=0 ')
                     exit_desktop()
-                    # Three modal children share their parent's bridge PID.
+                    # Four modal children share their parent's bridge PID.
                     records = output[start:]
                     exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', records)
                     retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
-                    if len(exits) != 1 or retired != exits * 4:
+                    if len(exits) != 1 or retired != exits * 5:
                         raise RuntimeError('Missing Qt editor retirement')
                     for name in ('editor-find', 'editor-text', 'editor-menu', 'editor-reopened'):
                         with Image.open(OUT / f'{name}.ppm') as frame:
@@ -755,6 +1175,11 @@ def main():
                     qmp.sock.close()
                 stop_process(process)
         volume = ExfatFixture((tmp / 'disk.exfat').read_bytes())
+        if args.compose:
+            for name in ('tmp/g', 'tmp/q'):
+                text = volume.read(name)
+                if text != 'é©'.encode():
+                    raise RuntimeError(f'Incorrect Compose result in {name}: {text!r}')
         if args.gtk_deps:
             check_scene_support(output, volume)
         if args.gtk_editor and volume.read('tmp/note') != b'gtk\nos\ngtk\nosx':

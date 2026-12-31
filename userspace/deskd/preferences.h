@@ -12,6 +12,7 @@ struct desktop_preferences_store {
     uint64_t revision,changed_at;
     unsigned status,dirty_mask;
     uint32_t disk_crc;
+    struct desk_file_identity disk_identity,portable_identity;
     int baseline_known;
     int initialized,loading,existing,writable,dirty;
     const char *portable_path;

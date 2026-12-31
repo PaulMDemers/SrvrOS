@@ -128,8 +128,9 @@ def app_exit(output, bundle):
     # The client can print its startup line between writes by the desktop.
     # Join only that known interruption. Still require the complete bundle
     # launch and match the parent's exit status to the same child PID.
-    log = bytes(output).replace(b"\r\n", b"\n")
-    log = log.replace(b"deskterm: starting\n", b"")
+    # A client write can even land between the CR and LF of the marker.
+    log = re.sub(rb"deskterm: starting\r?\n", b"", bytes(output))
+    log = log.replace(b"\r\n", b"\n")
     marker = b"desktop-bundle: launched id=srvros." + bundle + b" root=/fat/apps/" + bundle.capitalize() + b".app\n"
     start = log.rfind(marker)
     if start < 0:
@@ -141,7 +142,7 @@ def app_exit(output, bundle):
     return b"deskd: child-exit pid=" + child[1] + b" status=0 "
 
 
-def boot(qmp, wait, serial, evidence, output):
+def boot(qmp, wait, serial, evidence, output, gcc=False):
     from PIL import Image
 
     def shortcut(keys):
@@ -156,7 +157,9 @@ def boot(qmp, wait, serial, evidence, output):
             frame.save(evidence/(name+".png"))
         ppm.unlink()
 
-    for text in (MARKER, b"init: guest-built system", b"init: startup complete",
+    kernel = b"srvros: native GCC 14 kernel" if gcc else MARKER
+    init = b"init: guest-built GCC system" if gcc else b"init: guest-built system"
+    for text in (kernel, init, b"init: startup complete",
                  b"storage: writable RAM system volume", b"srvros: boot complete"):
         if text not in output:
             raise RuntimeError(f"missing boot marker {text!r}")
@@ -174,8 +177,9 @@ def boot(qmp, wait, serial, evidence, output):
     wait(b" $ ", 30)
     serial.sendall(b"echo 'int main(void) { puts(__FILE__); return 0; }' >> /fat/tmp/check.c\n")
     wait(b" $ ", 30)
-    serial.sendall(b"cc -o /fat/tmp/check /fat/tmp/check.c\n")
-    wait(b"/fat/bin/cc entry=", 30)
+    cc = b"/out/sdk/stage2/gcc" if gcc else b"/fat/bin/cc"
+    serial.sendall(cc + b" -o /fat/tmp/check /fat/tmp/check.c\n")
+    wait(cc + b" entry=", 30)
     wait(b"exited status=0", 60)
     wait(b" $ ", 30)
     serial.sendall(b"/fat/tmp/check\n")

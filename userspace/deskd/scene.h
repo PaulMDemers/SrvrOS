@@ -3,6 +3,7 @@
 #include <srvros/desktop_preferences.h>
 #include <srvros/display_layout.h>
 #include <srvros/desktop_protocol.h>
+#include <srvros/desktop_pointer.h>
 #include <srvros/desk_render.h>
 #include <srvros/desk_menu.h>
 #include <srvros/desk_popup.h>
@@ -13,12 +14,21 @@ struct desktop_window {
     struct desk_rect frame;
     const uint32_t *pixels;
     unsigned scale;
+    /* maximized stores DESK_WINDOW_MAXIMIZED and DESK_WINDOW_FULLSCREEN.
+     * Both bits mean restore to maximized on leaving fullscreen. */
     int width,height,visible,minimized,application,maximized,dialog;
     uint64_t z;
     struct desk_rect restore;
     char title[96];
 };
+struct desktop_bitmap {
+    uint32_t *pixels;
+    int x,y;
+    unsigned width,height;
+};
+
 struct desktop_scene {
+    const struct desktop_bitmap *pointer_image;
     struct desktop_window windows[DESKD_WINDOWS]; /* Inline compatibility storage. */
     struct desktop_window **records;
     int capacity,*order;
@@ -97,6 +107,14 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
     const int *order,int occlusion);
 /* Registry/scratch storage belongs to the compositor. Scene code never allocates. */
 #define desktop_window_at(s,i) ((s)->records?(s)->records[(i)]:&(s)->windows[(i)])
+static inline struct desk_rect desktop_body(struct desk_rect frame) {
+    return (struct desk_rect){frame.x+1,frame.y+44,frame.w-2,frame.h-45};
+}
+static inline int desktop_fullscreen_at(const struct desktop_scene *s,int x,int y) {
+    if(s->focus<0)return 0;
+    const struct desktop_window *w=desktop_window_at(s,s->focus);
+    return (w->maximized&DESK_WINDOW_FULLSCREEN) && desk_widget_contains(desktop_body(w->frame),x,y);
+}
 static inline int desktop_capacity(const struct desktop_scene *s) { return s->capacity?s->capacity:DESKD_WINDOWS; }
 struct desktop_scroll_trial { unsigned up,down,secondary; };
 void desktop_scroll_feedback(struct desktop_scene *,struct desktop_scroll_trial *,int wheel_y,int secondary);

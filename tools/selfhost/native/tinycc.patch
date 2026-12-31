@@ -71,7 +71,7 @@
  static __attribute__((noreturn)) void invalid_context(void) {
 --- a/bootstrap/lib/posix_socket.c
 +++ b/bootstrap/lib/posix_socket.c
-@@ -2465,5 +2465,5 @@
+@@ -2490,5 +2490,5 @@
  }
  
 -static _Thread_local int resolver_error;
@@ -184,7 +184,7 @@
      ret
 --- a/kernel/kernel/src/arch/x86_64/syscall.c
 +++ b/kernel/kernel/src/arch/x86_64/syscall.c
-@@ -337,7 +337,5 @@
+@@ -352,7 +352,5 @@
      }
      for (uint64_t attempt = 0; attempt < 10; attempt++) {
 -        __asm__ volatile (
@@ -219,12 +219,12 @@
  #include "pro81_sdxc_pio.inc"
 --- a/kernel/kernel/src/drivers/xhci.c
 +++ b/kernel/kernel/src/drivers/xhci.c
-@@ -4378,10 +4378,14 @@
- 
-     uint8_t speed=hub->speed==4 ? 4 : hub_status_speed(status);
+@@ -4476,10 +4476,14 @@
+     if(retry && (speed!=3 || !(status&USB_HUB_PORT_POWER)))return false;
 -    *child=(struct xhci_device){
 -        .present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
 -        .hub_port_id=port,.hub_port_status=status,.speed=speed,
+-        .retry_full_descriptor=retry,
 -        .ep0_max_packet=default_ep0_packet_for_speed(speed),
 -        .route_string=route,.slot_type=root_port_slot_type(hub->port_id),
 -    };
@@ -235,12 +235,13 @@
 +child->hub_port_id = port;
 +child->hub_port_status = status;
 +child->speed = speed;
++child->retry_full_descriptor = retry;
 +child->ep0_max_packet = default_ep0_packet_for_speed(speed);
 +child->route_string = route;
 +child->slot_type = root_port_slot_type(hub->port_id);
      xhci.routed_devices++;
-     return enumerate_device(child);
-@@ -4861,12 +4865,11 @@
+     if(enumerate_device(child))return true;
+@@ -5086,12 +5090,11 @@
      }
      uint8_t speed = (uint8_t)port_speed(portsc);
 -    *device = (struct xhci_device) {
@@ -260,7 +261,7 @@
 +device->slot_type = root_port_slot_type((uint8_t)(port_index + 1));
      return enumerate_device(device);
  }
-@@ -4913,6 +4916,10 @@
+@@ -5138,6 +5141,10 @@
      struct xhci_device *device=allocate_device_record();
      if(!device)return "record-unavailable";
 -    *device=(struct xhci_device){.present=true,.port_id=old->port_id,.speed=old->speed,
@@ -273,7 +274,7 @@
 +device->slot_type = root_port_slot_type(old->port_id);
      trial->replacement=device;
      uint16_t length=0;
-@@ -5082,5 +5089,5 @@
+@@ -5329,5 +5336,5 @@
      if(xhci_init_attempted)return;
      xhci_init_attempted=true;
 -    xhci = (struct xhci_state) { .stage = "find-controller", .handoff = "not-attempted" };
@@ -302,21 +303,13 @@
      uint16_t length;
 --- a/kernel/kernel/src/fs/fat_write.inc
 +++ b/kernel/kernel/src/fs/fat_write.inc
-@@ -200,5 +200,5 @@
+@@ -203,5 +203,5 @@
      /* Keep the source on disk until the replacement is durable. Interrupted
       * moves can leave two references and require offline reconciliation. */
 -    struct entry old=*e;
 +    struct entry old; memcpy(&old,e,sizeof old);
      if(target) {
          /* The destination already owns a checksummed name run. Reuse its
---- a/kernel/kernel/src/main.c
-+++ b/kernel/kernel/src/main.c
-@@ -4724,4 +4724,5 @@
-         boot_set_framebuffer_quiet(false);
-         console_clear();
-+        console_write("srvros: native TinyCC kernel\n");
-         console_write("srvros: boot complete\n");
-         if (a1466_capture) {
 --- a/kernel/kernel/src/memory/vmm_reserved_guard.inc
 +++ b/kernel/kernel/src/memory/vmm_reserved_guard.inc
 @@ -390,5 +390,5 @@
@@ -351,51 +344,6 @@
 + uint8_t ok;ok=k_rdrand(v);return !!ok;
  #else
   (void)v;return false;
---- a/system/Makefile
-+++ b/system/Makefile
-@@ -1,3 +1,3 @@
--CC = /fat/sdk/bootstrap/cc
-+CC = /build/sdk/bootstrap/workcc
- 
- all: userbuild image
-@@ -8,6 +8,9 @@
- 
- writer:
--	$(CC) -I. -o mkiso mkiso.c
-+	$(CC) -DSRVROS_SELFHOST -I. -o mkiso mkiso.c
- 
- image: writer
- 	./mkiso
-+
-+usb: userbuild writer
-+	./mkiso usb
---- a/system/build.c
-+++ b/system/build.c
-@@ -6,5 +6,5 @@
- 
- extern char **environ;
--#define CC "/fat/sdk/bootstrap/cc"
-+#define CC "/build/sdk/bootstrap/workcc"
- 
- int main(void) {
---- a/system/limine.conf
-+++ b/system/limine.conf
-@@ -6,5 +6,5 @@
-     protocol: limine
-     path: boot():/boot/srvros.elf
--    cmdline: srvros.log=quiet srvros.storage=ram srvros.ram-writable=on
-+    cmdline: srvros.log=quiet srvros.storage=ram srvros.ram-writable=on srvros.build=ram srvros.virtio=on
-     module_path: boot():/boot/initramfs.tar
-     module_string: initramfs
---- a/system/mkiso.c
-+++ b/system/mkiso.c
-@@ -239,5 +239,5 @@
- }
- 
--#define IMAGE_DIR "/fat/sdk/system/"
-+#define IMAGE_DIR "/build/sdk/system/"
- #define CD_NAME "srvros.iso"
- #define USB_NAME "srvros.img"
 --- a/system/userspace/apps/desktools/text_runtime.c
 +++ b/system/userspace/apps/desktools/text_runtime.c
 @@ -7,7 +7,16 @@

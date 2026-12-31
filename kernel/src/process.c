@@ -60,11 +60,8 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define USER_STACK_PAGES 512
 #define USER_STACK_GUARD_PAGES 1
 #define USER_PREFERRED_HEAP_SIZE (8ull << 20)
-#define USER_MMAP_BASE 0x10000000ull
-#define USER_MMAP_LIMIT 0x70000000ull
+#include "memory/user_layout.h"
 #define USER_DYNAMIC_STACK_TOP (USER_MMAP_BASE - PAGE_SIZE)
-#define USER_TLS_BASE 0x70000000ull
-#define USER_TLS_LIMIT 0x74000000ull
 #define USER_TLS_TCB_SIZE 16
 #define PROCESS_TLS_TEMPLATE_MAX 4096
 /* Keep the existing initial tracking allocation. Further records grow
@@ -221,6 +218,7 @@ struct process_file_content {
         uint64_t size,generation,append_calls,append_bytes;
     } writeback;
     bool owned,dirty,failed,unlinked;
+    uint64_t device; /* Retained even when the last name is unlinked. */
     struct vfs_metadata orphan_metadata;
     char path[PROCESS_PATH_MAX];
 };
@@ -395,7 +393,27 @@ void process_context_restore(struct process_context *context, uint64_t value) __
 uint64_t gdt_default_kernel_stack_top(void);
 void gdt_set_kernel_stack(uint64_t stack_top);
 
+#ifdef SRVROS_PRO112_WIFI
+/* The Retina preflight walks every boot page table three times per pass.
+ * Keep the full process table in existing direct-mapped RAM instead of
+ * adding ~25 MiB of 4 KiB kernel mappings to that timed walk. */
+static struct process *processes;
+bool process_bootstrap_table(void) {
+    const uint64_t bytes=sizeof(*processes)*PROCESS_MAX_PROCESSES;
+    const uint64_t pages=(bytes+PMM_FRAME_SIZE-1)/PMM_FRAME_SIZE;
+    if (processes) return false;
+    /* Leave low memory for the display buffers. These pages live until reset. */
+    uint64_t pa=pmm_alloc_frames_above_tagged(pages,128ull<<20,PMM_FRAME_GENERAL);
+    if (!pa) return false;
+    uint8_t *base=pmm_phys_to_virt(pa);
+    if (!base) return false;
+    for (uint64_t i=0;i<bytes;i++) base[i]=0;
+    processes=(struct process *)base;
+    return true;
+}
+#else
 static struct process processes[PROCESS_MAX_PROCESSES];
+#endif
 static uint64_t system_reaper_pid;
 static struct process_file_content file_contents[PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES];
 static struct process_write_file write_files[PROCESS_MAX_WRITE_FILES];
@@ -5412,7 +5430,7 @@ static struct process_file_content *content_acquire(const struct vfs_node *node,
     }
     for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++) if(!file_contents[i].refs) {
         content=&file_contents[i];
-        *content=(struct process_file_content){.refs=1,.node=node,.data=data,.size=size,
+        *content=(struct process_file_content){.refs=1,.device=vfs_node_device(node),.node=node,.data=data,.size=size,
             .dirty_generation=1,.committed_size=size,.cached=!data && size>CACHE_THRESHOLD};
         if(copy_process_path(content->path,sizeof(content->path),path)) {
             content->diagnostic_identity=sync_timing_content_identity();return content;
@@ -5702,7 +5720,8 @@ static int64_t directory_next(struct process_read_file *read,struct srv_dirent_i
             copy_process_path(entry.name,sizeof(entry.name),name);break;
         }
     }
-    *out=(struct srv_dirent_info){.entry=entry,.size=selected->size,.modified=selected->metadata.mtime};
+    *out=(struct srv_dirent_info){.entry=entry,.size=selected->size,.modified=selected->metadata.mtime,
+        .device=vfs_node_device(selected)};
     if(metadata)(void)process_open_file_size(selected->path,&out->size);
     return 1;
 }
@@ -6545,7 +6564,10 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_IO;
     }
     if(ensure_empty) {
-        if(!write->content->node) write->content->node=vfs_lookup(path);
+        if(!write->content->node) {
+            write->content->node=vfs_lookup(path);
+            write->content->device=vfs_node_device(write->content->node);
+        }
         if(write->content->cached) cache_drop(write->content);
         content_revoke_append(write->content);write->content->size=0;
         /* fs_write_file_owned already reported the create or truncation. */
@@ -9133,12 +9155,14 @@ int64_t process_file_seek(struct process *process, uint64_t fd, int64_t offset, 
 
 int64_t process_file_stat(struct process *process,
     uint64_t fd,
+    uint64_t *device_out,
     struct vfs_metadata *metadata_out,
     uint64_t *size_out,
     uint64_t *type_out) {
     if (process == NULL || size_out == NULL || type_out == NULL) {
         return -1;
     }
+    if(device_out) *device_out=1;
     struct process_file *file=process_file_at(process,fd);
     if(!file) return SRV_ERR_BADF;
     if(file->type==PROCESS_FILE_INOTIFY) {
@@ -9165,7 +9189,8 @@ int64_t process_file_stat(struct process *process,
     }
 
     struct process_file_content *content=NULL;
-    if(file_content_for_fd(file,&content) && content->unlinked) {
+    if(file_content_for_fd(file,&content) && device_out) *device_out=content->device;
+    if(content && content->unlinked) {
         *size_out=content->size;
         *type_out=(content->orphan_metadata.mode&VFS_MODE_IFMT)==VFS_MODE_IFDIR?VFS_NODE_DIRECTORY:VFS_NODE_FILE;
         if(metadata_out) *metadata_out=content->orphan_metadata;

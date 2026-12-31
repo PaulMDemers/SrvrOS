@@ -23,5 +23,6 @@
 #define SRV_LIGHT_KBD_QUERY 261u
 #define SRV_LIGHT_IDLE_DIM 262u
 #define SRV_LIGHT_RESTORE 263u
+#define SRV_LIGHT_IDLE_BEGIN 264u /* Keep the panel at the selected level. */
 #define SRV_LIGHT_KBD_SET 512u
 #endif

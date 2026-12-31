@@ -15,6 +15,7 @@ void desk_application_cancel_quit(struct desk_application_lifecycle *application
 struct desk_open_document {
     uint64_t request,last_request;
     unsigned length;int ready,reply_pending;
+    struct desk_file_identity identity;
     char path[160];struct desk_packet reply;
 };
 int desk_application_service(struct desk_app *window,unsigned capabilities);

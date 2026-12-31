@@ -2273,7 +2273,8 @@ static uint64_t test_eval_simple(int argc, char **argv) {
             if (cli_streq(argv[1], "-ot")) {
                 return right_exists && (!left_exists || left_info.mtime < right_info.mtime) ? 0 : 1;
             }
-            return left_exists && right_exists && left_info.inode == right_info.inode ? 0 : 1;
+            return left_exists && right_exists && left_info.device == right_info.device &&
+                left_info.inode == right_info.inode ? 0 : 1;
         }
         if (argv[1][0] == '-' && argv[1][1] != '\0') {
             int64_t left = 0;

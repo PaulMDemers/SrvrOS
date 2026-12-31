@@ -240,9 +240,10 @@ struct srv_dirent { uint64_t inode,type; char name[SRV_NAME_MAX + 1]; };
  * bytes for 1..16 records; fills capacity unless EOF, or returns a negative
  * error. A short count (including zero) reaches EOF for this turn; concurrent
  * directory mutations retain unspecified enumeration order. */
-#define SRV_DIRECTORY_READ_INFO 3
+#define SRV_DIRECTORY_READ_INFO_LEGACY 3
+#define SRV_DIRECTORY_READ_INFO 4
 #define SRV_DIRECTORY_BATCH_MAX 16
-struct srv_dirent_info { struct srv_dirent entry; uint64_t size,modified; };
+struct srv_dirent_info { struct srv_dirent entry; uint64_t size,modified,device; };
 #define SRV_PATH_GETCWD 0
 #define SRV_PATH_CHDIR 1
 #define SRV_PATH_RESOLVE 2
@@ -283,6 +284,12 @@ struct srv_abi_header {
 #define SRV_FILE_COPY 3
 /* Guarded source snapshot, copied inside the filesystem syscall gate. */
 #define SRV_FILE_DUPLICATE 4
+/* Publish one file under the namespace gate. Both identity fields zero
+ * require an absent name. A replacement requires a complete snapshot. */
+#define SRV_FILE_PUBLISH 5
+/* Guarded regular-file unlink retains open descriptors, like SYS_UNLINK.
+ * SRV_FILE_DELETE continues to reject open files and directories. */
+#define SRV_FILE_UNLINK 6
 #define SRV_FILE_DUPLICATE_MAX (16u * 1024u * 1024u)
 #define SRV_FILE_CHANGED -2
 #define SRV_FILE_EXISTS -3
@@ -294,7 +301,7 @@ struct srv_file_change {
     uint64_t expected_inode,expected_size,expected_mtime,expected_type;
     const char *path,*destination;
     const void *data;
-    uint64_t length;
+    uint64_t length,expected_device;
 };
 
 #define SRV_TIME_NOW (UINT64_MAX-1)

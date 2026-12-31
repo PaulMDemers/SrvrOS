@@ -1957,7 +1957,7 @@ install-image: build/srvros.ext4 $(KERNEL) $(USER_INIT) $(LIMINE_DIR)/.ready
 build/srvros.ext4: tools/mk_ext4_image.py tools/generated_exfat.py
 build/srvros.ext4 build/srvros-addons.exfat $(EXFAT_IMAGE) build/srvros-dev.exfat build/srvros-kernel.exfat build/srvros-system.exfat: $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_SRVAPP) $(USER_SRVPKG) $(USER_CA_REFRESH) $(USER_SYSTEM_UPDATE) initramfs/etc/ssl $(DESKTOP_BUNDLE_STAMPS) $(USER_LOCAL_SIGNIN) $(USER_LOCAL_ENROLL) $(USER_LOCAL_SESSION) $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_FILE_MAGIC) $(USER_GSORT) $(USER_GSED) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
 	mkdir -p $(dir $@)
-	$(PYTHON) tools/mk_$(if $(filter build/srvros.ext4,$@),ext4,exfat)_image.py $@ $(DEV_ARGS) --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) ca-refresh=$(USER_CA_REFRESH) system-update=$(USER_SYSTEM_UPDATE) $(if $(filter 1,$(CA_REFRESH_ENABLED)),--schedule-ca) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
+	$(PYTHON) tools/mk_$(if $(filter build/srvros.ext4,$@),ext4,exfat)_image.py $@ $(if $(filter $(EXFAT_IMAGE),$@),--live) $(DEV_ARGS) --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) ca-refresh=$(USER_CA_REFRESH) system-update=$(USER_SYSTEM_UPDATE) $(if $(filter 1,$(CA_REFRESH_ENABLED)),--schedule-ca) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
 
 # The pointer study uses the compositor and one client, without app bundles.
 build/trackpad-capture/initramfs.tar: TRACKPAD_IMAGE_ARGS := --compact-desktop
@@ -2175,15 +2175,16 @@ $(INITRAMFS): tools/pack_runtime_elf.py $(USER_INIT) $(USER_SH) $(USER_LS) $(USE
 	$(PYTHON) tools/pack_runtime_elf.py $(INITRAMFS_ROOT)
 	tar --format=ustar --owner=0 --group=0 --numeric-owner -C $(INITRAMFS_ROOT) -cf $(INITRAMFS) .
 
-$(IMAGE): $(LIMINE_DIR)/.ready $(KERNEL) $(INITRAMFS) boot/limine.conf
+$(IMAGE): $(LIMINE_DIR)/.ready $(KERNEL) $(INITRAMFS) boot/limine.conf tools/pack_desktop_initramfs.py
 	rm -rf $(ISO_ROOT)
 	mkdir -p $(ISO_ROOT)/boot/limine
 	mkdir -p $(ISO_ROOT)/EFI/BOOT
 	cp $(KERNEL) $(ISO_ROOT)/boot/srvros.elf
-	cp $(INITRAMFS) $(ISO_ROOT)/boot/initramfs.tar
 ifeq ($(TOOLKIT_ENABLED),1)
+	$(PYTHON) tools/pack_desktop_initramfs.py $(INITRAMFS) $(ISO_ROOT)/boot/initramfs.tar
 	sed '/srvros.a1466.capture=1/s/$$/ srvros.ram-fallback=on/' boot/limine.conf > $(ISO_ROOT)/boot/limine/limine.conf
 else
+	cp $(INITRAMFS) $(ISO_ROOT)/boot/initramfs.tar
 	cp boot/limine.conf $(ISO_ROOT)/boot/limine/limine.conf
 endif
 	cp $(LIMINE_DIR)/limine-bios.sys $(ISO_ROOT)/boot/limine/
@@ -2658,7 +2659,8 @@ test-core: test-pmm
 .PHONY: test-initramfs test-vmm-user-range
 test-initramfs: build/tests/initramfs-host$(HOST_EXE)
 	$<
-build/tests/initramfs-host$(HOST_EXE): tools/test_initramfs.c kernel/src/initramfs.c $(KERNEL_HEADERS)
+	$(PYTHON) tools/test_pack_desktop_initramfs.py
+build/tests/initramfs-host$(HOST_EXE): tools/test_initramfs.c kernel/src/initramfs.c kernel/src/boot_image.h $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/initramfs.c -o $@
 test-vmm-user-range: build/tests/vmm-user-range-host$(HOST_EXE)
@@ -2751,7 +2753,7 @@ test-portable-profiles:
 .PHONY: test-exfat-entries
 test-exfat-entries: build/tests/exfat-entries-host$(HOST_EXE)
 	$<
-build/tests/exfat-entries-host$(HOST_EXE): tools/test_exfat_entries.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-entries-host$(HOST_EXE): tools/test_exfat_entries.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-core: test-exfat-entries
@@ -2774,6 +2776,16 @@ test-exfat-hardening: build/tests/exfat-driver$(HOST_EXE)
 test-exfat-crash: build/tests/exfat-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_crash.py --driver $<
 test-core: test-exfat-crash
+
+LIVE_GROWTH_SOURCES := tools/test_live_growth.c kernel/src/block_ram.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c
+build/tests/live-growth$(HOST_EXE): $(LIVE_GROWTH_SOURCES) $(FS_HEADERS) $(KERNEL_HEADERS) kernel/src/fs/exfat_stream.inc kernel/src/fs/exfat_range.inc kernel/src/fs/sidecar_audit.inc $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_EXFAT_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(LIVE_GROWTH_SOURCES) -Wl,--gc-sections -o $@
+.PHONY: test-live-growth
+test-live-growth: build/tests/live-growth$(HOST_EXE)
+	$(PYTHON) -c "import sys; sys.path.insert(0,'tools'); from test_storage_leases import empty_image; from pathlib import Path; Path('build/tests/live-growth.exfat').write_bytes(empty_image(4*1024*1024,cluster_shift=4).data)"
+	$< build/tests/live-growth.exfat
+test-core: test-live-growth
 
 .PHONY: test-exfat-growth
 test-exfat-growth: build/tests/exfat-driver$(HOST_EXE)
@@ -3052,7 +3064,7 @@ $(USER_DESKCLIENT): $(ZIG) $(USER_CRT0_OBJ) $(DESKCLIENT_OBJ) $(DESK_WIDGETS_A) 
 -include $(DESKD_OBJ:.o=.d) $(DESKCLIENT_OBJ:.o=.d)
 
 build/tests/desktop-scene-host$(HOST_EXE) build/tests/desktop-overdraw-host$(HOST_EXE) \
-build/tests/desktop-session-host$(HOST_EXE): shared/include/srvros/display_layout.h
+build/tests/desktop-session-host$(HOST_EXE): shared/include/srvros/display_layout.h shared/include/srvros/desktop_pointer.h
 
 test-desktop: build/tests/desktop-scene-host$(HOST_EXE) build/tests/desktop-overdraw-host$(HOST_EXE)
 build/tests/desktop-overdraw-host$(HOST_EXE): tools/test_desktop_overdraw.c shared/include/srvros/desktop_protocol.h userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/scene.h userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/deskd/menus.c userspace/widgets/render/desk_font_2x.inc
@@ -3181,7 +3193,7 @@ build/tests/calculator-host$(HOST_EXE): tools/test_calculator.c $(CALCULATOR_SRC
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(filter %.c %.a,$^) -lm -o $@
 
 test-desktop: build/tests/deskfs-host$(HOST_EXE)
-build/tests/deskfs-host$(HOST_EXE): tools/test_deskfs.c userspace/deskfs/deskfs.c shared/include/srvros/desktop_file.h shared/include/srvros/syscall_numbers.h
+build/tests/deskfs-host$(HOST_EXE): tools/test_deskfs.c userspace/deskfs/deskfs.c userspace/deskfs/content.h userspace/lib/include/srvros/document_rules.h shared/include/srvros/desktop_file.h shared/include/srvros/syscall_numbers.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include $< -Wl,--gc-sections -o $@
 
@@ -3204,7 +3216,7 @@ build/tests/file-pool-host$(HOST_EXE): tools/test_file_pool.c userspace/lib/src/
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include $< -Wl,--gc-sections -o $@
 
 test-desktop: build/tests/clipboard-host$(HOST_EXE)
-build/tests/clipboard-host$(HOST_EXE): tools/test_clipboard.c userspace/deskd/clipboard.c userspace/lib/src/desk_clipboard.c userspace/deskd/clipboard.h userspace/lib/include/srvros/desk_clipboard.h shared/include/srvros/desktop_protocol.h
+build/tests/clipboard-host$(HOST_EXE): tools/test_clipboard.c userspace/deskd/clipboard.c userspace/lib/src/desk_clipboard.c userspace/deskd/clipboard.h userspace/lib/include/srvros/desk_clipboard.h userspace/lib/include/srvros/desk_clipboard_formats.h shared/include/srvros/desktop_protocol.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include tools/test_clipboard.c userspace/deskd/clipboard.c userspace/lib/src/desk_clipboard.c -o $@
 
@@ -3318,6 +3330,22 @@ build/tests/dialog-host$(HOST_EXE): tools/test_dialog.c $(HOST_DESK_WIDGETS_A) $
 
 .PHONY: test-file-picker
 test-widgets: test-file-picker
+ifeq ($(shell uname -s),Linux)
+.PHONY: test-document-dialog
+test-file-picker: test-document-dialog
+test-document-dialog: build/tests/document-dialog-host$(HOST_EXE) build/tests/document-state-host$(HOST_EXE)
+	$<
+	build/tests/document-state-host$(HOST_EXE)
+build/tests/document-state-host$(HOST_EXE): tools/test_document_state.c userspace/lib/src/document_state.c \
+    userspace/lib/include/srvros/document_state.h userspace/lib/include/srvros/document_selection.h \
+    shared/include/srvros/document_commit.h shared/include/srvros/document_identity.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $< userspace/lib/src/document_state.c -o $@
+build/tests/document-dialog-host$(HOST_EXE): tools/test_document_dialog.c userspace/lib/src/document_publish.c shared/include/srvros/document_identity.h userspace/wayland/document_drop.h userspace/wayland/document_filter.h userspace/lib/include/srvros/document_rules.h \
+    userspace/lib/include/srvros/document_dialog.h userspace/lib/include/srvros/document_selection.h shared/include/srvros/io_limits.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $< userspace/lib/src/document_publish.c -o $@
+endif
 test-file-picker: build/tests/file-picker-host$(HOST_EXE)
 	build/tests/file-picker-host$(HOST_EXE)
 	build/tests/tool-picker-host$(HOST_EXE)
@@ -5223,9 +5251,10 @@ build/tests/posix-capture-host$(HOST_EXE): tools/test_posix_capture.c kernel/src
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include tools/test_posix_capture.c -o $@
 
-build/tests/block-ram-host$(HOST_EXE): tools/test_block_ram.c kernel/src/block_ram.c kernel/include/srvros/block.h $(LIMINE_PROTOCOL_DIR)/.ready
+BLOCK_RAM_HOST_SOURCES := tools/test_block_ram.c kernel/src/block_ram.c kernel/src/block.c kernel/src/block_claim.c
+build/tests/block-ram-host$(HOST_EXE): $(BLOCK_RAM_HOST_SOURCES) kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/fs/exfat_range.inc kernel/src/fs/file_range.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_block_ram.c kernel/src/block_ram.c -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(BLOCK_RAM_HOST_SOURCES) -Wl,--gc-sections -o $@
 
 .PHONY: test-audio-io-receipt
 test-core: test-audio-io-receipt
@@ -5935,7 +5964,7 @@ build/tests/lifetime-trace-host$(HOST_EXE): tools/test_lifetime_trace.c userspac
 test-core: test-exfat-read-cache
 test-exfat-read-cache: build/tests/exfat-read-cache$(HOST_EXE)
 	$<
-build/tests/exfat-read-cache$(HOST_EXE): tools/test_exfat_read_cache.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-read-cache$(HOST_EXE): tools/test_exfat_read_cache.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 
@@ -5967,7 +5996,7 @@ test-exfat-bitmap-io: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-bitm
 	$(PYTHON) tools/test_exfat_bitmap_io.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-bitmap-full-driver$(HOST_EXE)
 test-core: test-exfat-bitmap-span
 
-build/tests/exfat-cost-host$(HOST_EXE): tools/test_exfat_cost.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-cost-host$(HOST_EXE): tools/test_exfat_cost.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 .PHONY: test-exfat-cost
@@ -5988,6 +6017,17 @@ test-exfat-contiguous-append: $(LIMINE_PROTOCOL_DIR)/.ready
 	$(PYTHON) -m unittest discover -s tools -p 'test_append_contiguity.py'
 	$(PYTHON) tools/test_contiguous_append.py
 test-core: test-exfat-append
+.PHONY: test-exfat-undo
+test-exfat-undo: build/tests/exfat-driver$(HOST_EXE)
+	$(PYTHON) tools/test_exfat_undo.py --driver $<
+test-core: test-exfat-undo
+.PHONY: test-exfat-replay
+build/tests/exfat-replay-stack$(HOST_EXE): tools/test_exfat_io_stack.c kernel/src/block.c tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/test_exfat_io_stack.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+test-exfat-replay: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-replay-stack$(HOST_EXE)
+	$(PYTHON) tools/test_exfat_replay.py --driver $< --stack $(word 2,$^)
+test-core: test-exfat-replay
 .PHONY: test-linux-rc6-baseline
 test-core: test-linux-rc6-baseline
 test-linux-rc6-baseline:
@@ -7658,10 +7698,10 @@ PRO112_PRESENT_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-p
 PRO112_IMMEDIATE_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-immediate/%)
 build/pro112-interactive/display.o build/pro112-apps/display.o build/pro112-forced/display.o build/pro112-live/display.o build/pro112-present/display.o build/pro112-composite/display.o build/pro112-immediate/display.o build/pro112-startup/display.o: kernel/diagnostics/pro112_display.c
 build/pro112-interactive/pmm.o build/pro112-apps/pmm.o build/pro112-forced/pmm.o build/pro112-live/pmm.o build/pro112-present/pmm.o build/pro112-composite/pmm.o build/pro112-immediate/pmm.o build/pro112-startup/pmm.o: kernel/src/memory/pmm.c
-build/pro112-interactive/main.o: kernel/diagnostics/pro112_panel.inc
-build/pro112-interactive/main.o build/pro112-apps/main.o build/pro112-forced/main.o build/pro112-live/main.o build/pro112-present/main.o build/pro112-composite/main.o build/pro112-immediate/main.o build/pro112-startup/main.o: kernel/src/main.c
+build/pro112-interactive/main.o build/pro112-interactive-wifi/main.o: kernel/diagnostics/pro112_panel.inc
+build/pro112-interactive-wifi/main.o build/pro112-interactive/main.o build/pro112-apps/main.o build/pro112-forced/main.o build/pro112-live/main.o build/pro112-present/main.o build/pro112-composite/main.o build/pro112-immediate/main.o build/pro112-startup/main.o: kernel/src/main.c
 build/pro112-interactive/fw-adapter.o build/pro112-apps/fw-adapter.o build/pro112-forced/fw-adapter.o build/pro112-live/fw-adapter.o build/pro112-present/fw-adapter.o build/pro112-composite/fw-adapter.o build/pro112-immediate/fw-adapter.o build/pro112-startup/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
-$(PRO112_INTERACTIVE_OBJ) $(PRO112_APPS_OBJ) $(PRO112_FORCED_OBJ) $(PRO112_LIVE_OBJ) $(PRO112_PRESENT_OBJ) $(PRO112_COMPOSITE_OBJ) $(PRO112_IMMEDIATE_OBJ) $(PRO112_STARTUP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro112-interactive-wifi/main.o $(PRO112_INTERACTIVE_OBJ) $(PRO112_APPS_OBJ) $(PRO112_FORCED_OBJ) $(PRO112_LIVE_OBJ) $(PRO112_PRESENT_OBJ) $(PRO112_COMPOSITE_OBJ) $(PRO112_IMMEDIATE_OBJ) $(PRO112_STARTUP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(PRO112_SAMPLE_FLAGS) -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -DSRVROS_PRO112_STARTUP $(PRO112_TRACE_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
 -include $(PRO112_STARTUP_OBJ:.o=.d) $(PRO112_IMMEDIATE_OBJ:.o=.d) $(PRO112_PRESENT_OBJ:.o=.d) $(PRO112_LIVE_OBJ:.o=.d) $(PRO112_FORCED_OBJ:.o=.d) $(PRO112_APPS_OBJ:.o=.d) $(PRO112_INTERACTIVE_OBJ:.o=.d)
@@ -7669,7 +7709,22 @@ build/pro112-composite/srvros.elf: $(PRO112_COMPOSITE_OBJ) $(PRO112_SCENE_OBJ) $
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 $(PRO112_INTERACTIVE_OBJ): private CFLAGS += -DSRVROS_PRO112_POINTER
 .PHONY: pro112-home
+PRO112_LOCAL := $(HOME)/.local/share/srvros/private/pro112-home
+ifneq ($(wildcard $(PRO112_LOCAL)),)
+PRO112_DEFAULT := $(shell $(PYTHON) -B tools/pro112_home.py)
+ifeq ($(PRO112_DEFAULT),)
+$(error Could not determine the local Pro11,2 Home build)
+endif
+endif
+ifeq ($(PRO112_DEFAULT),wifi)
+# Build the private desktop alongside the ordinary ISO. Only the laptop
+# staging recipe in tools/hardware_boot.py selects the private ELF.
+BCM4360_STA ?= $(PRO112_LOCAL)/wlc_hybrid.o_amd64
+all: pro112-home
+pro112-home: pro112-wifi
+else
 pro112-home: pro112-battery-desktop
+endif
 
 PRO112_HOME_OBJECTS := $(PRO112_INTERACTIVE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/kernel/src/drivers/xhci.c.o build/kernel/src/drivers/mouse_input.c.o build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 .PHONY: pro112-battery-info
@@ -8073,7 +8128,7 @@ test-core: test-exfat-link-batch
 test-exfat-link-batch: build/tests/exfat-link-batch-host$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-unbatched-links-driver$(HOST_EXE)
 	build/tests/exfat-link-batch-host$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_link_io.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-unbatched-links-driver$(HOST_EXE)
-build/tests/exfat-link-batch-host$(HOST_EXE): tools/test_exfat_link_batch.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-link-batch-host$(HOST_EXE): tools/test_exfat_link_batch.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 build/tests/exfat-unbatched-links-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
@@ -8446,7 +8501,7 @@ test-exfat-stream-allocation:
 test-core: test-exfat-fat-window test-exfat-io-stack
 test-exfat-fat-window: build/tests/exfat-fat-window-host$(HOST_EXE)
 	build/tests/exfat-fat-window-host$(HOST_EXE)
-build/tests/exfat-fat-window-host$(HOST_EXE): tools/test_exfat_fat_window.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-fat-window-host$(HOST_EXE): tools/test_exfat_fat_window.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 test-exfat-io-stack:
@@ -9358,7 +9413,7 @@ test-vmm-diagnostic-range: build/tests/vmm-diagnostic-range$(HOST_EXE)
 	$<
 build/tests/vmm-diagnostic-range$(HOST_EXE): tools/test_vmm_diagnostic_range.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 # Post-reset BCS re-arm and original-source child lifetime, isolated from old images.
 .PHONY: test-intel-engine-rehold
@@ -10086,7 +10141,7 @@ test-vmm-alias-inventory: build/tests/vmm-alias-inventory$(HOST_EXE)
 	$<
 build/tests/vmm-alias-inventory$(HOST_EXE): tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ikernel/include -I shared/include -I$(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 .PHONY: test-x86-private-clean
 build/tests/x86-private-clean$(HOST_EXE): tools/test_x86_private_clean.c kernel/src/drivers/x86_private_clean.inc
@@ -11931,7 +11986,7 @@ test-vmm-physical-unmapped: build/tests/vmm-physical-unmapped$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_vmm_physical_unmapped
 build/tests/vmm-physical-unmapped$(HOST_EXE): tools/test_vmm_physical_unmapped.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 .PHONY: test-vmm-reserved-guard
 test-core: test-vmm-reserved-guard
@@ -11939,7 +11994,7 @@ test-vmm-reserved-guard: build/tests/vmm-reserved-guard$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_vmm_reserved_guard
 build/tests/vmm-reserved-guard$(HOST_EXE): tools/test_vmm_reserved_guard.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc kernel/src/memory/vmm_reserved_guard.inc $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 # These host fixtures include the actual VMM source; follow its private engine.
 build/tests/vmm-user-range-host$(HOST_EXE) build/tests/vmm-prepare-host$(HOST_EXE) build/tests/vmm-diagnostic-range$(HOST_EXE) build/tests/vmm-kernel-alias$(HOST_EXE) build/tests/vmm-alias-inventory$(HOST_EXE) build/tests/vmm-physical-unmapped$(HOST_EXE): kernel/src/memory/vmm_reserved_guard.inc
@@ -12297,7 +12352,7 @@ test-air71-wifi: build/tests/air71-wifi$(HOST_EXE) build/tests/air71-wifi-boot$(
 	@for mode in dualband homepassword homedisconnect homeabsent air71both air71sub air71bar profile air71attach; do $< $$mode || exit 1; done
 
 build/tests/air71-wifi$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_WIFI_HOME
-build/tests/air71-savedcheck$(HOST_EXE) build/tests/air71-saved$(HOST_EXE) build/tests/air71-daily$(HOST_EXE) build/tests/air71-connected$(HOST_EXE) build/tests/air71-reconnect$(HOST_EXE) build/tests/air71-wifi$(HOST_EXE) build/tests/air71-gateway$(HOST_EXE) build/tests/air71-endurance$(HOST_EXE) build/tests/air71-worker$(HOST_EXE) build/tests/air71-http$(HOST_EXE) build/tests/air71-dhcp$(HOST_EXE) build/tests/air71-wpa-proof$(HOST_EXE) build/tests/air71-associate$(HOST_EXE) build/tests/air71-probe-once$(HOST_EXE) build/tests/air71-tx-hold$(HOST_EXE) build/tests/air71-discover$(HOST_EXE) build/tests/air71-sustain$(HOST_EXE) build/tests/air71-receive$(HOST_EXE) build/tests/air71-prepare$(HOST_EXE) build/tests/air71-attach$(HOST_EXE) build/tests/air72-bcm4360$(HOST_EXE) build/tests/air62-wifi$(HOST_EXE) build/tests/air62-saved$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/air71-savedcheck$(HOST_EXE) build/tests/air71-saved$(HOST_EXE) build/tests/air71-daily$(HOST_EXE) build/tests/air71-connected$(HOST_EXE) build/tests/air71-reconnect$(HOST_EXE) build/tests/air71-wifi$(HOST_EXE) build/tests/air71-gateway$(HOST_EXE) build/tests/air71-endurance$(HOST_EXE) build/tests/air71-worker$(HOST_EXE) build/tests/air71-http$(HOST_EXE) build/tests/air71-dhcp$(HOST_EXE) build/tests/air71-wpa-proof$(HOST_EXE) build/tests/air71-associate$(HOST_EXE) build/tests/air71-probe-once$(HOST_EXE) build/tests/air71-tx-hold$(HOST_EXE) build/tests/air71-discover$(HOST_EXE) build/tests/air71-sustain$(HOST_EXE) build/tests/air71-receive$(HOST_EXE) build/tests/air71-prepare$(HOST_EXE) build/tests/air71-attach$(HOST_EXE) build/tests/air72-bcm4360$(HOST_EXE) build/tests/air62-wifi$(HOST_EXE) build/tests/air62-saved$(HOST_EXE) build/tests/pro112-wifi$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) $(RADIO_FLAGS) -std=c11 -pthread -DSRVROS_NET_DEVICE_HOST_TEST -ffunction-sections -fdata-sections -Wl,--gc-sections -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include -idirafter userspace/lib/include $< userspace/init/http_trial.c $(BCM4360_TEST_WIFI) -o $@
 
@@ -12445,7 +12500,8 @@ build/pro121-keys/initramfs.tar: $(USER_INIT) build/pro81-regular/srvros.exfat t
 
 P121_HOME_FIXTURE := tools/test_pro121_home_scan.c kernel/src/drivers/pro121_home_scan.inc \
     kernel/src/drivers/pro121_home_scan.h kernel/src/drivers/pro121_home_clock.h \
-    kernel/src/drivers/pro121_scan_budget.h userspace/deskd/pro121_launch.h userspace/lib/include/srvros/gfx.h kernel/src/drivers/bcm43602_probe.h
+    kernel/src/drivers/pro121_scan_budget.h userspace/deskd/pro121_launch.h userspace/lib/include/srvros/gfx.h \
+    shared/include/srvros/display_layout.h kernel/src/drivers/bcm43602_probe.h
 .PHONY: test-pro121-home-scan vm-pro121-home-scan
 test-pro121-home-scan: build/tests/pro121-home-scan$(HOST_EXE) build/tests/pro121-cache-vmm$(HOST_EXE)
 	$<
@@ -12453,10 +12509,10 @@ test-pro121-home-scan: build/tests/pro121-home-scan$(HOST_EXE) build/tests/pro12
 	$(PYTHON) -m unittest discover -s tools -p 'test_pro121_home.py'
 build/tests/pro121-cache-vmm$(HOST_EXE): tools/test_pro121_cache_vmm.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc kernel/src/drivers/pro121_cache_targets.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 build/tests/pro121-home-scan$(HOST_EXE): $(P121_HOME_FIXTURE)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
 build/pro121-home-vm/test.o: $(P121_HOME_FIXTURE) $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DHOME_SCAN_VM -c $< -o $@
@@ -12467,13 +12523,24 @@ vm-pro121-home-scan: build/pro121-home-vm/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 
 # Offline Home uses the ordinary console, apps and scheduler. The Pro
 # observer has no forcewake or GPU submission adapter.
+build/tests/pro121-flip$(HOST_EXE): tools/test_pro121_flip.c kernel/src/drivers/pro121_flip.inc kernel/src/drivers/pro121_tile.h kernel/include/srvros/intel_bdw_surface.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+.PHONY: test-pro121-flip
+build/tests/pro121-flip-session$(HOST_EXE): tools/test_pro121_flip_session.c kernel/src/display_present.c kernel/src/drivers/pro121_flip_native.inc kernel/src/drivers/pro121_flip.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/display_access.c kernel/src/scanout_space.c kernel/src/intel_boot_claim.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/src/display_present.c,$(filter %.c,$^)) -o $@
+test-pro121-flip: build/tests/pro121-flip$(HOST_EXE) build/tests/pro121-flip-session$(HOST_EXE)
+	$<
+	build/tests/pro121-flip-session$(HOST_EXE)
+
 P121_HOME := build/pro121-home
 $(P121_HOME)/main.o: kernel/src/main.c
 $(P121_HOME)/syscall.o: kernel/src/arch/x86_64/syscall.c
 $(P121_HOME)/probe.o: kernel/src/drivers/intel_display_probe.c
 $(P121_HOME)/capture.o: kernel/src/drivers/intel_display_capture.c
 $(P121_HOME)/capture.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_AUTO
-$(P121_HOME)/probe.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_TIMELINE -DSRVROS_PRO121_UPLOAD
+$(P121_HOME)/probe.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_TIMELINE -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_FLIP
 $(P121_HOME)/main.o $(P121_HOME)/probe.o $(P121_HOME)/syscall.o $(P121_HOME)/capture.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO121_HOME_SCAN $(P121_HOME_FLAGS) -c $(filter %.c,$^) -o $@
@@ -12493,7 +12560,7 @@ $(P121_HOME)/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix bu
 pro121-home: $(P121_HOME)/srvros.elf $(P121_HOME)/initramfs.tar build/tests/exfat-driver$(HOST_EXE) $(LIMINE_DIR)/BOOTX64.EFI
 
 .PHONY: test-pro121-events
-test-core: test-pro121-events test-pro121-home-scan
+test-core: test-pro121-events test-pro121-home-scan test-pro121-flip
 test-pro121-events: build/tests/pro121-events$(HOST_EXE) test-syscall-sleep test-gui-wait build/tests/gui-host$(HOST_EXE)
 	$<
 	build/tests/gui-host$(HOST_EXE)
@@ -12717,6 +12784,13 @@ build/tests/air72-wifi-profiles$(HOST_EXE): $(AIR_PROFILE_TEST_SRC) tools/exfat_
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $(AIR_PROFILE_TEST_SRC) -Wl,--gc-sections -o $@
 build/tests/pro112-live$(HOST_EXE): kernel/diagnostics/pro112_live.inc kernel/diagnostics/pro112_live.h
+.PHONY: test-pro112-sleep
+test-pro112-sleep: build/tests/pro112-sleep$(HOST_EXE) test-backlight test-smc test-pro112-interactive test-pro112-wifi
+	$<
+build/tests/pro112-sleep$(HOST_EXE): tools/test_pro112_sleep.c kernel/diagnostics/pro112_sleep.inc shared/include/srvros/audio_abi.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
+
 .PHONY: test-pro112-interactive
 test-pro112-interactive: build/tests/pro112-interactive$(HOST_EXE) test-pro112-apps
 	$<
@@ -13000,6 +13074,47 @@ test-air62-present: $(LIMINE_PROTOCOL_DIR)/.ready build/tests/air62-ring$(HOST_E
 	$(HOST_CC) -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include -DSRVROS_SERVICE_WINDOW_HOST_TEST -ffunction-sections -Wl,--gc-sections tools/test_air62_map.c kernel/src/display_access.c kernel/src/display_present.c -DSRVROS_MOUSE_TEST_HOST kernel/src/drivers/mouse_input.c -o build/tests/air62-present$(HOST_EXE)
 	python3 -B tools/test_air62_present.py
 
+# Keep the private STA and profile key out of the generic image and Git.
+PRO112_WIFI_OBJ := $(addprefix build/pro112-wifi/,air_bcm4360.o air62_wifi.o bcm4360_sta.o)
+build/pro112-interactive-wifi/main.o: private CFLAGS += -DSRVROS_PRO112_POINTER -DSRVROS_PRO112_WIFI
+build/pro112-wifi/scheduler.o: kernel/src/scheduler.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_CPU -c $< -o $@
+-include build/pro112-wifi/scheduler.d
+.PHONY: test-pro112-cpu
+test-pro112-cpu: build/tests/pro112-cpu$(HOST_EXE)
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p 'test_pro112_cpu.py'
+build/tests/pro112-cpu$(HOST_EXE): tools/test_pro112_cpu.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_cpu.h kernel/include/srvros/idle_audit.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+
+build/pro112-wifi/process.o: kernel/src/process.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_WIFI -c $< -o $@
+$(PRO112_WIFI_OBJ): build/pro112-wifi/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_WIFI -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@
+-include $(PRO112_WIFI_OBJ:.o=.d) build/pro112-interactive-wifi/main.d build/pro112-wifi/process.d
+.PHONY: pro112-wifi pro112-home-wifi
+pro112-wifi: build/pro112-wifi/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+# One-time selection keeps the verified driver outside the disposable tree.
+pro112-home-wifi: pro112-wifi
+	@install -d -m 700 "$(PRO112_LOCAL)"
+	@install -m 600 "$(BCM4360_DIR)/sta.o" "$(PRO112_LOCAL)/wlc_hybrid.o_amd64"
+# Only private Pro11,2 Wi-Fi Home dispatches the seven power-management peers.
+build/pro112-peers/entry.o: kernel/diagnostics/ap_probe.S kernel/diagnostics/pro112_ratio.inc $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_PEERS -c $< -o $@
+build/pro112-peers/peers.o: kernel/diagnostics/pro112_peers.c kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -mno-sse -mno-sse2 -c $< -o $@
+-include build/pro112-peers/peers.d
+build/pro112-wifi/srvros.elf: build/pro112-peers/entry.o build/pro112-peers/peers.o $(PRO112_WIFI_OBJ) build/pro112-wifi/profile-key.o build/pro112-interactive-wifi/main.o build/pro112-wifi/process.o build/pro112-wifi/scheduler.o \
+        $(subst build/kernel/src/drivers/smc.c.o,build/pro112-battery-desktop/smc.c.o,$(filter-out build/pro112-interactive/main.o build/kernel/src/process.c.o build/kernel/src/scheduler.c.o,$(PRO112_HOME_OBJECTS))) \
+        $(BCM4360_DIR)/bcm4360_watch.o $(BCM4360_DIR)/sta.o kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
 # Air6,2 private STA link. The public synchronized image stays independent
 # of Broadcom's local object and never accepts the Wi-Fi boot recipe.
 AIR62_WIFI_DIR := build/air62-wifi
@@ -13017,6 +13132,12 @@ $(AIR62_WIFI_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 air62-wifi: $(AIR62_WIFI_DIR)/srvros.elf build/air62-home-image/initramfs.tar
 $(AIR62_WIFI_DIR)/srvros.elf: $(AIR62_WIFI_OBJ) $(filter-out build/air62-present/main.c.o build/air62-present/air62_scanout.c.o,$(AIR62_PRESENT_OBJ)) $(filter-out $(AIR62_PRESENT_OBJ:build/air62-present/%=build/kernel/src/%),$(KERNEL_OBJ)) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
 	@umask 077; $(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+build/tests/pro112-wifi$(HOST_EXE): RADIO_FLAGS := -DTEST_PRO112_WIFI
+build/tests/pro112-wifi$(HOST_EXE): kernel/diagnostics/pro112_wifi_display.h
+.PHONY: test-pro112-wifi
+test-pro112-wifi: build/tests/pro112-wifi$(HOST_EXE)
+	@set -e; for t in display-budget profilestore machine bus board bar msi scope shadow pro112-homepassword pro112-homedisconnect pro112-homereconnect pro112-homeprofiles pro112-homeautojoin pro112-homesleep pro112-homeexpiry pro112-homebeaconloss; do echo "$$t"; $< $$t; done
 
 build/tests/air62-wifi$(HOST_EXE): RADIO_FLAGS := -DTEST_AIR62_WIFI
 build/tests/air62-wifi$(HOST_EXE): kernel/src/air62_wifi.h
@@ -13040,10 +13161,12 @@ air62-saved: $(AIR62_SAVED_DIR)/srvros.elf build/air62-home-image/initramfs.tar
 $(AIR62_SAVED_DIR)/srvros.elf: $(AIR62_SAVED_OBJ) $(filter-out build/air62-present/arch/x86_64/syscall.c.o build/air62-present/main.c.o build/air62-present/air62_scanout.c.o,$(AIR62_PRESENT_OBJ)) $(filter-out $(AIR62_PRESENT_OBJ:build/air62-present/%=build/kernel/src/%),$(KERNEL_OBJ)) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) $(AIR62_SAVED_DIR)/profile-key.o kernel/linker.ld
 	@umask 077; $(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
 
-.PHONY: air62-key-check test-air62-saved
-$(AIR62_SAVED_DIR)/profile-key.o: tools/air_bcm4360_key.py $(ZIG) air62-key-check
+.PHONY: bcm4360-key-check test-air62-saved
+$(AIR62_SAVED_DIR)/profile-key.o: private KEY_BOARD := air62
+build/pro112-wifi/profile-key.o: private KEY_BOARD := pro112
+$(AIR62_SAVED_DIR)/profile-key.o build/pro112-wifi/profile-key.o: tools/air_bcm4360_key.py $(ZIG) bcm4360-key-check
 	@mkdir -p $(@D)
-	@set -e; umask 077; $(PYTHON) -B $< --air62-compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $@.tmp; \
+	@set -e; umask 077; $(PYTHON) -B $< --$(KEY_BOARD)-compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $@.tmp; \
 	 nm $@.tmp | grep -q ' bcm_home_wrap$$'; \
 	 if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
 
@@ -13056,7 +13179,7 @@ test-air62-saved: build/tests/air62-saved$(HOST_EXE)
 test-core: test-vmm-file-pages
 test-vmm-file-pages: build/tests/vmm-file-pages-host$(HOST_EXE)
 	$<
-build/tests/vmm-file-pages-host$(HOST_EXE): tools/test_vmm_file_pages.c kernel/src/memory/vmm.c kernel/src/memory/file_pages.inc kernel/src/memory/file_pages.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/vmm-file-pages-host$(HOST_EXE): tools/test_vmm_file_pages.c kernel/src/memory/vmm.c kernel/src/boot_image.h kernel/src/memory/boot_image.inc kernel/src/memory/file_pages.inc kernel/src/memory/file_pages.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
 

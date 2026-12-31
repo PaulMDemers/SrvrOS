@@ -15,7 +15,7 @@ static const uint8_t evdev_code[256] = {
 struct keyboard_state {
     uint8_t down[256];
     uint32_t depressed, locked;
-    int focused;
+    int focused, extended, switching;
 };
 
 /* These are the core XKB indices in the map above, not the USB bit order. */
@@ -26,11 +26,18 @@ static inline uint32_t xkb_depressed(uint32_t native) {
            ((native & SRV_KEY_META)  ? 1u << 6 : 0);
 }
 
+/* Retain US shortcuts by default. The extended group dedicates right Alt
+ * to Mod5 while left Alt remains Mod1, even when both are down. */
+static inline uint32_t keyboard_mask(const struct keyboard_state *s, uint32_t native) {
+    if (!s->extended || !(native & 0x40u)) return xkb_depressed(native);
+    return xkb_depressed(native & ~0x40u) | (1u << 7);
+}
+
 /* Focus loss drops the logical keys. Caps Lock survives a focus change. */
 static inline void keyboard_reset(struct keyboard_state *s) {
     memset(s->down, 0, sizeof(s->down));
     s->depressed = 0;
-    s->focused = 0;
+    s->focused = s->switching = 0;
 }
 
 /* Seat v1 has no repeat event. Clients own repeat, and must never see
@@ -42,6 +49,15 @@ static inline unsigned keyboard_transition(struct keyboard_state *s, const struc
     int down = !!(key->flags & SRV_KEY_DOWN_EVENT);
     if (!code || s->down[code] == down) return 0;
     s->down[code] = down;
+    if (key->usage == 0x2c) { /* Ctrl+Shift+Space, per bridge. */
+        if (down && (key->modifiers & SRV_KEY_CTRL) && (key->modifiers & SRV_KEY_SHIFT) &&
+            !(key->modifiers & (SRV_KEY_ALT | SRV_KEY_META))) {
+            s->extended ^= 1;
+            s->switching = 1;
+            return 0;
+        }
+        if (!down && s->switching) { s->switching = 0; return 0; }
+    }
     return code;
 }
 

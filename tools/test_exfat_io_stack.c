@@ -39,7 +39,34 @@ int main(int argc,char **argv){
   .read=media_read,.write=media_write,.flush=flush};
  const char *block=getenv("SRVROS_TEST_BLOCK_BYTES");
  if(block){uint64_t n=strtoull(block,NULL,10);assert(n==512||n==4096);d.block_size=n;d.block_count=(uint64_t)st.st_size/n;}
+ if(!strcmp(argv[2],"undo-replay-cut"))tear_at=9;
  assert(exfat_mount_block_device("/vol",&d));
+ if(!strncmp(argv[2],"undo-",5)){
+  assert(exfat_is_writable("/vol"));
+  if(!strcmp(argv[2],"undo-recover")){
+   assert(writes && flushes==3);
+  }else{
+   bool oversized=!strcmp(argv[2],"undo-oversized");
+   bool cut=!strcmp(argv[2],"undo-save-cut");
+   assert(oversized || cut || !strcmp(argv[2],"undo-save"));
+   if(cut)crash_flush_at=3;
+   unsigned length=oversized?2097152:1966080;
+   uint8_t *payload=malloc(length);assert(payload);
+   for(unsigned i=0;i<length;i++)payload[i]=(uint8_t)(i*31+9);
+   assert(exfat_write_file("/vol/keep.txt",payload,length)==!oversized);
+   if(oversized){
+    assert(!writes && !flushes);
+    free(payload);close(fd);return 0;
+   }
+   block_forget(&d);
+   equal("/vol/keep.txt",payload,length);
+   free(payload);
+  }
+  block_forget(&d);
+  equal("/vol/anchor.txt",(const uint8_t *)"unchanged",9);
+  struct exfat_check_result result={0};assert(exfat_check("/vol",&result));
+  assert(exfat_unmount("/vol"));close(fd);return 0;
+ }
  enum{SIZE=1366*768*4+54,CHUNK=65536};
  unsigned char *data=malloc(SIZE);assert(data);
  for(unsigned i=0;i<SIZE;i++)data[i]=(uint8_t)(i*37+11);

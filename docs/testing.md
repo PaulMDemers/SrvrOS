@@ -300,6 +300,15 @@ Run `make test-air-http` for the simulated lease and gateway cases.
 
 ## Current native desktop
 
+[MacBookPro12,1 Home](machines/macbookpro12-1.md#2026-12-27--double-buffered-home)
+uses the existing `make -j2 pro121-home` and `--pro121-home` stage option.
+Run `make test-pro121-flip test-pro121-home-scan` for live image write
+protection, damage tracking, flip retirement, ownership, console handback
+and the fallback. Q35 must refuse the hardware presenter and complete
+the monitor Home save and unmount. On the laptop, compare the desktop
+frame count with `pro121-flip: frames=` in the exit log. Check window
+movement for visible tearing separately.
+
 `make test-desktop` now covers the shared widget models/controllers, client
 transport and worker protocols as well as the original renderer/compositor.
 Use [the native desktop guide](native-desktop.md) for current functionality and
@@ -313,14 +322,21 @@ test and writes Q35 receipts under `build/browser-glib-prereq/`.
 
 | Regression | Command after the build | Evidence directory under `build/review/` |
 | --- | --- | --- |
+| [Rich GTK and Qt clipboard](wayland.md#menus-and-clipboard) with Linux toolkits | `tools/host-env.sh python3 tools/wayland_clipboard_smoke.py` | temporary |
+| [Native clipboard exchange](wayland.md#menus-and-clipboard) after building both ports | `tools/host-env.sh python3 tools/wayland_smoke.py --clipboard --kernel build/kernel/srvros.elf` | `wayland` |
+| [Upstream Qt Calculator](wayland.md#upstream-qt-calculator) after the Widgets build | `tools/host-env.sh python3 tools/wayland_smoke.py --calculator --kernel build/kernel/srvros.elf` | `wayland` |
 | [Wayland bridge and upstream sample](wayland.md) after the optional port build | `tools/host-env.sh python3 tools/wayland_smoke.py` | `wayland` |
 | [Cairo and Pixman on native Wayland](wayland.md#native-pixman-and-cairo) after the graphics port build | `tools/host-env.sh python3 tools/wayland_smoke.py --cairo` | `wayland` |
 | [Pango layout on native Wayland](wayland.md#native-pango-layout) after the Pango port build | `tools/host-env.sh python3 tools/wayland_smoke.py --pango --kernel build/kernel/srvros.elf` | `wayland` |
 | [ATK notifications and PNG export on native Wayland](wayland.md#native-atk-and-gdkpixbuf) after the ATK and GdkPixbuf port build | `tools/host-env.sh python3 tools/wayland_smoke.py --gtk-deps --extend --kernel build/kernel/srvros.elf` | `wayland` |
 | [Native GDK and GTK 3 on Wayland](wayland.md#native-gdk-and-gtk-3-on-wayland) after the GTK port build | `tools/host-env.sh python3 tools/wayland_smoke.py --gtk --kernel build/kernel/srvros.elf` | `wayland` |
+| [Multiple files and dragged text](wayland.md#selected-text) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drag-data` | `desktop-toolkits` |
+| [Copy and move text between two processes](wayland.md#selected-text) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --text-transfer` | `desktop-toolkits` |
+| [GTK to Qt and Qt to GTK](wayland.md#selected-text) with native QDrag | Append `gtk-to-qt` or `qt-to-gtk` to the `--text-transfer` command above | `desktop-toolkits/gtk-to-qt`, `desktop-toolkits/qt-to-gtk` |
 | [Files to running GTK and Qt editors](wayland.md#local-file-drops) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops` | `desktop-toolkits` |
 | [Files and toolkit editor associations](wayland.md#desktop-image) with the toolkit image | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --documents` and repeat with `--live-documents` | `desktop-toolkits` |
 | [Standard desktop with GTK and Qt editors](wayland.md#desktop-image) after `make DESKTOP_TOOLKITS=1 all` | `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py` | `desktop-toolkits` |
+| [Wayland window controls and subsurfaces](wayland.md#window-controls) with both native editors | `tools/host-env.sh python3 tools/wayland_smoke.py --windows --gtk-editor --editor --kernel build/kernel/srvros.elf` | `wayland` |
 | [GTK text editor](wayland.md#gtk-text-editor) after the GTK port build | `tools/host-env.sh python3 tools/wayland_smoke.py --gtk-editor --kernel build/kernel/srvros.elf` | `wayland` |
 | GTK 3 Linux bridge, document I/O and SDK compile with native dependencies through ATK and GdkPixbuf | `tools/host-env.sh python3 tools/gtk3_smoke.py --target-deps build/atk-gdkpixbuf/prefix` | `gtk3` |
 | [GTK 3 on the Linux host](wayland.md#gtk-3-bring-up) with GTK 3 headers and the Wayland port | `tools/host-env.sh python3 tools/gtk3_smoke.py` | `gtk3` |
@@ -1749,8 +1765,63 @@ upcase tables no longer pass import. These tests do not establish native media
 recovery or certify full exFAT conformance.
 
 
+For live RAM reclamation, run these focused host tests from the repository root.
+
+```sh
+tools/host-env.sh make test-posix-capture build/tests/exfat-nofat-host build/tests/exfat-driver
+tools/host-env.sh make test-vfs-time test-exfat-growth test-live-growth
+build/tests/exfat-nofat-host
+tools/host-env.sh python3 tools/test_installed_root_exfat.py --driver build/tests/exfat-driver --output build/review/installed-root-host
+```
+
+The RAM fixture forces a reservation failure at each metadata page,
+checks rollback and fills the frame pool. It then updates the volume
+flags, directory entry, FAT and allocation bitmap without new allocations.
+`tools/test_installed_root_exfat.py` also exercises clean mount refusal and
+retry, including rejection before reservation on invalid media.
+
+The RAM fixture also exhausts the frame allocator, checks that ordinary
+writes cannot spend reserved frames, and verifies rollback and refill.
+The VFS test fails a multi-block reservation partway through and checks
+that existing nodes remain accessible. Separately, the file-backed
+growth tests disable heap allocation after mount, extend the root or a
+subdirectory, create a directory and repeatedly replace the metadata
+sidecar. They remount and check permissions, file contents and the
+allocation graph.
+
+`make test-live-growth` runs the RAM overlay, block cache, exFAT and VFS
+together on a disposable 8 KiB-cluster volume. It caps physical frames
+after mount and setup, creates directories until admission refuses, then
+checks the dirty bit and counts writes across repeated refusals. Deleting
+a directory must permit another creation with the heap disabled. The test
+repeats that cycle 32 times. It also edits an already-private byte at
+the frame cap, restores frame availability and retries a file creation
+and a stream append. Long names force directory and sidecar growth across
+clusters. The test also denies
+heap allocation during table expansion, retries, then remounts and checks
+the contents and allocation graph. An injected failure of the dirty marker
+must still block writes and release unused temporary frames.
+
+The same test checks the requested payload pages. It appends to a
+partially private tail, crosses a cluster boundary with only one new
+frame, and refuses a changed prefix without writing. A fresh overlay
+mounts a snapshot as immutable boot data. A two-byte edit spanning a
+page boundary first needs two frames, then one, then zero as the pages
+become private. A mixed overwrite and extension needs four frames.
+With zero to three available it must leave the old bytes, file length,
+dirty flag and cursor unchanged. With four frames the entire operation
+must complete in one admission. Remounts verify contents and allocation.
+
+The RAM fixture uses the block cache and exFAT release code with all eight
+test frames occupied and heap allocation disabled. The FAT and bitmap
+pages are already private. Releasing a five-cluster chain twice must return
+the five private data frames each time and preserve a neighbouring file.
+The exFAT fixture checks the last alias, a descending chain and a failed
+second bitmap write. The [diskless desktop smoke](wayland.md#desktop-image)
+checks frame counts in a running guest with interleaved file writes.
+
 `make test-exfat-growth` (included in `test-core`) reuses the portable file-backed
-fault driver with nearly full root and contiguous subdirectories. It runs 161
+fault driver with nearly full root and contiguous subdirectories. It runs 143
 write/flush failure, interruption and half-write boundaries through allocation,
 zero initialization, end-marker retirement, FAT linkage, stream-length updates
 and sidecar persistence. Successful extensions remount and pass allocation
@@ -1908,6 +1979,192 @@ All 46 modes pass normally and under ASan/UBSan, and eight matched-image VM
 gates pass, including segmented web traffic. Exact results and limits are in the
 TCP audit and host record.
 
+
+### Recovering a torn exFAT append
+
+A power cut can leave a stream with the new valid length and checksum
+but the previous data length. Generic repair can delete the file entry
+in this state. Preserve an untouched, exact-size image of the unmounted
+volume **before** running a modifying checker. Work on a regular file.
+The [append recovery tool](../tools/recover_exfat_append.py) refuses
+devices, symlinks and existing destinations.
+
+For example, if the guest mounted the volume at `/vol` and the affected
+file was `/vol/keep.txt`, run the following from the repository root.
+
+```sh
+tools/host-env.sh make build/tests/exfat-driver
+tools/host-env.sh python3 tools/recover_exfat_append.py torn.exfat recovered.exfat --path /keep.txt --mountpoint /vol
+```
+
+Supply `--expected-sha256` with the digest of the **complete appended
+file** when independently available. The tool reports the resulting
+digest. An exFAT directory checksum alone cannot verify payload bytes.
+
+The tool handles a single named file on a dirty, one-FAT image with a
+canonical ASCII path and supported directory layout. It accepts the
+new length only if that one change matches the stored checksum. It
+checks the allocation graph and runs `fsck.exfat -n` on a private copy
+before clearing the dirty flag. It verifies that only the length and
+dirty flag changed and requires both a clean check and SrvrOS writable
+admission before publishing. Confirm the file contents independently.
+If recovery refuses, keep the source for further analysis. It cannot
+recreate deleted names, infer a replacement's new first cluster or
+provide crash-atomic writes.
+
+`tools/host-env.sh make test-exfat-append` compares the copy-only path
+with generic repair on disposable contiguous and fragmented files at
+4 KiB and 128 KiB cluster sizes. It also checks rejected candidates,
+unchanged source images and intact neighbouring files.
+
+### Testing exFAT replacement recovery
+
+A torn copy-on-write replacement can combine the new checksum and valid
+length with the old cluster pointer. On an ordinary image those fields
+cannot identify the intended replacement. Preserve that image. The
+[undo tool](../tools/exfat_undo.py) requires a log provisioned **before**
+the interrupted operation. It never attempts to infer a missing extent.
+
+Use disposable, unmounted regular files with exclusive SrvrOS ownership.
+Both formats require a clean, exact-size standalone volume, one FAT,
+zero partition offset, matching boot regions and unused OEM parameters.
+Provisioning creates a new file, marks both OEM sectors and shifts the
+FAT and heap together. Keep the original. Do not use a partitioned disk,
+the live RAM image, portable media, other writers or older kernels.
+
+| Provisioning option | Image growth | Logical sector | FAT before provisioning | Maximum changed 512-byte records |
+| --- | --- | --- | --- | --- |
+| Default | 1 MiB | 512 bytes | Sector 24 | 512 |
+| `--large` | 8 MiB | 512 to 4096 bytes | Sector 24 or later | 4096 |
+
+```sh
+tools/host-env.sh make test-exfat-undo test-exfat-replay
+tools/host-env.sh python3 tools/exfat_undo.py provision clean.exfat managed.exfat
+tools/host-env.sh python3 tools/exfat_undo.py provision --large clean.exfat large.exfat
+```
+
+**A normal writable mount now changes a dirty journaled image.**
+Preserve a copy before mounting if you need the interrupted state.
+SrvrOS validates the log and reconstructed filesystem before restoring
+the pre-update bytes. It refuses the mount on validation or I/O failure.
+The device must support writes and durable flushes. The filesystem
+sector must be a multiple of the device block size (at least 512 bytes).
+Generic clean and authenticated checks, removable mounts and diagnostic
+inspection never replay the journal. The selected [installed exFAT root](disk-installation.md#automatic-recovery-at-boot)
+can replay after validating its previous allocation graph and metadata.
+
+To recover offline, use the original guest mountpoint for validation.
+The tool detects both log sizes automatically.
+
+```sh
+tools/host-env.sh python3 tools/exfat_undo.py recover interrupted.exfat restored.exfat --mountpoint /vol
+```
+
+Recovery verifies the boot copies, dirty state, log checksums, volume
+size and serial, record bounds and uniqueness. Each changed record can
+contain a single interval of new bytes surrounded by old bytes. This
+covers a torn forward write followed by a torn rollback. The offline
+tool restores the old sectors on a private copy, clears the log and
+dirty flag, then requires a clean `fsck.exfat -n` and SrvrOS writable
+admission before publishing. Existing outputs are refused. Leave a clean
+image alone even if an interrupted cleanup left log bytes behind.
+
+To check the kernel boot path on a disposable Q35 AHCI disk, build the
+standard desktop and host driver, then run the replay smoke test.
+
+```sh
+tools/host-env.sh make all build/tests/exfat-driver
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --replay
+```
+
+The test makes a private large-format copy, interrupts a replacement
+after the data flush, requires the recovery message before the AHCI
+mount, exercises the desktop, then checks the restored file, its
+neighbour and the filesystem. The original disk stays unchanged.
+
+For [fresh exFAT installation](disk-installation.md#fresh-exfat-installation)
+tests, run `tools/host-env.sh make test-installed-root` with exfatprogs.
+Check both source hashes, the larger partition, reuse of both existing
+formats, publication recovery, profile inspection and refusal of dirty
+or conflicting templates. Use `installed_ext4_smoke.py --legacy` with the
+documented firmware options for two desktop boots with an exFAT root.
+Add `--replay` to interrupt a replacement after the first boot, check
+refusal on a wrong identity and on log damage, then reverse disk order
+and verify rollback before startup, file contents and offline admission.
+
+Run `tools/host-env.sh make test-exfat-metadata-restore` to check that
+growing one volume while its paired workspace is absent does not change
+the workspace's saved identities or force it read-only. The fixture checks
+both volumes for unexpected mount writes before writing a new workspace file.
+It mounts two exFAT volumes with equal inode numbers in both orders,
+checks independent edits, renames and remounts, and rejects duplicate
+records on one volume. `test-vfs-metadata-restore` covers allocation-free
+restore and atomic refusal within a single inode space. The installed
+guest's `sysabi --namespace` checks projected aliases and old stat buffers.
+The save and reopen phases check distinct mount devices and descriptor
+identity after unlink.
+
+For desktop file identity run `tools/host-env.sh make test-desktop
+test-file-change test-file-verify test-syscall-io test-directory-dispatch
+test-process-output test-capture-media-integration test-reserved-append`.
+Exercise equal inode numbers on different devices, same-device aliases,
+stale reads and overwrite prompts, worker reply validation, guarded
+publication and legacy directory batch packing. With matching workers
+and apps in the rebuilt image, run `tools/desktop_apps_smoke.py`,
+`tools/desktop_find_contents_smoke.py`, `tools/desktop_files_transfer_smoke.py`
+and `tools/desktop_capture_smoke.py` separately through
+`tools/host-env.sh python3` on disposable disks.
+
+For application handoffs include `test-desk-launch-owner`,
+`test-lifecycle-wait` and `test-document-dialog`. Check the full
+159-byte path, split requests with switched devices, partial pairs,
+a refused service request, replacement before launch and two dropped
+files with the same inode on different devices. Rebuild with the
+toolkits enabled. Run `tools/desktop_toolkit_smoke.py` separately with
+`--documents`, `--live-documents`, `--drops`, `--drag-data` and
+`--viewer` for handler selection, saved replacements, unsaved work,
+a batch split between existing and new processes and PNG pixels.
+Use `tools/desktop_lifecycle_smoke.py --generated-fixture --open-with`
+for running Text and Preview services and `tools/desktop_sketch_smoke.py`
+for Edit in Sketch.
+
+For the toolkit ISO, run `make test-initramfs test-vmm-file-pages` and
+`tar -xOf build/iso_root/boot/initramfs.tar ./srvros.exfat | cmp - build/srvros.exfat`.
+Confirm the serial log reports the sparse member's logical size of
+268435456 bytes. Run the diskless `tools/desktop_toolkit_smoke.py`
+without arguments to exercise writes into the zero tail and reclamation.
+
+For ordinary saves, run `tools/desktop_toolkit_smoke.py` once with
+`--save-conflict gtk` and once with `--save-conflict qt`. Keep the
+standard 512 MiB Q35 setting with both editors and Files open. Check
+that both editors can launch and open the same file. The second saves twice. The named editor must refuse
+a stale Ctrl+S, keep the edits through Save As and apply the following
+Ctrl+S to the new name. Check both files on the stopped guest disk.
+`test-file-change` covers changes with identical size and modification
+time. `test-document-dialog` checks the saved state across failures,
+empty files, repeat saves, Save As and New.
+
+For GTK and Qt Open and Save As, run `make test-document-dialog
+test-file-change test-desktop-chooser test-file-picker` through
+`tools/host-env.sh`. Check the device and inode for each path, absent
+Save As destinations, cancellation, wrong versions, stale overwrites
+and the 1 MiB publication limit. Rebuild both toolkit adapters with
+the matching SDK. Run `tools/wayland_smoke.py` separately with
+`--gtk-editor --windows`, `--editor --windows` and `--viewer --clipboard`
+through `tools/host-env.sh python3`, using `--kernel build/kernel/srvros.elf`.
+
+The [installed disk test](disk-installation.md#testing-installed-disks)
+covers clean offline additions and additions followed by rollback.
+
+The replay tests count host write calls and bytes on 512-byte and 4 KiB
+devices. They check that unchanged padding is absent, combined writes
+stay within a device block and a rollback immediately after dirty
+publication issues no writes to the filesystem data or metadata.
+
+Fault tests exercise both commit and recovery. They assume a single
+writer, honest flushes, readable boot regions and prefix tears.
+Checksums detect accidental damage only. Interrupted logs can retain
+file contents. Real hardware power loss remains untested.
 
 ## UDP/ICMP and datagram adapter checkpoint
 

@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <srvros/desk_handoff.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +16,7 @@ static uint64_t ticks=1,next_surface=10,source=42;
 static int liveness_checks,alive=1,queued,full,created,destroyed,blits,sends,waits,wait_result,pixel_failure,surface_failure;
 static unsigned pixel_allocs,pixel_frees;
 static uint64_t surface_w,surface_h,blit_w,blit_h;
+static const uint32_t *partial_pixels;
 static uint32_t freed_w,freed_h;
 static int refuse_canvas=1;static void *taken_canvas;static size_t taken_bytes;
 static int take_canvas(void *context,void *address,size_t length) {
@@ -49,7 +51,10 @@ int gui_surface_create(uint64_t w,uint64_t h,uint64_t flags,uint64_t *id) {
 }
 int gui_surface_destroy(uint64_t id) { assert(id>=10);destroyed++;return 0; }
 int gui_surface_blit(uint64_t id,uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *p,uint64_t stride) {
-    assert(id>=10 && x==0 && y==0 && w==stride && h>=240 && p);blit_w=w;blit_h=h;blits++;return 0;
+    assert(id>=10 && p);
+    if(partial_pixels)assert(x==6 && y==8 && w==10 && h==12 && stride==800 && p==partial_pixels);
+    else assert(x==0 && y==0 && w==stride && h>=240);
+    blit_w=w;blit_h=h;blits++;return 0;
 }
 static void receive(unsigned type,uint64_t generation) {
     incoming=desk_packet_new(type);incoming.generation=generation;queued=1;
@@ -106,7 +111,19 @@ static void density_surfaces(void) {
     assert(a.scale==2 && a.width==400 && a.height==300 && a.surface!=old);
     assert(surface_w==800 && surface_h==600 && freed_w==400 && freed_h==300);
     assert(desk_app_canvas(&a,&canvas)==1 && canvas.width==400 && canvas.height==300);
-    assert(desk_app_present(&a)==1 && last_sent.value==2 && last_sent.width==400 && last_sent.height==300);
+    struct desk_rect damage={3,4,5,6};
+    assert(desk_app_present_rect(&a,damage)==1 && last_sent.value==2 && last_sent.width==400 && last_sent.height==300);
+    assert(blit_w==800 && blit_h==600);
+    receive(DESK_RELEASE,2);incoming.surface=a.surface;incoming.serial=a.pending;assert(desk_app_poll(&a,&event)==2);
+    a.dirty=1;partial_pixels=a.pixels+8*800+6;
+    full=1;assert(!desk_app_present_rect(&a,damage) && a.dirty && !a.pending);
+    full=0;assert(desk_app_present_rect(&a,damage)==1 && !a.dirty);
+    partial_pixels=NULL;
+    struct desk_commit_rect r;memcpy(&r,last_sent.text,sizeof(r));
+    assert(r.tag==DESK_COMMIT_RECT_V1 && r.x==3 && r.y==4 && r.width==5 && r.height==6);
+    receive(DESK_RELEASE,2);incoming.surface=a.surface;incoming.serial=a.pending;incoming.value=DESK_RELEASE_RETRY;
+    assert(desk_app_poll(&a,&event)==2 && a.dirty);
+    ticks+=5;assert(desk_app_canvas(&a,&canvas)==1 && desk_app_present_rect(&a,damage)==1);
     assert(blit_w==800 && blit_h==600);
     receive(DESK_RELEASE,2);incoming.surface=a.surface;incoming.serial=a.pending;assert(desk_app_poll(&a,&event)==2);
     pixels=a.pixels;old=a.surface;
@@ -220,7 +237,16 @@ static void connection_windows(void) {
     for(int n=0;n<3;n++)desk_connection_poll(&c,&target,&event);
     receive(DESK_OPEN_REPLY,0);incoming.window=6;assert(connection_receive(&c,&target,&event)==1);
     connection_configure(&c,&a);
-    assert(desk_app_present(&a)==1);b.dirty=1;assert(desk_app_present(&b)==1);
+    assert(desk_app_present(&a)==1);
+    ticks+=625;c.cursor=&a;
+    struct desk_connection stale=c;
+    receive(DESK_RELEASE,a.pending_generation);incoming.window=a.window;
+    incoming.surface=a.surface;incoming.serial=a.pending-1;
+    assert(desk_connection_poll(&stale,&target,&event)<0 && stale.failed && a.pending);
+    receive(DESK_RELEASE,a.pending_generation);incoming.window=a.window;
+    incoming.surface=a.surface;incoming.serial=a.pending;
+    assert(desk_connection_poll(&c,&target,&event)==2 && !a.pending && !c.failed);
+    a.dirty=1;assert(desk_app_present(&a)==1);b.dirty=1;assert(desk_app_present(&b)==1);
     alive=0;assert(desk_connection_poll(&c,&target,&event)<0 && c.disconnected && !a.pending && !b.pending);
     assert(!desk_window_dispose(&a) && !desk_window_dispose(&b) && !c.windows);alive=1;
     desk_connection_init(&c);assert(!desk_window_open(&c,&a,"Timeout",400,300));
@@ -286,10 +312,13 @@ static void application_lifecycle(void) {
     desk_application_closed(&a,1);assert(desk_application_close_next(&a,2));
     desk_application_cancel_quit(&a,2);assert(!a.quitting && !a.closing_window);
     struct desk_open_document r={0};struct desk_packet p=desk_packet_new(DESK_OPEN_DOCUMENT);
+    struct desk_file_identity identity={UINT64_MAX,UINT64_C(0xfedcba9887654321)};
+    desk_handoff_set(&p,identity);
     p.window=7;p.input_serial=10;p.height=88;memset(p.text,'x',88);p.text[0]='/';
     assert(!desk_open_document_receive(&r,&p));
     p.serial=88;p.height=42;p.width=1;memset(p.text,'y',41);p.text[41]=0;
     assert(desk_open_document_receive(&r,&p)==1 && r.ready && strlen(r.path)==129);
+    assert(desk_identity_equal(r.identity,identity));
     struct desk_packet newer=p;newer.serial=0;newer.input_serial=11;
     assert(!desk_open_document_receive(&r,&newer) && r.request==10);
     desk_open_document_finish(&r,1);assert(r.reply_pending && r.reply.window==7 && r.reply.serial==10 && !r.reply.value);
@@ -302,6 +331,13 @@ static void application_lifecycle(void) {
     assert(!desk_open_document_receive(&r,&p));p.serial=99;
     assert(desk_open_document_receive(&r,&p)==-1 && r.reply_pending);
     desk_open_document_tick(&r,42);
+    p.input_serial=13;p.serial=0;p.width=0;
+    assert(!desk_open_document_receive(&r,&p));
+    p.serial=3;p.height=1;p.width=1;p.text[0]=0;p.generation--;
+    assert(desk_open_document_receive(&r,&p)==-1 && r.reply_pending && !r.ready);
+    desk_open_document_tick(&r,42);
+    p.input_serial=14;p.serial=0;p.generation=0;
+    assert(desk_open_document_receive(&r,&p)==-1 && !r.ready);
     puts("desk-application: PASS sequential quit/cancel, owned path chunks, stale rejection, refusal and acknowledgement retry");
 }
 static void reserved_first_canvas(void) {
@@ -403,6 +439,13 @@ int main(void) {
     char path[160];memset(path,'a',159);path[0]='/';path[159]=0;
     int before=sends;assert(!desk_app_launch(&a,DESK_APP_TEXT,path) && sends==before+2 && last_sent.serial==88);
     assert(desk_app_launch(&a,99,path)<0);
+    struct desk_file_identity input={17,UINT64_MAX};
+    assert(!desk_app_launch_file(&a,DESK_APP_TEXT,path,input) && desk_identity_equal(desk_handoff_get(&last_sent),input));
+    assert(!desk_app_open_selection(&a,path,1,input) && desk_identity_equal(desk_handoff_get(&last_sent),input));
+    assert(!desk_app_drop_selection(&a,path,7,input) && desk_identity_equal(desk_handoff_get(&last_sent),input));
+    assert(!desk_app_open_document(&a,path,1) && !desk_handoff_get(&last_sent).device && !desk_handoff_get(&last_sent).inode);
+    assert(!desk_app_drop_document(&a,path,7) && !desk_handoff_get(&last_sent).device && !desk_handoff_get(&last_sent).inode);
+    input.device=0;assert(desk_app_launch_file(&a,DESK_APP_TEXT,path,input)<0);
     receive(DESK_CLOSE_REQUEST,2);assert(desk_app_poll(&a,&event)==1 && !a.closed);
     assert(!desk_app_cancel_close(&a) && last_sent.type==DESK_CANCEL_CLOSE);
     struct desk_menu_item menu[]={ {0,DESK_MENU_HEADING,"File",""},{1,0,"New","Ctrl-N"},{2,DESK_MENU_DISABLED,"Save","Ctrl-S"} };

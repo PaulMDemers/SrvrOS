@@ -249,6 +249,7 @@ void gui_light_air61(void) {
 }
 void gui_light_pro121(void) {
     light_stats=(struct gui_light_stats){0};
+    broker_light=false;
     light_active=SRV_LIGHT_PRO121_KEYS;
 }
 void gui_light_start(void) {
@@ -287,20 +288,27 @@ struct gui_light_stats gui_light_stop(void) {
     return light_stats;
 }
 static int gui_panel_percent(unsigned percent) {
-    return broker_light?display_present_brightness(server_pid,percent):backlight_percent(percent);
+    /* Pro Home chooses the presenter after initializing the hotkeys. */
+    bool pro121_present=light_active==SRV_LIGHT_PRO121_KEYS && display_present_active();
+    return (broker_light || pro121_present)?display_present_brightness(server_pid,percent):backlight_percent(percent);
 }
 int64_t gui_brightness(uint64_t percent) {
     struct process *p=process_current();uint64_t flags=irq_save();int64_t result=-1;
     if(p && server_pid && process_pid(p)==server_pid) {
+        bool keyboard_range=light_active==SRV_LIGHT_PRO112_KEYS || light_active==SRV_LIGHT_AIR61_KEYS ||
+            light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AUDIO_TRIAL ||
+            light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP;
         if(percent==0 || (percent>=5 && percent<=100)) result=gui_panel_percent((unsigned)percent);
+        else if(percent==SRV_LIGHT_IDLE_BEGIN && light_active==SRV_LIGHT_PRO112_KEYS)
+            result=display_present_idle_begin(server_pid)?0:-1;
         else if(percent==SRV_LIGHT_IDLE_DIM || percent==SRV_LIGHT_RESTORE)
             result=display_present_idle_dim(server_pid,percent==SRV_LIGHT_IDLE_DIM)?0:-1;
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
-        else if((light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
+        else if(keyboard_range &&
                 (percent==SRV_LIGHT_KBD_QUERY || (percent>=SRV_LIGHT_KBD_SET && percent<SRV_LIGHT_KBD_SET+256)))
             result=smc_air62_slider(percent==SRV_LIGHT_KBD_QUERY?-1:(int)(percent-SRV_LIGHT_KBD_SET));
-        else if((light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AIR71_KEYLIGHT || light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_PRO121_KEYS || light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||
-                 light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
+        else if((keyboard_range || light_active==SRV_LIGHT_AIR71_KEYLIGHT || light_active==SRV_LIGHT_PRO121_KEYS ||
+                 light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL) &&
                 (percent==SRV_LIGHT_KBD_DIM || percent==SRV_LIGHT_KBD_RAISE)) {
             /* Record the physical event even if the worker refuses it. */
             if(percent==SRV_LIGHT_KBD_DIM) light_stats.kbd_dim++;
@@ -403,11 +411,11 @@ retry:
     if (message->type == DESK_TRANSPORT_MESSAGE) {
         for (size_t i=0;i<sizeof(packet);i++) ((uint8_t *)&packet)[i]=(uint8_t)message->text[i];
         if (packet.version != DESK_PROTOCOL_VERSION || packet.size != sizeof(packet) ||
-            packet.reserved || packet.reserved2 || !packet.window || packet.type < DESK_OPEN || packet.type > DESK_OUTPUT_VIEW)
+            packet.reserved || packet.reserved2 || !packet.window || packet.type < DESK_OPEN || packet.type > DESK_WINDOW_STATE)
             goto rejected;
-        if ((!from_server && packet.type != DESK_APP_SERVICE && packet.type != DESK_OPEN_DOCUMENT_REPLY && packet.type != DESK_OPEN && packet.type != DESK_COMMIT && packet.type != DESK_CLOSE &&
+        if ((!from_server && packet.type != DESK_WINDOW_REQUEST && packet.type != DESK_TEXT_DROP && packet.type != DESK_APP_SERVICE && packet.type != DESK_OPEN_DOCUMENT_REPLY && packet.type != DESK_OPEN && packet.type != DESK_COMMIT && packet.type != DESK_CLOSE &&
              packet.type != DESK_RESIZE_REFUSED && packet.type != DESK_CANCEL_CLOSE && packet.type != DESK_TITLE && packet.type != DESK_LAUNCH && packet.type != DESK_PREFERENCES_SET && packet.type != DESK_CLIPBOARD_SET && packet.type != DESK_CLIPBOARD_GET && packet.type != DESK_MENU_SET && packet.type != DESK_NOTIFY && packet.type != DESK_BRIGHTNESS && packet.type != DESK_AUDIO && packet.type != DESK_DISPLAY && packet.type != DESK_WALLPAPER_REMOVE) ||
-            (from_server && (packet.type == DESK_APP_SERVICE || packet.type == DESK_OPEN_DOCUMENT_REPLY || packet.type == DESK_RESIZE_REFUSED || packet.type == DESK_OPEN || packet.type == DESK_COMMIT ||
+            (from_server && (packet.type == DESK_WINDOW_REQUEST || packet.type == DESK_APP_SERVICE || packet.type == DESK_OPEN_DOCUMENT_REPLY || packet.type == DESK_RESIZE_REFUSED || packet.type == DESK_OPEN || packet.type == DESK_COMMIT ||
                             packet.type == DESK_CANCEL_CLOSE || packet.type == DESK_TITLE || packet.type == DESK_LAUNCH || packet.type == DESK_PREFERENCES_SET || packet.type == DESK_CLIPBOARD_SET || packet.type == DESK_CLIPBOARD_GET || packet.type == DESK_MENU_SET || packet.type == DESK_NOTIFY || packet.type == DESK_DISPLAY || packet.type == DESK_WALLPAPER_REMOVE))) goto rejected;
         if (packet.type == DESK_COMMIT || packet.type == DESK_RELEASE) {
             transition = surface_for_id(packet.surface);

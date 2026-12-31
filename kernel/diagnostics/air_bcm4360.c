@@ -24,6 +24,13 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 static const struct air_layout { uint32_t ram,regs; }
     air71={0xc1000000u,0xc1200000u}, air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
 static const struct air_layout *layout;
+#ifdef SRVROS_PRO112_WIFI
+/* Captured 02:00.0, independently of the Air layout on bus 3. */
+static const struct air_layout pro112={0xa0400000u,0xa0600000u};
+static bool pro_home(void) { return layout==&pro112; }
+#else
+static bool pro_home(void) { return false; }
+#endif
 /* Air6,1 permissions are tied to the exact boot recipe. The attach
  * profile has no second claim. Ordinary desktop has no entry. */
 static const struct air61_profile {
@@ -139,11 +146,16 @@ static bool cfg_write(unsigned offset,unsigned value) {
         offset=0x70;
         translated++;
     }
-    unsigned live=cfg_read(offset);
-    if(live==value)return true;
+    uint32_t current=cfg_read(offset);
+    if(current==value)return true;
     if(layout==&air72 && offset==0xb4 && !rejected)
         console_printf("air72-radio-refused: live=%x saved=%x requested=%x\n",
-            (uint64_t)live,(uint64_t)air72_control,(uint64_t)value);
+            (uint64_t)current,(uint64_t)air72_control,(uint64_t)value);
+    /* During wlc_init the Pro STA asks to route the D11 interrupt.
+     * This owner polls. Consume just that request while fenced and
+     * leave PCI_INT_MASK and the host interrupt configuration intact. */
+    if(pro_home() && preparing && offset==0x94 && current!=UINT32_MAX &&
+       value==(current|0x200u) && pci_read_config16(card,4)==(MEM|INTX_OFF))return true;
     for(unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
         if(offset!=windows[i] || original[i]==UINT32_MAX)continue;
         if((value<COMMON || value>=0x18200000 || (value&4095)) && value!=original[i])break;
@@ -156,13 +168,13 @@ static bool cfg_write(unsigned offset,unsigned value) {
 }
 
 static bool identity(const struct pci_device *p) {
-    return p && p->bus==3 && !p->device && !p->function && !p->header_type && !p->prog_if &&
+    return p && p->bus==(pro_home()?2:3) && !p->device && !p->function && !p->header_type && !p->prog_if &&
         p->bar[0]==(layout->regs|4) && !p->bar[1] && p->bar[2]==(layout->ram|4) && !p->bar[3] &&
         !pci_read_config8(p,0x0e) &&
         p->vendor_id==0x14e4 && p->device_id==0x43a0 && p->revision==3 &&
         p->class_code==2 && p->subclass==0x80 &&
         pci_read_config32(p,0)==0x43a014e4 && pci_read_config32(p,8)==0x02800003 &&
-        pci_read_config32(p,0x2c)==0x0117106b &&
+        pci_read_config32(p,0x2c)==(pro_home()?0x0134106b:0x0117106b) &&
         pci_read_config32(p,0x10)==(layout->regs|4) && !pci_read_config32(p,0x14) &&
         pci_read_config32(p,0x18)==(layout->ram|4) && !pci_read_config32(p,0x1c);
 }
@@ -245,14 +257,14 @@ static bool dma_admitted(void) {
     return dma_owner.passes==1 && home_dma_valid();
 }
 
-/* Only a one-shot Air6,1 DMA trial may acknowledge a nonfatal
+/* The Haswell DMA profiles may acknowledge a nonfatal
  * latch already present before ownership. Do not clear a new error or
  * retry a failed write. Device Status is W1C, adjacent to Device Control. */
 static struct {
     unsigned entry, isolated, ack, baseline, detached, reclaim, listen, final;
 } air61_pcie;
 static bool air61_dma_trial(void) {
-    return layout==&air61 && air61_trial && air61_trial->dma;
+    return (layout==&air61 || pro_home()) && air61_trial && air61_trial->dma;
 }
 static unsigned device_status(void) { return pci_read_config16(card,cap_pcie+10); }
 static bool air61_baseline(void) {
@@ -368,7 +380,7 @@ static bool receive_master(bool enable) {
        !air71_receive_scope() ||
        !preparing || !receiving || !probe_passed || exposed || !retired ||
        radio_result.rx_gate!=4 || !radio_result.attempted || !air71_before_listen()))return false;
-    if(layout==&air61 && (!air61_dma_trial() || !passive ||
+    if((layout==&air61 || pro_home()) && (!air61_dma_trial() || !passive ||
        association_mode!=air61_trial->associate || probe_once_mode!=air61_trial->probe ||
        tx_hold!=air61_trial->hold))return false;
     if(!receiving || !preparing || !probe_passed || exposed || !retired ||
@@ -742,7 +754,9 @@ static void run_stage(void) {
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
     if(!matched || !layout)return;
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    if(!preparing)console_write("pro112-wifi: BCM4360 02:00.0 mode=profiles\n");
+#elif defined(SRVROS_AIR62_WIFI)
     if(!preparing)console_write("air-bcm4360: board=air62 mode=session\n");
 #else
     if(layout==&air61 && !preparing)console_printf("air-bcm4360: board=air61 mode=%s\n",air61_trial->name);
@@ -756,6 +770,10 @@ static void run_stage(void) {
         }
     }
     if(!card || !capabilities())return;
+    /* The Pro's vendor capability spans the selector registers. Require
+     * the measured Gen2 endpoint and masked MSI before using polled I/O. */
+    if(pro_home() && (cap_header!=0x00020010 || cfg_read(0x68)!=0x0044ac09 ||
+       cfg_read(0x58)!=0x00806805 || cfg_read(0x48)!=0xfe035801))return;
     if(layout==&air71)
         console_printf("air71-wifi: %s 03:00.0 id=%x revision=%u subsystem=%x regs=%x ram=%x\n",
             receiving?"receive":preparing?"prepare":"attach-only",(uint64_t)pci_read_config32(card,0),(uint64_t)card->revision,
@@ -766,6 +784,7 @@ static void run_stage(void) {
     phase="admission";
     if(command==0xffff || (power&3) || !timer_reference_ready() ||
        !vmm_diagnostic_sole_kernel_root(root))return;
+    if(pro_home() && command!=(preparing?(MEM|INTX_OFF):(MEM|MASTER)))return;
     if(preparing && (command&(MASTER|INTX_OFF))!=INTX_OFF) {
         if(layout==&air71)retired=false;
         return;
@@ -798,7 +817,7 @@ static void run_stage(void) {
             chip=cc[0];erom=cc[0xfc/4];
             phase="silicon";
             if(chip==0x15034360 && erom==0x1810a000 && cfg_write(WINDOW,erom) &&
-               read_layout(cc,256) &&
+               read_layout(cc,256) && (!pro_home() || pcie2==1) &&
                cfg_write(WINDOW,original[0]) && identity(card) &&
                pci_read_config16(card,4)==(leave|INTX_OFF|MEM) && drained())attach(root);
         }
@@ -837,7 +856,11 @@ static void run_stage(void) {
 bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    if(scope!=AIR_BCM_PROFILES || !display_profile_is_pro112_board())return false;
+    layout=&pro112;
+    air61_trial=&air61_profiles[AIR_BCM_PROFILES];
+#elif defined(SRVROS_AIR62_WIFI)
     /* Same Haswell BAR layout, independently qualified board and recipe.
      * No diagnostic or pre-provisioned network grants on this kernel. */
     if(scope!=AIR_BCM_PROFILES || !display_profile_is_air62_wifi_board() ||
@@ -1394,7 +1417,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     }
     return;
 #endif
-    if(layout==&air61) {
+    if(layout==&air61 || pro_home()) {
         bool profiles_mode=air61_trial==&air61_profiles[AIR_BCM_PROFILES];
         if(!air61_trial || personal.enabled!=profiles_mode || prove_mode!=air61_trial->wpa ||
            (profiles_mode || air61_trial==&air61_profiles[AIR_BCM_HOME])!=air_bcm4360_interactive() ||
@@ -1479,7 +1502,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
 void air_bcm4360_personal(bool automatic) {
     /* Only the private Settings profile may load saved peers on Air6,1.
      * The automatic fixture uses a pre-provisioned peer, not saved networks. */
-    bool settings=layout==&air61 && air61_trial==&air61_profiles[AIR_BCM_PROFILES] &&
+    bool settings=(layout==&air61 || pro_home()) && air61_trial==&air61_profiles[AIR_BCM_PROFILES] &&
         !automatic && air_bcm4360_interactive();
     if(air71_home && layout==&air71)
         settings=!automatic && air_bcm4360_interactive() && retired && !exposed;
@@ -1523,6 +1546,12 @@ void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_
 }
 
 bool air_bcm4360_retired(void) { return retired; }
+#ifdef SRVROS_PRO112_WIFI
+bool pro112_wifi_idle(void) {
+    return retired && !provider_live && (!lease.worker || lease.stopped) &&
+        (!lease.admitted || lease.cleared);
+}
+#endif
 
 #define U(x) ((uint64_t)(x))
 static void report_step(const char *session,const struct sta_result *r) {

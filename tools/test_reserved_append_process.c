@@ -120,7 +120,7 @@ static void fresh_verify(const char *path) {
     const struct vfs_node *node=vfs_lookup(path);assert(node);
     struct srv_file_verify_request request={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(request),
         .path=path,.data=reserved_expected,.length=1366u*768u*4u+54u,
-        .expected_inode=node->metadata.inode,.expected_mtime=node->metadata.mtime};
+        .expected_device=vfs_node_device(node),.expected_inode=node->metadata.inode,.expected_mtime=node->metadata.mtime};
     assert(file_verify(path,&request,verify_expected,reserved_expected)==0);
 }
 static void reserved_failed_writeback(uint64_t captured,uint64_t previous) {
@@ -168,7 +168,10 @@ void reserved_append_case(const char *mode,struct block_device *device) {
     int64_t opened=process_file_open_write_raw(&reserved_writer,"/vol/work/capture.tmp",SRV_OPEN_WRITE|SRV_OPEN_CREATE|SRV_OPEN_EXCL);
     assert(opened==3);reserved_fd=(uint64_t)opened;
     reserved_image=write_files[reserved_writer.files[reserved_fd].handle-1].content;
-    assert(!reserved_image->node && !reserved_image->size);
+    /* Exclusive create publishes the empty file before returning the fd. */
+    assert(reserved_image->node && reserved_image->node==vfs_lookup("/vol/work/capture.tmp"));
+    assert(!reserved_image->size && !reserved_image->node->size &&
+           !reserved_image->committed_size && !reserved_image->dirty);
     if(reserved_enabled)assert(process_file_reserve_append_ram(&reserved_writer,reserved_fd,BYTES)==0);
     else assert(!write_files[reserved_writer.files[reserved_fd].handle-1].append.valid);
     struct process_file_content *other=sync_fixture_content("/vol/work/other.txt");

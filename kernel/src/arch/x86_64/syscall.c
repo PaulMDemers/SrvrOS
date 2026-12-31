@@ -17,6 +17,7 @@
 #include <srvros/session_scope.h>
 #include <srvros/file_stream_kernel.h>
 #include <srvros/file_verify_kernel.h>
+#include <srvros/document_commit.h>
 #include <srvros/mount_snapshot.h>
 #include <srvros/usb_media.h>
 #include <srvros/monitor.h>
@@ -76,6 +77,8 @@
 #define MAX_PATH_LENGTH SRV_PATH_MAX
 #include <srvros/vector_io.h>
 #define MAX_SYSCALL_COPY (256 * 1024)
+/* Guarded whole-document publication supports the native editors' limit. */
+#define MAX_DOCUMENT_PUBLISH SRV_DOCUMENT_MAX_BYTES
 #define MAX_POLL_FDS 64
 #include <srvros/exec_limits.h>
 #include <srvros/spawn_actions.h>
@@ -97,6 +100,7 @@ struct syscall_stat {
     uint64_t ctime;
     uint64_t blksize;
     uint64_t blocks;
+    uint64_t device; /* Runtime mount ID. Compare together with inode. */
 };
 
 struct syscall_fsinfo {
@@ -1298,7 +1302,7 @@ static bool verify_expected_copy(void *context,void *destination,uint64_t offset
 static int64_t syscall_file_verify(const struct srv_file_verify_request *user) {
     struct srv_file_verify_request q;char path[MAX_PATH_LENGTH];
     if(!copy_from_user(&q,user,sizeof(q)))return SRV_ERR_FAULT;
-    if(q.abi_version!=SRV_ABI_VERSION || q.struct_size!=sizeof(q) || q.reserved ||
+    if(q.abi_version!=SRV_ABI_VERSION || q.struct_size!=sizeof(q) || !q.expected_device ||
        !q.expected_inode || q.length>SRV_FILE_VERIFY_MAX || (q.length && !q.data))return SRV_ERR_INVAL;
     if(q.length && (q.length>UINTPTR_MAX-(uintptr_t)q.data || !user_buffer_ok(q.data,q.length,false)))return SRV_ERR_FAULT;
     int64_t result=copy_storage_path(q.path,path,sizeof(path),false);
@@ -1359,11 +1363,16 @@ static int64_t syscall_file_stream(const struct srv_file_stream_request *user) {
         kfree(chunk);return result;
     }
     if(op==SRV_FILE_STREAM_STAT) {
-        if(!request.buffer || request.length!=sizeof(struct srv_file_stream_stat) || request.offset)return SRV_ERR_INVAL;
+        if(!request.buffer || request.offset ||
+           (request.length!=sizeof(struct srv_file_stream_stat) &&
+            request.length!=offsetof(struct srv_file_stream_stat,device)))return SRV_ERR_INVAL;
         void *output=(void *)(uintptr_t)request.buffer;
         if(!user_buffer_ok(output,request.length,true))return SRV_ERR_FAULT;
-        struct srv_file_stream_stat info;int64_t result=file_stream_stat(owner,request.handle,&info);
-        return result<0?result:copy_to_user(output,&info,sizeof(info))?0:SRV_ERR_FAULT;
+        struct srv_file_stream_stat info={0};
+        int64_t result=file_stream_stat(owner,request.handle,&info);
+        if(result<0)return result;
+        info.struct_size=request.length;
+        return copy_to_user(output,&info,request.length)?0:SRV_ERR_FAULT;
     }
     if(request.buffer || request.length || request.offset)return SRV_ERR_INVAL;
     if(op==SRV_FILE_STREAM_SYNC)return file_stream_sync(owner,request.handle);
@@ -1745,11 +1754,8 @@ static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
     return process_scope_control(op,token,NULL);
 }
 
-static int64_t syscall_fs_write(const char *user_path, const uint8_t *buffer, uint64_t length) {
-    char path[MAX_PATH_LENGTH];
-    if(length > MAX_SYSCALL_COPY) return SRV_ERR_FBIG;
-    int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
-    if(error) return error;
+static int64_t write_resolved_file(const char *path, const uint8_t *buffer, uint64_t length) {
+    int64_t error;
     struct process_credentials credentials=process_get_credentials(process_current());
     if(credentials.uid) {
         error=vfs_lookup(path) ? vfs_check_access(path,credentials.uid,credentials.gid,2) :
@@ -1776,6 +1782,13 @@ static int64_t syscall_fs_write(const char *user_path, const uint8_t *buffer, ui
         fs_write_file(path,copy,length);
     if(copy)kfree(copy);
     return written?(int64_t)length:-1;
+}
+
+static int64_t syscall_fs_write(const char *user_path, const uint8_t *buffer, uint64_t length) {
+    char path[MAX_PATH_LENGTH];
+    if(length > MAX_SYSCALL_COPY) return SRV_ERR_FBIG;
+    int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
+    return error ? error : write_resolved_file(path,buffer,length);
 }
 
 static int64_t syscall_fs_append(const char *user_path, const uint8_t *buffer, uint64_t length) {
@@ -1842,30 +1855,37 @@ static int64_t syscall_fs_append(const char *user_path, const uint8_t *buffer, u
     return result;
 }
 
-static int64_t stat_result(const char *path,struct syscall_stat *info,const struct vfs_node *link) {
-    struct syscall_stat copy = {0};
-    struct vfs_metadata metadata;
-    if(link) {
-        metadata=link->metadata;
-        copy.size=link->size;
-        copy.type=link->type;
-    } else {
-        if(!vfs_stat(path,&metadata,&copy.size,&copy.type)) return SRV_ERR_NOENT;
-        (void)process_open_file_size(path,&copy.size);
-    }
+/* Keep the original prefix usable, including repeated calls with the same
+ * short buffer. Lstat also carries an explicit output capacity. */
+static bool copy_stat(struct syscall_stat *info, uint64_t capacity,
+    struct syscall_stat copy, const struct vfs_metadata *metadata) {
+    uint64_t size = abi_user_struct_size(info, capacity, SRV_ABI_VERSION);
+    if (!size) return false;
     copy.abi_version = SRV_ABI_VERSION;
-    copy.struct_size = sizeof(copy);
-    copy.inode = metadata.inode;
-    copy.mode = metadata.mode;
-    copy.nlink = metadata.nlink;
-    copy.uid = metadata.uid;
-    copy.gid = metadata.gid;
-    copy.atime = metadata.atime;
-    copy.mtime = metadata.mtime;
-    copy.ctime = metadata.ctime;
+    copy.struct_size = size;
+    copy.inode = metadata->inode;
+    copy.mode = metadata->mode;
+    copy.nlink = metadata->nlink;
+    copy.uid = metadata->uid;
+    copy.gid = metadata->gid;
+    copy.atime = metadata->atime;
+    copy.mtime = metadata->mtime;
+    copy.ctime = metadata->ctime;
     copy.blksize = 4096;
     copy.blocks = (copy.size + 511) / 512;
-    return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : SRV_ERR_FAULT;
+    return copy_to_user(info, &copy, size);
+}
+
+static int64_t stat_result(const char *path, struct syscall_stat *info,
+    const struct vfs_node *link, uint64_t capacity) {
+    const struct vfs_node *node = link ? link : vfs_lookup(path);
+    if (!node) return SRV_ERR_NOENT;
+    struct syscall_stat copy = {
+        .size=node->size, .type=node->type, .device=vfs_node_device(node),
+    };
+    struct vfs_metadata metadata = node->metadata;
+    if (!link) (void)process_open_file_size(path, &copy.size);
+    return copy_stat(info, capacity, copy, &metadata) ? 0 : SRV_ERR_FAULT;
 }
 
 static int64_t syscall_stat(const char *user_path, struct syscall_stat *info) {
@@ -1878,7 +1898,7 @@ static int64_t syscall_stat(const char *user_path, struct syscall_stat *info) {
         error=vfs_check_access(path,credentials.uid,credentials.gid,0);
         if(error<0)return error;
     }
-    return stat_result(path,info,NULL);
+    return stat_result(path,info,NULL,sizeof(*info));
 }
 
 /* Keep final links intact even when their targets are missing or cyclic.
@@ -1899,8 +1919,9 @@ static int64_t link_query(uint64_t op,const char *input,void *out,uint64_t capac
         if(error<0) return error;
     }
     if(op==SRV_PATH_LSTAT) {
-        if(capacity!=sizeof(struct syscall_stat)) return SRV_ERR_INVAL;
-        return stat_result(path,out,link);
+        if(capacity!=sizeof(struct syscall_stat) &&
+           capacity!=offsetof(struct syscall_stat,device)) return SRV_ERR_INVAL;
+        return stat_result(path,out,link,capacity);
     }
     if(!link) return vfs_lookup(path)?SRV_ERR_INVAL:SRV_ERR_NOENT;
     if(!capacity) return SRV_ERR_INVAL;
@@ -2104,23 +2125,82 @@ static int64_t syscall_rename(const char *user_old_path, const char *user_new_pa
     return process_rename_file(old_path,new_path);
 }
 
+/* The saved bytes are the unmodified file representation, including
+ * any BOM and CRLF. Compare in small pieces to avoid another full copy. */
+static int64_t document_compare(const char *path,const struct vfs_node *node,
+                                const uint8_t *original,uint64_t size) {
+    if(size>MAX_DOCUMENT_PUBLISH || size>UINTPTR_MAX-(uintptr_t)original)return SRV_FILE_INVALID;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid && vfs_check_access(path,credentials.uid,credentials.gid,4)<0)return SRV_ERR_ACCES;
+    const uint8_t *data=NULL;uint64_t length=0;
+    int64_t result=0;
+    if(!vfs_read_all(node,&data,&length) || length!=size || (length && !data))result=SRV_ERR_IO;
+    uint8_t bytes[256];
+    for(uint64_t offset=0;!result && offset<size;) {
+        size_t count=min_u64(sizeof(bytes),size-offset);
+        if(!copy_from_user(bytes,original+offset,count)) { result=SRV_ERR_FAULT;break; }
+        for(size_t i=0;i<count;i++)if(data[offset+i]!=bytes[i]) { result=SRV_FILE_CHANGED;break; }
+        offset+=count;
+    }
+    vfs_release_data(node,data);
+    return result;
+}
+
 /* The syscall gate serializes filesystem continuations on this single-core
  * kernel. No yielding call separates the VFS guard from entering the existing
  * exFAT mutation scope; owned I/O keeps other namespace mutations gated. */
 static int64_t syscall_file_change(const struct srv_file_change *user_request) {
-    struct srv_file_change q;char path[MAX_PATH_LENGTH],destination[MAX_PATH_LENGTH];
-    if(abi_user_struct_size(user_request,sizeof(q),SRV_ABI_VERSION)!=sizeof(q) ||
-        !copy_from_user(&q,user_request,sizeof(q)) || q.operation<SRV_FILE_RENAME || q.operation>SRV_FILE_DUPLICATE ||
-        !q.expected_inode || q.expected_type>VFS_NODE_DIRECTORY || copy_entry_path(q.path,path,sizeof(path)) || vfs_link_node(path)) return SRV_FILE_INVALID;
-    if(q.operation!=SRV_FILE_DELETE && (copy_entry_path(q.destination,destination,sizeof(destination)) || vfs_link_node(destination))) return SRV_FILE_INVALID;
+    struct srv_document_commit request={0};
+    char path[MAX_PATH_LENGTH],destination[MAX_PATH_LENGTH];
+    uint64_t size=abi_user_struct_size(user_request,sizeof(request),SRV_ABI_VERSION);
+    if((size!=sizeof(request.change) && size!=sizeof(request)) ||
+       !copy_from_user(&request,user_request,size))return SRV_FILE_INVALID;
+    struct srv_file_change q=request.change;
+    if(q.struct_size!=size || q.abi_version!=SRV_ABI_VERSION ||
+        (size==sizeof(request) && q.operation!=SRV_FILE_PUBLISH) ||
+        q.operation<SRV_FILE_RENAME || q.operation>SRV_FILE_UNLINK ||
+        q.expected_type>VFS_NODE_DIRECTORY || copy_entry_path(q.path,path,sizeof(path)) || vfs_link_node(path)) return SRV_FILE_INVALID;
+    if(q.operation==SRV_FILE_PUBLISH) {
+        if(q.destination || q.expected_type!=VFS_NODE_FILE || !!q.expected_inode!=!!q.expected_device ||
+           (!q.expected_inode && (q.expected_size || q.expected_mtime)) || (q.length && !q.data)) return SRV_FILE_INVALID;
+        if(q.length>MAX_DOCUMENT_PUBLISH) return SRV_FILE_LIMIT;
+        if(size==sizeof(request) && (!request.receipt ||
+           !user_buffer_ok(request.receipt,sizeof(*request.receipt),true) ||
+           (request.original && !q.expected_inode)))return SRV_FILE_INVALID;
+        const struct vfs_node *current=vfs_lookup(path);
+        if(q.expected_inode) {
+            if(!current || current->type!=VFS_NODE_FILE || vfs_node_device(current)!=q.expected_device ||
+               current->metadata.inode!=q.expected_inode || current->metadata.mtime!=q.expected_mtime ||
+               current->size!=q.expected_size) return SRV_FILE_CHANGED;
+        } else if(current) return SRV_FILE_EXISTS;
+        if(request.original) {
+            int64_t result=document_compare(path,current,request.original,q.expected_size);
+            if(result)return result;
+        }
+        /* Retain the same ownership window and access checks as SYS_FS_WRITE. */
+        if(write_resolved_file(path,q.data,q.length)!=(int64_t)q.length)return -1;
+        if(!request.receipt)return 0;
+        current=vfs_lookup(path);
+        if(!current || current->type!=VFS_NODE_FILE || current->size!=q.length)return SRV_ERR_IO;
+        struct srv_document_snapshot committed={
+            .identity={vfs_node_device(current),current->metadata.inode},
+            .size=current->size,.modified=current->metadata.mtime
+        };
+        if(!committed.identity.device || !committed.identity.inode)return SRV_ERR_IO;
+        return copy_to_user(request.receipt,&committed,sizeof(committed))?0:SRV_ERR_FAULT;
+    }
+    if(!q.expected_device || !q.expected_inode) return SRV_FILE_INVALID;
+    bool unlink_file=q.operation==SRV_FILE_UNLINK;
+    if(unlink_file && (q.expected_type!=VFS_NODE_FILE || q.data || q.length || q.destination))return SRV_FILE_INVALID;
+    if(!unlink_file && q.operation!=SRV_FILE_DELETE && (copy_entry_path(q.destination,destination,sizeof(destination)) || vfs_link_node(destination))) return SRV_FILE_INVALID;
     struct process_credentials credentials=process_get_credentials(process_current());
     if(credentials.uid) {
         if(q.expected_type!=VFS_NODE_FILE ||
-           (q.operation!=SRV_FILE_RENAME && q.operation!=SRV_FILE_DUPLICATE)) return SRV_ERR_PERM;
+           (!unlink_file && q.operation!=SRV_FILE_RENAME && q.operation!=SRV_FILE_DUPLICATE)) return SRV_ERR_PERM;
         int64_t result=q.operation==SRV_FILE_DUPLICATE ?
             vfs_check_access(path,credentials.uid,credentials.gid,4) :
             vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
-        if(!result)result=vfs_check_parent_access(destination,credentials.uid,credentials.gid,3);
+        if(!result && !unlink_file)result=vfs_check_parent_access(destination,credentials.uid,credentials.gid,3);
         if(result<0)return result;
     }
     if(q.operation==SRV_FILE_COPY && (q.expected_type!=VFS_NODE_FILE || q.length!=q.expected_size || q.length>MAX_SYSCALL_COPY)) return SRV_FILE_LIMIT;
@@ -2128,11 +2208,15 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
         if(q.data || q.length) return SRV_FILE_INVALID;
         if(q.expected_type!=VFS_NODE_FILE || q.expected_size>SRV_FILE_DUPLICATE_MAX) return SRV_FILE_LIMIT;
     }
-    if((q.operation==SRV_FILE_RENAME || q.operation==SRV_FILE_DELETE) &&
+    if((unlink_file || q.operation==SRV_FILE_RENAME || q.operation==SRV_FILE_DELETE) &&
        (vfs_namespace_system_protects(path) || (q.operation==SRV_FILE_RENAME && vfs_namespace_system_protects(destination)))) return SRV_FILE_BUSY;
     const struct vfs_node *node=vfs_lookup(path);
-    if(!node || node->metadata.inode!=q.expected_inode || node->size!=q.expected_size ||
+    if(!node || vfs_node_device(node)!=q.expected_device || node->metadata.inode!=q.expected_inode || node->size!=q.expected_size ||
         node->metadata.mtime!=q.expected_mtime || (uint64_t)node->type!=q.expected_type) return SRV_FILE_CHANGED;
+    if(unlink_file) {
+        int64_t result=process_unlink_file(path);
+        return result==SRV_ERR_BUSY?SRV_FILE_BUSY:result?-1:0;
+    }
     if(q.operation!=SRV_FILE_DELETE && vfs_lookup(destination)) return SRV_FILE_EXISTS;
     if(process_has_open_vfs_prefix(path) || (q.operation!=SRV_FILE_DELETE && process_has_open_vfs_prefix(destination))) return SRV_FILE_BUSY;
     if(q.operation==SRV_FILE_RENAME) return fs_rename(path,destination)?0:-1;
@@ -2165,26 +2249,10 @@ static int64_t syscall_seek(uint64_t fd, int64_t offset, uint64_t whence) {
 
 static int64_t syscall_fstat(uint64_t fd, struct syscall_stat *info) {
     struct syscall_stat copy = {0};
-    struct vfs_metadata metadata;
-    if (info == NULL) {
-        return -1;
-    }
-    if (process_file_stat(process_current(), fd, &metadata, &copy.size, &copy.type) < 0) {
-        return -1;
-    }
-    copy.abi_version = SRV_ABI_VERSION;
-    copy.struct_size = sizeof(copy);
-    copy.inode = metadata.inode;
-    copy.mode = metadata.mode;
-    copy.nlink = metadata.nlink;
-    copy.uid = metadata.uid;
-    copy.gid = metadata.gid;
-    copy.atime = metadata.atime;
-    copy.mtime = metadata.mtime;
-    copy.ctime = metadata.ctime;
-    copy.blksize = 4096;
-    copy.blocks = (copy.size + 511) / 512;
-    return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : -1;
+    struct vfs_metadata metadata = {0};
+    if (!info || process_file_stat(process_current(), fd, &copy.device,
+        &metadata, &copy.size, &copy.type) < 0) return -1;
+    return copy_stat(info, sizeof(copy), copy, &metadata) ? 0 : -1;
 }
 
 static int64_t syscall_fchmod(uint64_t fd, uint64_t mode) {
@@ -4375,16 +4443,23 @@ static bool syscall_directory_try_read_info(uint64_t fd,void *out,uint64_t capac
     irq_restore(flags);return true;
 }
 static int64_t syscall_directory(uint64_t operation,uint64_t fd,void *out,uint64_t capacity) {
-    if(operation==SRV_DIRECTORY_READ_INFO) {
+    if(operation==SRV_DIRECTORY_READ_INFO || operation==SRV_DIRECTORY_READ_INFO_LEGACY) {
         struct srv_dirent_info entries[SRV_DIRECTORY_BATCH_MAX];
-        if(!capacity || capacity>sizeof(entries) || capacity%sizeof(entries[0]))return SRV_ERR_INVAL;
+        uint64_t stride=operation==SRV_DIRECTORY_READ_INFO ? sizeof(entries[0]) : offsetof(struct srv_dirent_info,device);
+        if(!capacity || capacity>SRV_DIRECTORY_BATCH_MAX*stride || capacity%stride)return SRV_ERR_INVAL;
         /* Namespace dispatch owns the original span through this fallback.
          * Cancellation and mappings/FDs may have changed while awaiting it. */
         if(process_should_exit_current())return SRV_ERR_INTR;
         uint64_t flags=irq_save();
         if(!out || !user_buffer_ok(out,capacity,true)) {irq_restore(flags);return SRV_ERR_FAULT;}
-        int64_t count=process_directory(operation,fd,entries,capacity);
-        int64_t result=count<=0?count:copy_to_user(out,entries,(uint64_t)count*sizeof(entries[0]))?count:SRV_ERR_FAULT;
+        int64_t count=process_directory(SRV_DIRECTORY_READ_INFO,fd,entries,capacity/stride*sizeof(entries[0]));
+        /* Older programs receive the original record prefix, packed in place. */
+        if(operation==SRV_DIRECTORY_READ_INFO_LEGACY) {
+            uint8_t *bytes=(uint8_t *)entries;
+            for(int64_t i=1;i<count;i++)
+                for(uint64_t j=0;j<stride;j++) bytes[i*stride+j]=bytes[i*sizeof(entries[0])+j];
+        }
+        int64_t result=count<=0?count:copy_to_user(out,entries,(uint64_t)count*stride)?count:SRV_ERR_FAULT;
         irq_restore(flags);return result;
     }
     if(operation==SRV_DIRECTORY_CHDIR) return process_directory(operation,fd,NULL,0);
@@ -5312,7 +5387,7 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
         return true;
     case SYS_DIRECTORY:
         return frame->rdi==SRV_DIRECTORY_READ ||
-            ((frame->rdi==SRV_DIRECTORY_READ_INFO || frame->rdi==SRV_DIRECTORY_PATH) &&
+            ((frame->rdi==SRV_DIRECTORY_READ_INFO || frame->rdi==SRV_DIRECTORY_READ_INFO_LEGACY || frame->rdi==SRV_DIRECTORY_PATH) &&
              gui_scoped_member(process_pid(process_current())));
     case SYS_FCNTL:
         return frame->rsi==SRV_F_GETFL || frame->rsi==SRV_F_SETLK ||

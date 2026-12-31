@@ -82,9 +82,17 @@ def analyze(text, *, values=False, desktop=False):
                                 charge_full=full*1000, capacity=soc, duration_us=duration))
     extra = desktop_summary(text, pairs) if desktop else None
     power_ops = extra["transactions"] if desktop else 8*len(samples)
+    # Standard Home adds one LKSB descriptor read. Brightness writes
+    # are counted separately from the worker's completed read transactions.
+    keylight = re.findall(r"^pro112-keylight: (.*)$", text, re.M)
+    if keylight:
+        if not desktop or len(keylight) != 1 or not re.fullmatch(
+                r"checked=1 match=[01] flags=0x[0-9a-fA-F]+ first=[01] up=\d+ down=\d+ slider=\d+ "
+                r"peak=\d+ level=0 auto_off=[01] errors=0", keylight[0]):
+            raise ValueError("Unexpected keyboard light receipt")
     status, = re.findall(r"^smc: state=3 .*?$", text, re.M)
     if (" fans=2 " not in status or
-            f" samples={pairs} transactions={4 + 2*pairs + 7 + power_ops} failures=0 error=0 " not in status):
+            f" samples={pairs} transactions={4 + 2*pairs + 7 + power_ops + len(keylight)} failures=0 error=0 " not in status):
         raise ValueError("Unexpected fan service transaction count or failure")
     (left, right), = re.findall(rf"^smc-fans: fan0_millirpm=(\d+) fan1_millirpm=(\d+) "
                              rf"flags=1 sample_us=\d+ samples={pairs}$", text, re.M)

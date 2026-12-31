@@ -88,6 +88,7 @@
 #include <srvros/fpu.h>
 #include <srvros/halt.h>
 #include <srvros/initramfs.h>
+#include "boot_image.h"
 #include <srvros/installed_root.h>
 #include <srvros/usb_storage.h>
 #include <srvros/usb_media.h>
@@ -744,13 +745,13 @@ static void load_initramfs(void) {
     for (uint64_t i = 0; i < module_request.response->module_count; i++) {
         struct limine_file *module = module_request.response->modules[i];
         if (module->string != NULL && module->string[0] == 'i') {
-            initramfs_init(module->address, module->size);
+            initramfs_init_mapped(module->address, module->size, vmm_boot_image);
             return;
         }
     }
 
     struct limine_file *module = module_request.response->modules[0];
-    initramfs_init(module->address, module->size);
+    initramfs_init_mapped(module->address, module->size, vmm_boot_image);
 }
 
 static void partition_name(char *out, uint64_t out_size, const char *base, uint64_t number) {
@@ -816,13 +817,13 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_ima
      * allow a volatile fallback on diskless boots, never after a failed
      * disk mount or during a read-only storage trial. */
     if (copy_ram || (ram_fallback && !disk && !boot_image_only)) {
-        struct block_device *ram = block_register_ram_copy(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
+        struct block_device *ram = block_register_boot_ram(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
         if (diagnostic_ram) {
             console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n", ram ? "ready" : "FAILED", size);
             if (!ram || !fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_NORMAL)) console_write("exfat: fallback block mount failed\n");
             return;
         }
-        if (ram && fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_CLEAN)) {
+        if (ram && fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_VOLATILE_BOOT)) {
             console_write("storage: writable RAM system volume; changes are volatile\n");
             return;
         }
@@ -1459,6 +1460,9 @@ static void startup_checkpoint(uint32_t phase,uint64_t flags) {
 #ifdef SRVROS_PRO112_BROKER
 #include "../diagnostics/pro112_broker.inc"
 #endif
+#ifdef SRVROS_PRO112_INTERACTIVE
+static bool home112_logged;
+#endif
 static void retina_desktop_trial(const char *cmdline) {
 #ifdef SRVROS_PRO112_BROKER
     broker112_report();
@@ -1493,7 +1497,9 @@ static void retina_desktop_trial(const char *cmdline) {
         console_write("retina-trial: workspace unavailable; desktop skipped\n");
 #ifdef SRVROS_PRO112_ECAM
     } else if (!(display_profile_is_pro112_board() && !sound_trial ?
-#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
+#ifdef SRVROS_PRO112_INTERACTIVE
+                 (home112_logged || workspace_log_start_extended_capture()) : workspace_log_start())) {
+#elif defined(SRVROS_PRO112_APPS)
                  workspace_log_start_extended_capture() : workspace_log_start())) {
 #elif defined(SRVROS_PRO112_ALIAS)
                  workspace_log_start_large_capture() : workspace_log_start())) {
@@ -2427,9 +2433,26 @@ static int desktop_lid_transition(bool regular, bool *did_wake) {
 #if defined(SRVROS_AIR_BCM4360) && !defined(SRVROS_AIR71_WIFI_HOME)
 static int air72_desktop_lid_poll(void);
 #endif
+
+#ifdef SRVROS_PRO112_INTERACTIVE
+static void sleep112_halt(void) {
+    __asm__ volatile ("sti; hlt; cli" ::: "memory");
+}
+#include "../diagnostics/pro112_sleep.inc"
+#endif
+
 int s3_desktop_lid_poll(void) {
 #if defined(SRVROS_AIR_BCM4360) && !defined(SRVROS_AIR71_WIFI_HOME)
     if(display_profile_is_air72_board())return air72_desktop_lid_poll();
+#endif
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (unified112) {
+        uint64_t saved;
+        __asm__ volatile ("pushfq; popq %0; cli" : "=r"(saved) : : "memory");
+        int result=sleep112_poll();
+        if (saved & (1ull<<9)) __asm__ volatile ("sti" ::: "memory");
+        return result;
+    }
 #endif
     bool regular = desktop_lid.regular;
     if (!desktop_lid.enabled || (!regular && desktop_lid.attempted)) return -1;
@@ -3280,10 +3303,18 @@ void kmain(void) {
     arch_test_breakpoint();
     pmm_init(memmap_request.response,
         hhdm_request.response != NULL ? hhdm_request.response->offset : 0);
+#ifdef SRVROS_PRO112_WIFI
+    extern bool process_bootstrap_table(void);
+    if (!process_bootstrap_table()) {
+        console_write("process: cannot allocate process table\n");
+        halt_forever();
+    }
+#endif
     acpi_init(rsdp_request.response != NULL ? rsdp_request.response->address : NULL);
 #ifdef SRVROS_AIR71_SAVED
     air71_battery_tables("discovery");
 #endif
+    vmm_init();
     load_initramfs();
     test_pmm();
     heap_init();
@@ -3299,7 +3330,6 @@ void kmain(void) {
     if (!scheduler_start_idle_worker()) {
         console_write("scheduler: idle worker failed\n");
     }
-    vmm_init();
     timer_reference_init();
 #ifdef SRVROS_AIR71_AP_TIMER
     extern bool air_timer_early(const char *,bool *);
@@ -3705,6 +3735,10 @@ void kmain(void) {
         selected=selected && pro112_wake_recipe(cmdline);
 #endif
         bool sampled=selected && haswell_air61_register_sample();
+#ifdef SRVROS_PRO112_WIFI
+        wifi_fb112=selected && !sampled && cmdline_has_token(cmdline,"srvros.pro112-interactive=full") &&
+            pro112_wifi_use_framebuffer(vmm_air61_read_window_result(),vmm_air61_read_window_pass(0));
+#endif
 #if defined(SRVROS_PRO112_REHEARSE) || defined(SRVROS_PRO112_PAIR)
         bool qualified=sampled;
 #endif
@@ -4316,7 +4350,7 @@ void kmain(void) {
     }
     if (installed == INSTALLED_ROOT_SELECTED) {
         bool mounted = fs_mount_block(fs_driver_named(installed_driver), "/fat", installed_volume,
-            authenticated_boot ? FS_AUTHENTICATED : FS_CLEAN);
+            authenticated_boot ? FS_INSTALLED_AUTH : FS_INSTALLED);
         if (!mounted) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
@@ -4357,7 +4391,7 @@ void kmain(void) {
         struct block_device *work = NULL;
         if (sources && vfs_read_all(sources,&prefix,&length))
             work = block_register_build_ram(prefix,length);
-        if (work && fs_mount_block(fs_driver_named("exfat"),"/build",work,FS_CLEAN))
+        if (work && fs_mount_block(fs_driver_named("exfat"),"/build",work,FS_VOLATILE_BOOT))
             console_write("selfhost: volatile build workspace ready at /build\n");
         else
             console_write("selfhost: build workspace unavailable\n");
@@ -4380,7 +4414,10 @@ void kmain(void) {
     bool ordinary_bcm_wifi = !ehci_display && !ehci_trackpad_desktop_trial && (!ehci_s3_regular || wifi_resume_check) &&
         !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured();
     bool bcm_wifi_desktop = ehci_s3_wifi || ehci_wifi_desktop || ordinary_bcm_wifi;
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    const bool defer_radio = display_profile_is_pro112_board() && (qualified112 || wifi_fb112) &&
+        pro112_wake_recipe(cmdline) && cmdline_has_token(cmdline,"srvros.pro112-interactive=full");
+#elif defined(SRVROS_AIR62_WIFI)
     const bool defer_radio = map62;
 #else
     const bool defer_radio = air61_wifi;
@@ -4441,7 +4478,9 @@ void kmain(void) {
 #elif defined(SRVROS_AIR_BCM4360)
     else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
 #endif
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    else if(defer_radio)console_write("pro112-wifi: network deferred to Home\n");
+#elif defined(SRVROS_AIR62_WIFI)
     else if(defer_radio)console_write("air62-wifi: network deferred to Home\n");
 #endif
     else if(air61_wifi)console_write("air61-wifi: network deferred to Home\n");
@@ -5041,12 +5080,18 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_LIVE
 #ifdef SRVROS_PRO112_INTERACTIVE
     /* The reaper owns another address space. Keep the Home client inside
-     * the existing pre-init lifetime and log only after display teardown. */
+     * the existing pre-init lifetime. Save the final log after teardown. */
     extern bool xhci_pro112_trial_input_ready(void);
     bool full112=cmdline_has_token(cmdline,"srvros.pro112-interactive=full");
     bool home112=pro112_wake_recipe(cmdline) &&
         (full112 || cmdline_has_token(cmdline,"srvros.pro112-interactive=home"));
     if (home112) {
+#ifdef SRVROS_PRO112_WIFI
+        if (!pro112_peers_rehearse()) {
+            console_write("Pro11,2 peer rehearsal failed\n");
+            halt_forever();
+        }
+#endif
         if (timer_running && !workspace_active()) {
             workspace_boot(cmdline);
             if (workspace_active()) home112_hold=workspace_mount_hold_acquire();
@@ -5058,14 +5103,42 @@ void kmain(void) {
             unified112=full112 && display_profile_is_pro112_board() && qualified112 &&
                 xhci_pro112_trial_input_ready() && workspace_mount_hold_valid(home112_hold);
             if (unified112) {
+                /* Preserve the release and device checks even on a hard
+                 * reset. Reuse this session at exit. Keep periodic USB
+                 * writes out of the live display and radio lifetime. */
+                home112_logged=workspace_log_start_pro112_home();
+                /* Existing gated, read-only package energy and CPU0 counters. */
+                power_init();
+#ifdef SRVROS_PRO112_WIFI
+                if (home112_logged && !wifi_fb112)
+                    pro112_cpu_arm();
+#endif
                 thermal_init();
                 smc_init();
                 audio_init_pro112_home();
                 gui_light_pro112();
             }
+#ifdef SRVROS_PRO112_WIFI
+            if (wifi_fb112 && defer_radio && xhci_pro112_trial_input_ready() &&
+                workspace_mount_hold_valid(home112_hold) && display_present_handoff_idle() &&
+                display_access_allowed() && !display_present_available()) {
+                console_write("pro112-wifi: using the boot framebuffer for Wi-Fi Settings\n");
+                console_sync();
+                if (!pro112_wifi_run(b112_launch_desktop)) halt_forever();
+            } else
+#endif
             live112_run();
             bool quiet112=true;
             if (unified112) {
+#ifdef SRVROS_PRO112_WIFI
+                pro112_cpu_report();
+                if (!pro112_peers_end()) {
+                    console_write("Unconfirmed peer retirement. Power off.\n");
+                    console_sync();
+                    halt_forever();
+                }
+#endif
+                sleep112_report();
                 struct gui_light_stats keys=gui_light_stop();
                 bool muted=audio_home_finish();
                 bool stopped=smc_quiesce();

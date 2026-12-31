@@ -21,13 +21,13 @@ struct srv_file_stream_request {
 /* Same fixed-width information as the ordinary stat ABI, separate operation. */
 struct srv_file_stream_stat {
     uint64_t abi_version,struct_size,size,type,inode,mode,nlink,uid,gid;
-    uint64_t atime,mtime,ctime,blksize,blocks;
+    uint64_t atime,mtime,ctime,blksize,blocks,device;
 };
 #ifdef __cplusplus
 static_assert(sizeof(struct srv_file_stream_request)==80,"file stream request ABI");
-static_assert(sizeof(struct srv_file_stream_stat)==112,"file stream stat ABI");
+static_assert(sizeof(struct srv_file_stream_stat)==120,"file stream stat ABI");
 #else
 _Static_assert(sizeof(struct srv_file_stream_request)==80,"file stream request ABI");
-_Static_assert(sizeof(struct srv_file_stream_stat)==112,"file stream stat ABI");
+_Static_assert(sizeof(struct srv_file_stream_stat)==120,"file stream stat ABI");
 #endif
 #endif

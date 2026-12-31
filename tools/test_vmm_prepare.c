@@ -196,7 +196,7 @@ static void large_user_table_tracking(void)
     assert(record && record->table_count==1);
     /* Reproduce the old 256-table ceiling, then cover every possible
      * 2 MiB span of the x86 user range, including the upper levels. */
-    const uint64_t required=0x74000000ull/(PAGE_SIZE*ENTRIES_PER_TABLE)+3;
+    const uint64_t required=USER_TLS_LIMIT/(PAGE_SIZE*ENTRIES_PER_TABLE)+7;
     for(uint64_t i=1;i<required;i++)
         assert(track_page_table(root(),0x123000+i*PAGE_SIZE));
     assert(record->table_count==required);

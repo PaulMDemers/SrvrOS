@@ -1672,6 +1672,39 @@ class InstallTests(unittest.TestCase):
             self.assertEqual((folder/"srvros.elf").read_text(),
                              "pro112-battery-desktop/srvros.elf" if release == ordinary else "kernel/srvros.elf")
 
+    def test_pro112_saved_wifi_default(self):
+        for name in ("limine-binary/BOOTX64.EFI", "initramfs.tar", "kernel/srvros.elf",
+                     "pro112-wifi/srvros.elf", "pro112-battery-desktop/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        volume = "37d8c5d0"
+        self.pro112_wifi.return_value = True
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*6):
+            foreign = boot.stage(desktop_volume=volume)
+            self.pro112_host.return_value = True
+            ordinary = boot.stage(desktop_volume=volume)
+            basic = boot.stage(desktop_volume=volume, desktop_basic=True)
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_UNIFIED": "1"}):
+                unified = boot.stage(desktop_volume=volume, desktop_retina=True)
+                with patch.dict(boot.os.environ, {"SRVROS_PRO112_WIFI": "1"}):
+                    explicit = boot.stage(desktop_volume=volume, desktop_retina=True)
+                with patch.dict(boot.os.environ, {"SRVROS_PRO112_BATTERY_DESKTOP": "1"}):
+                    offline = boot.stage(desktop_volume=volume, desktop_retina=True)
+            # A clean tree must request the Wi-Fi build, even with an old offline ELF.
+            (self.root / "build/pro112-wifi/srvros.elf").unlink()
+            with self.assertRaises(FileNotFoundError):
+                boot.stage(desktop_volume=volume)
+        self.assertEqual(ordinary, unified)
+        self.assertEqual(ordinary, explicit)
+        private = self.stage / ordinary / "srvros.elf"
+        self.assertEqual(private.read_text(), "pro112-wifi/srvros.elf")
+        self.assertEqual(private.stat().st_mode & 0o077, 0)
+        for other in (basic, foreign):
+            self.assertEqual((self.stage / other / "srvros.elf").read_text(), "kernel/srvros.elf")
+        self.assertEqual((self.stage / offline / "srvros.elf").read_text(), "pro112-battery-desktop/srvros.elf")
+
     def test_ordinary_air61_home(self):
         for name in ("limine-binary/BOOTX64.EFI", "air61-services/srvros.elf",
                      "air61-home/initramfs.tar", "kernel/srvros.elf", "initramfs.tar"):
@@ -3367,6 +3400,7 @@ class InstallTests(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         self.pro112_host = self.stack.enter_context(patch.object(boot, "pro112_desktop_host", return_value=False))
+        self.pro112_wifi = self.stack.enter_context(patch.object(boot, "pro112_wifi_enabled", return_value=False))
         self.air61_host = self.stack.enter_context(patch.object(boot, "air61_desktop_host", return_value=False))
         self.air_host = self.stack.enter_context(patch.object(boot, "air_desktop_host", return_value=False))
         for name, value in {"STAGE": self.stage, "ESP": self.esp, "BASE": self.base,
