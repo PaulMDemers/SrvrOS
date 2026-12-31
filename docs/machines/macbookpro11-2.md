@@ -17,6 +17,35 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### CPU0 activity during battery idle · 31 December 2026
+
+**Ubuntu isolation completed.** Six 17-second battery windows on this
+unit used Linux runtime PM. State and active-time counters confirmed
+each requested D0 hold throughout its window. Other participants
+remained suspended in D3hot. Automatic management was restored.
+
+| Held awake | Package C3 | Package power | CPU0 active |
+|---|---:|---:|---:|
+| None | 54.12% | 4.00 W | 0.55% |
+| Speaker audio | 56.33% | 3.95 W | 0.59% |
+| Display audio | 56.16% | 3.94 W | 0.27% |
+| Four Thunderbolt ports | 55.60% | 3.90 W | 0.47% |
+| All six | 54.51% | 4.04 W | 0.47% |
+| None again | 55.75% | 3.96 W | 0.33% |
+
+D0 alone did not prevent package C3 here. The experiment does not
+reproduce the SrvrOS drivers' traffic. Leave those devices unchanged.
+
+**Next question.** Where does CPU0 spend its active time during the
+Pro11,2 Home idle request? On the same #821 base as the comparison,
+use a separate RAM marker, the private CPU diagnostic and the scheduler
+switch boundary. Attribute MPERF deltas to outgoing thread identities,
+including interrupt and switch overhead in the interrupted context.
+Keep bounded counters and print only at exit. Check the host fixture,
+exact VM pair and one battery interval ending on AC. Preserve the
+current wake policy, installed recovery and Ubuntu default. Return to
+console and compare the summed active counts with CPU0's interval.
+
 ### Package idle comparison · 31 December 2026
 
 The verified battery idle change merged in #818 at `5896677f5`.
