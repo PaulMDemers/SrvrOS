@@ -207,7 +207,7 @@ static void dynamic_queues(void) {
     puts("gui-queues: PASS byte quota beyond 32 FIFOs, allocation/retirement rollback, competing publication/full FIFO, atomic release and server replacement");
 }
 
-static unsigned dim_calls;
+static unsigned dim_calls, idle_begin_calls;
 static bool air72_board,pro112_board,pro121_present;
 bool display_present_active(void) { return pro121_present; }
 bool display_profile_is_pro112_board(void) { return pro112_board; }
@@ -217,6 +217,11 @@ int display_present_brightness(uint64_t pid,unsigned percent) {
     assert(pid==1 && (air62_board || air72_board || pro112_board || pro121_present));
     if(percent) panel=(int)percent;
     return panel;
+}
+bool display_present_idle_begin(uint64_t pid) {
+    assert(pid==1 && pro112_board);
+    ++idle_begin_calls;
+    return true;
 }
 bool display_present_idle_dim(uint64_t pid,bool dim) {
     assert(pid==1 && dim==(dim_calls==0));
@@ -239,6 +244,7 @@ static void protocol_tests(void) {
     gui_light_air72();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
     air72_board=true;gui_light_air72();
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_DESKTOP);
+    assert(gui_brightness(SRV_LIGHT_IDLE_BEGIN)==-1 && !idle_begin_calls);
     assert(gui_brightness(0)==14 && gui_brightness(SRV_LIGHT_RAISE)==19);
     assert(gui_brightness(6)==6 && gui_brightness(SRV_LIGHT_DIM)==5);
     current_pid=2;assert(gui_brightness(55)<0 && panel==5);
@@ -252,6 +258,7 @@ static void protocol_tests(void) {
     gui_light_pro112();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
     pro112_board=true;gui_light_pro112();
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_PRO112_KEYS);
+    assert(gui_brightness(SRV_LIGHT_IDLE_BEGIN)==0 && idle_begin_calls==1);
     assert(gui_brightness(50)==50 && gui_brightness(SRV_LIGHT_DIM)==45);
     assert(gui_brightness(SRV_LIGHT_RAISE)==50);
     assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32 && gui_brightness(SRV_LIGHT_KBD_DIM)==0);

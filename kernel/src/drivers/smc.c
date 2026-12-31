@@ -780,7 +780,7 @@ int smc_pro112_lid(void) {
 
 static int read_lid112(void) {
     bool info=!lid112_checked;
-    if (!lid_transaction(info)) {
+    if (!boot_transaction(info, "MSLD")) {
         lid112_failed=true;
         fault(transport.error ? transport.error : 0x108);
         return -1;
