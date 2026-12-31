@@ -17,6 +17,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Package idle comparison · 31 December 2026
+
+The verified battery idle change merged in #818 at `5896677f5`.
+Does Ubuntu on this Mac pass package C2 on battery with the same USB
+and Wi-Fi devices present? Compare package counters, interrupt response
+limits and PCI power management with the two Home idle intervals.
+
+Scope is the Pro11,2 CPU diagnostic, its host fixture, build dependencies,
+comparison tooling and this record. The trial RAM image alone carries
+`/Home-package-idle` containing the single byte `1`. Capture configuration
+at CPU arm and first idle entry, outside the measured intervals. Read
+conventional PCI configuration only. Keep device and CPU policy unchanged.
+Check the same pointer and AC restores, return to console and collect
+the exit snapshot in Ubuntu. Keep the installed recovery and Ubuntu default.
+Native comparison pending.
+
 ### Battery idle before dimming · 31 December 2026
 
 **Verified on this Mac.** Release `30889afdf3a29d06` at `0735bffbb`
