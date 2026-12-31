@@ -40,7 +40,7 @@ static uint64_t pc_read(unsigned reg) {
         case 0x199: return ctl;
         case 0xe2: return 7;
         case 0x10: case 0xe8: case 0xe7: case 0x611:
-        case 0x3fc: case 0x3fd: case 0x3fe: case 0x3f8: case 0x3f9: return now;
+        case 0x3fc: case 0x3fd: case 0x3fe: case 0x3f8: case 0x3f9: case 0x3fa: case 0x60d: return now;
         default: assert(0);
     }
 }
@@ -76,7 +76,7 @@ int main(void) {
         switch(i) {
             case 0: signature=0x306d4; break;
             case 1: features|=1u<<31; break;
-            case 2: substates=0; break;
+            case 2: substates=0x22120; /* Has C6 but no C7s. */ break;
             case 3: timer_ok=false; break;
             case 4: platform=0; break;
             case 5: misc=0; break;
@@ -93,7 +93,7 @@ int main(void) {
         pro112_cpu_dim(true);pro112_cpu_dim(true);
         assert(ctl==LOW && peers_low && pc112.cycles==i);
         now+=600000000;
-        assert(pc_idle_step() && hint==0x20 && pc112.running && dispatches==i);
+        assert(pc_idle_step() && hint==0x32 && pc112.running && dispatches==i);
         pro112_cpu_dim(false);pro112_cpu_dim(false);
         assert(ctl==INITIAL && !peers_low && !pc112.running && !pc_idle_step());
         assert(pc112.restores==i && !pc112.fault && writes==2*i);
@@ -112,5 +112,5 @@ int main(void) {
     assert(!pc_idle_step() && pc112.fault==PC_CONTROL && ctl==INITIAL && !peers_low);
     start();restore_fail=true;pro112_cpu_dim(false);
     assert(pc112.fault==PC_RESTORE && ctl==INITIAL && !peers_low);
-    puts("Pro11,2 CPU: PASS 256 repeated dim/C6/restores, idle wake, lifecycle and rollback");
+    puts("Pro11,2 CPU: PASS 256 repeated dim/C7s/restores, idle wake, lifecycle and rollback");
 }

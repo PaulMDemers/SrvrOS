@@ -4657,7 +4657,11 @@ int main(int argc,char **argv) {
             }
         }
 
-        if(retina_broker && (uint64_t)srv_monotonic_us()-heartbeat>=500000) {
+        /* On dimmed Pro11,2 Home a real repaint also renews the 68 s
+         * presentation watchdog. Avoid waking the GT for a stationary
+         * pointer every half second. Never delay application damage. */
+        if(retina_broker && (uint64_t)srv_monotonic_us()-heartbeat>=
+           (pro112_keys && dim_timer.dimmed ? 10000000u : 500000u)) {
             cursor_damage(&s);
             heartbeat=(uint64_t)srv_monotonic_us();
         }
@@ -5794,10 +5798,13 @@ int main(int argc,char **argv) {
             else {
                 bool was_dim=dim_timer.dimmed;
                 desk_dim_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim);
-                if(pro112_keys && was_dim!=dim_timer.dimmed)
+                if(pro112_keys && was_dim!=dim_timer.dimmed) {
+                    /* One completed flip lets the broker drop forcewake immediately. */
+                    if(dim_timer.dimmed)cursor_damage(&s);
                     desk_log("pro112-idle: dim=%u at_us=%llu input_us=%llu\n",
                         (unsigned)dim_timer.dimmed,(unsigned long long)srv_monotonic_us(),
                         (unsigned long long)last_activity);
+                }
             }
         }
         if(s.account_session && !s.exiting && !s.parked && !s.park_requested &&
@@ -6034,6 +6041,8 @@ int main(int argc,char **argv) {
         if (painted && !frames && (usb_home || temporary_home))
             desk_log("air62-home: first-frame boot_us=%llu\n",(unsigned long long)srv_monotonic_us());
         if (painted) frames++;
+        if (painted && !failed && pro112_keys && dim_timer.dimmed)
+            heartbeat=(uint64_t)srv_monotonic_us();
         if(gpu_cycle && painted && !failed && !cycle_ready) {
             struct desktop_window *w=desktop_window_at(&s.scene,0);
             if(w && w->pixels && w->application==DESK_APP_HELP) {

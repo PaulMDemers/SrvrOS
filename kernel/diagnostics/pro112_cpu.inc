@@ -2,10 +2,10 @@
  * WB monitor line, periodic LAPIC wake source and existing ready check.
  * No firmware C-state, voltage, package limit or turbo policy writes. */
 #include "pro112_cpu.h"
-enum { PC_RATIO=12, PC_POINTS=4 };
+enum { PC_RATIO=12, PC_POINTS=4, PC_C7S=0x32 };
 enum { PC_OK, PC_UNSUPPORTED, PC_CLOCK, PC_CONTROL, PC_WAKE, PC_RESTORE };
 struct pc_sample {
-    uint64_t us,tsc,aperf,mperf,energy,c6,pc6,ctl;
+    uint64_t us,tsc,aperf,mperf,energy,c3,c6,c7,pc2,pc3,pc6,pc7,ctl;
 };
 static struct {
     bool armed,running;
@@ -44,7 +44,8 @@ static bool pc_supported(void) {
     pc_leaf(1,&a,&b,&c,&d);
     if (a!=0x40661 || (c&(1u<<31)) || (c&0x88)!=0x88 || !(d&32)) return false;
     pc_leaf(5,&a,&b,&c,&d);
-    if (a!=64 || b!=64 || (c&3)!=3 || !(d&0xf00) || !(d&0xf000)) return false;
+    /* Match the peer gate, including all four C7 substates on this CPU. */
+    if (a!=64 || b!=64 || c!=3 || d!=0x42120) return false;
     pc_leaf(6,&a,&b,&c,&d);
     if (!(a&4) || !(c&1)) return false; /* always-running APIC timer, APERF/MPERF */
     pc_leaf(0x80000000,&a,&b,&c,&d);
@@ -77,8 +78,13 @@ static void pc_snapshot(uint64_t ctl) {
     s->aperf=pc_read(0xe8);
     s->mperf=pc_read(0xe7);
     s->energy=pc_read(0x611);
+    s->c3=pc_read(0x3fc);
     s->c6=pc_read(0x3fd);
+    s->c7=pc_read(0x3fe);
+    s->pc2=pc_read(0x60d);
+    s->pc3=pc_read(0x3f8);
     s->pc6=pc_read(0x3f9);
+    s->pc7=pc_read(0x3fa);
     s->ctl=ctl;
 }
 static void pc_stop(unsigned reason) {
@@ -121,7 +127,7 @@ static bool pc_idle_step(void) {
     pc_monitor();
     if (has_ready_thread_except(current_thread)) return true;
     uint64_t before=timer_monotonic_us();
-    pc_wait(0x20);
+    pc_wait(PC_C7S);
     uint64_t after=timer_monotonic_us();
     pc112.waits++;
     if (after<before) pc_stop(PC_CLOCK);
@@ -137,8 +143,9 @@ void pro112_cpu_report(void) {
     pro112_cpu_dim(false);
     for (unsigned i=0;i<pc112.count;i++) {
         const struct pc_sample *s=&pc112.point[i];
-        console_printf("pro112-cpu-point: i=%u us=%u tsc=%u aperf=%u mperf=%u energy=%u c6=%u pc6=%u ctl=%u\n",
-            (uint64_t)i,s->us,s->tsc,s->aperf,s->mperf,s->energy,s->c6,s->pc6,s->ctl);
+        console_printf("pro112-cpu-point: i=%u us=%u tsc=%u aperf=%u mperf=%u energy=%u c3=%u c6=%u c7=%u pc2=%u pc3=%u pc6=%u pc7=%u ctl=%u\n",
+            (uint64_t)i,s->us,s->tsc,s->aperf,s->mperf,s->energy,
+            s->c3,s->c6,s->c7,s->pc2,s->pc3,s->pc6,s->pc7,s->ctl);
     }
     console_printf("pro112-cpu-home: fault=%u cycles=%u restores=%u original=%u target=%u final=%u waits=%u max_us=%u\n",
         (uint64_t)pc112.fault,pc112.cycles,pc112.restores,pc112.original,pc112.target,pc112.final,

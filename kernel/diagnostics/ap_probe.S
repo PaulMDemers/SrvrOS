@@ -154,7 +154,14 @@ ap_probe_entry:
     inc %r15
     cmp $1000000, %r15
     ja .bad
+    /* Open/restore parks in C6. Only an owned low-ratio
+     * transition selects C7s until the next mailbox command. */
     mov $0x20, %eax
+    test $1, %r13
+    jnz .peer_wait
+    cmpq $1, 280(%r12)
+    jne .peer_wait
+    mov $0x32, %eax
 .peer_wait:
 #endif
     mwait /* Monitored BSP store is the wake source. IF remains clear. */

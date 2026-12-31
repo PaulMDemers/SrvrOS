@@ -254,7 +254,8 @@ static void wake_test112(void) {
 #endif
             assert(rh112.done && rh112.tables==2 && rh112.checks==3 && posts==2 && writes==2*RAM112_PAGES);
 #ifdef SRVROS_PRO112_INTERACTIVE
-            assert(live112.intervals==3 && live112.gaps==307 && live112.off_us>=153500000);
+            assert(live112.intervals==3 && live112.gaps==307 && live112.off_us>=163000000);
+            assert(live112.rc6_ticks>=81000000 && live112.rc6_invalid==2);
             assert(live112.idle==GT112_HELD && !live112.off_at && requests==616);
 #else
             assert(requests==2);

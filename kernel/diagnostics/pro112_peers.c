@@ -5,7 +5,7 @@
 _Static_assert(offsetof(struct slot,original)==248 && offsetof(struct slot,reduced)==256 &&
                offsetof(struct slot,restored)==264 && offsetof(struct slot,final)==272 &&
                offsetof(struct slot,owned)==280 && offsetof(struct slot,misc)==288 &&
-               offsetof(struct slot,shadow)==296,"Peer control layout");
+               offsetof(struct slot,shadow)==296 && offsetof(struct slot,c7_delta)==304,"Peer control layout");
 _Static_assert(offsetof(struct limine_mp_info,extra_argument)==24,"AP entry");
 _Static_assert(offsetof(struct slot,tsc_delta)==208 && offsetof(struct slot,c3_delta)==216,
                "Peer TSC and residency scratch");
@@ -80,8 +80,8 @@ bool pro112_peers_end(void) {
         console_printf("pro112-ratio: id=%u original=%u low=%u restored=%u final=%u owned=%u misc=%u\n",
             (uint64_t)i,get(&s->original),get(&s->reduced),get(&s->restored),get(&s->final),
             get(&s->owned),get(&s->misc));
-        console_printf("pro112-peer: id=%u waits=%u tsc=%u c6=%u fault=%u\n",
-            (uint64_t)i,get(&s->waits),get(&s->tsc_delta),get(&s->c3_delta),get(&s->fault));
+        console_printf("pro112-peer: id=%u waits=%u tsc=%u c6=%u c7=%u fault=%u\n",
+            (uint64_t)i,get(&s->waits),get(&s->tsc_delta),get(&s->c3_delta),get(&s->c7_delta),get(&s->fault));
     }
     console_printf("pro112-peers: native=%u launched=%u ready=%u started=%u sampled=%u stopped=%u max_us=%u\n",
         (uint64_t)native112,published112,ready112,started112,sampled,stopped,longest112);

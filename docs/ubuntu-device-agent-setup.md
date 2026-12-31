@@ -459,8 +459,10 @@ for the first percentage in the menu bar and System → Sensors.
 On battery, the menu bar shows power draw while it gathers readings
 for a remaining-time estimate. After one minute idle, Home dims the
 screen and lets integrated graphics idle between frames. Private
-Wi-Fi Home requests 1.2 GHz across all eight hardware threads and
-uses core C6 for idle waits. Input or AC restores the original
+Wi-Fi Home requests 1.2 GHz across all eight hardware threads.
+The deeper idle trial requests C7s during idle waits and refreshes
+the stationary cursor after ten seconds without a repaint while
+dimmed. Input or AC restores the original
 frequency requests and selected brightness.
 
 To repeat the [Pro11,2 battery idle test](machines/macbookpro11-2.md#automatic-battery-idle--30-december-2026),
@@ -472,9 +474,12 @@ the keyboard or trackpad. Check that brightness returns and AC appears.
 Use Return to console and collect the session.
 
 Run `python3 tools/pro112_cpu.py SESSION/exit.log` to compare measured
-frequency, core C6 residency and draw across both dim periods and
-the active interval between them. Check the restored ratios for all
-eight threads. Use `python3 tools/pro112_battery.py SESSION/exit.log`
+frequency, core and package residency, and draw across both dim
+periods and the active interval between them. Check the restored
+ratios for all eight threads. In the deeper idle trial,
+`rc6_pct_of_gaps` estimates the share of time the graphics engine
+spent in RC6 while the wake request was released. An invalid counter
+returns null. Use `python3 tools/pro112_battery.py SESSION/exit.log`
 to compare draw before and during the first dim, including the screen
 and graphics changes.
 

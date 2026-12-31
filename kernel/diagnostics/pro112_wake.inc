@@ -61,8 +61,14 @@ static bool wake_identity112(void) {
         bridge(wake_owner112) &&
         wake_mapping112(0);
 }
+#ifdef SRVROS_PRO112_INTERACTIVE
+enum { GT112_RC6=0x138108 }; /* Residency counter on the read-only thread status page. */
+#endif
 static uint32_t wake_read112(unsigned off) {
     bool allowed=off==HSW_REQ || off==HSW_ACK || off==HSW_THREAD;
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (off==GT112_RC6) allowed=true;
+#endif
     for (unsigned i=0;i<HSW_EXTRA;i++) if (off==hsw_extra[i]) allowed=true;
     for (unsigned i=0;i<4;i++) if (off>=hsw_engines[i]+0x30 && off<=hsw_engines[i]+0x3c &&
                                     !(off&3)) allowed=true;
@@ -172,9 +178,9 @@ done:
 static void wake_report112(const struct wake112_result *w,bool clean) {
     const struct hsw_wake_result *r=&w->core;
 #ifdef SRVROS_PRO112_INTERACTIVE
-    console_printf("pro112-gt-idle: first_us=%u last_us=%u gaps=%u off_us=%u resume_max_us=%u pending=%u intervals=%u\n",
+    console_printf("pro112-gt-idle: first_us=%u last_us=%u gaps=%u off_us=%u resume_max_us=%u pending=%u intervals=%u rc6_ticks=%u rc6_invalid=%u\n",
         live112.first_off,live112.last_on,live112.gaps,live112.off_us,live112.max_resume,
-        (uint64_t)(live112.off_at!=0),live112.intervals);
+        (uint64_t)(live112.off_at!=0),live112.intervals,live112.rc6_ticks,live112.rc6_invalid);
 #endif
     console_printf("pro112-wake: v=2 ok=%u before=%u after=%u writes=%u ack=%u samples=%u stable=%u released=%u mapped=%u retired=%u clean=%u engine_writes=%u ownership=0\n",
         (uint64_t)(w->ok && w->after && clean),(uint64_t)w->before,(uint64_t)w->after,

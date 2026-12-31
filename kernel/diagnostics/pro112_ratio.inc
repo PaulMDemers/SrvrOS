@@ -48,6 +48,9 @@
     je .peer_ack
     read_msr 0x10,%r8
     read_msr 0x3fd,%r9
+    read_msr 0x3fe,%r10
+    sub 304(%r12), %r10
+    mov %r10, 304(%r12)
     sub 208(%r12), %r8
     sub 216(%r12), %r9
     mov %r8, 208(%r12)
