@@ -23,6 +23,7 @@ class ConnectedPower(unittest.TestCase):
             self.assertEqual(wake_observation(47, *groups, pci_detail=1), once)
             if code != 41:
                 self.assertEqual(wake_observation(47, *groups, pci_detail=2), once)
+                self.assertEqual(wake_observation(47, *groups, pci_detail=3), once)
             self.assertEqual((once["short"], once["detail"], once["repeat_confirmed"]), (groups, pair, False))
             self.assertIn(reason, once["meaning"])
             self.assertEqual(wake_observation(47, *groups, *groups, pci_detail=True),
@@ -54,6 +55,7 @@ class ConnectedPower(unittest.TestCase):
                 self.assertIn("100 × 10 ms", once["meaning"])
                 self.assertIn("1000 × 10 ms", once["meaning"])
             else:
+                self.assertEqual(wake_observation(47, *groups, pci_detail=3), once)
                 for version in (False, True, 1):
                     with self.assertRaises(ValueError):
                         wake_observation(47, *groups, pci_detail=version)
@@ -62,9 +64,29 @@ class ConnectedPower(unittest.TestCase):
                        (2, 1, 5, 1, 2, 1, 5, 2), (2, 1, 4, 1, 2, 1, 5, 1)):
             with self.assertRaises(ValueError):
                 wake_observation(47, *counts, pci_detail=2)
-        for revision, version in ((46, 2), (47, 3), (47, "2"), (47, -1)):
+        for revision, version in ((46, 2), (46, 3), (47, 4), (47, "2"), (47, -1)):
             with self.assertRaises(ValueError):
                 wake_observation(revision, 2, 1, 4, 1, pci_detail=version)
+
+    def test_pre_reset_signal_detail(self):
+        self.assertEqual(wake_observation(47, 2, 1, pci_detail=3),
+                         wake_observation(47, 2, 1, pci_detail=2))
+        for code, reason in ((41, "stable matching"), (61, "CLK2 or AX15"), (62, "SWAI or SAIP"),
+                             (63, "port 14 link fields"), (64, "missing or unstable")):
+            groups = (2, 1, *divmod(code, 10))
+            once = wake_observation(47, *groups, pci_detail=3)
+            self.assertIn(reason, once["meaning"])
+            self.assertEqual(once["short"], groups)
+            self.assertFalse(once["repeat_confirmed"])
+            self.assertEqual(wake_observation(47, *groups, *groups, pci_detail=3),
+                             dict(once, repeat_confirmed=True))
+            if code != 41:
+                for version in (False, 1, 2):
+                    with self.assertRaises(ValueError):
+                        wake_observation(47, *groups, pci_detail=version)
+        for tail in ((6,), (6, 0), (6, 5), (7, 1), (6, 4, 6, 4), (6, 4, 2, 1, 6, 2)):
+            with self.assertRaises(ValueError):
+                wake_observation(47, 2, 1, *tail, pci_detail=3)
 
     def test_air_sleep_inventory(self):
         log = ("air72-s3-memory: facs=0x8ad06000 nvs=1 mapped=1 layout=1 clear=1 low=0x1000 root=0x800000 sole=1 cpu=1\n"
@@ -925,21 +947,26 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                     verify_kernel_return(*reset_records(row))
 
             policy = b"air72-reader-policy: port=14 csc=1\n"
-            def reader_row(before, csc, after):
-                return (f"air72-reader: port=14 before=0x{before:016x} csc={csc} "
+            def reader_row(before, csc, after, prc=None):
+                flags = f"csc={csc}" + (f" prc={prc}" if prc is not None else "")
+                return (f"air72-reader: port=14 before=0x{before:016x} {flags} "
                         f"after=0x{after:016x} verified=1\n").encode()
-            def reader_records(row, *, preamble=policy, deferred=False, alternate=False):
+            def reader_records(row, *, preamble=policy, deferred=False, alternate=False,
+                               version=2, first_pre=b"", second_pre=b""):
                 boot, wake, end, _, files = reset_records(reset_line(0))
                 start = boot.replace(b"air72-signal:", preamble+b"air72-signal:")
+                start = start.replace(b"pci-detail=2", f"pci-detail={version}".encode())
                 if alternate:
                     start = start.replace(b"port=13", b"port=12")
                 first = start + wake[len(boot):].replace(
                     f"startup_bytes={len(boot)}".encode(), f"startup_bytes={len(start)}".encode())
+                first = first.replace(b"air72-reset:", first_pre+b"air72-reset:")
                 if not deferred:
                     first = first.replace(lan, none).replace(five, four)
                 link = len(files["link.log"])
                 def update(data):
                     tail = data[len(wake):].replace(b"air72-retained:", row+b"air72-retained:")
+                    tail = tail.replace(b"air72-reset:", second_pre+b"air72-reset:")
                     if alternate:
                         tail = tail.replace(b"disk=13 input=5 connected=0x3814 enabled=0x1010",
                                             b"disk=12 input=5 connected=0x2814 enabled=0x0810")
@@ -991,6 +1018,60 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                     return first + data[len(first):].replace(location, clear+location)
                 with self.assertRaises(ValueError):
                     verify_kernel_return(start, first, misplaced(end), session, {k:misplaced(v) for k,v in stages.items()})
+            # The raw halted sample is independent of the reader's status at park.
+            policy3 = b"air72-reader-policy: port=14 csc=1 prc=1\n"
+            def sample_line(power, reader, stable):
+                return (f"air72-pre-reset: power=0x{power:016x} reader=0x{reader:016x} stable={stable}\n").encode()
+            pre1 = sample_line(31, 0x802a0, 1)
+            pre2 = sample_line(0, 0xffffffff, 0)
+            def v3_records(row, first_pre=pre1, second_pre=pre2, **topology):
+                return reader_records(row, version=3, preamble=policy3,
+                                      first_pre=first_pre, second_pre=second_pre, **topology)
+            for before, ack, after, topology in (
+                    (0x201343, 1, 0x1343, {}), (0x220340, 1, 0x340, {}),
+                    (0x201203, 0, 0x201203, {}), (0x220340, 0, 0x220340, dict(deferred=True)),
+                    (0x201343, 0, 0x201343, dict(alternate=True))):
+                records = v3_records(reader_row(before, ack, after, ack), **topology)
+                entry = verify_entry_start(records[0].decode())
+                self.assertEqual(entry["pci_detail"], 3)
+                self.assertTrue(entry["reader_csc"] and entry["reader_prc"])
+                expected = dict(port=14, before=before, csc=bool(ack), prc=bool(ack), after=after, verified=True)
+                self.assertEqual(reader_park(records)[1], expected)
+                first_sample = dict(power=31, reader=0x802a0, stable=True)
+                self.assertEqual(verify_wake_receipt(records[0], records[1], session)["pre_reset"], first_sample)
+                result = verify_kernel_return(*records)
+                self.assertEqual(result["reader"], expected)
+                self.assertEqual(result["first_wake"]["pre_reset"], first_sample)
+                self.assertEqual(result["pre_reset"], dict(power=0, reader=0xffffffff, stable=False))
+                self.assertEqual(result["first_wake"]["reset_waits_10ms"], 100)
+                self.assertEqual(result["reset_waits_10ms"], 0)
+            both = reader_row(0x201343, 1, 0x1343, 1)
+            records = v3_records(both, second_pre=sample_line(2, 0x220340, 0))
+            self.assertEqual(verify_kernel_return(*records)["pre_reset"], dict(power=2, reader=0x220340, stable=False))
+            start3 = records[0]
+            for bad in (start3.replace(policy3, policy), start3.replace(policy3, b""),
+                        start3.replace(policy3, policy3*2), start3.replace(policy3, policy3+b"\n"),
+                        start3.replace(b"prc=1", b"prc=0"), start3.replace(b"pci-detail=3", b"pci-detail=2"),
+                        start3.replace(b"pci-detail=3", b"pci-detail=1"), start3+pre1):
+                with self.assertRaises(ValueError):
+                    verify_entry_start(bad.decode())
+            for bad in (clear, b"", both*2, reader_row(0x201343, 1, 0x201343, 1),
+                        reader_row(0x220340, 1, 0x200340, 1), reader_row(0x220340, 1, 0x20340, 1),
+                        reader_row(0x201343, 1, 0x1343, 0), reader_row(0x201343, 0, 0x1343, 1),
+                        reader_row(0x201343, 0, 0x201343, 0), reader_row(0x201203, 1, 0x1203, 1)):
+                with self.assertRaises(ValueError):
+                    reader_park(v3_records(bad))
+            with self.assertRaises(ValueError):
+                reader_park(reader_records(both))
+            for bad in (b"", pre1*2, pre1+b"\n", pre1.replace(b"0x0000", b"0x"),
+                        pre1.replace(b"1f", b"1F"), sample_line(32, 0, 1), sample_line(0, 1 << 32, 0),
+                        sample_line(0, 0xffffffff, 1), sample_line(0, 0, 2)):
+                for key in ("first_pre", "second_pre"):
+                    with self.assertRaisesRegex(ValueError, "pre-reset"):
+                        verify_kernel_return(*v3_records(both, **{key:bad}))
+            for key in ("first_pre", "second_pre"):
+                with self.assertRaisesRegex(ValueError, "pre-reset"):
+                    verify_kernel_return(*reader_records(clear, **{key:pre1}))
             # Preserve the first cycle's timed notification. Replace only the
             # second interval, including every checkpoint that extends it.
             arm = (b"air72-arm: cycle=1 ready=1 wrote=1 checked=1 paired=1 "

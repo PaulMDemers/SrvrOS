@@ -145,13 +145,35 @@ static enum { SLEEP_OK,STOP_SLOT,STOP_STATE,REJECT_U3,REJECT_U0,NO_PLC,READ_FAIL
 static bool air_wake_active,air_reset_active;
 static unsigned air_reset_fault,air_reset_count,air_os_requests,air_smi_writes,air_reset_delay;
 static unsigned air_reset_polls,air_reset_change_at;
+static unsigned air_sample_reads,air_sample_fault;
+static uint32_t air_sample_power;
+static uint32_t air_sample_read(unsigned field) {
+    assert(air_reset_active && !air_reset_count && field==air_sample_reads%5);
+    unsigned pass=air_sample_reads++/5;
+    if (air_sample_fault==1+field) return UINT32_MAX;
+    uint32_t v=air_sample_power;
+    if (pass && air_sample_fault==6+field) v^=1u<<field;
+    if (air_sample_fault==11 && field==4) *(uint32_t *)(registers+0x8000)&=~XHCI_LEGACY_OS_OWNED;
+    switch (field) {
+    case 0: return ((v&1)<<31)|0x70000000;
+    case 1: return ((v&2)<<14)|0x10007fff;
+    case 2: return ((v&4)<<9)|0x300007ff;
+    case 3: return ((v&24)<<9)|0x40000fff;
+    default: return 0x201343 ^ (pass && air_sample_fault==10 ? 0x20 : 0);
+    }
+}
 static unsigned air_wake_fault,air_wake_headers,air_wake_status,air_wake_features;
 static uint32_t xhci_test_read32(uint64_t offset) {
     if (air_reader_model && offset==xhci.op_base+port_offset(13)) {
         ++air_reader_reads;
         if (air_reader_fault==1 && air_reader_reads==3) return 0x201203;
     }
-    if (air_reset_active) assert(air_reset_count==air_reset_delay);
+    if (air_reset_active) {
+        assert(air_reset_count==air_reset_delay);
+        if (offset==0x8154) return air_sample_read(0);
+        if (offset==0x80e0) return air_sample_read(1);
+        if (offset==0x550) return air_sample_read(4);
+    }
     if (air_wake_active) {
         assert(offset<=24 || offset==xhci.op_base || offset==xhci.op_base+XHCI_OP_USBSTS);
         if (offset==0 && ++air_wake_headers<=3 && air_wake_fault==18) return 0;
@@ -288,10 +310,10 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
     if (air_reader_model) {
         assert(offset==0x550 && !air_reader_writes++);
         uint32_t *status=(void *)(registers+offset);
-        assert((*status==0x201343 && value==0x21341) ||
-               (*status==0x220340 && value==0x20340));
-        if (air_reader_fault!=2) *status&=~XHCI_PORTSC_CSC;
-        if (air_reader_fault==3) *status&=~XHCI_PORTSC_PRC;
+        assert((*status==0x201343 && value==0x221341) ||
+               (*status==0x220340 && value==0x220340));
+        if (air_reader_fault!=2) *status&=~(XHCI_PORTSC_CSC|XHCI_PORTSC_PRC);
+        if (air_reader_fault==3) *status|=XHCI_PORTSC_PRC;
         if (air_reader_fault==4) *status|=XHCI_PORTSC_CSC;
         if (air_reader_fault==5) pci_command=2;
         return;
@@ -664,6 +686,10 @@ bool usb_storage_attach(struct usb_storage *s,void *context,usb_bulk_fn bulk,boo
 bool usb_storage_retire(struct usb_storage *s) {if(!storage_retire_ready || s->busy || s->diagnostic_users)return false;s->failed=s->retired=true;return true;}
 static uint32_t resume_pci_id,resume_pci_bar[2];
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t offset) {
+    if (offset==0x40 || offset==0x44) {
+        assert(p==&reclaim_pci && pci_command==2);
+        return air_sample_read(offset==0x40 ? 2 : 3);
+    }
     assert(p==&reclaim_pci && (!offset || offset==16 || offset==20));
     return offset?resume_pci_bar[(offset-16)/4]:resume_pci_id;
 }
@@ -10640,7 +10666,7 @@ static void test_air72_reader_prepare(struct xhci_device *drive) {
         *port=i ? 0x220340 : 0x201343;
         air_reader_reads=air_reader_writes=0;
         assert(air72_prepare_reader(drive) && air_reader_writes==1);
-        assert(*port==(i ? 0x200340u : 0x201343u));
+        assert(*port==(i ? 0x340u : 0x1343u));
     }
     /* No other image, including a one-bit deviation, gets a write. */
     air_reader_writes=0;
@@ -10682,7 +10708,7 @@ static void test_air72_reader_prepare(struct xhci_device *drive) {
     memset(&sleep_input,0,sizeof sleep_input);
     parent->write=NULL;
     parent->flush=NULL;
-    puts("xhci-air-reader: PASS Compliance images, isolated CSC, drift, ownership, slot and readback refusals");
+    puts("xhci-air-reader: PASS Compliance images, CSC and PRC only, drift, ownership, slot and readback refusals");
 }
 
 static void test_sleep_active_input(void) {
@@ -10916,16 +10942,42 @@ static void test_air72_reset_wait(void) {
         air_reset_change_at=cases[n].change_at;
         air_reset_count=air_reset_delay=air_reset_polls=0;
         air_reset_active=true;
-        unsigned waits=UINT32_MAX;
-        assert(xhci_air72_reset(xhci.pci,cases[n].retained,&waits)==cases[n].result);
+        struct xhci_air72_reset_report report={.waits=UINT32_MAX};
+        assert(xhci_air72_reset(xhci.pci,cases[n].retained,&report)==cases[n].result);
         assert(air72_reset_clean==(cases[n].result==XHCI_AIR_RESET_OK));
-        assert(waits==(air72_reset_clean ? cases[n].polls : UINT32_MAX));
+        assert(report.waits==(air72_reset_clean ? cases[n].polls : UINT32_MAX));
+        assert(report.stable && report.reader==0x201343);
         assert(xhci_air72_reset(xhci.pci,true,NULL)==XHCI_AIR_RESET_REFUSED);
         assert(air_reset_count==1 && air_reset_delay==1 && air_reset_polls==cases[n].polls);
         air_reset_active=false;
     }
     air_reset_change_at=0;
     puts("xhci-air-wait: PASS first and retained limits, late completion, delay faults, command drift, DMA and stale state");
+}
+
+static void test_air72_reset_sample(void) {
+    for (unsigned n=0;n<44;n++) {
+        air72_fixture();
+        air_reset_active=true;
+        air_reset_count=air_reset_delay=air_reset_fault=air_sample_reads=0;
+        air_sample_fault=n<32 ? 0 : n-31;
+        air_sample_power=n&31;
+        struct xhci_air72_reset_report report={.waits=UINT32_MAX};
+        bool rollback=n==43;
+        enum xhci_air72_reset_result result=xhci_air72_reset(xhci.pci,false,rollback ? NULL : &report);
+        if (rollback) {
+            assert(!air_sample_reads && result==XHCI_AIR_RESET_OK && air_reset_count==1);
+        } else if (air_sample_fault==11) {
+            assert(air_sample_reads==5 && result==XHCI_AIR_SMI && !air_reset_count);
+        } else {
+            assert(result==XHCI_AIR_RESET_OK && air_reset_count==1 && !report.waits);
+            assert(air_sample_reads==10 && report.stable==!air_sample_fault);
+            if (!air_sample_fault) assert(report.power==n && report.reader==0x201343);
+        }
+        air_reset_active=false;
+    }
+    air_sample_reads=air_sample_power=air_sample_fault=0;
+    puts("xhci-air-sample: PASS all 32 power images, unstable samples, ownership loss and rollback exclusion");
 }
 
 static void test_air72_reset(void) {
@@ -10960,9 +11012,9 @@ static void test_air72_reset(void) {
         air_reset_fault=f;
         air_reset_active=true;
         air_reset_count=air_os_requests=air_smi_writes=air_reset_delay=0;
-        unsigned waits=UINT32_MAX;
-        assert(xhci_air72_reset(xhci.pci,false,&waits)==expected[f]);
-        assert(waits==(expected[f]==XHCI_AIR_RESET_OK ? (unsigned)(f==20) : UINT32_MAX));
+        struct xhci_air72_reset_report report={.waits=UINT32_MAX};
+        assert(xhci_air72_reset(xhci.pci,false,&report)==expected[f]);
+        assert(report.waits==(expected[f]==XHCI_AIR_RESET_OK ? (unsigned)(f==20) : UINT32_MAX));
         assert(xhci_air72_reset(xhci.pci,false,NULL)==XHCI_AIR_RESET_REFUSED);
         assert(air_os_requests==(f==1 || f==3));
         assert(air_smi_writes==(f==1 || f==4));
@@ -10971,6 +11023,7 @@ static void test_air72_reset(void) {
         air_reset_active=false;
     }
     test_air72_reset_wait();
+    test_air72_reset_sample();
     workspace_only=false;
     puts("xhci-air-reset: PASS handoff, bounded waits, SMI, halted reset, DMA fence and stale bindings");
 }

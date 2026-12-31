@@ -245,15 +245,19 @@ def check_window_stop(log):
 
 def _reader_policy(lines):
     indexes = [i for i, line in enumerate(lines) if line.startswith("air72-reader")]
+    prc = "air72-signal: pci-detail=3" in lines
     if not indexes:
-        return False
+        if prc:
+            raise ValueError("Air PCI signal marker requires reader policy")
+        return 0
     i = indexes[0]
+    version = 3 if prc else 2
     if len(indexes) != 1 or lines[i:i+3] != [
-            "air72-reader-policy: port=14 csc=1",
-            "air72-signal: pci-detail=2",
+            "air72-reader-policy: port=14 csc=1" + (" prc=1" if prc else ""),
+            f"air72-signal: pci-detail={version}",
             "air72-entry: reset=1 signal=1 attended=1 revision=47 sleep=0"]:
         raise ValueError("Invalid or misplaced Air reader policy")
-    return True
+    return version
 
 
 def verify_entry_start(log):
@@ -267,7 +271,7 @@ def verify_entry_start(log):
         raise ValueError("Missing attended Air S3 readiness")
     revision = int(match[1] or 1)
     signal = [i for i, line in enumerate(lines) if line.startswith("air72-signal")]
-    marker = re.fullmatch(r"air72-signal: pci-detail=([12])", lines[signal[0]]) if signal else None
+    marker = re.fullmatch(r"air72-signal: pci-detail=([123])", lines[signal[0]]) if signal else None
     if signal and (revision != 47 or signal != [lines.index(rows[0]) - 1] or not marker):
         raise ValueError("Invalid or misplaced Air PCI signal marker")
     baseline = [line for line in log.splitlines() if line.startswith("air72-usb-base")]
@@ -353,7 +357,8 @@ def verify_entry_start(log):
             raise ValueError("Missing or invalid Air USB command preparation")
     elif command:
         raise ValueError("Unexpected Air USB command preparation")
-    if any(s in log for s in ("air72-s3:", "air72-step:", "air72-source-stop:", "air72-reset:", "s3-dispatch:", "s3-vector:",
+    if any(s in log for s in ("air72-s3:", "air72-step:", "air72-source-stop:", "air72-reset:", "air72-pre-reset",
+                              "s3-dispatch:", "s3-vector:",
                               "air72-controller:", "air72-notice:", "air72-watch:", "air72-policy: preparation refused",
                               "workspace-log: snapshot=exit.log", "exception:", "deskd: opening")):
         raise ValueError("Unexpected activity during Air S3 startup")
@@ -366,8 +371,11 @@ def verify_entry_start(log):
                   revision=revision, ready=True, sleep_verified=False, wake_verified=False)
     if marker:
         result["pci_detail"] = int(marker[1])
-    if _reader_policy(lines):
+    policy = _reader_policy(lines)
+    if policy:
         result["reader_csc"] = True
+        if policy == 3:
+            result["reader_prc"] = True
     return result
 
 
@@ -416,6 +424,23 @@ def verify_wake_receipt(startup, report, session):
             "air72-wake:" in header or "s3-receipt:" in header):
         raise ValueError("Wrong wake receipt session")
     return _wake_cycle(startup, report, session, entry, 1)
+
+
+def _pre_reset(rows, version):
+    samples = [i for i, line in enumerate(rows) if line.startswith("air72-pre-reset")]
+    if version != 3:
+        if samples:
+            raise ValueError("Unexpected Air pre-reset sample")
+        return None
+    sample = re.fullmatch(r"air72-pre-reset: power=0x([0-9a-f]{16}) reader=0x([0-9a-f]{16}) stable=([01])",
+                          rows[samples[0]]) if len(samples) == 1 else None
+    if not sample or [i for i, line in enumerate(rows) if line.startswith("air72-reset")] != [samples[0]+1]:
+        raise ValueError("Missing or misplaced Air pre-reset sample")
+    # This is raw PORTSC after firmware wake, independent of the parked link.
+    power, reader, stable = int(sample[1], 16), int(sample[2], 16), sample[3] == "1"
+    if power > 31 or reader > 0xffffffff or (stable and reader == 0xffffffff):
+        raise ValueError("Invalid Air pre-reset sample")
+    return dict(power=power, reader=reader, stable=stable)
 
 
 def _wake_cycle(startup, report, session, entry, cycle):
@@ -470,7 +495,7 @@ def _wake_cycle(startup, report, session, entry, cycle):
     result = dict(session=session, pm1=hex(pm1), lid=hex(lid), wake_verified=True,
                   workspace_reopened=True, receipt_bytes=len(report))
     resets = [i for i, line in enumerate(rows) if line.startswith("air72-reset")]
-    if entry.get("pci_detail") == 2:
+    if entry.get("pci_detail") in (2, 3):
         waits = re.fullmatch(r"air72-reset: waits_10ms=(0|[1-9][0-9]{0,3})",
                              rows[resets[0]]) if len(resets) == 1 else None
         if not waits or resets[0] + 1 != rows.index(wake[0]) or int(waits[1]) > (1000 if repeat else 100):
@@ -478,6 +503,9 @@ def _wake_cycle(startup, report, session, entry, cycle):
         result["reset_waits_10ms"] = int(waits[1])
     elif resets:
         raise ValueError("Unexpected Air xHCI reset wait count")
+    sample = _pre_reset(rows, entry.get("pci_detail"))
+    if sample is not None:
+        result["pre_reset"] = sample
     if revision >= 44:
         check = "air72-check: sleep requested" + (f" cycle={cycle}" if revision >= 45 else "")
         if ([r for r in rows if r.startswith("air72-check:")] != [check] or
@@ -621,12 +649,12 @@ SECOND_PARK = "00000002-park.log"
 SECOND_STAGES = (SECOND_PARK, SECOND_WAKE) + tuple("00000002-" + name for name in HOME_STAGES)
 
 
-def _park_reader(receipt, row):
-    match = re.fullmatch(rb"air72-reader: port=14 before=(0x[0-9a-f]{16}) csc=([01]) "
+def _park_reader(receipt, row, policy):
+    match = re.fullmatch(rb"air72-reader: port=14 before=(0x[0-9a-f]{16}) csc=([01]) (?:prc=([01]) )?"
                          rb"after=(0x[0-9a-f]{16}) verified=1", row)
-    if not match:
+    if not match or (match[3] is not None) != (policy == 3):
         raise ValueError("Missing or invalid Air reader report")
-    before, csc, after = int(match[1], 16), bool(int(match[2])), int(match[3], 16)
+    before, csc, prc, after = int(match[1], 16), match[2] == b"1", match[3] == b"1", int(match[4], 16)
     # The retained desktop has no new USB inventory. Bind the decision
     # to the workspace and deferred Ethernet in the first receipt.
     lan = [line for line in receipt.splitlines() if line.startswith("xhci-air72:")]
@@ -635,10 +663,14 @@ def _park_reader(receipt, row):
             port == 13 and lan == ["xhci-air72: lan_port=12 deferred=1"]):
         raise ValueError("Unknown first-wake Air reader topology")
     eligible = port == 13 and lan == ["xhci-air72: lan_port=0 deferred=0"] and before in (0x201343, 0x220340)
-    if (not valid_isolated_reader(before) or csc != eligible or
-            after != (before & ~(1 << 17) if csc else before)):
-        raise ValueError("Inconsistent Air reader state or CSC acknowledgement")
-    return dict(port=14, before=before, csc=csc, after=after, verified=True)
+    mask = (1 << 17) | ((1 << 21) if policy == 3 else 0)
+    if (not valid_isolated_reader(before) or csc != eligible or prc != (eligible and policy == 3) or
+            after != (before & ~mask if eligible else before)):
+        raise ValueError("Inconsistent Air reader state or change acknowledgement")
+    result = dict(port=14, before=before, csc=csc, after=after, verified=True)
+    if policy == 3:
+        result["prc"] = prc
+    return result
 
 
 def verify_home_progress(receipt, stages, final=None):
@@ -669,11 +701,11 @@ def verify_home_checkpoints(receipt, stages, final=None):
                     for row in rows[:-count]) or
                 not re.fullmatch(repeat, rows[-count]) or rows[-2] != b"air72-retained: dma=1 acpi=1 paths=1 usb=1" or
                 not re.fullmatch(rb"air72-rearm: pid=[1-9][0-9]* ready=1", rows[-1]) or
-                any(row.startswith((b"air72-wake:", b"air72-display-park:", b"air72-step:")) for row in rows) or
+                any(row.startswith((b"air72-wake:", b"air72-display-park:", b"air72-step:", b"air72-pre-reset")) for row in rows) or
                 (final is not None and not final.startswith(parked))):
             raise ValueError("Missing or invalid second sleep preparation")
         if policy:
-            reader = _park_reader(header, rows[-3])
+            reader = _park_reader(header, rows[-3], policy)
         previous = parked
         if len(stages) == len(first) + 1:
             return markers + [rows[-1].decode()], reader
@@ -683,6 +715,7 @@ def verify_home_checkpoints(receipt, stages, final=None):
     if (not second.startswith(previous) or len(second) == len(previous) or
             b"air72-reader" in second[len(previous):]):
         raise ValueError("Second wake does not continue the suspended session")
+    _pre_reset(second[len(previous):].decode(errors="replace").splitlines(), policy)
     later = {name: stages["00000002-"+name] for name in HOME_STAGES if "00000002-"+name in stages}
     return markers + _home_progress(second, later, final), reader
 
@@ -704,8 +737,8 @@ def _home_progress(receipt, stages, final=None):
             break
         data = stages[name]
         rows = data[len(previous):].splitlines()
-        if any(row.startswith(b"air72-reader") for row in rows):
-            raise ValueError("Misplaced Air reader record in " + name)
+        if any(row.startswith((b"air72-reader", b"air72-pre-reset")) for row in rows):
+            raise ValueError("Misplaced Air USB diagnostic in " + name)
         # The connected worker and Home may log between its notification
         # and the foreground snapshot. Only this checkpoint permits a tail.
         if name == "link.log":
@@ -777,12 +810,13 @@ def _kernel_cycle(startup, receipt, final, session, revision, proof, continuatio
             or any(s in tail for s in ("air72-home-park:", "air72-display-park:", "air72-sci:",
                                        "air72-sci-readback:", "air72-dispatch:", "s3-runtime:", "air72-wake:",
                                        "s3-receipt:", "air72-step:", "air72-notice:", "air72-watch:",
-                                       "air72-reset:", "air72-signal:", "air72-reader",
+                                       "air72-reset:", "air72-pre-reset", "air72-signal:", "air72-reader",
                                        "exception:", "xhci-sleep: failed="))):
         raise ValueError("Missing or conflicting Air kernel continuation")
     result = dict(session=session, timer=True, scheduler=True, workspace=True, keyboard_trackpad_queued=True, desktop=False)
-    if "reset_waits_10ms" in proof:
-        result["reset_waits_10ms"] = proof["reset_waits_10ms"]
+    for key in ("reset_waits_10ms", "pre_reset"):
+        if key in proof:
+            result[key] = proof[key]
     if revision >= 42:
         if any(r.startswith(("xhci-air72:", "xhci-state: ports=")) for r in rows):
             raise ValueError("Unexpected Air topology replay after wake")
@@ -1039,11 +1073,21 @@ PCI_DETAILS_V2 = {
     (5, 4): "xHCI USBCMD returned an unexpected nonzero value other than HCRST or all ones",
 }
 
+PCI_DETAILS_V3 = {
+    **PCI_DETAILS_V2,
+    (4, 1): "xHCI HCRST still set at the poll limit on first wake or with stable matching "
+            "power and port 14 link fields on retained wake",
+    (6, 1): "xHCI HCRST timed out on retained wake with different CLK2 or AX15",
+    (6, 2): "xHCI HCRST timed out on retained wake with matching CLK2 and AX15 but different SWAI or SAIP",
+    (6, 3): "xHCI HCRST timed out on retained wake with matching power and different port 14 link fields (mask 0x3fe3)",
+    (6, 4): "xHCI HCRST timed out on retained wake with missing or unstable pre-reset comparison",
+}
+
 
 def wake_observation(revision, count, second=None, *repeat, pci_detail=False):
     """Interpret operator counts independently of wake receipt validation."""
     # Earlier callers pass True for version 1. Unmarked boots pass False.
-    if pci_detail is not False and (revision != 47 or pci_detail not in (1, 2)):
+    if pci_detail is not False and (revision != 47 or pci_detail not in (1, 2, 3)):
         raise ValueError("Unexpected Air PCI signal format")
     # The same revision also shipped with a two-group signal. Only a
     # marked boot can distinguish a detail from a conflicting repeat.
@@ -1052,7 +1096,7 @@ def wake_observation(revision, count, second=None, *repeat, pci_detail=False):
             return dict(wake_observation(revision, count, second), detail=None)
         detail = repeat[:2]
         groups = (count, second, *detail)
-        meanings = PCI_DETAILS_V2 if pci_detail == 2 else PCI_DETAILS
+        meanings = {1: PCI_DETAILS, 2: PCI_DETAILS_V2, 3: PCI_DETAILS_V3}[pci_detail]
         if detail not in meanings or (repeat[2:] and repeat[2:] != groups):
             raise ValueError("Invalid Air PCI detail or conflicting signal repeat")
         return dict(short=groups, detail=detail, long_end=True, meaning=meanings[detail],
@@ -2118,8 +2162,8 @@ if __name__ == "__main__":
     parser.add_argument("--resume-log", type=Path, help="verify normal scheduling and remount in exit.log")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
                         help="one count per long light, two groups from revision 4 or four for a "
-                             "2,1 PCI detail signal on marked boots. Only pci-detail=2 allows five "
-                             "short flashes in the third group. Optionally include the full second "
+                             "2,1 PCI detail signal on marked boots. The third group may reach five "
+                             "for pci-detail=2 or six for pci-detail=3. Optionally include the full second "
                              "copy from revision 12")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:

@@ -5,6 +5,26 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
+**December 30 reader acknowledgement.** Release `e518e389a5d9ac73`
+from `e962c172b` saved session `000663e5d81eac69-00`. The first reset
+cleared before polling delays. Home PID 2 advanced from six frames
+to ten and Wi-Fi reconnected. On the second park, EC status was
+`0x20` and all retained checks passed. The kernel issued the port 14
+CSC acknowledgement. CSC was already clear. The verified readback
+matched `0x201343`, with PRC still set. The operator reported
+**2–1–4–1** under `pci-detail=2`. HCRST remained set through 1000
+waits on wake two. No second receipt or exit survived. All 12 hashes,
+Ubuntu return and fallback `ae7b5048c0683033` verified.
+
+**Next experiment.** Initial discovery on this run cleared port 14
+PRC before sleep one. Add PRC to the same guarded acknowledgement
+before sleep two. [Compare the two firmware returns](../air72-sleep.md#reader-reset-change-and-pre-reset-samples)
+using read-only xHCI power fields and the reader link just before
+each controller reset. Keep reset and DMA limits, desktop and pins
+fixed. Capture four counts and the repeat after a 2–1 prefix.
+Require the same Home, both receipts, fresh frames on both wakes,
+three Wi-Fi connections and clean exit.
+
 **December 30 reset still asserted.** Release `2e918f955e2edb63` from
 `2cb932896` saved session `000663e09c076877-00`. The first wake read
 HCRST clear immediately after the 1 ms quiet period. USB port 13,
@@ -16,14 +36,9 @@ HCRST alone on all 1001 reads, including the last after 1000 successful
 The second wake receipt and exit are absent. All 12 hashes, Ubuntu
 return and fallback `ae7b5048c0683033` verified.
 
-**Next experiment.** The empty reader's port 14 showed Compliance
-mode after wake one in all three runs with the four-count failure.
-Check it again during [retained rearm](../air72-sleep.md#retained-reader-connection-change).
-Test one connection-change acknowledgement only on the two observed
-images. Save the readback before sleep. Leave the reader unassigned.
-Keep the same controller reset, power, PCI, DMA and recovery rules.
-Require the same Home, two verified wakes, three Wi-Fi connections
-and clean exit. The earlier desktop and submodule pins remain fixed.
+The empty reader's port 14 showed Compliance mode after wake one in
+all three runs with the four-count failure up to that point. This
+motivated the [CSC trial](../air72-sleep.md#retained-reader-connection-change).
 
 **December 29 repeated xHCI reset failure.** Release `9fd7ec52df59ffea`
 from `8daf1c5bc` saved sessions `000663d1af7d531d-00` and

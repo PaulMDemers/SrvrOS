@@ -51,7 +51,7 @@ bool smc_air72_home_init(bool lid);
 bool smc_air72_signal_start(void);
 bool smc_air72_signal_release(void);
 /* Repeat one pair of counts (1..4), or 21 followed by a distinct detail
- * pair. Only the first detail count may reach 5 (reset wait failures). */
+ * pair. Only the first detail count may reach 5 or 6. */
 bool smc_air72_signal_finish(unsigned code);
 struct air72_lid_status {
     uint64_t samples, sampled_us;

@@ -2898,6 +2898,73 @@ hypothesis untested. Require both wake receipts with reset counts,
 both sets of Home checkpoints, fresh frames in the same Home process,
 three Wi-Fi connections and a clean exit before accepting two cycles.
 
+### Reader reset change and pre-reset samples
+
+On December 30, release `e518e389a5d9ac73` sampled the same port 14
+value `0x201343` after the first wake and on both sides of the
+acknowledgement at the second park. CSC was clear throughout those
+samples. The port was still in Compliance mode with Port Reset Change
+(PRC) set. The first controller reset took zero 10 ms waits. The
+operator reported 2–1–4–1 on wake two. With `pci-detail=2` this
+means HCRST remained asserted after ten seconds.
+
+Initial discovery on this boot acknowledged PRC on the same port
+(`0x201203` to `0x1203`). An earlier awake rollback on
+`ed149dd3bb0d2223` rebuilt USB after observing `0x201343` without a
+second firmware transition. The port sample alone cannot establish
+the cause. Keep the same selection and verification checks as the
+CSC trial. The only additional bit written is PRC in the same
+neutral PORTSC write. This acknowledges a completed change. It
+neither requests a port reset nor takes the link out of Compliance.
+
+Require `air72-reader-policy: port=14 csc=1 prc=1` immediately before
+`air72-signal: pci-detail=3`. In the second park, require the following
+readbacks in the `air72-reader` row with `verified=1`. Other valid,
+stable images and ineligible configurations skip both acknowledgements
+and must read back unchanged. Loss of ownership, drift or a failed
+readback stops repeat sleep. Leave the SD slot empty.
+
+| Before | csc | prc | Required readback |
+| --- | --- | --- | --- |
+| `0x201343` | 1 | 1 | `0x1343` |
+| `0x220340` | 1 | 1 | `0x340` |
+
+On each firmware return the kernel samples the halted controller
+twice under the existing PCI and DMA checks, before its one HCRST.
+The Air's captured SSDT6 XHC1._PS0 names the fields below. The probe
+only reads them. It does not invoke AML, follow a new BAR, change
+power policy or sample during awake rollback. A successful wake
+records `air72-pre-reset` immediately before `air72-reset`, with the
+packed power value, raw reader PORTSC and a stability flag. All-ones
+reads or disagreement in the sampled values make comparison
+unavailable. Only the selected bits of each power register count.
+
+| Power bits | SSDT6 field | Source |
+| --- | --- | --- |
+| 0 | CLK2 | MMIO 0x8154 bit 31 |
+| 1 | AX15 | MMIO 0x80e0 bit 15 |
+| 2 | SWAI | PCI 0x40 bit 11 |
+| 4:3 | SAIP | PCI 0x44 bits 13:12 |
+
+With `pci-detail=3`, the third count may be six. A second-wake
+timeout has no USB receipt. The keyboard reports the first applicable
+row below using only the saved samples. Compare reader connection,
+enable, link state, power and speed (mask `0x3fe3`). Latched change
+flags do not enter that comparison. A difference identifies a lead,
+without proving that it caused the timeout.
+
+| Full pattern | HCRST still asserted after 1000 waits on the second wake |
+| --- | --- |
+| 2–1–6–4 | Missing or unstable comparison |
+| 2–1–6–1 | CLK2 or AX15 changed |
+| 2–1–6–2 | First pair matched, SWAI or SAIP changed |
+| 2–1–6–3 | Power fields matched, reader link fields changed |
+| 2–1–4–1 | All compared fields matched |
+
+On wake one, 2–1–4–1 still means timeout after 100 waits. All other
+codes retain their version 2 meanings. Keep the two-cycle acceptance
+checks above. Record any skipped write separately.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure

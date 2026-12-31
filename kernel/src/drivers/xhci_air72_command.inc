@@ -24,9 +24,9 @@ static bool air72_parked_pair(struct xhci_device *d) {
         sleep_topology(d,XHCI_SLEEP_AIR72,0);
 }
 
-/* Broadwell S3 experiment on the unassigned internal reader. The two
- * captured Compliance images both have PRC latched. Preserve it and
- * acknowledge only CSC, including when CSC already reads zero. Never
+/* Broadwell S3 experiment on the unassigned internal reader. Both
+ * captured Compliance images have PRC latched. Add its acknowledgement
+ * to the prior CSC-only write, including when CSC reads zero. Never
  * strobe a link change, disable a port, reset or address the reader. */
 static bool air72_prepare_reader(struct xhci_device *disk) {
     if (!air72_parked_pair(disk)) return false;
@@ -36,13 +36,14 @@ static bool air72_prepare_reader(struct xhci_device *disk) {
         (before==0x201343 || before==0x220340);
     bool stable=sleep_unassigned_port(before) && air72_usb_owner(xhci.pci,true) &&
         air72_legacy_quiet() && op_read32(offset)==before;
-    bool csc=stable && selected;
-    if (csc) op_write32(offset,portsc_neutral(before)|XHCI_PORTSC_CSC);
+    uint32_t ack=stable && selected ? XHCI_PORTSC_CSC|XHCI_PORTSC_PRC : 0;
+    if (ack) op_write32(offset,portsc_neutral(before)|ack);
     uint32_t after=stable ? op_read32(offset) : UINT32_MAX;
-    bool verified=stable && after==(csc ? before&~XHCI_PORTSC_CSC : before) &&
+    bool verified=stable && after==(before&~ack) &&
         air72_parked_pair(disk) && op_read32(offset)==after;
-    console_printf("air72-reader: port=14 before=%x csc=%u after=%x verified=%u\n",
-        (uint64_t)before,(uint64_t)csc,(uint64_t)after,(uint64_t)verified);
+    console_printf("air72-reader: port=14 before=%x csc=%u prc=%u after=%x verified=%u\n",
+        (uint64_t)before,(uint64_t)!!(ack&XHCI_PORTSC_CSC),(uint64_t)!!(ack&XHCI_PORTSC_PRC),
+        (uint64_t)after,(uint64_t)verified);
     return verified;
 }
 

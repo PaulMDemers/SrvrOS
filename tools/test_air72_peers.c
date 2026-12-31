@@ -14,18 +14,24 @@ static bool clock_failed,home_test;
 static unsigned switch_ready_at;
 static unsigned root_reads,root_writes,root_fences,decode_writes;
 static unsigned usb_fault, usb_commands, assignments, probes, revocations, upper_writes;
-static bool expect_retained_wake;
+static bool expect_retained_wake,expect_rollback;
+static struct xhci_air72_reset_report reset_sample;
 static enum xhci_air72_reset_result retained_result;
-enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p,bool retained_wake,unsigned *waits) {
+enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p,bool retained_wake,
+                                              struct xhci_air72_reset_report *report) {
     assert(p==dev+3 && (cfg[3][1]&0xfbff)==2 && cfg[3][4]==AIR_USB_BAR && !cfg[3][5]);
     assert(!probes++);
     assert(retained_wake==expect_retained_wake);
+    assert((report==NULL)==expect_rollback);
+    if (report) {
+        assert(report!=&air_reset_report && !report->waits && !report->power && !report->reader && !report->stable);
+        *report=reset_sample;
+    }
     if (retained_wake) {
-        assert(waits==&air_reset_waits);
-        if (retained_result==XHCI_AIR_RESET_OK) *waits=101;
+        assert(report);
+        if (retained_result==XHCI_AIR_RESET_OK) report->waits=101;
         return retained_result;
     }
-    if (waits) *waits=0;
     if (usb_fault==28) cfg[3][1]|=4;
     if (usb_fault==11 || usb_fault==37 || usb_fault==12 || usb_fault==36) return XHCI_AIR_RESET_REFUSED;
     if (usb_fault>=78 && usb_fault<86) return (enum xhci_air72_reset_result)(usb_fault-78);
@@ -362,24 +368,64 @@ static void setup_retained_root(void) {
  * decode or bus master permission. A displaced BAR alone is repairable.
  * New access at the same time must still stop the plan before writes. */
 static void test_retained_repair(void) {
-    expect_retained_wake=true;
     static const struct {
         enum xhci_air72_reset_result result;
         unsigned signal;
+        uint32_t power_delta,reader_delta;
+        bool first_stable,second_stable;
     } failures[]={
-        {XHCI_AIR_TIMEOUT,2141}, {XHCI_AIR_QUIET_DELAY,2151}, {XHCI_AIR_POLL_DELAY,2152},
-        {XHCI_AIR_CMD_ABSENT,2153}, {XHCI_AIR_CMD_CHANGED,2154},
+        {XHCI_AIR_TIMEOUT,2141,0,0,true,true},
+        {XHCI_AIR_TIMEOUT,2141,0,0xfe0000,true,true}, /* change flags alone */
+        {XHCI_AIR_TIMEOUT,2161,1,0,true,true},
+        {XHCI_AIR_TIMEOUT,2161,2,0,true,true},
+        {XHCI_AIR_TIMEOUT,2161,0x1f,0x140,true,true}, /* precedence over both */
+        {XHCI_AIR_TIMEOUT,2162,4,0,true,true},
+        {XHCI_AIR_TIMEOUT,2162,8,0,true,true},
+        {XHCI_AIR_TIMEOUT,2162,16,0x140,true,true},
+        {XHCI_AIR_TIMEOUT,2163,0,1,true,true},
+        {XHCI_AIR_TIMEOUT,2163,0,2,true,true},
+        {XHCI_AIR_TIMEOUT,2163,0,0x140,true,true},
+        {XHCI_AIR_TIMEOUT,2163,0,0x200,true,true},
+        {XHCI_AIR_TIMEOUT,2163,0,0x1000,true,true},
+        {XHCI_AIR_TIMEOUT,2164,0x1f,0x140,false,true},
+        {XHCI_AIR_TIMEOUT,2164,0x1f,0x140,true,false},
+        {XHCI_AIR_TIMEOUT,2164,0,0,false,false},
+        {XHCI_AIR_QUIET_DELAY,2151,0x1f,0x140,true,true},
+        {XHCI_AIR_POLL_DELAY,2152,0x1f,0x140,true,true},
+        {XHCI_AIR_CMD_ABSENT,2153,0,0,true,false},
+        {XHCI_AIR_CMD_CHANGED,2154,0,0,false,false},
     };
     for (unsigned i=0;i<sizeof failures/sizeof *failures;i++) {
+        /* Use a real first PCI recovery for every comparison. Even an
+         * unstable sample must replace any previous successful sample. */
+        setup_air_root();
+        struct air_routes first={0};
+        assert(air_routes_check(&first,true));
+        reset_sample=(struct xhci_air72_reset_report){
+            .power=0x15,.reader=0x201203,.stable=failures[i].first_stable};
+        assert(air_wake_pci(&first)==AIR_ROOT_SAME && probes==1);
+        assert(air_reset_report.stable==failures[i].first_stable && !air_reset_report.waits &&
+               air_reset_report.power==0x15 && air_reset_report.reader==0x201203);
+
         setup_retained_root();
         struct air_routes routes={.retained=true};
         assert(air_routes_check(&routes,true) && air_routes_check(&routes,false));
+        cfg[3][1]&=~2u; /* Temporary decode must be withdrawn on every failure. */
         cfg[2][4]=4;
+        expect_retained_wake=true;
+        reset_sample.power^=failures[i].power_delta;
+        reset_sample.reader^=failures[i].reader_delta;
+        reset_sample.stable=failures[i].second_stable;
         retained_result=failures[i].result;
         assert(air_wake_pci(&routes)==failures[i].signal);
-        assert(probes==1 && !root_fences && !root_writes);
+        assert(probes==1 && !root_fences && !root_writes && usb_commands==2 && !(cfg[3][1]&7));
+        assert(air_reset_report.stable==failures[i].first_stable && !air_reset_report.waits &&
+               air_reset_report.power==0x15 && air_reset_report.reader==0x201203);
+        expect_retained_wake=false;
     }
+    expect_retained_wake=true;
     retained_result=XHCI_AIR_RESET_OK;
+    reset_sample=(struct xhci_air72_reset_report){.power=7,.reader=0x201343,.stable=true};
     for (unsigned access=0;access<=7;access++) {
         setup_retained_root();
         cfg[2][1]=0;
@@ -389,10 +435,12 @@ static void test_retained_repair(void) {
         cfg[2][4]=4;
         cfg[2][1]=access;
         assert(air_wake_pci(&routes)==(access ? 2144 : AIR_ENDPOINT_RESTORED));
-        assert(probes==1 && air_reset_waits==101 && !root_fences && root_writes==!access);
+        assert(probes==1 && air_reset_report.waits==101 && !root_fences && root_writes==!access);
+        assert(air_reset_report.stable && air_reset_report.power==7 && air_reset_report.reader==0x201343);
         assert(cfg[2][4]==(access ? 4 : dev[2].bar[0]) && cfg[2][1]==access);
     }
     expect_retained_wake=false;
+    reset_sample=(struct xhci_air72_reset_report){0};
     puts("air72-retained: PASS reset waits and failures, displaced BAR, newly enabled decode or bus master, no unsafe repair");
 }
 
@@ -426,6 +474,7 @@ static void test_retained_paths(void) {
     assert(!air_abort_fenced(dev+3) && !air_abort_fenced(dev+3));
     halt_test=0;
     cfg[3][1]&=~4u;
+    expect_rollback=true;
     probes=command_calls=0;
     for (command_test=5;command_test<=7;command_test++)
         assert(!air_abort_rebuild(&routes,&h) && !probes && !command_calls);
@@ -439,6 +488,7 @@ static void test_retained_paths(void) {
     assert(air_abort_rebuild(&routes,&h) && probes==1 && command_calls==1);
     assert(!air_abort_rebuild(&routes,&h) && probes==1 && command_calls==1);
     command_test=command_calls=probes=0;
+    expect_rollback=false;
 }
 
 static void test_home_devices(void) {

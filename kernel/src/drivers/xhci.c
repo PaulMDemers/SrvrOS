@@ -6304,8 +6304,20 @@ static bool air72_bindings_clear(void) {
         !(sleep_read_pair(intr+XHCI_INTR_ERDP)&~15ull);
 }
 
+/* The Air's SSDT6 XHC1._PS0 names CLK2, AX15, SWAI and SAIP. Read only
+ * the corresponding words under the verified BAR and DMA fence. These
+ * fields describe the firmware return and never authorize a write. */
+static bool air72_reset_sample(const struct pci_device *p,uint32_t *power,uint32_t *reader) {
+    uint32_t clk=mmio_read32(0x8154),ax=mmio_read32(0x80e0);
+    uint32_t swai=pci_read_config32(p,0x40),saip=pci_read_config32(p,0x44);
+    *power=(clk>>31) | (((ax>>15)&1)<<1) | (((swai>>11)&1)<<2) | (((saip>>12)&3)<<3);
+    *reader=op_read32(port_offset(13));
+    return clk!=UINT32_MAX && ax!=UINT32_MAX && swai!=UINT32_MAX &&
+        saip!=UINT32_MAX && *reader!=UINT32_MAX;
+}
+
 enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p,
-                                             bool retained_wake, unsigned *waits) {
+                                             bool retained_wake, struct xhci_air72_reset_report *report) {
     if (!air72_reset_armed || air72_reset_attempted) return XHCI_AIR_RESET_REFUSED;
     air72_reset_attempted=true;
     if (!air72_legacy_offset || xhci.rt_base!=0x2000 ||
@@ -6326,6 +6338,16 @@ enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p,
         mmio_write32(off+4,(ctl&XHCI_LEGACY_PRESERVE)|XHCI_LEGACY_EVENTS);
     if (!air72_legacy_quiet() || xhci_air72_wake(p)!=XHCI_AIR_MATCH ||
         !air72_legacy_quiet() || !air72_usb_owner(p,false)) return XHCI_AIR_SMI;
+
+    if (report) {
+        uint32_t power,reader;
+        bool valid=air72_reset_sample(p,&power,&reader);
+        if (!air72_usb_owner(p,false) || !air72_legacy_quiet()) return XHCI_AIR_SMI;
+        report->stable=air72_reset_sample(p,&report->power,&report->reader) &&
+            valid && power==report->power && reader==report->reader;
+        if (xhci_air72_wake(p)!=XHCI_AIR_MATCH || !air72_legacy_quiet() ||
+            !air72_usb_owner(p,false)) return XHCI_AIR_SMI;
+    }
 
     /* Intel requires a quiet interval after HCRST. Never issue a second
      * reset, even on a timer failure or an inaccessible command. */
@@ -6348,7 +6370,7 @@ enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p,
         op_read32(XHCI_OP_PAGESIZE)!=xhci.page_size) return XHCI_AIR_POST_RESET;
     if (!air72_bindings_clear() || !air72_bindings_clear()) return XHCI_AIR_STALE;
     if (!air72_usb_owner(p,false) || !air72_legacy_quiet()) return XHCI_AIR_POST_RESET;
-    if (waits) *waits=i;
+    if (report) report->waits=i;
     air72_reset_clean=true;
     return XHCI_AIR_RESET_OK;
 }

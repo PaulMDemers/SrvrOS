@@ -479,9 +479,22 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
     return changed?AIR_BOTH_RESTORED:AIR_ROOT_SAME;
 }
 
-/* Saved only after a verified reset. Report it when USB can write the
- * corresponding wake receipt, never in the controller reset loop. */
-static unsigned air_reset_waits;
+/* Publish only a verified reset. The first receipt's pre-reset sample
+ * remains available while the retained wake attempts its own reset. */
+static struct xhci_air72_reset_report air_reset_report;
+
+static unsigned air_reset_timeout(bool retained,const struct xhci_air72_reset_report *current) {
+    if (!retained) return AIR_USB_TIMEOUT;
+    if (!air_reset_report.stable || !current->stable) return AIR_USB_TIMEOUT_UNSTABLE;
+    /* CLK2 and AX15 occupy bits 0..1, SWAI and SAIP bits 2..4.
+     * Compare only reader CCS, PED, PLS, power and speed. Ignore
+     * latched change flags and never read MMIO during classification. */
+    uint32_t power=air_reset_report.power^current->power;
+    if (power&0x03) return AIR_USB_TIMEOUT_CLK_AX;
+    if (power&0x1c) return AIR_USB_TIMEOUT_SWAI_SAIP;
+    if ((air_reset_report.reader^current->reader)&0x3fe3) return AIR_USB_TIMEOUT_LINK;
+    return AIR_USB_TIMEOUT;
+}
 
 static unsigned air_wake_pci(struct air_routes *s) {
     const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
@@ -517,12 +530,13 @@ static unsigned air_wake_pci(struct air_routes *s) {
     unsigned result=air_usb_window(s);
     if (!result) {
         if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
-        switch (xhci_air72_reset(p,s->retained,&air_reset_waits)) {
+        struct xhci_air72_reset_report report={0};
+        switch (xhci_air72_reset(p,s->retained,&report)) {
         case XHCI_AIR_RESET_REFUSED: result=AIR_USB_PROBE; break;
         case XHCI_AIR_LEGACY: result=AIR_USB_LEGACY; break;
         case XHCI_AIR_BIOS: result=AIR_USB_BIOS; break;
         case XHCI_AIR_SMI: result=AIR_USB_SMI; break;
-        case XHCI_AIR_TIMEOUT: result=AIR_USB_TIMEOUT; break;
+        case XHCI_AIR_TIMEOUT: result=air_reset_timeout(s->retained,&report); break;
         case XHCI_AIR_POST_RESET: result=AIR_USB_POST_RESET; break;
         case XHCI_AIR_STALE: result=AIR_USB_STALE; break;
         case XHCI_AIR_QUIET_DELAY: result=AIR_USB_QUIET_DELAY; break;
@@ -531,6 +545,7 @@ static unsigned air_wake_pci(struct air_routes *s) {
         case XHCI_AIR_CMD_CHANGED: result=AIR_USB_CMD_CHANGED; break;
         case XHCI_AIR_RESET_OK:
             if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
+            air_reset_report=report;
             result=air_restore_root(s,fenced|2);
             break;
         }
