@@ -3,6 +3,35 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## GTK and Qt dialog identity
+
+2026-12-31. Starting from OS `59ba273609f`, Apps `cfd3576dd00`, UI
+`85cc018b3` and ports `5e4a42051` on `device/macbookair7-1/dialog-identity`.
+Preserve Open and Save As selections through the Wayland chooser,
+GTK and Qt adapters and the bundled editors.
+
+Applied both dialog patches with zero fuzz. Recompiled the changed GTK
+and Qt Widgets objects with their generated build commands, updated the
+native archives and relinked the clients. Rebuilt the kernel, SDK,
+bridge and desktop bundles. Version 3 returns one checked snapshot per
+path. Guarded publication checks absence or device, inode, size and
+mtime and supports the editors' 1 MiB limit. Ordinary Save on a named
+document continues to use the toolkit writer.
+
+Host checks passed for dialog versions 1–3, GTK document I/O, file
+changes, file verification, syscall I/O, chooser, picker, launch owner,
+the Wayland harness and docs. Disposable QEMU runs passed for
+`--gtk-editor --windows`, `--editor --windows` and `--viewer --clipboard`
+with the rebuilt kernel. Qt lost filename preselection when switching
+to a QFileDialog instance. Selecting the current path explicitly fixed
+the failure and the unmodified clipboard assertion passed on rerun.
+Host tests covered changes during overwrite confirmation. The guest
+checks covered saving, cancellation, reopening and viewer pixels.
+No physical boot. After fast-forwarding the bases to OS `baf934b6e`
+and ports `ad86e0d`, reran the targeted host and documentation checks.
+The pinned SrvrPorts merge `718555fd0ce` matches the tested tree from
+`1346fc259ac`.
+
 ## Identity-preserving document handoffs
 
 2026-12-31. Local OS and Apps changes over OS `5b2352d9b`, Apps

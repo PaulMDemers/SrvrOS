@@ -5,6 +5,9 @@
 #include <glib-unix.h>
 #endif
 #include "dialogs.h"
+#ifdef __SRVROS__
+#include <srvros/document_selection.h>
+#endif
 #include "document.h"
 #include <string.h>
 
@@ -158,14 +161,20 @@ static int prompt(Editor *e, const char *heading, const char *message, const cha
 }
 
 static gboolean save(Editor *e, gboolean as) {
-    g_autofree char *path = as || !e->path ? choose_document(e->window, e->path, TRUE) : g_strdup(e->path);
+    g_autofree struct srv_document_selection *selection = NULL;
+    g_autofree char *path = as || !e->path ? choose_document(e->window, e->path, TRUE, &selection) : g_strdup(e->path);
     if (!path) return FALSE;
-    if (g_strcmp0(path, e->path) && g_file_test(path, G_FILE_TEST_EXISTS) &&
+#ifdef __SRVROS__
+    gboolean replace = selection && selection->snapshots[0].identity.device;
+#else
+    gboolean replace = g_strcmp0(path, e->path) && g_file_test(path, G_FILE_TEST_EXISTS);
+#endif
+    if (replace &&
         prompt(e, "Replace file?", "Replace the existing file with this document?",
                "_Replace", FALSE) != GTK_RESPONSE_ACCEPT) return FALSE;
     g_autofree char *text = contents(e);
     g_autoptr(GError) error = NULL;
-    if (!document_write(path, text, e->format, &error)) {
+    if (!document_write_selected(path, text, e->format, selection, &error)) {
         prompt(e, "Cannot save", error->message, "_Close", FALSE);
         return FALSE;
     }
@@ -191,7 +200,11 @@ static void load(Editor *e, gboolean fresh, const char *document, struct desk_fi
     TextFormat format = {0};
     if (fresh) text = g_strdup("");
     else {
-        path = document ? g_strdup(document) : choose_document(e->window, e->path, FALSE);
+        g_autofree struct srv_document_selection *selection = NULL;
+        path = document ? g_strdup(document) : choose_document(e->window, e->path, FALSE, &selection);
+#ifdef __SRVROS__
+        if (selection) identity = selection->snapshots[0].identity;
+#endif
         if (!path) return;
         g_autoptr(GError) error = NULL;
         text = document_read_selected(path, &format, &error, identity);

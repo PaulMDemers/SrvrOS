@@ -201,9 +201,10 @@ against the opened descriptor before reading. A successful launcher
 check alone cannot detect replacement between launch and open.
 
 Rebuild the launcher, clients and Wayland bridge together. The pair
-identifies a live object and cannot detect edits in place. Standalone
-toolkit dialog replies and handlers that ignore the startup tag still
-resolve paths independently.
+identifies a live object and cannot detect edits in place. For GTK and Qt
+[dialog selections](wayland.md#preserve-a-selection-through-file-io),
+build the adapters and clients with the matching version 3 SDK. Path-only
+callers and handlers that ignore the startup tag resolve paths independently.
 
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.

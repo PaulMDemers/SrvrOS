@@ -13,7 +13,7 @@
 _Static_assert(SRV_DOCUMENT_PATH == DESK_PICKER_PATH, "document selection size");
 
 _Static_assert(sizeof(struct srv_document_request) <= SRV_PIPE_BUF, "picker request");
-_Static_assert(sizeof(struct srv_document_result) <= SRV_PIPE_BUF, "picker response");
+_Static_assert(sizeof(struct srv_document_selection) <= SRV_PIPE_BUF, "picker response");
 enum { FILTER_BUTTON = DESK_PICKER_LIST + 1, MARK_BUTTON };
 
 static struct {
@@ -22,7 +22,7 @@ static struct {
     int identified, truncated;
     struct desk_file_type types[DESK_FILE_ENTRIES];
     struct srv_document_request request;
-    struct srv_document_result reply;
+    struct srv_document_selection reply;
     struct desk_button filter, mark;
     char caption[72], mark_caption[12];
     struct desk_list_item visible[DESK_FILE_ENTRIES];
@@ -73,8 +73,8 @@ static void finish(int failed) {
     service.clipboard.mode = 0;
     desk_chooser_cancel(&service.chooser);
     desk_window_close(&service.window);
-    if (failed) service.reply.mode = 0;
-    service.reply.selected = service.request.selected;
+    if (failed) service.reply.result.mode = 0;
+    service.reply.result.selected = service.request.selected;
     service.replying = 1;
 }
 
@@ -151,7 +151,7 @@ static void typed_path(struct desk_picker_result *action) {
 
 static void check_next(void) {
     struct desk_file_picker *p = &service.picker;
-    const char *path = service.marked ? service.reply.paths[service.checking] : p->target;
+    const char *path = service.marked ? service.reply.result.paths[service.checking] : p->target;
     struct desk_file_identity id = desk_chooser_identity(&service.chooser, path);
     struct desk_file_probe probe = {.device=id.device, .inode=id.inode};
     if (desk_file_job_start(&service.job, DESK_FILE_STAT, path, &probe, sizeof(probe), 0, 0)) {
@@ -168,6 +168,11 @@ static void checked_target(int done) {
     if (!service.chooser.active) return; /* Canceled while checking. */
     struct desk_file_info info = {0};
     if (done > 0 && !job->response.status) memcpy(&info, job->incoming, sizeof(info));
+    /* Typed paths may have no matching row. Use the worker's checked
+     * target, including each member of a marked batch, in listing order. */
+    service.reply.snapshots[service.checking] = (struct srv_document_snapshot){
+        .identity = {info.device, info.inode}, .size = info.size, .modified = info.modified
+    };
     if (service.marked) {
         if (info.kind != DESK_FILE_KIND_FILE) {
             desk_picker_error(p, "A marked file is unavailable. Refresh and try again.");
@@ -175,7 +180,7 @@ static void checked_target(int done) {
         }
         if (++service.checking < service.marked) check_next();
         else {
-            service.reply.count = service.marked;
+            service.reply.result.count = service.marked;
             finish(0);
         }
         return;
@@ -205,8 +210,8 @@ static void checked_target(int done) {
         finish(1);
         return;
     }
-    strcpy(service.reply.paths[0], selection.path);
-    service.reply.count = 1;
+    strcpy(service.reply.result.paths[0], selection.path);
+    service.reply.result.count = 1;
     finish(0);
 }
 
@@ -271,7 +276,7 @@ static void accept_targets(void) {
         int count = 0;
         for (int i = 0; i < p->list.count; ++i) {
             if (!service.marks[i]) continue;
-            if (desk_path_join(service.reply.paths[count++], SRV_DOCUMENT_PATH,
+            if (desk_path_join(service.reply.result.paths[count++], SRV_DOCUMENT_PATH,
                                p->directory, service.visible[i].label)) {
                 desk_picker_message(p, "Marked path is too long.");
                 return;
@@ -450,10 +455,11 @@ void dialog_pump(struct desk_app *parent) {
      * client. Its next operation may immediately open an overwrite prompt. */
     if (service.fd < 0 || service.job.busy) return;
     if (service.replying) {
-        struct srv_document_message old = {1, service.reply.mode, {0}};
-        if (service.legacy && service.reply.count) strcpy(old.path, service.reply.paths[0]);
+        struct srv_document_message old = {1, service.reply.result.mode, {0}};
+        if (service.legacy && service.reply.result.count) strcpy(old.path, service.reply.result.paths[0]);
         const void *data = service.legacy ? (void *)&old : (void *)&service.reply;
-        ssize_t size = service.legacy ? sizeof(old) : sizeof(service.reply);
+        ssize_t size = service.legacy ? sizeof(old) :
+            service.request.version == SRV_DOCUMENT_BOUND ? sizeof(service.reply) : sizeof(service.reply.result);
         ssize_t n = write(service.fd, data, size);
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
         if (n != size) disconnect();
@@ -474,7 +480,9 @@ void dialog_pump(struct desk_app *parent) {
         memcpy(service.request.path, input.old.path, sizeof(input.old.path));
     } else if (n == sizeof(input.request)) service.request = input.request;
     else { disconnect(); return; }
-    service.reply = (struct srv_document_result){.version = 2, .mode = service.request.mode};
+    service.reply = (struct srv_document_selection){
+        .result = {.version = service.request.version, .mode = service.request.mode}
+    };
     if (begin(parent, &service.request)) finish(1);
 }
 
