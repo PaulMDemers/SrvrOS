@@ -17,6 +17,34 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Idle BCM4360 polling · 31 December 2026
+
+**CPU0 accounting verified.** Release `8faf87cbc60f4704` at `544c98177`
+passed both VM cases and one 97.407 s native battery interval ending on
+AC. The thread deltas sum exactly to the interval MPERF delta. CPU0
+was active 7.78% of the time. The net-wifi context accounted for 74.83%
+of active cycles, or 5.823% of the whole interval, with 9,727 turns
+(99.86/s). The separate bcm4360 controller used 0.065% of the interval.
+Interrupt and switch costs stay with the interrupted context.
+
+Package C2 covered 91.53%, deeper package states zero. The lit and
+dimmed windows measured 19.93 and 17.86 W from the battery, 5.92 and
+5.90 W package power. All requests restored. All 388 flips latched.
+The operator confirmed AC brightness restore and smooth dragging.
+The built-in radio associated, completed DHCP and returned all three
+gateway probes. All mappings retired. The exit verified, all 629 prior
+files were intact and the installed recovery matched the archive.
+
+**Next check.** On the same #821 base, allow the existing three-tick
+network worker wait on Pro11,2 only during the battery CPU idle interval.
+The shared Haswell adapter currently opts out. Use the Pro CPU policy,
+the adapter and host fixtures. Keep the existing traffic, socket, lease
+renewal, loss and pending-work checks. Do not alter other models, the
+STA service sequence or the shared network stack. Compare worker rate,
+active CPU and power with the same RAM accounting marker, display setting
+and one battery interval. Check AC restore, Wi-Fi and clean shutdown.
+Retain the verified fallback and return to Ubuntu.
+
 ### CPU0 activity during battery idle · 31 December 2026
 
 **Ubuntu isolation completed.** Six 17-second battery windows on this
