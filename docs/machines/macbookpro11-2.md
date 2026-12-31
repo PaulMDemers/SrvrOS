@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-30. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
+Updated 2026-12-31. **Native desktop, input, screen and keyboard brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
@@ -15,6 +15,19 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Deeper battery idle · 31 December 2026
+
+**Trial planned on main at `5b2352d9b`.** Can coordinated C7s waits
+and fewer idle cursor redraws reduce the 17.90–17.91 W dimmed draw?
+Ubuntu reports MWAIT 0x32 on this i7-4870HQ. Scope is Pro11,2 Home,
+its private CPU and peer paths, Retina idle presentation and log replay.
+Keep 1.2 GHz, the same dim level, Wi-Fi, USB and normal input service.
+Measure actual core and package residency, graphics RC6 and battery
+draw over the same two cycles. No changes to firmware limits.
+Check input and AC restoration, all eight ratios and clean handback.
+End the trial on failed wake or display restore. Return to Ubuntu
+via Return to console. Keep the installed fallback.
 
 ### Automatic battery idle · 30 December 2026
 
