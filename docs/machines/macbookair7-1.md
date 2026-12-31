@@ -3,6 +3,235 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Identity-bound exFAT root recovery
+
+2026-12-30. Based on OS `1e25acabb`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. On
+`device/macbookair7-1/exfat-root-replay`, the selected exFAT system
+partition can [roll back an interrupted update](../disk-installation.md#automatic-recovery-at-boot)
+before init. The host tests verified retry after a torn rollback with
+both metadata policies. The sign-in policy refused a missing sidecar
+without writes. Generic clean and authenticated mounts still refused
+replay. Metadata restore, installed-root admission, exFAT undo and replay,
+ext2, ext3 and ext4 host checks passed.
+
+The QEMU TCG run `build/review/installed-ext4/proof-bcohohs5` passed
+publication and both desktop boots. Wrong identity and corrupt log copies
+halted before init with both disk hashes unchanged. After reversing disk
+order, the guest restored the interrupted file before mounting `ahci1p2`.
+The neighbour, saved document, preferences and writable workspace survived.
+Both offline allocation checks passed. The default ext4 TCG run
+`build/review/installed-ext4/proof-pp68x0v5` passed two desktop boots,
+five refusal cases including a dirty journal, enrollment, sign-in and
+reboot. All tests used disposable images.
+
+An early KVM attempt stalled in firmware. In an earlier TCG fixture,
+adding files offline to the root after assigning workspace identities
+led to a read-only `/work` on reboot. A clean control reproduced this
+without a journal rollback (`build/provision/control-qm1tcfoj`).
+The passing fixture creates both files before the first boot and only
+interrupts a replacement between boots. Investigate the independent
+offline addition case before relying on that workflow.
+
+## Persistent exFAT provisioning and journal I/O
+
+2026-12-30. Based on OS `f036b600e`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. On
+`device/macbookair7-1/exfat-install-journal`, [exFAT installation](../disk-installation.md#fresh-exfat-installation)
+now provisions a separate 264 MiB system image from the 256 MiB desktop
+template. Ext4 remains the default. An identity-bound boot still requires
+a clean root. All 111 installation tests passed with
+`SRVROS_EXHAUSTIVE_IO_TEST=1`, including template and copy changes,
+interrupted publication and inspection of a used installation. The host
+I/O matrix passed 8 controls, 11 baselines and 442 fault cases. All 300
+eligible stages reconciled and 142 refused without stage changes.
+The selector and installed exFAT admission checks also passed.
+
+For a 128 KiB file replaced with 320.5 KiB on 64 KiB clusters, the host
+driver recorded 1,657,396 bytes written, down from 1,984,548. On a 4 KiB
+block device this took 109 calls instead of 800. The final images matched
+the previous writer on both device sizes. An interruption just after dirty
+publication needed no home writes during recovery. The update sweep
+passed 158 interruptions and replay passed 54, including repeated tears.
+These counts reflect fewer write boundaries. The padded-FAT tests used
+643 direct records and 3842 records through the block cache.
+
+QEMU/KVM passed two desktop boots with the same system selected on
+`ahci0p2` and then `ahci1p2`. The saved document and preferences survived.
+Both extracted partitions retained the version 2 marker and passed the
+allocation check. Evidence is in `build/review/installed-ext4/proof-llwz9kqn`.
+The Q35 replay smoke test rolled back a dirty AHCI volume before mounting
+`/fat`, launched both editors and the image viewer, and verified restored
+and adjacent file contents and writable admission after shutdown.
+All tests used disposable images. No physical installation or boot.
+
+## Managed exFAT mount recovery
+
+2026-12-30. Based on OS `668e7c539`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/exfat-mount-replay`, a managed writable mount
+checks a private view of the previous filesystem before rolling back.
+The host tests passed 179 update interruptions and 57 interruptions
+during recovery. Repeated tears recovered both automatically and
+offline. Invalid records and a damaged allocation graph were refused
+without writes. Clean, authenticated, portable and read-only admission
+also refused replay.
+
+The [larger log](../testing.md#testing-exfat-replacement-recovery)
+handled 770 records directly and 3842 through the production block
+cache with padded FATs and 512-byte and 4096-byte device blocks.
+A 2 MiB payload plus metadata exceeded the 4096-record limit without
+writing. The legacy 512-record limit remains in force on existing logs.
+
+The rebuilt Q35 guest rolled back a dirty AHCI copy of the desktop
+before mounting `/fat` writable. GTK Editor, Qt Editor and Image Viewer
+exited cleanly. The guest reported no leaks or allocation errors.
+The post-run check verified the original and neighbouring files,
+exfatprogs and SrvrOS writable admission. Early fixtures used the
+wrong metadata prefix and then a conflicting root inode. The final
+fixture matches the guest's root and mountpoint. The launcher check
+now waits for asynchronous bundle discovery. The standard diskless
+desktop passed both live growth cycles, each returning to 306 general
+frames, and reclaimed 256 frames in the interleaved deletion check.
+
+Live growth, boot checks, inspection, the direct I/O fixtures and all
+three populated save comparisons passed. In the unjournaled contiguous
+append comparison, generic repair left allocation errors in 81 of 131
+injected cuts. The comparison matched those gaps against the eager FAT
+writer. This remains a limitation on ordinary media. No physical disk
+or native power-cut test was used.
+
+## exFAT replacement recovery
+
+2026-12-29. Based on OS `32a1cae1d` with Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/exfat-cow-recovery`, a torn directory write
+published a new valid length with the old cluster pointer. The
+[opt-in undo log](../testing.md#testing-exfat-replacement-recovery)
+restored the complete pre-update image in this case. Of 179 host
+interruptions, nine retained the old filesystem, 158 rolled back
+and 12 had committed the new filesystem. Reordered sectors, a second
+update and a replacement with permissions also recovered. A write
+beyond the 512-sector staging limit produced no writes or flushes.
+
+Ordinary exFAT images passed the live growth, entry, crash and append
+tests. The rebuilt diskless desktop passed both large-file cycles
+(306 to 3770 to 306 general frames) and the interleaved deletion
+returned 256 frames with its neighbour intact. The AHCI viewer passed
+on the second run. The first displayed the dropped image and retired
+the window but timed out waiting for the child exit. The journal
+tests used disposable host images. There was no native boot or physical
+power-cut test.
+
+## Combined writes and exFAT filename recovery
+
+2026-12-29. Based on OS `493af53cb`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/live-extend-repair`, exFAT admits a mixed
+overwrite and extension in one operation. The integrated RAM fixture
+verified no writes, length change or cursor movement at zero through
+three available frames. At four frames the request succeeded with
+heap allocation disabled. A second extension reused an existing page.
+Remount verified both files and the allocation graph. The RAM and
+combined fixtures passed under ASan and UBSan. Stream checks passed
+through 67,174,424 bytes, including fragmented range and fault tests.
+
+The 182 append fault cases reproduced four filename losses after
+generic offline repair. The [copy-only recovery tool](../testing.md#recovering-a-torn-exfat-append)
+restored all four from the untouched torn images. The complete file
+and neighbouring bytes matched on contiguous and fragmented layouts
+at both 4 KiB and 128 KiB cluster sizes. The tool refused torn
+copy-on-write replacements, bad checksums, allocation leaks and digest
+mismatches. It cannot reconstruct a name after generic repair removes
+it.
+
+The 512 MiB diskless Q35 desktop passed. Both large file cycles used
+306, then 3770, then 306 general frames. The interleaved deletion
+returned 256 frames with its neighbour intact. The AHCI viewer test
+passed without a live RAM reservation. No physical media or native
+boot was tested.
+
+## Live write memory estimates
+
+2026-12-29. Based on OS `9901e1e36`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/live-growth-estimates`, range edits on the
+writable RAM image count missing pages under filesystem ownership.
+Stream writes and verified whole-buffer appends charge only the suffix.
+A changed prefix retains the complete replacement budget. New file
+initialization and combined overwrite/extend requests still use
+conservative estimates.
+
+The integrated test appended 512 bytes to a new 8 KiB cluster with
+one free frame, then reused the same page without another frame. An
+edit crossing a page boundary on a fresh boot snapshot needed two,
+then one, then zero frames. A changed prefix was refused without writes
+under the frame cap. Remount verified contents and permissions. The
+sustained-growth fixture still completed 32 reclamation cycles. The
+RAM and integrated fixtures passed under ASan and UBSan.
+
+All 182 simulated append fault cases preserved committed payload sectors.
+Four torn directory entry writes reproduced the existing filename loss
+after offline repair on both the append and replacement paths. These
+checks do not establish crash-atomic directory updates.
+
+The 512 MiB diskless Q35 desktop passed both large-file cycles at 306,
+then 3770, then 306 general frames. The interleaved deletion returned
+256 frames and preserved its neighbour. The AHCI viewer smoke passed
+without live RAM reservations. No physical media or native boot was
+tested.
+
+## Sustained live filesystem growth
+
+2026-12-29. Based on OS `885ef1724`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `20aa037`. On
+`device/macbookair7-1/live-growth-admission`, live exFAT holds payload
+frames separately from metadata backing before marking the disk dirty.
+A failed reservation leaves the writable mount clean. A genuine marker
+failure still quarantines it. Whole-file admission budgets the entire
+replacement, so a prefix-preserving append may be refused early.
+
+With physical frame availability capped after setup, the host RAM overlay
+created 13 directories before a clean refusal. After deletion it completed
+32 more create/delete cycles with the heap disabled. It retried a file
+creation, stream append and in-place edit, recovered from a refused table
+expansion, and added 56 long names across directory and sidecar cluster
+boundaries. Remount verified the contents, permissions and allocation
+graph. RAM and combined address and undefined-behavior sanitizer checks
+passed, along with stream allocation tests and 493 simulated exFAT
+growth, retirement and recovery fault cases.
+
+The 512 MiB diskless Q35 guest passed the desktop smoke. Both large-file
+cycles used 306, then 3770, then 306 general frames. The interleaved delete
+returned 256 frames with the neighbouring file intact. The AHCI viewer
+test mounted the attached disk without RAM reservations and passed.
+No physical media or native boot was tested.
+
+## Live directory growth and metadata replacement
+
+2026-12-29. Based on OS `546ec1346`, Apps `ad5f2b9`, UI `7ddcbd3e6`
+and ports `20aa037`. On `device/macbookair7-1/live-mutation-pressure`,
+the writable live mount prepares two 16 KiB work buffers and capacity
+for up to 16 more nodes. The VFS capacity is shared. A separate 144 KiB
+frame reserve covers directory growth and internal metadata replacement
+when ordinary frame allocation fails. Reclamation refills it first.
+
+With heap allocation disabled after mount, the file-backed driver grew
+the root and a subdirectory in separate tests, created a directory and
+replaced the sidecar repeatedly. Both remounts verified contents, mode,
+an unrelated file and the allocation graph. The VFS fixture failed the
+third block allocation and verified rollback of the first two. RAM
+sanitizer checks covered reserve exhaustion, rollback and repeated
+refill. All 493 simulated exFAT growth, retirement and recovery fault
+cases passed.
+
+The 512 MiB Q35 diskless guest prepared 249 metadata pages and 36 growth
+frames. Both large-file cycles used 306, then 3770, then 306 general
+frames. Deleting the interleaved file returned 256 frames and preserved
+its neighbour. Both editors and Image Viewer passed. The AHCI guest
+mounted the attached disk without the live reserve and passed the
+viewer test. No physical media or native boot was tested.
+
 ## Live filesystem metadata under memory pressure
 
 2026-12-29. Based on OS `1b33b8edd`, Apps `ad5f2b9`, UI `7ddcbd3e6`

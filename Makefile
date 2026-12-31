@@ -2749,7 +2749,7 @@ test-portable-profiles:
 .PHONY: test-exfat-entries
 test-exfat-entries: build/tests/exfat-entries-host$(HOST_EXE)
 	$<
-build/tests/exfat-entries-host$(HOST_EXE): tools/test_exfat_entries.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-entries-host$(HOST_EXE): tools/test_exfat_entries.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-core: test-exfat-entries
@@ -2772,6 +2772,16 @@ test-exfat-hardening: build/tests/exfat-driver$(HOST_EXE)
 test-exfat-crash: build/tests/exfat-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_crash.py --driver $<
 test-core: test-exfat-crash
+
+LIVE_GROWTH_SOURCES := tools/test_live_growth.c kernel/src/block_ram.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c
+build/tests/live-growth$(HOST_EXE): $(LIVE_GROWTH_SOURCES) $(FS_HEADERS) $(KERNEL_HEADERS) kernel/src/fs/exfat_stream.inc kernel/src/fs/exfat_range.inc kernel/src/fs/sidecar_audit.inc $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_EXFAT_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(LIVE_GROWTH_SOURCES) -Wl,--gc-sections -o $@
+.PHONY: test-live-growth
+test-live-growth: build/tests/live-growth$(HOST_EXE)
+	$(PYTHON) -c "import sys; sys.path.insert(0,'tools'); from test_storage_leases import empty_image; from pathlib import Path; Path('build/tests/live-growth.exfat').write_bytes(empty_image(4*1024*1024,cluster_shift=4).data)"
+	$< build/tests/live-growth.exfat
+test-core: test-live-growth
 
 .PHONY: test-exfat-growth
 test-exfat-growth: build/tests/exfat-driver$(HOST_EXE)
@@ -5888,7 +5898,7 @@ build/tests/lifetime-trace-host$(HOST_EXE): tools/test_lifetime_trace.c userspac
 test-core: test-exfat-read-cache
 test-exfat-read-cache: build/tests/exfat-read-cache$(HOST_EXE)
 	$<
-build/tests/exfat-read-cache$(HOST_EXE): tools/test_exfat_read_cache.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-read-cache$(HOST_EXE): tools/test_exfat_read_cache.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 
@@ -5920,7 +5930,7 @@ test-exfat-bitmap-io: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-bitm
 	$(PYTHON) tools/test_exfat_bitmap_io.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-bitmap-full-driver$(HOST_EXE)
 test-core: test-exfat-bitmap-span
 
-build/tests/exfat-cost-host$(HOST_EXE): tools/test_exfat_cost.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-cost-host$(HOST_EXE): tools/test_exfat_cost.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 .PHONY: test-exfat-cost
@@ -5941,6 +5951,17 @@ test-exfat-contiguous-append: $(LIMINE_PROTOCOL_DIR)/.ready
 	$(PYTHON) -m unittest discover -s tools -p 'test_append_contiguity.py'
 	$(PYTHON) tools/test_contiguous_append.py
 test-core: test-exfat-append
+.PHONY: test-exfat-undo
+test-exfat-undo: build/tests/exfat-driver$(HOST_EXE)
+	$(PYTHON) tools/test_exfat_undo.py --driver $<
+test-core: test-exfat-undo
+.PHONY: test-exfat-replay
+build/tests/exfat-replay-stack$(HOST_EXE): tools/test_exfat_io_stack.c kernel/src/block.c tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/test_exfat_io_stack.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+test-exfat-replay: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-replay-stack$(HOST_EXE)
+	$(PYTHON) tools/test_exfat_replay.py --driver $< --stack $(word 2,$^)
+test-core: test-exfat-replay
 .PHONY: test-linux-rc6-baseline
 test-core: test-linux-rc6-baseline
 test-linux-rc6-baseline:
@@ -8032,7 +8053,7 @@ test-core: test-exfat-link-batch
 test-exfat-link-batch: build/tests/exfat-link-batch-host$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-unbatched-links-driver$(HOST_EXE)
 	build/tests/exfat-link-batch-host$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_link_io.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-unbatched-links-driver$(HOST_EXE)
-build/tests/exfat-link-batch-host$(HOST_EXE): tools/test_exfat_link_batch.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-link-batch-host$(HOST_EXE): tools/test_exfat_link_batch.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 build/tests/exfat-unbatched-links-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
@@ -8405,7 +8426,7 @@ test-exfat-stream-allocation:
 test-core: test-exfat-fat-window test-exfat-io-stack
 test-exfat-fat-window: build/tests/exfat-fat-window-host$(HOST_EXE)
 	build/tests/exfat-fat-window-host$(HOST_EXE)
-build/tests/exfat-fat-window-host$(HOST_EXE): tools/test_exfat_fat_window.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+build/tests/exfat-fat-window-host$(HOST_EXE): tools/test_exfat_fat_window.c tools/exfat_no_heap.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 test-exfat-io-stack:

@@ -63,15 +63,101 @@ read-only image. Ordinary file data still uses copy-on-write. The serial
 log reports the number of prepared 4 KiB pages. The desktop build with
 both editors and Image Viewer used 249 pages (996 KiB) in Q35.
 
-Freeing exFAT clusters returns fully covered private pages to the frame
-allocator after the bitmap update succeeds. The live driver temporarily
-uses one 128 KiB slot in the exFAT read cache to hold the working bitmap
-and, for fragmented files, its original contents. Comparing the two
-identifies exactly which clusters were released. This step needs no heap
+The writable live mount also reserves 36 frames (144 KiB) for directory
+growth and replacement of the internal `.srvros/meta` file. This budgets
+128 KiB for replacement data plus two directory clusters. The driver tries
+the frame allocator first. Ordinary file payloads cannot draw from the
+reserve. After the bitmap update succeeds, fully released private pages
+refill the reserve before returning to the frame allocator.
+
+Two reusable 16 KiB buffers cover common allocation and directory work.
+The mount prepares file and directory tables, serialization buffers and
+shared VFS capacity for up to 16 more nodes. Other mounts can use the
+VFS slots. Later requests recheck and grow these tables before writing.
+
+Before setting the dirty bit, the live filesystem estimates the frames
+needed for the outer operation. It counts payload pages, a possible
+directory extension, and the current serialized metadata plus space for
+changed records. Growth also budgets another sidecar replacement
+to leave room for deletion. The RAM disk temporarily allocates payload
+frames and any shortfall in the metadata reserve. Nested sidecar work
+shares the outer reservation. Unused temporary frames return to the
+allocator at the end of the operation.
+
+For edits inside an existing file, exFAT follows the actual extents and
+charges only the touched pages that still need private backing. Both
+immutable image bytes and reclaimed zero pages need a frame on first
+write. Stream appends count the existing tail and the new suffix. For a
+whole-buffer write with a block-aligned old length, exFAT can use that
+same estimate after comparing the entire old prefix with the source
+under filesystem ownership. A mismatch or an ineligible extent keeps
+the full replacement budget. A failed comparison read stops the write.
+
+If the reservation fails, no disk bytes change. The volume remains writable
+and a caller can retry after reclaiming memory. An append stream keeps its
+handle on this refusal. New files and replacements initialize whole
+clusters. A range write that starts inside a file and extends it reserves
+both parts together. The estimator counts the page containing the old
+end of file once, including any new data written into that page. The
+stream allocator checks space for the suffix before overwriting data.
+These checks cover resource refusal. A write or flush failure after
+admission can still leave a partial change and require recovery.
+
+For a torn append on persistent exFAT media, preserve an untouched
+image before attempting repair. See [recovering a torn append](testing.md#recovering-a-torn-exfat-append)
+for the supported case and limitations.
+
+For new disposable images, [experimental exFAT undo logging](testing.md#testing-exfat-replacement-recovery)
+covers one outer mutation, including data, allocation metadata,
+directory entries and nested sidecar writes. The original 1 MiB log
+holds 512 distinct 512-byte records. The optional 8 MiB log holds
+4096 records (2 MiB of changed data including metadata). Both use
+the same OEM marker. The larger format adds version 2 in the next
+four bytes and reserves the gap immediately after the boot regions.
+Older journal-aware kernels refuse writes on the larger geometry.
+[Fresh exFAT installations](disk-installation.md#fresh-exfat-installation)
+use this larger format unless the input already has a journal or the
+operator asks to preserve the layout. The default installation uses ext4.
+
+The driver allocates memory in batches of 64 records (64.5 KiB per
+batch) and keeps both the old and intended bytes. Reads see staged
+changes. A staging failure leaves the disk unchanged. Remount after
+an I/O or staging error to discard tentative VFS state.
+
+The writer compares final staged sectors to their original bytes before
+logging. Identical sectors still count toward the staging bound but need
+no log, write or erasure. Contiguous 512-byte slices within one device
+block share a write. Replay keeps the full log intact for validation and
+skips writes to sectors that already contain their original bytes.
+
+The primary dirty flag selects recovery. The writer flushes a complete
+checksummed log, sets and flushes the flag, writes and flushes the home
+sectors, then clears and flushes the flag. Only then can it clear the
+log. A clean image ignores the gap even after an interrupted cleanup.
+An error near the final flush or during cleanup can leave the new version
+committed. Check the image before retrying. The guarantee applies to
+one outer mutation, so a series of writes can have multiple commits.
+
+During a normal writable mount, the exclusive owner validates a dirty
+log, overlays the old bytes for the directory scan, checks allocations
+and validates the metadata sidecar before writing. Restoring the old
+sectors uses the same flush, clean and erase sequence as committing.
+A crash before clean publication leaves the log available for another
+attempt. Generic clean-only, authenticated, read-only and removable
+mounts refuse dirty journaled volumes. No format conversion happens on
+mount.
+
+After a unique GPT system partition has been selected, the boot path
+uses `FS_INSTALLED` or `FS_INSTALLED_AUTH` at `/fat`. Only a direct
+partition view is eligible. Both [installed exFAT policies](disk-installation.md#automatic-recovery-at-boot)
+validate the old metadata before rollback. The authenticated policy
+requires a complete sidecar. Ext4 uses its existing clean admission for
+both policies. A failed mount never falls back to normal admission.
+
+The live driver uses one 128 KiB slot in the exFAT read cache to hold
+the working bitmap and, for fragmented files, its original contents.
+Comparing the two identifies the released clusters. This step needs no heap
 allocation, even at the smallest supported cluster size on a 256 MiB disk.
-Existing filesystem structures can be updated without a new data frame.
-Creating or growing directories, staging a replacement `.srvros/meta`
-file and allocating VFS or serialization buffers can still require memory.
 Physical disks receive no reservation or discard requests.
 See [desktop image checks](wayland.md#desktop-image) for the 512 MiB
 Q35 guest. The generic image builder keeps its 128 MiB default and the

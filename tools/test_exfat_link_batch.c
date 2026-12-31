@@ -4,9 +4,14 @@
 #include <string.h>
 #define SRVROS_SYNC_CONTENT_DISABLED_HOST_TEST /* Direct fixture has no sync runtime. */
 #include "../kernel/src/fs/exfat.c"
+#include "exfat_no_heap.h"
 static uint8_t media[8192],before[sizeof(media)];
 static unsigned calls,reject_at;static bool tear;
 uint64_t timer_monotonic_us(void){return 0;}
+bool block_read(struct block_device *d,uint64_t off,void *data,uint64_t n){
+ (void)d;(void)off;(void)data;(void)n;
+ assert(0 && "unexpected read while writing unpublished FAT links");return false;
+}
 bool block_write(struct block_device *d,uint64_t off,const void *data,uint64_t n){
  (void)d;assert(n && n<=512 && off/512==(off+n-1)/512 && off+n<=sizeof(media));calls++;
  if(calls==reject_at){if(tear)memcpy(media+off,data,(n+1)/2);return false;}

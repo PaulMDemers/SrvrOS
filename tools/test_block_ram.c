@@ -87,11 +87,17 @@ static void live_volume(void) {
     reset();
     struct block_device *dev=block_register_boot_ram("live",source,size);
     assert(dev && dev->block_count==524288 && dev->block_size==512 && !used);
+    uint64_t missing;
+    assert(dev->missing_pages && dev->missing_pages(dev,size,0,&missing) && !missing);
+    assert(!dev->missing_pages(dev,size-1,2,&missing));
+    assert(!dev->missing_pages(dev,0,1,NULL));
+    assert(dev->missing_pages(dev,boundary-1,2,&missing) && missing==2 && !used);
     assert(dev->read(dev,boundary-2,out,4) && !memcmp(out,source+boundary-2,4));
     assert(!dev->write(dev,size-1,data,2) && !dev->read(dev,UINT64_MAX,out,2));
     assert(!dev->write(dev,1,data,UINT64_MAX) && !dev->read(dev,0,NULL,1));
     assert(dev->write(dev,size-1,data,0) && !used);
     assert(dev->write(dev,boundary-1,data,1) && used==1);
+    assert(dev->missing_pages(dev,boundary-1,2,&missing) && missing==1 && used==1);
     assert(dev->read(dev,boundary-2,out,4) && out[0]==0x17 && out[1]==0xa7 && out[2]==0 && out[3]==0x31);
     /* Fail the third new page after reserving two. The existing private
      * byte and both untouched source pages must survive the failed write. */
@@ -115,6 +121,7 @@ static void live_volume(void) {
     assert(used==5 && irq_enabled);
     dev->reclaim(dev,boundary-1,sizeof(data));
     assert(used==3 && irq_enabled);
+    assert(dev->missing_pages(dev,boundary-1,sizeof(data),&missing) && missing==2);
     dev->reclaim(dev,boundary-1,sizeof(data));
     assert(used==3 && block_read(dev,boundary-1,out,sizeof(out)));
     assert(out[0]==0x55 && out[sizeof(out)-1]==0xa7);
@@ -235,13 +242,13 @@ static void metadata_pressure(void) {
     /* Partial reservation must preserve a preexisting private payload. */
     uint8_t marker=0x51, value;
     assert(block_write(d,heap+3*4096,&marker,1) && used==1);
-    assert(!d->prepare_metadata(d,NULL,pages) && !d->prepare_metadata(d,map,pages-1));
+    assert(!d->prepare_metadata(d,NULL,pages,0) && !d->prepare_metadata(d,map,pages-1,0));
     for(limit=1;limit<8;limit++) {
-        assert(!d->prepare_metadata(d,map,pages) && used==1 && irq_enabled);
+        assert(!d->prepare_metadata(d,map,pages,0) && used==1 && irq_enabled);
         assert(d->read(d,heap+3*4096,&value,1) && value==marker);
         assert(d->read(d,entry,&value,1) && value==EXFAT_ENTRY_FILE);
     }
-    assert(d->prepare_metadata(d,map,pages) && used==limit);
+    assert(d->prepare_metadata(d,map,pages,0) && used==limit);
     free(map);
     unsigned heap_before=heap_calls, frames_before=frame_calls;
     fail=1;
@@ -264,6 +271,63 @@ static void metadata_pressure(void) {
     kfree(d->private_data);
     free(source);
     puts("exfat-ram: PASS metadata-only preparation, atomic exhaustion rollback and allocation-free deletion writes");
+}
+
+static void growth_pressure(void) {
+    reset();
+    const uint64_t size=256ull*1024*1024, pages=size/PMM_FRAME_SIZE;
+    uint8_t *source=calloc(1,size), *map=calloc(1,pages/8);
+    assert(source && map);
+    struct block_device *d=block_register_boot_ram("growth",source,size);
+    assert(d && d->prepare_growth);
+    map[0]=3;
+    for(limit=1;limit<6;limit++)
+        assert(!d->prepare_metadata(d,map,pages,4) && !used && irq_enabled);
+    assert(d->prepare_metadata(d,map,pages,4) && used==6);
+    uint8_t byte=0x85;
+    const uint64_t at=8*PMM_FRAME_SIZE, span=4*PMM_FRAME_SIZE;
+    assert(!d->write(d,at,&byte,1)); /* payload cannot borrow */
+    assert(!d->prepare_growth(d,size-1,2));
+    assert(!d->prepare_growth(d,at,span+1)); /* return all borrowed frames */
+    for(unsigned pass=0;pass<3;pass++) {
+        assert(d->prepare_growth(d,at,span) && used==6);
+        assert(!d->prepare_growth(d,at+span,1));
+        uint8_t saved;
+        assert(d->read(d,at,&saved,1) && !saved);
+        assert(d->write(d,at,&byte,1) && !source[at]);
+        d->reclaim(d,at,span);
+        assert(used==6 && irq_enabled);
+    }
+    /* A transaction can top up the reserve, but the two budgets must
+     * remain isolated even after a failed multi-page transfer. */
+    limit=8;
+    assert(d->begin_growth && d->end_growth);
+    assert(!d->begin_growth(d,UINT64_MAX,1) && !d->begin_growth(d,1,UINT64_MAX));
+    assert(!d->begin_growth(d,2,5) && used==6);
+    assert(d->begin_growth(d,1,5) && used==8);
+    assert(!d->begin_growth(d,0,0));
+    uint8_t pair[2]={1,2};
+    assert(!d->write(d,at-1,pair,2)); /* return the payload credit */
+    assert(!d->prepare_growth(d,at,span+PMM_FRAME_SIZE+1));
+    assert(d->prepare_growth(d,at,span+PMM_FRAME_SIZE));
+    assert(!d->prepare_growth(d,at-1,1)); /* payload credit is protected */
+    assert(d->write(d,at-1,&byte,1));
+    d->end_growth(d);
+    assert(used==8);
+    d->reclaim(d,at-PMM_FRAME_SIZE,span+2*PMM_FRAME_SIZE);
+    assert(used==6);
+    assert(d->begin_growth(d,2,4) && used==8);
+    d->end_growth(d);
+    assert(used==6 && irq_enabled);
+    /* Mix a normal allocation and borrowed pages in a failed reservation. */
+    assert(!d->prepare_growth(d,at,span+2*PMM_FRAME_SIZE+1) && used==6);
+    assert(d->prepare_growth(d,at,span+2*PMM_FRAME_SIZE) && used==8);
+    d->reclaim(d,at,span+2*PMM_FRAME_SIZE);
+    assert(used==6);
+    kfree(d->private_data);
+    free(source);free(map);
+    reset();
+    puts("exfat-ram: PASS protected growth reserve, failed partial admission, mixed rollback and repeated refill");
 }
 
 int main(void) {
@@ -292,5 +356,6 @@ int main(void) {
     live_volume();
     fragmented_release();
     metadata_pressure();
+    growth_pressure();
     puts("ram-copy: PASS independent bytes, cross-page writes, exact bounds, overflow, allocation/registry cleanup");
 }

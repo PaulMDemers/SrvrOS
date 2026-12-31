@@ -163,7 +163,16 @@ struct exfat_volume {
     uint16_t flags;
     bool write_blocked;
     bool mutation_written;
+    bool undo_enabled, undo_failed, undo_pending;
+    uint32_t undo_version;
+    uint32_t serial;
+    struct undo_stage *undo;
     unsigned mutation_depth;
+    /* Two independently leased buffers cover a directory scan plus an
+     * allocation map, or a fragmented cluster list plus its map. */
+    uint8_t *work;
+    uint64_t work_bytes;
+    bool work_busy[2];
 };
 
 struct exfat_file {
@@ -253,6 +262,39 @@ static char *path_slot(const struct exfat_mount *m,uint64_t i) {
 static struct exfat_directory *dir_slot(const struct exfat_mount *m,uint64_t i) {
     return &m->dir_blocks[i/EXFAT_NODE_BLOCK][i%EXFAT_NODE_BLOCK];
 }
+/* Only the writable live image has retained scratch. Larger or nested
+ * requests keep their own allocation and never alias a borrowed buffer. */
+static void *work_get(struct exfat_volume *v, uint64_t bytes, bool clear) {
+    uint8_t *p = NULL;
+    if (v->work && bytes <= v->work_bytes) {
+        for (unsigned i = 0; i < 2; ++i) {
+            if (v->work_busy[i]) continue;
+            v->work_busy[i] = true;
+            p = v->work + i * v->work_bytes;
+            break;
+        }
+    }
+    if (!p) p = kmalloc(bytes);
+    if (clear && p) for (uint64_t n = 0; n < bytes; ++n) p[n] = 0;
+    return p;
+}
+
+static void work_put(struct exfat_volume *v, void *p) {
+    if (v->work) {
+        for (unsigned i = 0; i < 2; ++i) {
+            if (p != v->work + i * v->work_bytes) continue;
+            v->work_busy[i] = false;
+            return;
+        }
+    }
+    kfree(p);
+}
+
+static bool prepare_growth(struct exfat_volume *v, uint64_t offset, uint64_t length) {
+    return !v->device || !v->device->prepare_growth ||
+        v->device->prepare_growth(v->device, offset, length);
+}
+
 static bool reserve_tables(struct exfat_mount *m,uint64_t files,uint64_t dirs) {
     if(files>VFS_MAX_NODES || dirs>VFS_MAX_NODES) return false;
     while(m->file_capacity<files) {
@@ -417,6 +459,89 @@ static void mutation_reads_invalidate(const struct exfat_volume *volume,uint64_t
         if(size && (offset>=base?offset-base<size:base-offset<length))mutation_reads.rows[i].length=0;
     }
 }
+/* The OEM marker reserves space directly after both boot regions.
+ * Version 1 uses the original zero extension. Version 2 keeps the marker
+ * so older writers recognize the unsupported geometry and refuse writes.
+ * Entries always describe 512 bytes, even on a larger logical sector. */
+#define UNDO_SECTOR 512u
+#define UNDO_BATCH 64u
+#define UNDO_MAX 4096u
+struct undo_entry {
+    uint8_t offset[8], before[UNDO_SECTOR], after[UNDO_SECTOR];
+};
+struct undo_stage {
+    uint32_t count;
+    bool restoring;
+    struct undo_entry *batch[UNDO_MAX/UNDO_BATCH];
+    uint8_t restored[UNDO_MAX/8];
+    uint8_t block[];
+};
+
+/* Reserve one device block for coalescing before dirty publication.
+ * The original 512-byte path writes straight from the staged records. */
+static struct undo_stage *undo_create(const struct exfat_volume *v) {
+    uint64_t size=v->device->block_size;
+    if(size<UNDO_SECTOR || size>4096 || size%UNDO_SECTOR)return NULL;
+    return kcalloc(1,sizeof(struct undo_stage)+(size==UNDO_SECTOR?0:size));
+}
+_Static_assert(sizeof(struct undo_entry)==1032 &&
+    UNDO_SECTOR+UNDO_MAX*sizeof(struct undo_entry)<=8u*1024*1024,"undo layout");
+
+static uint64_t undo_start(const struct exfat_volume *v) { return 24*v->sector_size; }
+static unsigned undo_limit(const struct exfat_volume *v) { return v->undo_version==2?UNDO_MAX:512; }
+
+static struct undo_entry *undo_at(const struct undo_stage *stage,unsigned i) {
+    return &stage->batch[i/UNDO_BATCH][i%UNDO_BATCH];
+}
+
+static void undo_release(struct exfat_volume *v) {
+    if(!v->undo)return;
+    for(unsigned i=0;i<UNDO_MAX/UNDO_BATCH && v->undo->batch[i];i++)
+        kfree(v->undo->batch[i]);
+    kfree(v->undo);
+    v->undo=NULL;
+}
+
+static bool undo_reserve(struct undo_stage *stage,unsigned index) {
+    struct undo_entry **batch=&stage->batch[index/UNDO_BATCH];
+    if(!*batch)*batch=kmalloc(UNDO_BATCH*sizeof(struct undo_entry));
+    return *batch!=NULL;
+}
+
+static bool undo_write(struct exfat_volume *v,uint64_t offset,const uint8_t *data,uint64_t length) {
+    struct undo_stage *stage=v->undo;
+    if(!stage || stage->restoring || offset<v->fat_offset_bytes)return false;
+    while(length) {
+        unsigned within=offset%UNDO_SECTOR;
+        uint64_t base=offset-within, n=UNDO_SECTOR-within;
+        if(n>length)n=length;
+        unsigned i=0;
+        while(i<stage->count && read_u64(undo_at(stage,i)->offset)!=base)i++;
+        if(i==undo_limit(v) || !undo_reserve(stage,i))return false;
+        struct undo_entry *entry=undo_at(stage,i);
+        if(i==stage->count) {
+            if(!block_read(v->device,base,entry->before,UNDO_SECTOR))return false;
+            write_u64(entry->offset,base);
+            copy_memory(entry->after,entry->before,UNDO_SECTOR);
+            stage->count++;
+        }
+        copy_memory(entry->after+within,data,n);
+        offset+=n;data+=n;length-=n;
+    }
+    return true;
+}
+
+static void undo_overlay(const struct undo_stage *stage,uint64_t offset,uint8_t *data,uint64_t length) {
+    for(unsigned i=0;i<stage->count;i++) {
+        const struct undo_entry *entry=undo_at(stage,i);
+        uint64_t base=read_u64(entry->offset);
+        uint64_t start=base>offset?base:offset;
+        uint64_t end=base+UNDO_SECTOR<offset+length?base+UNDO_SECTOR:offset+length;
+        const uint8_t *contents=stage->restoring?entry->before:entry->after;
+        if(end>start)copy_memory(data+(start-offset),contents+(start-base),end-start);
+    }
+}
+
 /* Uncached media bytes, with the same bounds and cost accounting as a read
  * cache miss. Equality proofs never substitute a RAM cache hit for media. */
 static bool volume_read_device(const struct exfat_volume *volume,uint64_t offset,void *buffer,uint64_t length) {
@@ -425,6 +550,7 @@ static bool volume_read_device(const struct exfat_volume *volume,uint64_t offset
     uint64_t start=cost_clock();
     unsigned token=exfat_content_role_begin(volume->cost.active?sync_io_role(volume):USB_STORAGE_CONTENT_ROLES-1);
     bool ok=block_read(volume->device,offset,buffer,length);
+    if(ok && volume->undo)undo_overlay(volume->undo,offset,buffer,length);
     exfat_content_role_end(token);
     if(volume->cost.active) {
         struct exfat_cost_phase *p=&((struct exfat_volume *)volume)->cost.phase[volume->io_phase];
@@ -443,6 +569,7 @@ static bool volume_read(const struct exfat_volume *volume, uint64_t offset, void
         return true;
     }
 
+    if (volume->undo_failed) return false;
     bool prefix=sync_prefix_proof;
 #if defined(SRVROS_EXFAT_HOST_TEST) && defined(SRVROS_EXFAT_PREFIX_CACHE_ON)
     prefix=false; /* Original payload-cache pollution for host comparison. */
@@ -485,7 +612,8 @@ static bool volume_write(struct exfat_volume *volume, uint64_t offset, const voi
     volume->mutation_written = true;
     uint64_t start=cost_clock();
     unsigned token=exfat_content_role_begin(volume->cost.active?sync_io_role(volume):USB_STORAGE_CONTENT_ROLES-1);
-    bool ok = block_write(volume->device, offset, buffer, length);
+    bool ok = volume->undo_enabled ? undo_write(volume,offset,buffer,length) :
+        block_write(volume->device, offset, buffer, length);
     exfat_content_role_end(token);
     if(volume->cost.active) {
         struct exfat_cost_phase *p=&volume->cost.phase[volume->io_phase];
@@ -508,6 +636,9 @@ static bool volume_write(struct exfat_volume *volume, uint64_t offset, const voi
 }
 
 static bool volume_flush(struct exfat_volume *volume) {
+    /* During staging all writes are private. Only the outer commit has
+     * durable ordering points on a journaled device. */
+    if (volume->undo && volume->mutation_depth) return !volume->write_blocked;
     struct block_device *parent = block_parent(volume->device);
     uint64_t start=cost_clock();
     unsigned token=exfat_content_role_begin(volume->cost.active?sync_io_role(volume):USB_STORAGE_CONTENT_ROLES-1);
@@ -1637,16 +1768,256 @@ static bool write_volume_flags(struct exfat_volume *volume, uint16_t flags) {
     volume->flags = flags;
     return volume_flush(volume);
 }
+/* Feed the prior finalized CRC to process a log in bounded batches. */
+static uint32_t undo_crc(uint32_t previous,const void *data,uint64_t size) {
+    const uint8_t *bytes=data;
+    uint32_t crc=~previous;
+    for(uint64_t i=0;i<size;i++) {
+        crc^=bytes[i];
+        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xedb88320u:0);
+    }
+    return ~crc;
+}
+
+enum undo_action { UNDO_SAVE, UNDO_LOAD, UNDO_ERASE };
+static bool undo_records(struct exfat_volume *v,enum undo_action action,uint32_t *crc) {
+    struct undo_stage *stage=v->undo;
+    uint64_t at=undo_start(v)+UNDO_SECTOR;
+    uint32_t sum=0;
+    for(unsigned i=0;i<stage->count;i+=UNDO_BATCH) {
+        unsigned n=stage->count-i;
+        if(n>UNDO_BATCH)n=UNDO_BATCH;
+        unsigned bytes=n*sizeof(struct undo_entry);
+        if(!undo_reserve(stage,i))return false;
+        uint8_t *data=(uint8_t *)undo_at(stage,i);
+        if(action==UNDO_LOAD) {
+            if(!block_read(v->device,at,data,bytes))return false;
+        } else {
+            if(action==UNDO_ERASE)for(unsigned j=0;j<bytes;j++)data[j]=0;
+            if(!block_write(v->device,at,data,bytes))return false;
+        }
+        if(crc)sum=undo_crc(sum,data,bytes);
+        at+=bytes;
+    }
+    if(crc)*crc=sum;
+    return true;
+}
+
+/* Any interrupted home write leaves a new prefix. Repeated partial undo
+ * can consume that prefix from the left, leaving one interval of new bytes. */
+static bool undo_matches(const struct undo_entry *entry,const uint8_t *home) {
+    unsigned first=0,end=UNDO_SECTOR;
+    while(first<end && home[first]==entry->before[first])first++;
+    while(end>first && home[end-1]==entry->before[end-1])end--;
+    for(unsigned i=first;i<end;i++)if(home[i]!=entry->after[i])return false;
+    return true;
+}
+
+static bool undo_load(struct exfat_volume *v) {
+    uint8_t buffer[UNDO_SECTOR];
+    if(!block_read(v->device,undo_start(v),buffer,sizeof(buffer)) ||
+       !streqn((const char *)buffer,"SRVLOG01",8) ||
+       read_u32(buffer+28)!=undo_crc(0,buffer,28) ||
+       read_u64(buffer+16)!=v->image_size || read_u32(buffer+24)!=v->serial)return false;
+    for(unsigned i=32;i<sizeof(buffer);i++)if(buffer[i])return false;
+    uint32_t count=read_u32(buffer+8),expected=read_u32(buffer+12),actual;
+    if(!count || count>undo_limit(v))return false;
+    v->undo=undo_create(v);
+    if(!v->undo)return false;
+    v->undo->count=count;
+    v->undo->restoring=true;
+    if(!undo_records(v,UNDO_LOAD,&actual) || actual!=expected)return false;
+    for(unsigned i=0;i<count;i++) {
+        const struct undo_entry *entry=undo_at(v->undo,i);
+        uint64_t at=read_u64(entry->offset);
+        if(at<v->fat_offset_bytes || at%UNDO_SECTOR || at>v->image_size-UNDO_SECTOR)return false;
+        for(unsigned j=0;j<i;j++)if(read_u64(undo_at(v->undo,j)->offset)==at)return false;
+        if(!block_read(v->device,at,buffer,sizeof(buffer)) || !undo_matches(entry,buffer))return false;
+        /* The mount claim covers verification through replay. Keep these
+         * records for the private view, CRC and erasure, but skip home I/O. */
+        if(streqn((const char *)buffer,(const char *)entry->before,UNDO_SECTOR))
+            v->undo->restored[i/8]|=1u<<(i%8);
+    }
+    return true;
+}
+
+/* Collapse only final, byte-identical records. A sector can be edited
+ * multiple times by one outer mutation, including by nested sidecars. */
+static void undo_compact(struct undo_stage *stage) {
+    unsigned changed=0;
+    for(unsigned i=0;i<stage->count;i++) {
+        const struct undo_entry *entry=undo_at(stage,i);
+        if(streqn((const char *)entry->before,(const char *)entry->after,UNDO_SECTOR))continue;
+        if(changed!=i)copy_memory(undo_at(stage,changed),entry,sizeof(*entry));
+        changed++;
+    }
+    stage->count=changed;
+}
+
+static bool undo_home_writes(struct exfat_volume *v) {
+    struct undo_stage *stage=v->undo;
+    uint64_t block=v->device->block_size;
+    for(unsigned i=0;i<stage->count;) {
+        if(stage->restored[i/8]&(1u<<(i%8))) { i++;continue; }
+        const struct undo_entry *entry=undo_at(stage,i++);
+        uint64_t offset=read_u64(entry->offset);
+        const uint8_t *data=stage->restoring?entry->before:entry->after;
+        /* Adjacent slices of one physical block otherwise trigger a full
+         * read-modify-write for every 512 bytes. Preserve record order. */
+        unsigned length=UNDO_SECTOR;
+        while(i<stage->count && length<block-offset%block &&
+              !(stage->restored[i/8]&(1u<<(i%8)))) {
+            const struct undo_entry *next=undo_at(stage,i);
+            if(read_u64(next->offset)!=offset+length)break;
+            if(length==UNDO_SECTOR)copy_memory(stage->block,data,length);
+            copy_memory(stage->block+length,stage->restoring?next->before:next->after,UNDO_SECTOR);
+            length+=UNDO_SECTOR;
+            i++;
+        }
+        if(!block_write(v->device,offset,length==UNDO_SECTOR?data:stage->block,length))return false;
+    }
+    return true;
+}
+
+static bool undo_commit(struct exfat_volume *v) {
+    struct undo_stage *stage=v->undo;
+    if(!stage->restoring)undo_compact(stage);
+    if(!stage->count)return true;
+    uint8_t header[UNDO_SECTOR]={0};
+    /* Recovery never overwrites the log until all old sectors are durable.
+     * Forward commit must persist the entire log before dirty publication. */
+    if(!stage->restoring) {
+        uint32_t crc;
+        if(!undo_records(v,UNDO_SAVE,&crc))return false;
+        copy_memory(header,"SRVLOG01",8);
+        write_u32(header+8,stage->count);
+        write_u32(header+12,crc);
+        write_u64(header+16,v->image_size);
+        write_u32(header+24,v->serial);
+        write_u32(header+28,undo_crc(0,header,28));
+        if(!block_write(v->device,undo_start(v),header,sizeof(header)) ||
+           !volume_flush(v) || !write_volume_flags(v,2))return false;
+    }
+    if(!undo_home_writes(v) || !volume_flush(v) || !write_volume_flags(v,0))return false;
+    /* A cleanup fault can report failure with a committed clean image. */
+    for(unsigned i=0;i<sizeof(header);i++)header[i]=0;
+    return block_write(v->device,undo_start(v),header,sizeof(header)) &&
+           undo_records(v,UNDO_ERASE,NULL) && volume_flush(v);
+}
+
 static bool reserve_mutation(struct exfat_mount *,const char *,uint64_t,uint64_t);
+enum append_result { APPEND_UNCHECKED, APPEND_FALLBACK, APPEND_OK, APPEND_FAILED };
+/* Stack-local to a single write. Never reuse a prefix proof after releasing
+ * the filesystem owner, or fall back to a replacement on a suffix budget. */
+struct append_plan {
+    const uint8_t *data;
+    enum append_result result;
+    uint32_t last;
+};
+static enum append_result prove_append(struct exfat_file *, const uint8_t *, uint64_t, uint32_t *);
+
+struct mutation_growth {
+    uint64_t payload; /* Bytes requiring whole-cluster initialization. */
+    uint64_t pages;   /* Pages for range writes or a proven suffix. */
+    struct append_plan *write;
+    bool relocate;
+};
+
+static uint64_t pages_per_cluster(const struct exfat_volume *v) {
+    uint64_t page = BLOCK_PREPARE_PAGE_BYTES;
+    uint64_t alignment = v->cluster_size < page ? v->cluster_size : page;
+    return (v->cluster_size + page - 1) / page + (v->cluster_heap_offset_bytes % alignment != 0);
+}
+
+/* New clusters may be fragmented, but each starts at the same page
+ * offset when clusters are at least a page. Count the final partial
+ * cluster by bytes and retain a whole-cluster bound on smaller media. */
+static bool add_new_append_pages(struct exfat_volume *v,uint64_t length,uint64_t *pages) {
+    uint64_t clusters = length / v->cluster_size, tail = length % v->cluster_size;
+    if (clusters > v->cluster_count) return false;
+    *pages += clusters * pages_per_cluster(v);
+    if (tail) {
+        uint64_t page = BLOCK_PREPARE_PAGE_BYTES;
+        *pages += v->cluster_size < page ? pages_per_cluster(v) :
+            (v->cluster_heap_offset_bytes % page + tail + page - 1) / page;
+    }
+    return true;
+}
+
+/* A whole-buffer append writes just the suffix. Its old tail has a known location. */
+static bool append_pages(struct exfat_file *f, uint32_t last, uint64_t length, uint64_t *pages) {
+    struct exfat_volume *v = f->volume;
+    uint64_t within = f->size % v->cluster_size;
+    uint64_t missing = 0;
+    if (within) {
+        uint64_t base, n = v->cluster_size - within;
+        if (n > length) n = length;
+        if (!cluster_offset(v,last,&base) ||
+            !v->device->missing_pages(v->device,base+within,n,&missing)) return false;
+        length -= n;
+    }
+    *pages = missing;
+    return add_new_append_pages(v,length,pages);
+}
+
+/* Size the COW sidecar from the current namespace while the outer owner
+ * excludes changes. Allow a full new/replaced record and a parent update.
+ * Its scratch buffer is overwritten by the real serialization later.
+ * Growth leaves room for another replacement so that deletion can still
+ * make progress even if the old sidecar came from the immutable image. */
+static bool begin_live_growth(struct exfat_mount *m, const char *path, uint64_t files, uint64_t dirs,
+                              struct mutation_growth request) {
+    struct exfat_volume *v = &m->volume;
+    struct block_device *device = v->device;
+    if (!device->begin_growth) return true;
+    if (!device->end_growth || !device->prepare_growth || !v->cluster_size) return false;
+    uint64_t per_cluster = pages_per_cluster(v);
+    if (device->missing_pages && request.write && !files) {
+        struct exfat_file *file = find_file(path);
+        if (!file || file->volume != v) return false;
+        struct append_plan *plan = request.write;
+        plan->result = prove_append(file,plan->data,request.payload,&plan->last);
+        if (plan->result == APPEND_FAILED) return false;
+        if (plan->result == APPEND_OK) {
+            if (!append_pages(file,plan->last,request.payload-file->size,&request.pages)) return false;
+            request.payload = 0;
+        }
+    }
+    uint64_t data = clusters_for_size(v, request.payload);
+    if (data > v->cluster_count) return false;
+    bool new_entry = files || dirs || request.relocate;
+    uint64_t growth = dirs + new_entry; /* new directory contents and parent extension */
+    if (!m->portable) {
+        uint64_t bytes = 16;
+        for (uint64_t i = 0; i < vfs_count(); ++i) {
+            const struct vfs_node *node = vfs_node_at(i);
+            if (!node || !path_under_mount(m, node->path) ||
+                metadata_path_is_internal(m, node->path)) continue;
+            if (!serialize_metadata_record(m->metadata_buffer, m->metadata_capacity,
+                                           &bytes, node)) return false;
+        }
+        bytes += 2 * (EXFAT_MAX_PATH + 8 * 21 + 1);
+        uint64_t replace = clusters_for_size(v, bytes) + 1; /* possible meta.tmp directory extension */
+        growth += replace;
+        if (new_entry || data || request.pages) growth += replace;
+        char directory[EXFAT_MAX_PATH];
+        if (!metadata_directory_path(m, directory, sizeof(directory))) return false;
+        if (!vfs_lookup(directory)) growth += 2; /* .srvros and its parent */
+    }
+    return device->begin_growth(device, data * per_cluster + request.pages, growth * per_cluster);
+}
+
 static bool mutation_begin_result(struct exfat_mount *mount, struct mutation_scope *scope,
-    const char *path,uint64_t files,uint64_t dirs,bool *retryable,const char *operation) {
+    const char *path,uint64_t files,uint64_t dirs,struct mutation_growth request,
+    bool *retryable,const char *operation) {
     if(!fs_enter(&scope->access))return false;
     if(!mount || !mount->used)goto denied;
     struct exfat_volume *volume = &mount->volume;
     struct block_device *parent = block_parent(volume->device);
     if (volume->image || !block_device_online(volume->device) || !volume->device->write ||
         !parent || !parent->flush || volume->write_blocked) goto denied;
-    if(!reserve_mutation(mount,path,files,dirs)) {
+    if(!reserve_mutation(mount,path,files,dirs) ||
+       (!volume->mutation_depth && !begin_live_growth(mount,path,files,dirs,request))) {
         /* Capacity/heap reservation has no media effects. Only an admitted,
          * clean outer operation can promise this before dirty marking. */
         if(retryable && !volume->mutation_depth && !(volume->flags & 2u)) *retryable=true;
@@ -1658,9 +2029,17 @@ static bool mutation_begin_result(struct exfat_mount *mount, struct mutation_sco
         cost_begin(&volume->cost,operation);
         /* Main VolumeFlags are authoritative; backup flags may be stale and
          * neither flags field participates in the boot-region checksum. */
-        if (!write_volume_flags(volume, (volume->flags | 2u) & ~8u)) {
+        if (volume->undo_enabled) {
+            volume->undo = undo_create(volume);
+            if (!volume->undo) {
+                cost_end(&volume->cost,false);
+                if (retryable) *retryable=true;
+                goto denied;
+            }
+        } else if (!write_volume_flags(volume, (volume->flags | 2u) & ~8u)) {
             volume->write_blocked = true;
             cost_end(&volume->cost,false);
+            if (volume->device->begin_growth) volume->device->end_growth(volume->device);
             goto denied;
         }
     }
@@ -1672,14 +2051,16 @@ denied:
 }
 static bool mutation_begin(struct exfat_mount *mount, struct mutation_scope *scope,
     const char *path,uint64_t files,uint64_t dirs,const char *operation) {
-    return mutation_begin_result(mount,scope,path,files,dirs,NULL,operation);
+    return mutation_begin_result(mount,scope,path,files,dirs,(struct mutation_growth){0},NULL,operation);
 }
 static bool mutation_end_result(struct mutation_scope *scope, bool ok, bool *retryable) {
     struct exfat_volume *volume = scope->volume;
     if (!ok && volume->mutation_written) volume->write_blocked = true;
     if (--volume->mutation_depth == 0 && !volume->write_blocked) {
         /* Data/metadata must be durable before publishing the clean marker. */
-        if (!volume_flush(volume) || !write_volume_flags(volume, volume->flags & ~2u)) {
+        if (volume->undo) {
+            if (ok && !undo_commit(volume)) volume->write_blocked=true;
+        } else if (!volume_flush(volume) || !write_volume_flags(volume, volume->flags & ~2u)) {
             volume->write_blocked = true;
             /* Best effort only: a quarantined transport may reject this. */
             (void)write_volume_flags(volume, volume->flags | 2u);
@@ -1691,7 +2072,17 @@ static bool mutation_end_result(struct mutation_scope *scope, bool ok, bool *ret
     if (retryable) *retryable = !ok && !volume->mutation_depth &&
         !volume->mutation_written && !volume->write_blocked && !(volume->flags & 2u) &&
         block_device_online(volume->device);
-    if(!volume->mutation_depth) { mutation_reads_reset(NULL);cost_end(&volume->cost,ok); }
+    if (!volume->mutation_depth) {
+        if (volume->undo) {
+            /* A failed commit may leave in-memory nodes ahead of the disk.
+             * Block data reads as well as further writes until remount. */
+            volume->undo_failed=volume->write_blocked;
+            undo_release(volume);
+        }
+        mutation_reads_reset(NULL);
+        cost_end(&volume->cost,ok);
+        if (volume->device->begin_growth) volume->device->end_growth(volume->device);
+    }
     fs_leave(&scope->access);
     return ok;
 }
@@ -1771,7 +2162,7 @@ static enum metadata_equality metadata_equal_media(const struct exfat_file *file
         if(sidecar_stats.active)sidecar_add(&sidecar_differences.shape,1);
         return METADATA_DIFFERENT;
     }
-    uint8_t *buffer=kmalloc(16384);if(!buffer)return METADATA_UNPROVED;
+    uint8_t *buffer=work_get(file->volume, 16384, false);if(!buffer)return METADATA_UNPROVED;
     uint64_t copied=0;uint32_t cluster=file->first_cluster;
     while(copied<size) {
         uint64_t offset;if(!cluster_offset(file->volume,cluster,&offset))goto unproved;
@@ -1781,7 +2172,7 @@ static enum metadata_equality metadata_equal_media(const struct exfat_file *file
             if(!volume_read_device(file->volume,offset+n,buffer,count))goto unproved;
             for(uint64_t j=0;j<count;j++)if(buffer[j]!=expected[copied+n+j]){
                 sidecar_byte_difference(expected,copied+n+j);
-                kfree(buffer);return METADATA_DIFFERENT;
+                work_put(file->volume, buffer);return METADATA_DIFFERENT;
             }
             n+=count;
         }
@@ -1794,9 +2185,9 @@ static enum metadata_equality metadata_equal_media(const struct exfat_file *file
             if(copied<size ? cluster>=EXFAT_FAT_CHAIN_END : cluster<EXFAT_FAT_CHAIN_END)goto unproved;
         }
     }
-    kfree(buffer);return METADATA_EQUAL;
+    work_put(file->volume, buffer);return METADATA_EQUAL;
 unproved:
-    kfree(buffer);return METADATA_UNPROVED;
+    work_put(file->volume, buffer);return METADATA_UNPROVED;
 }
 #endif
 
@@ -2000,7 +2391,10 @@ static bool parse_metadata_file(struct exfat_mount *mount, const char *path, boo
     return ok;
 }
 
-enum exfat_admission { EXFAT_ADMIT_LEGACY, EXFAT_ADMIT_CLEAN, EXFAT_ADMIT_AUTH, EXFAT_ADMIT_MEDIA };
+enum exfat_admission {
+    EXFAT_ADMIT_LEGACY, EXFAT_ADMIT_CLEAN, EXFAT_ADMIT_AUTH, EXFAT_ADMIT_MEDIA,
+    EXFAT_ADMIT_PROBE, EXFAT_ADMIT_ROOT, EXFAT_ADMIT_ROOT_AUTH
+};
 
 static bool load_mount_metadata(struct exfat_mount *mount, enum exfat_admission admission) {
     bool clean = admission != EXFAT_ADMIT_LEGACY;
@@ -2098,7 +2492,7 @@ static bool write_file_data_impl(struct exfat_file *file, const uint8_t *data,
         if(stream_mutation_depth && limit>SRV_FILE_STREAM_CHUNK)limit=SRV_FILE_STREAM_CHUNK;
         if(limit>cluster_size)buffer_bytes=limit-limit%cluster_size;
     }
-    uint8_t *cluster_buffer = kcalloc(buffer_bytes, 1);
+    uint8_t *cluster_buffer = work_get(file->volume, buffer_bytes, true);
     if (cluster_buffer == NULL) return false;
 
     uint64_t copied = 0;
@@ -2113,7 +2507,7 @@ static bool write_file_data_impl(struct exfat_file *file, const uint8_t *data,
         if(span-1>UINT32_MAX-cluster ||
            !cluster_offset(file->volume,cluster,&offset) ||
            !cluster_offset(file->volume,cluster+(uint32_t)span-1,&last_offset)) {
-            kfree(cluster_buffer);return false;
+            work_put(file->volume, cluster_buffer);return false;
         }
         uint64_t bytes=span*cluster_size;
         for (uint64_t j=0;j<bytes;j++)cluster_buffer[j]=0;
@@ -2132,17 +2526,18 @@ static bool write_file_data_impl(struct exfat_file *file, const uint8_t *data,
             if (sector && sector <= cluster_size && !(cluster_size % sector))
                 write_bytes = chunk + (sector - chunk % sector) % sector;
         }
-        if(!volume_write(file->volume,offset,cluster_buffer,write_bytes)) {
-            kfree(cluster_buffer);return false;
+        if ((metadata_payload && !prepare_growth(file->volume, offset, write_bytes)) ||
+            !volume_write(file->volume,offset,cluster_buffer,write_bytes)) {
+            work_put(file->volume, cluster_buffer);return false;
         }
         copied+=chunk;i+=span;
         if(copied>=size)break;
         if(file->no_fat_chain)cluster+=(uint32_t)span;
         else if(!next_cluster(file->volume,cluster,&cluster) || cluster>=EXFAT_FAT_CHAIN_END) {
-            kfree(cluster_buffer);return false;
+            work_put(file->volume, cluster_buffer);return false;
         }
     }
-    kfree(cluster_buffer);
+    work_put(file->volume, cluster_buffer);
     return true;
 }
 
@@ -2194,7 +2589,6 @@ static bool update_file_length(struct exfat_file *file, const char *path, uint64
 /* A full-buffer write may be a pure append (including global sync of another
  * writer). Prove the old prefix from media; never trust caller dirty hints.
  * Old payload sectors must remain untouched even on a torn new-data write. */
-enum append_result { APPEND_FALLBACK, APPEND_OK, APPEND_FAILED };
 #if !defined(SRVROS_EXFAT_HOST_TEST) || !defined(SRVROS_EXFAT_APPEND_OFF)
 /* Local append phases only: the outer mutation still has final flush/clean
  * publication that may fail. These counters never confer operation success. */
@@ -2210,10 +2604,10 @@ static void contiguous_append_local_complete(uint64_t links,uint64_t prefix) {
     fs_irq_restore(irq);
 }
 #endif
-static enum append_result append_file(struct exfat_file *file,const char *path,
-    const uint8_t *data,uint64_t size) {
+static enum append_result prove_append(struct exfat_file *file,const uint8_t *data,
+    uint64_t size,uint32_t *tail) {
 #if defined(SRVROS_EXFAT_HOST_TEST) && defined(SRVROS_EXFAT_APPEND_OFF)
-    (void)file;(void)path;(void)data;(void)size;return APPEND_FALLBACK;
+    (void)file;(void)tail;(void)data;(void)size;return APPEND_FALLBACK;
 #else
     struct exfat_volume *v=file->volume;
     uint64_t block=v->device?v->device->block_size:0;
@@ -2226,26 +2620,43 @@ static enum append_result append_file(struct exfat_file *file,const char *path,
             struct exfat_file *other=file_slot(&mounts[m],i);
             if(other!=file && path_slot(&mounts[m],i)[0] && other->first_cluster==file->first_cluster)return APPEND_FALLBACK;
         }
-    uint8_t *buffer=kmalloc(16384);if(!buffer)return APPEND_FAILED;
+    uint8_t *buffer=work_get(v,16384,false);if(!buffer)return APPEND_FAILED;
     uint64_t checked=0;uint32_t last=file->first_cluster;
     while(checked<file->size) {
-        uint64_t base;if(!cluster_offset(v,last,&base)){kfree(buffer);return APPEND_FAILED;}
+        uint64_t base;if(!cluster_offset(v,last,&base)){work_put(v,buffer);return APPEND_FAILED;}
         uint64_t bytes=file->size-checked;if(bytes>v->cluster_size)bytes=v->cluster_size;
         for(uint64_t n=0;n<bytes;) {
             uint64_t count=bytes-n;if(count>16384)count=16384;
             bool proof_saved=sync_prefix_proof;sync_prefix_proof=!metadata_syncing;
             bool read_ok=volume_read(v,base+n,buffer,count);sync_prefix_proof=proof_saved;
-            if(!read_ok){kfree(buffer);return APPEND_FAILED;}
-            for(uint64_t j=0;j<count;j++)if(buffer[j]!=data[checked+n+j]){kfree(buffer);return APPEND_FALLBACK;}
+            if(!read_ok){work_put(v,buffer);return APPEND_FAILED;}
+            for(uint64_t j=0;j<count;j++)if(buffer[j]!=data[checked+n+j]){work_put(v,buffer);return APPEND_FALLBACK;}
             n+=count;
         }
         checked+=bytes;
         if(checked<file->size) {
             if(file->no_fat_chain)last++;
-            else if(!next_cluster(v,last,&last) || last>=EXFAT_FAT_CHAIN_END){kfree(buffer);return APPEND_FAILED;}
+            else if(!next_cluster(v,last,&last) || last>=EXFAT_FAT_CHAIN_END){work_put(v,buffer);return APPEND_FAILED;}
         }
     }
-    kfree(buffer);
+    work_put(v,buffer);
+    *tail=last;
+    return APPEND_OK;
+#endif
+}
+
+static enum append_result append_file(struct exfat_file *file,const char *path,
+    const struct append_plan *plan,uint64_t size) {
+#if defined(SRVROS_EXFAT_HOST_TEST) && defined(SRVROS_EXFAT_APPEND_OFF)
+    (void)file;(void)path;(void)plan;(void)size;return APPEND_FALLBACK;
+#else
+    struct exfat_volume *v=file->volume;
+    const uint8_t *data=plan->data;
+    uint32_t last=plan->last;
+    enum append_result result=plan->result;
+    if(result==APPEND_UNCHECKED) result=prove_append(file,data,size,&last);
+    if(result!=APPEND_OK)return result;
+    uint64_t checked=file->size;
     if(v->cost.active && !metadata_syncing)v->cost.operation="append";
     uint64_t clusters=clusters_for_size(v,size),added=clusters-file->allocated_clusters;
     uint32_t first=0;bool contiguous=true;
@@ -2301,7 +2712,7 @@ static enum append_result append_file(struct exfat_file *file,const char *path,
 #endif
 }
 
-static bool overwrite_file(const char *path, const uint8_t *data, uint64_t size) {
+static bool overwrite_file(const char *path, const struct append_plan *plan, uint64_t size) {
     struct exfat_file *file = find_file(path);
     if (file == NULL || file->volume->image != NULL) {
         return false;
@@ -2331,7 +2742,8 @@ static bool overwrite_file(const char *path, const uint8_t *data, uint64_t size)
         return free_file_clusters(&old) && exfat_metadata_changed(path, NULL);
     }
 
-    enum append_result appended=append_file(file,path,data,size);
+    const uint8_t *data=plan->data;
+    enum append_result appended=append_file(file,path,plan,size);
     if(appended!=APPEND_FALLBACK)return appended==APPEND_OK;
 
     /* Always write replacement data into new clusters. In-place overwrite
@@ -2475,20 +2887,20 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
 
     uint64_t io_bytes=allocation_bitmap_io_bytes(volume);
     if(!io_bytes)return false;
-    uint8_t *bitmap = kmalloc(io_bytes);
+    uint8_t *bitmap = work_get(volume, io_bytes, false);
     if (bitmap == NULL) {
         return false;
     }
 
     if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
-        kfree(bitmap);
+        work_put(volume, bitmap);
         return false;
     }
 
     uint64_t bitmap_bytes = allocation_bitmap_bytes(volume);
     uint64_t bitmap_clusters = bitmap_bytes * 8;
     if (count > bitmap_clusters) {
-        kfree(bitmap);
+        work_put(volume, bitmap);
         return false;
     }
 
@@ -2507,11 +2919,11 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
                     !write_bitmap_span(volume,bitmap,run_start,run_start+count-1)) {
                     /* A failed write blocks further mutation, as before. The
                      * dirty volume must be recovered before it can be reused. */
-                    kfree(bitmap);
+                    work_put(volume, bitmap);
                     return false;
                 }
                 *first_cluster = (uint32_t)(run_start + 2);
-                kfree(bitmap);
+                work_put(volume, bitmap);
                 return true;
             }
         } else {
@@ -2519,7 +2931,7 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
         }
     }
 
-    kfree(bitmap);
+    work_put(volume, bitmap);
     return false;
 }
 
@@ -2562,21 +2974,21 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
     uint64_t io_bytes=allocation_bitmap_io_bytes(volume);
     if(!io_bytes)return false;
     uint64_t cluster_array_bytes = count * sizeof(uint32_t);
-    uint32_t *clusters = kmalloc(cluster_array_bytes);
-    uint8_t *bitmap = kmalloc(io_bytes);
+    uint32_t *clusters = work_get(volume, cluster_array_bytes, false);
+    uint8_t *bitmap = work_get(volume, io_bytes, false);
     if (clusters == NULL || bitmap == NULL) {
         if (clusters != NULL) {
-            kfree(clusters);
+            work_put(volume, clusters);
         }
         if (bitmap != NULL) {
-            kfree(bitmap);
+            work_put(volume, bitmap);
         }
         return false;
     }
 
     if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
-        kfree(clusters);
-        kfree(bitmap);
+        work_put(volume, clusters);
+        work_put(volume, bitmap);
         return false;
     }
 
@@ -2590,8 +3002,8 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
         }
     }
     if (found != count) {
-        kfree(clusters);
-        kfree(bitmap);
+        work_put(volume, clusters);
+        work_put(volume, bitmap);
         return false;
     }
 
@@ -2599,22 +3011,22 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
         uint32_t next = (i + 1 < count) ? clusters[i + 1] : 0xffffffffu;
         if (!write_fat_entry(volume, clusters[i], next)) {
             clear_fat_entries(volume, clusters, i);
-            kfree(clusters);
-            kfree(bitmap);
+            work_put(volume, clusters);
+            work_put(volume, bitmap);
             return false;
         }
     }
     if (!write_bitmap_span(volume,bitmap,clusters[0]-2,clusters[count-1]-2)) {
         clear_fat_entries(volume, clusters, count);
-        kfree(clusters);
-        kfree(bitmap);
+        work_put(volume, clusters);
+        work_put(volume, bitmap);
         return false;
     }
 
     *first_cluster = clusters[0];
     *no_fat_chain = false;
-    kfree(clusters);
-    kfree(bitmap);
+    work_put(volume, clusters);
+    work_put(volume, bitmap);
     return true;
 }
 
@@ -2880,7 +3292,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
         return false;
     }
 
-    uint8_t *cluster_buffer = kmalloc(volume->cluster_size);
+    uint8_t *cluster_buffer = work_get(volume, volume->cluster_size, false);
     if (cluster_buffer == NULL) {
         return false;
     }
@@ -2903,11 +3315,11 @@ static bool directory_free_offset(struct exfat_volume *volume,
         uint64_t base;
         if(!cluster_offset(volume,directory->first_cluster,&base) ||
            !volume_read(volume,base,cluster_buffer,volume->sector_size)) {
-            kfree(cluster_buffer);return false;
+            work_put(volume, cluster_buffer);return false;
         }
         uint64_t offset;
         if(scan_directory_inactive_prefix(cluster_buffer,volume->sector_size,needed_entries,&offset)) {
-            *offset_out=base+offset;kfree(cluster_buffer);return true;
+            *offset_out=base+offset;work_put(volume, cluster_buffer);return true;
         }
     }
 #endif
@@ -2920,7 +3332,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
         uint64_t cluster_base;
         if (!cluster_offset(volume, cluster, &cluster_base) ||
             !volume_read(volume, cluster_base, cluster_buffer, volume->cluster_size)) {
-            kfree(cluster_buffer);
+            work_put(volume, cluster_buffer);
             return false;
         }
 
@@ -2932,7 +3344,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
                 &free_offset)) {
             bool ok=prepare_directory_prefix(volume,directory,cluster,free_offset,needed_entries,cluster_buffer);
             if(ok)*offset_out = cluster_base + free_offset;
-            kfree(cluster_buffer);
+            work_put(volume, cluster_buffer);
             return ok;
         }
 
@@ -2946,31 +3358,32 @@ static bool directory_free_offset(struct exfat_volume *volume,
                 cluster++;
             }
         } else if (!next_cluster(volume, cluster, &cluster)) {
-            kfree(cluster_buffer);
+            work_put(volume, cluster_buffer);
             return false;
         }
     }
 
     if (previous < 2 || needed_entries * EXFAT_ENTRY_SIZE > volume->cluster_size) {
-        kfree(cluster_buffer);
+        work_put(volume, cluster_buffer);
         return false;
     }
     uint32_t new_cluster = 0;
     if (!allocate_contiguous_clusters(volume, 1, &new_cluster)) {
-        kfree(cluster_buffer);
+        work_put(volume, cluster_buffer);
         return false;
     }
     for (uint64_t i = 0; i < volume->cluster_size; i++) cluster_buffer[i] = 0;
     uint64_t new_cluster_base;
     if (!cluster_offset(volume, new_cluster, &new_cluster_base) ||
+        !prepare_growth(volume, new_cluster_base, volume->cluster_size) ||
         !volume_write(volume, new_cluster_base, cluster_buffer, volume->cluster_size) ||
         !volume_flush(volume)) {
         release_created_clusters(volume, new_cluster, 1);
-        kfree(cluster_buffer);
+        work_put(volume, cluster_buffer);
         return false;
     }
     if(!prepare_directory_prefix(volume,directory,0,0,0,cluster_buffer)) {
-        release_created_clusters(volume,new_cluster,1);kfree(cluster_buffer);return false;
+        release_created_clusters(volume,new_cluster,1);work_put(volume, cluster_buffer);return false;
     }
     /* A contiguous directory can grow into a fragmented chain. Materialize its
      * old links before publishing the stream's NoFatChain transition. */
@@ -2978,12 +3391,12 @@ static bool directory_free_offset(struct exfat_volume *volume,
         for (uint64_t i = 0; i < directory->allocated_clusters; i++) {
             uint32_t c = directory->first_cluster + i;
             uint32_t next = i + 1 == directory->allocated_clusters ? new_cluster : c + 1;
-            if (!write_fat_entry(volume, c, next)) { kfree(cluster_buffer); return false; }
+            if (!write_fat_entry(volume, c, next)) { work_put(volume, cluster_buffer); return false; }
         }
     } else if (!write_fat_entry(volume, previous, new_cluster)) {
-        kfree(cluster_buffer); return false;
+        work_put(volume, cluster_buffer); return false;
     }
-    if (!volume_flush(volume)) { kfree(cluster_buffer); return false; }
+    if (!volume_flush(volume)) { work_put(volume, cluster_buffer); return false; }
     if (directory->file_entry_offset != 0) {
         struct exfat_file descriptor = {
             .volume = volume, .first_cluster = directory->first_cluster,
@@ -2992,7 +3405,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
             .secondary_count = directory->secondary_count, .no_fat_chain = false,
         };
         if (!update_file_length(&descriptor, directory->path, directory->data_length + volume->cluster_size)) {
-            kfree(cluster_buffer); return false;
+            work_put(volume, cluster_buffer); return false;
         }
         directory->data_length += volume->cluster_size;
     }
@@ -3000,7 +3413,7 @@ static bool directory_free_offset(struct exfat_volume *volume,
     directory->no_fat_chain = false;
 
     *offset_out = new_cluster_base;
-    kfree(cluster_buffer);
+    work_put(volume, cluster_buffer);
     return true;
 }
 
@@ -3311,7 +3724,7 @@ static bool exfat_create_directory_impl(const char *path,uint64_t mode,uint64_t 
         return false;
     }
 
-    uint8_t *empty_directory = kcalloc(mount->volume.cluster_size, 1);
+    uint8_t *empty_directory = work_get(&mount->volume, mount->volume.cluster_size, true);
     if (empty_directory == NULL) {
         release_created_clusters(&mount->volume, first_cluster, 1);
         return false;
@@ -3325,12 +3738,12 @@ static bool exfat_create_directory_impl(const char *path,uint64_t mode,uint64_t 
         .allocated_clusters = 1,
         .no_fat_chain = true,
     };
-    if (!write_file_data(&scratch, empty_directory, mount->volume.cluster_size, false)) {
-        kfree(empty_directory);
+    if (!write_file_data(&scratch, empty_directory, mount->volume.cluster_size, true)) {
+        work_put(&mount->volume, empty_directory);
         release_created_clusters(&mount->volume, first_cluster, 1);
         return false;
     }
-    kfree(empty_directory);
+    work_put(&mount->volume, empty_directory);
     if (!volume_flush(&mount->volume)) return false;
 
     uint8_t entries[EXFAT_ENTRY_SIZE * EXFAT_MAX_FILE_ENTRIES];
@@ -3391,9 +3804,11 @@ static bool exfat_create_directory_impl(const char *path,uint64_t mode,uint64_t 
 }
 
 static void clear_mount(struct exfat_mount *mount) {
+    undo_release(&mount->volume);
     if(mount->block_claim)block_claim_release(mount->block_claim);
     for(uint64_t i=0;i<mount->file_capacity/EXFAT_NODE_BLOCK;i++) kfree(mount->file_blocks[i]);
     for(uint64_t i=0;i<mount->dir_capacity/EXFAT_NODE_BLOCK;i++) kfree(mount->dir_blocks[i]);
+    if (mount->volume.work) kfree(mount->volume.work);
     kfree(mount->metadata_buffer);
     kfree(mount->metadata_nodes);
     uint8_t *bytes = (uint8_t *)mount;
@@ -3780,7 +4195,7 @@ static bool exclusive_range(const char *path,uint64_t bytes,bool single,
     if(!mount)return false;
     struct exfat_file *file=file_slot(mount, index);
     struct exfat_volume *v=&mount->volume;
-    if(!v->device||v->image||v->write_blocked||v->mutation_depth||v->flags||
+    if(!v->device||v->image||v->write_blocked||v->undo_enabled||v->mutation_depth||v->flags||
        file->volume!=v||file->size!=bytes||!file->allocated_clusters||
        (single&&(file->allocated_clusters!=1||v->cluster_size<bytes))||
        !v->sector_size||bytes%v->sector_size)return false;
@@ -3908,15 +4323,15 @@ bool exfat_unmount(const char *mountpoint) {
     fs_leave(&scope);return ok;
 }
 
-static bool exfat_write_file_impl(const char *path, const uint8_t *data, uint64_t size,uint64_t mode,uint64_t uid,uint64_t gid) {
-    if (path == NULL || (data == NULL && size != 0)) {
+static bool exfat_write_file_impl(const char *path, const struct append_plan *plan, uint64_t size,uint64_t mode,uint64_t uid,uint64_t gid) {
+    if (path == NULL || (plan->data == NULL && size != 0)) {
         return false;
     }
 
     if (find_file(path) != NULL) {
-        return overwrite_file(path, data, size);
+        return overwrite_file(path, plan, size);
     }
-    return create_file(path, data, size,mode,uid,gid);
+    return create_file(path, plan->data, size,mode,uid,gid);
 }
 
 static bool exfat_delete_file_impl(const char *path) {
@@ -4371,7 +4786,7 @@ static bool volume_from_boot(const struct exfat_boot_sector *boot, uint64_t back
         (uint64_t)boot->fat_length * sector < (count + 2) * sizeof(uint32_t) ||
         fat_end > boot->cluster_heap_offset || heap_end > boot->volume_length) return false;
     *volume = (struct exfat_volume){
-        .image_size = boot->volume_length * sector,
+        .image_size = boot->volume_length * sector, .serial = boot->volume_serial_number,
         .sector_size = sector, .sectors_per_cluster = sectors_per_cluster,
         .cluster_size = sector * sectors_per_cluster,
         .fat_offset_bytes = (uint64_t)boot->fat_offset * sector,
@@ -4409,6 +4824,10 @@ static bool read_boot_region(struct exfat_volume *source,uint64_t base,
                 if(at==106 || at==107 || at==112)continue;
                 sum=(sum>>1)|(sum<<31);sum+=buffer[i];
             }
+            if(off==9*sector && streqn((const char *)buffer,"SrvrOS-undo-v001",16)) {
+                volume->undo_enabled=true;
+                volume->undo_version=read_u32(buffer+16);
+            }
             uint64_t number=off/sector;
             if(number>=1 && number<=8 && (off+512)%sector==0 &&
                 read_u32(buffer+508)!=0xaa550000)return false;
@@ -4437,7 +4856,21 @@ static bool select_boot(struct exfat_volume *source,struct exfat_volume *volume)
         *volume=primary;
         /* Backup flags are stale. Only a valid primary can authorize writes;
          * damaged or conflicting backups require offline inspection. */
-        if(!have_backup || !same_boot_geometry(&main,&backup))volume->write_blocked=true;
+        bool agree=have_backup && same_boot_geometry(&main,&backup) &&
+            primary.undo_enabled==secondary.undo_enabled && primary.undo_version==secondary.undo_version;
+        if(!agree)volume->write_blocked=true;
+        if(primary.undo_enabled || (have_backup && secondary.undo_enabled)) {
+            bool large=primary.undo_version==2;
+            bool valid=agree && !secondary.flags && primary.image_size==source->image_size &&
+                (large ? primary.fat_offset_bytes>=undo_start(&primary)+8u*1024*1024 :
+                 !primary.undo_version && primary.sector_size==UNDO_SECTOR &&
+                 primary.fat_offset_bytes==undo_start(&primary)+1024u*1024);
+            if(!valid || primary.flags)volume->write_blocked=true;
+            if(primary.flags & 2u) {
+                if(!valid || primary.flags!=2 || !source->device)return false;
+                volume->undo_pending=true;
+            }
+        }
         return true;
     }
     unsigned found=0;
@@ -4447,7 +4880,7 @@ static bool select_boot(struct exfat_volume *source,struct exfat_volume *volume)
             *volume=secondary;found++;
         }
     }
-    if(found!=1)return false;
+    if(found!=1 || volume->undo_enabled)return false;
     volume->write_blocked=true;
     return true; /* Read-only fallback, without repairing or replaying metadata. */
 }
@@ -4495,8 +4928,34 @@ static bool mount_image_impl(const char *mountpoint, const uint8_t *image, uint6
 static bool host_inspection_readonly;
 #endif
 
+/* Prepay a small amount of namespace growth and the sidecar serializer
+ * while admission can still fail without touching the medium. VFS slots
+ * remain shared. Each mutation rechecks capacity before dirty marking. */
+static bool reserve_live_work(struct exfat_mount *mount) {
+    struct exfat_volume *v = &mount->volume;
+    uint64_t extra = vfs_free_nodes();
+    if (extra > 16) extra = 16;
+    uint64_t bytes = v->cluster_size;
+    if (bytes < 16384) bytes = 16384;
+    if (bytes < allocation_bitmap_io_bytes(v)) bytes = allocation_bitmap_io_bytes(v);
+    if (bytes > EXFAT_READ_CACHE_BYTES) bytes = EXFAT_READ_CACHE_BYTES;
+    v->work = kmalloc(2 * bytes);
+    if (!v->work) return false;
+    v->work_bytes = bytes;
+    return reserve_tables(mount, mount->file_count + extra, mount->dir_count + extra) &&
+        reserve_metadata(mount, used_files(mount) + used_dirs(mount) + extra) &&
+        vfs_reserve_nodes(extra);
+}
+
 static bool mount_block_device(const char *mountpoint, struct block_device *device,
     uint64_t claim, enum exfat_admission admission, bool boot_image) {
+    /* Keep replay authority separate from the metadata policy. For an
+     * installed system, enforce that policy on the private pre-update view
+     * before the first recovery write, including full login metadata. */
+    bool installed=admission==EXFAT_ADMIT_ROOT || admission==EXFAT_ADMIT_ROOT_AUTH;
+    bool allow_replay=!boot_image && (installed || admission==EXFAT_ADMIT_LEGACY);
+    if(installed)admission=admission==EXFAT_ADMIT_ROOT_AUTH?EXFAT_ADMIT_AUTH:EXFAT_ADMIT_CLEAN;
+    if(admission==EXFAT_ADMIT_PROBE)admission=EXFAT_ADMIT_LEGACY;
     bool clean = admission != EXFAT_ADMIT_LEGACY;
     uint64_t size = block_device_size(device);
     if (!valid_mountpoint(mountpoint) || device == NULL || size < sizeof(struct exfat_boot_sector)) {
@@ -4527,6 +4986,23 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     mount->block_claim = claim;
     mount->boot_image = boot_image;
     mount->portable = admission==EXFAT_ADMIT_MEDIA;
+    uint8_t *metadata_pages = NULL;
+    bool supported=!mount->portable && device->block_size>=UNDO_SECTOR &&
+        volume.sector_size%device->block_size==0 && !device->reclaim &&
+        !device->begin_growth && !device->prepare_metadata && !device->prepare_growth;
+    if (volume.undo_enabled && !supported)mount->volume.write_blocked=true;
+    if (volume.undo_pending) {
+        struct block_device *parent=block_parent(device);
+        if(!allow_replay || !supported || !block_device_online(device) || !device->write ||
+           !parent || !parent->flush || !undo_load(&mount->volume)) {
+            if(allow_replay)console_printf("exfat: cannot validate undo log or device on %s\n",mountpoint);
+            clear_mount(mount);
+            return false;
+        }
+        /* Only the private scan sees the old bytes until graph and sidecar
+         * checks pass. There are no recovery writes on a validation failure. */
+        mount->volume.write_blocked=false;
+    }
     remember_mountpoint(mount, mountpoint);
 
     if (!scan_root_directory(mount)) {
@@ -4537,7 +5013,6 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     }
     /* Before sidecar recovery or any user mutation, establish allocation
      * ownership. Unsupported or inconsistent media remains available read-only. */
-    uint8_t *metadata_pages = NULL;
     uint64_t pages = 1 + (size - 1) / BLOCK_PREPARE_PAGE_BYTES;
     if (!mount->volume.write_blocked) {
         if (clean && !mount->portable && device->prepare_metadata) {
@@ -4570,12 +5045,35 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     /* Clean admission never replays a sidecar. Prepare only after all
      * validation has passed and before publishing the writable mount. */
     if (metadata_pages) {
-        if (!device->prepare_metadata(device, metadata_pages, pages)) goto no_backing;
+        /* Up to 128 KiB of replacement data and two directory clusters.
+         * Bound the reserve even for unusual live volume geometries. */
+        uint64_t cluster = mount->volume.cluster_size;
+        if (cluster > EXFAT_READ_CACHE_BYTES) cluster = EXFAT_READ_CACHE_BYTES;
+        uint64_t spares = (128 * 1024 + 2 * cluster + BLOCK_PREPARE_PAGE_BYTES - 1) /
+                          BLOCK_PREPARE_PAGE_BYTES;
+        if (!reserve_live_work(mount) ||
+            !device->prepare_metadata(device, metadata_pages, pages, spares)) goto no_backing;
+        console_printf("exfat: reserved %u growth pages and %u work bytes on %s\n",
+            spares, 2 * mount->volume.work_bytes, device->name);
         console_printf("exfat: prepared %u metadata pages on %s\n",
             count_used_bitmap_bits(metadata_pages, 0, pages), device->name);
         kfree(metadata_pages);
     }
-    if (!clean) (void)load_mount_metadata(mount, admission);
+    if (volume.undo_pending) {
+        /* Installed mounts already validated the sidecar above. Normal
+         * mounts must also reject pending sidecars instead of replaying them. */
+        if (mount->volume.write_blocked || (!clean && !load_mount_metadata(mount,EXFAT_ADMIT_CLEAN))) {
+            console_printf("exfat: previous allocation graph or metadata invalid on %s, replay refused\n",mountpoint);
+            goto reject;
+        }
+        if (!undo_commit(&mount->volume)) {
+            console_printf("exfat: undo replay or cleanup I/O failed on %s\n",mountpoint);
+            goto reject;
+        }
+        undo_release(&mount->volume);
+        mount->volume.undo_pending=false;
+        console_printf("exfat: rolled back interrupted update on %s\n",mountpoint);
+    } else if (!clean) (void)load_mount_metadata(mount, admission);
     mount->credential_mount=clean && streq(mountpoint,"/fat");
     fs_bind_vfs();
 
@@ -4629,6 +5127,9 @@ bool exfat_mount_block_device_auth(const char *mountpoint, struct block_device *
 }
 
 #ifdef SRVROS_EXFAT_HOST_TEST
+bool exfat_host_probe_mount(const char *path,struct block_device *device) {
+    return mount_claimed_device(path,device,EXFAT_ADMIT_PROBE,false);
+}
 bool exfat_host_inspect_readonly(const char *path, struct block_device *device, uint16_t *flags) {
     if (!device || device->write || device->flush || !flags || host_inspection_readonly) return false;
     host_inspection_readonly = true;
@@ -4664,9 +5165,11 @@ static bool write_file_mode_result(const char *path, const uint8_t *data, uint64
     if (!valid_ascii_basename(path) || !mutation_shape(path,size) || (!data && size) ||
         (!find_file(path) && vfs_ascii_name_conflicts(path, NULL))) return false;
     struct mutation_scope scope;
-    if (!mutation_begin_result(find_mount_for_path(path), &scope, path, find_file(path)?0:1, 0, retryable,"write")) return false;
+    struct append_plan plan={.data=data};
+    if (!mutation_begin_result(find_mount_for_path(path), &scope, path, find_file(path)?0:1, 0,
+        (struct mutation_growth){.payload=size,.write=&plan}, retryable,"write")) return false;
     return mutation_end_result(&scope, mutation_capacity(find_mount_for_path(path), path,
-        find_file(path) ? 0 : 1, 0) && exfat_write_file_impl(path, data, size,mode,uid,gid), retryable);
+        find_file(path) ? 0 : 1, 0) && exfat_write_file_impl(path, &plan, size,mode,uid,gid), retryable);
 }
 bool exfat_write_file(const char *path, const uint8_t *data, uint64_t size) {
     return write_file_mode_result(path,data,size,UINT64_MAX,0,0,NULL);
@@ -4713,7 +5216,8 @@ bool exfat_rename(const char *old_path, const char *new_path) {
     if (!old_path || !valid_ascii_basename(new_path) || !mutation_shape(new_path,0) || vfs_ascii_name_conflicts(new_path, old_path) ||
         exfat_stream_busy(old_path,true) || exfat_stream_busy(new_path,true)) return false;
     struct mutation_scope scope;
-    if (!mutation_begin(find_mount_for_path(old_path), &scope, old_path, 0, 0,"rename")) return false;
+    if (!mutation_begin_result(find_mount_for_path(old_path), &scope, old_path, 0, 0,
+        (struct mutation_growth){.relocate=true}, NULL,"rename")) return false;
     return mutation_end(&scope, mutation_capacity(find_mount_for_path(old_path), old_path, 0, 0) &&
         exfat_rename_impl(old_path, new_path));
 }
@@ -4881,6 +5385,10 @@ static bool exfat_admit(const char *path,struct block_device *device,enum fs_adm
         case FS_NORMAL: return exfat_mount_block_device(path,device);
         case FS_BOOT_IMAGE: return exfat_mount_boot_image(path,device);
         case FS_CLEAN: return exfat_mount_block_device_clean(path,device);
+        case FS_INSTALLED: return mount_claimed_device(path,device,EXFAT_ADMIT_ROOT,false);
+        case FS_INSTALLED_AUTH: return mount_claimed_device(path,device,EXFAT_ADMIT_ROOT_AUTH,false);
+        case FS_VOLATILE_BOOT:
+            return mount_claimed_device(path,device,EXFAT_ADMIT_CLEAN,true);
         case FS_AUTHENTICATED: return exfat_mount_block_device_auth(path,device);
         case FS_REMOVABLE: return exfat_mount_removable(path,device);
         case FS_REQUIRE_WRITE: return false; /* Keep existing exFAT admission. */

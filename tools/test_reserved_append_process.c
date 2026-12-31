@@ -168,7 +168,10 @@ void reserved_append_case(const char *mode,struct block_device *device) {
     int64_t opened=process_file_open_write_raw(&reserved_writer,"/vol/work/capture.tmp",SRV_OPEN_WRITE|SRV_OPEN_CREATE|SRV_OPEN_EXCL);
     assert(opened==3);reserved_fd=(uint64_t)opened;
     reserved_image=write_files[reserved_writer.files[reserved_fd].handle-1].content;
-    assert(!reserved_image->node && !reserved_image->size);
+    /* Exclusive create publishes the empty file before returning the fd. */
+    assert(reserved_image->node && reserved_image->node==vfs_lookup("/vol/work/capture.tmp"));
+    assert(!reserved_image->size && !reserved_image->node->size &&
+           !reserved_image->committed_size && !reserved_image->dirty);
     if(reserved_enabled)assert(process_file_reserve_append_ram(&reserved_writer,reserved_fd,BYTES)==0);
     else assert(!write_files[reserved_writer.files[reserved_fd].handle-1].append.valid);
     struct process_file_content *other=sync_fixture_content("/vol/work/other.txt");

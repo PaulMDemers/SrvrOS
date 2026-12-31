@@ -1769,6 +1769,7 @@ For live RAM reclamation, run these focused host tests from the repository root.
 
 ```sh
 tools/host-env.sh make test-posix-capture build/tests/exfat-nofat-host build/tests/exfat-driver
+tools/host-env.sh make test-vfs-time test-exfat-growth test-live-growth
 build/tests/exfat-nofat-host
 tools/host-env.sh python3 tools/test_installed_root_exfat.py --driver build/tests/exfat-driver --output build/review/installed-root-host
 ```
@@ -1779,6 +1780,38 @@ flags, directory entry, FAT and allocation bitmap without new allocations.
 `tools/test_installed_root_exfat.py` also exercises clean mount refusal and
 retry, including rejection before reservation on invalid media.
 
+The RAM fixture also exhausts the frame allocator, checks that ordinary
+writes cannot spend reserved frames, and verifies rollback and refill.
+The VFS test fails a multi-block reservation partway through and checks
+that existing nodes remain accessible. Separately, the file-backed
+growth tests disable heap allocation after mount, extend the root or a
+subdirectory, create a directory and repeatedly replace the metadata
+sidecar. They remount and check permissions, file contents and the
+allocation graph.
+
+`make test-live-growth` runs the RAM overlay, block cache, exFAT and VFS
+together on a disposable 8 KiB-cluster volume. It caps physical frames
+after mount and setup, creates directories until admission refuses, then
+checks the dirty bit and counts writes across repeated refusals. Deleting
+a directory must permit another creation with the heap disabled. The test
+repeats that cycle 32 times. It also edits an already-private byte at
+the frame cap, restores frame availability and retries a file creation
+and a stream append. Long names force directory and sidecar growth across
+clusters. The test also denies
+heap allocation during table expansion, retries, then remounts and checks
+the contents and allocation graph. An injected failure of the dirty marker
+must still block writes and release unused temporary frames.
+
+The same test checks the requested payload pages. It appends to a
+partially private tail, crosses a cluster boundary with only one new
+frame, and refuses a changed prefix without writing. A fresh overlay
+mounts a snapshot as immutable boot data. A two-byte edit spanning a
+page boundary first needs two frames, then one, then zero as the pages
+become private. A mixed overwrite and extension needs four frames.
+With zero to three available it must leave the old bytes, file length,
+dirty flag and cursor unchanged. With four frames the entire operation
+must complete in one admission. Remounts verify contents and allocation.
+
 The RAM fixture uses the block cache and exFAT release code with all eight
 test frames occupied and heap allocation disabled. The FAT and bitmap
 pages are already private. Releasing a five-cluster chain twice must return
@@ -1788,7 +1821,7 @@ second bitmap write. The [diskless desktop smoke](wayland.md#desktop-image)
 checks frame counts in a running guest with interleaved file writes.
 
 `make test-exfat-growth` (included in `test-core`) reuses the portable file-backed
-fault driver with nearly full root and contiguous subdirectories. It runs 161
+fault driver with nearly full root and contiguous subdirectories. It runs 143
 write/flush failure, interruption and half-write boundaries through allocation,
 zero initialization, end-marker retirement, FAT linkage, stream-length updates
 and sidecar persistence. Successful extensions remount and pass allocation
@@ -1946,6 +1979,128 @@ All 46 modes pass normally and under ASan/UBSan, and eight matched-image VM
 gates pass, including segmented web traffic. Exact results and limits are in the
 TCP audit and host record.
 
+
+### Recovering a torn exFAT append
+
+A power cut can leave a stream with the new valid length and checksum
+but the previous data length. Generic repair can delete the file entry
+in this state. Preserve an untouched, exact-size image of the unmounted
+volume **before** running a modifying checker. Work on a regular file.
+The [append recovery tool](../tools/recover_exfat_append.py) refuses
+devices, symlinks and existing destinations.
+
+For example, if the guest mounted the volume at `/vol` and the affected
+file was `/vol/keep.txt`, run the following from the repository root.
+
+```sh
+tools/host-env.sh make build/tests/exfat-driver
+tools/host-env.sh python3 tools/recover_exfat_append.py torn.exfat recovered.exfat --path /keep.txt --mountpoint /vol
+```
+
+Supply `--expected-sha256` with the digest of the **complete appended
+file** when independently available. The tool reports the resulting
+digest. An exFAT directory checksum alone cannot verify payload bytes.
+
+The tool handles a single named file on a dirty, one-FAT image with a
+canonical ASCII path and supported directory layout. It accepts the
+new length only if that one change matches the stored checksum. It
+checks the allocation graph and runs `fsck.exfat -n` on a private copy
+before clearing the dirty flag. It verifies that only the length and
+dirty flag changed and requires both a clean check and SrvrOS writable
+admission before publishing. Confirm the file contents independently.
+If recovery refuses, keep the source for further analysis. It cannot
+recreate deleted names, infer a replacement's new first cluster or
+provide crash-atomic writes.
+
+`tools/host-env.sh make test-exfat-append` compares the copy-only path
+with generic repair on disposable contiguous and fragmented files at
+4 KiB and 128 KiB cluster sizes. It also checks rejected candidates,
+unchanged source images and intact neighbouring files.
+
+### Testing exFAT replacement recovery
+
+A torn copy-on-write replacement can combine the new checksum and valid
+length with the old cluster pointer. On an ordinary image those fields
+cannot identify the intended replacement. Preserve that image. The
+[undo tool](../tools/exfat_undo.py) requires a log provisioned **before**
+the interrupted operation. It never attempts to infer a missing extent.
+
+Use disposable, unmounted regular files with exclusive SrvrOS ownership.
+Both formats require a clean, exact-size standalone volume, one FAT,
+zero partition offset, matching boot regions and unused OEM parameters.
+Provisioning creates a new file, marks both OEM sectors and shifts the
+FAT and heap together. Keep the original. Do not use a partitioned disk,
+the live RAM image, portable media, other writers or older kernels.
+
+| Provisioning option | Image growth | Logical sector | FAT before provisioning | Maximum changed 512-byte records |
+| --- | --- | --- | --- | --- |
+| Default | 1 MiB | 512 bytes | Sector 24 | 512 |
+| `--large` | 8 MiB | 512 to 4096 bytes | Sector 24 or later | 4096 |
+
+```sh
+tools/host-env.sh make test-exfat-undo test-exfat-replay
+tools/host-env.sh python3 tools/exfat_undo.py provision clean.exfat managed.exfat
+tools/host-env.sh python3 tools/exfat_undo.py provision --large clean.exfat large.exfat
+```
+
+**A normal writable mount now changes a dirty journaled image.**
+Preserve a copy before mounting if you need the interrupted state.
+SrvrOS validates the log and reconstructed filesystem before restoring
+the pre-update bytes. It refuses the mount on validation or I/O failure.
+The device must support writes and durable flushes. The filesystem
+sector must be a multiple of the device block size (at least 512 bytes).
+Generic clean and authenticated checks, removable mounts and diagnostic
+inspection never replay the journal. The selected [installed exFAT root](disk-installation.md#automatic-recovery-at-boot)
+can replay after validating its previous allocation graph and metadata.
+
+To recover offline, use the original guest mountpoint for validation.
+The tool detects both log sizes automatically.
+
+```sh
+tools/host-env.sh python3 tools/exfat_undo.py recover interrupted.exfat restored.exfat --mountpoint /vol
+```
+
+Recovery verifies the boot copies, dirty state, log checksums, volume
+size and serial, record bounds and uniqueness. Each changed record can
+contain a single interval of new bytes surrounded by old bytes. This
+covers a torn forward write followed by a torn rollback. The offline
+tool restores the old sectors on a private copy, clears the log and
+dirty flag, then requires a clean `fsck.exfat -n` and SrvrOS writable
+admission before publishing. Existing outputs are refused. Leave a clean
+image alone even if an interrupted cleanup left log bytes behind.
+
+To check the kernel boot path on a disposable Q35 AHCI disk, build the
+standard desktop and host driver, then run the replay smoke test.
+
+```sh
+tools/host-env.sh make all build/tests/exfat-driver
+tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --replay
+```
+
+The test makes a private large-format copy, interrupts a replacement
+after the data flush, requires the recovery message before the AHCI
+mount, exercises the desktop, then checks the restored file, its
+neighbour and the filesystem. The original disk stays unchanged.
+
+For [fresh exFAT installation](disk-installation.md#fresh-exfat-installation)
+tests, run `tools/host-env.sh make test-installed-root` with exfatprogs.
+Check both source hashes, the larger partition, reuse of both existing
+formats, publication recovery, profile inspection and refusal of dirty
+or conflicting templates. Use `installed_ext4_smoke.py --legacy` with the
+documented firmware options for two desktop boots with an exFAT root.
+Add `--replay` to interrupt a replacement after the first boot, check
+refusal on a wrong identity and on log damage, then reverse disk order
+and verify rollback before startup, file contents and offline admission.
+
+The replay tests count host write calls and bytes on 512-byte and 4 KiB
+devices. They check that unchanged padding is absent, combined writes
+stay within a device block and a rollback immediately after dirty
+publication issues no writes to the filesystem data or metadata.
+
+Fault tests exercise both commit and recovery. They assume a single
+writer, honest flushes, readable boot regions and prefix tears.
+Checksums detect accidental damage only. Interrupted logs can retain
+file contents. Real hardware power loss remains untested.
 
 ## UDP/ICMP and datagram adapter checkpoint
 

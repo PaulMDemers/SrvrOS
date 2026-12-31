@@ -1217,7 +1217,11 @@ not be checked. Mount or capacity refusal is not a pass. This complements fsck;
 it is not a complete filesystem certification or power-loss atomicity test.
 
 Do not run repair flags automatically after a failed test. Preserve the failure
-report and investigate the write path. For proven orphan allocations, first
+report and investigate the write path. If a torn append left a directory
+checksum mismatch, generic repair can delete the name. Before modifying
+anything, preserve an untouched image and check whether the
+[copy-only append recovery procedure](testing.md#recovering-a-torn-exfat-append)
+applies. For proven orphan allocations, first
 preserve boot/FAT/all allocated clusters outside `build`, rehearse
 `fsck.exfat -y -s` on a disposable copy, and verify every existing file's bytes and
 the recovered `LOST+FOUND` contents. Recheck unchanged source media before any

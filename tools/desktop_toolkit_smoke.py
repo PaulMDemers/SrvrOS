@@ -450,7 +450,14 @@ def exercise(serial, qmp, output, mode, transfer, out):
             image.save(out / f'{name}.png')
             return image.copy()
 
+    if mode == 'replay':
+        wait(b'exfat: rolled back interrupted update on /fat', 100)
     if mode == 'diskless':
+        match = wait(rb'exfat: reserved (\d+) growth pages and (\d+) work bytes on live-ram', 100)
+        spares, work = map(int, match.groups())
+        if (spares, work) != (36, 32768):
+            raise RuntimeError(f'Unexpected live growth reservation: {spares} pages, {work} bytes')
+        print(f'Live growth reserve: {spares * 4} KiB, work buffers: {work // 1024} KiB', flush=True)
         prepared = int(wait(rb'exfat: prepared (\d+) metadata pages on live-ram', 100)[1])
         if not 0 < prepared < 65536:
             raise RuntimeError(f'Unexpected live metadata reservation: {prepared} pages')
@@ -460,6 +467,7 @@ def exercise(serial, qmp, output, mode, transfer, out):
           'text-transfer': b'exfat: mounted /fat from ahci0 ',
           'drag-data': b'exfat: mounted /fat from ahci0 ',
           'drops': b'exfat: mounted /fat from ahci0 ',
+          'replay': b'exfat: mounted /fat from ahci0 ',
           'attached': b'exfat: mounted /fat from ahci0 ',
           'live-documents': b'exfat: mounted /fat from ahci0 ',
           'documents': b'exfat: mounted /fat from ahci0 ',
@@ -497,8 +505,19 @@ def exercise(serial, qmp, output, mode, transfer, out):
             apps.append(('ImageViewer', 'image viewer', 'ctrl-o', 'open'))
         expected_exits = len(apps)
         for name, query, command, dialog in apps:
-            shortcut('meta_l-spc')
-            wait(b'launcher opened')
+            # Opening the launcher queues asynchronous bundle discovery.
+            # Reopen until the 14 built-ins and the enabled toolkit apps
+            # are present. A cold AHCI scan can outlast typing the query.
+            for attempt in range(12):
+                shortcut('meta_l-spc')
+                opened = wait(rb'launcher opened windows=(\d+) items=(\d+)')
+                windows, items = map(int, opened.groups())
+                if items >= windows + 14 + len(apps):
+                    break
+                qmp.key('esc')
+                wait(b'launcher closed')
+            else:
+                raise RuntimeError('Toolkit applications missing from launcher catalog')
             for char in query:
                 qmp.key('spc' if char == ' ' else char)
             shot(f'{name}-launcher')
@@ -522,11 +541,27 @@ def exercise(serial, qmp, output, mode, transfer, out):
         raise RuntimeError('Expected clean exits from all release bridges')
 
 
+def prepare_interrupted_disk(disk):
+    from exfat_undo import DRIVER, transform
+
+    transform('provision', ROOT / 'build/srvros.exfat', disk, mountpoint='/fat', large=True)
+    subprocess.run([DRIVER, disk, 'desktop-append-seed'], check=True)
+    before = ExfatFixture(disk.read_bytes()).read('keep.txt')
+    # Stop with the entire replacement on disk, before clean publication.
+    cut = subprocess.run([DRIVER, disk, 'desktop-append-changed', '0', '0', '0', '3'])
+    image = ExfatFixture(disk.read_bytes())
+    if cut.returncode != 78 or image.data[106] != 2 or image.read('keep.txt') == before:
+        raise RuntimeError('Expected a dirty, newly replaced file before replay')
+    return before
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--viewer', dest='mode', action='store_const', const='viewer',
                        help='launch Image Viewer, drop a PNG and open it again through Files')
+    modes.add_argument('--replay', dest='mode', action='store_const', const='replay',
+                       help='boot an interrupted managed AHCI disk and verify automatic exFAT rollback')
     modes.add_argument('--attached', dest='mode', action='store_const', const='attached',
                        help='attach a private copy of the standard AHCI disk')
     modes.add_argument('--text-transfer', nargs='?', const='gtk-to-gtk', choices=TRANSFER_PAIRS,
@@ -543,7 +578,7 @@ def main():
                        help='prepare and boot a temporary ext4 installation with OVMF_CODE and OVMF_VARS')
     parser.set_defaults(mode='diskless')
     args = parser.parse_args()
-    out = OUT / 'viewer' if args.mode == 'viewer' else OUT
+    out = OUT / args.mode if args.mode in ('viewer', 'replay') else OUT
     if args.text_transfer:
         args.mode = 'text-transfer'
         if args.text_transfer != 'gtk-to-gtk':
@@ -576,9 +611,12 @@ def main():
         else:
             cmd.extend(['-M', 'q35', '-m', '512M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
                         '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0'])
-            if args.mode in ('attached', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
+            if args.mode in ('attached', 'replay', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
                 disk = Path(work) / 'desktop.exfat'
-                shutil.copyfile(ROOT / 'build/srvros.exfat', disk)
+                if args.mode == 'replay':
+                    original = prepare_interrupted_disk(disk)
+                else:
+                    shutil.copyfile(ROOT / 'build/srvros.exfat', disk)
                 if args.mode == 'viewer':
                     original_picture = prepare_picture(disk)
                 elif args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
@@ -603,6 +641,12 @@ def main():
         finally:
             (out / f'{args.mode}.log').write_bytes(output)
             stop_process(process)
+        if args.mode == 'replay':
+            from exfat_undo import DRIVER, validate
+            restored = ExfatFixture(disk.read_bytes())
+            if restored.read('keep.txt') != original or restored.read('anchor.txt') != b'unchanged':
+                raise RuntimeError('Automatic recovery did not preserve the previous files')
+            validate(disk, DRIVER, '/fat')
         if args.mode == 'viewer':
             if ExfatFixture(disk.read_bytes()).read('assoc/' + PICTURE) != original_picture:
                 raise RuntimeError('Viewer changed the original PNG')

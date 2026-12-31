@@ -36,21 +36,63 @@ The selector checks the GPT of every disk it scans. An invalid map on
 another disk or duplicate disk or partition GUIDs can stop boot even
 when the intended system is present. Check attached disks and compare
 `srvros.root` with `selection.partition_guid` in `STAGE/ready.json`.
-A missing or mismatched root or a filesystem requiring recovery stops
-before init. Keep the image offline for repair. The selector never
-chooses a different root or automatically replays a pending journal.
+A missing or mismatched root stops boot before init. The selector never
+chooses a different root. Ext4 still requires a clean filesystem and
+journal. Keep a dirty ext4 image offline for repair.
 
-Existing exFAT installations and live media remain unchanged. To prepare
-a legacy image, build `build/srvros.exfat` and pass
-`--exfat build/srvros.exfat --identity-bound`. Offline profile provisioning,
-used-image profile inspection and export still require exFAT. For an existing
-exFAT recovery entry add `--filesystem exfat` to `console-recovery-config`.
+## Fresh exFAT installation
+
+Offline profile provisioning, used-image profile inspection and export
+require exFAT. For this path install `exfatprogs`, build
+`make -j2 build/srvros.exfat build/tests/exfat-driver` alongside the boot
+artifacts above, then add `--exfat build/srvros.exfat --identity-bound`
+to the prepare command. Use a clean standalone image with 512-byte sectors
+and exclusive access. Existing installations and live media stay unchanged.
+
+With unused OEM parameters, prepare makes a private `STAGE/system.exfat`
+with an [8 MiB undo journal](testing.md#testing-exfat-replacement-recovery).
+The system partition grows by 8 MiB. Allow space for a temporary snapshot
+of the input and the enlarged copy in addition to the final disk and any
+profile image. The installer checks both layouts using `fsck.exfat -n` and
+the host driver at `/fat`. Keep the template and the private copy unchanged
+through publication. The plan records both identities and hashes. Keep the
+staged copy for subsequent installed-image inspection.
+
+A valid existing 1 MiB or 8 MiB journal is reused. Unknown OEM data,
+a dirty source or failed validation stops automatic provisioning. To
+deliberately preserve an old layout, add `--keep-exfat-layout` to
+`prepare --exfat PATH`. This skips journal provisioning and its extra
+checks. Existing plans still use the layout they recorded.
+
+### Automatic recovery at boot
+
+**Booting a dirty journaled exFAT installation can modify the disk.**
+Preserve a copy first if the interrupted state matters. After validating
+the GPT maps, identity, role and format, SrvrOS claims the selected
+partition and checks the previous filesystem through the undo log. It
+checks allocation ownership and the committed metadata before writing.
+Console and desktop sign-in also require complete metadata coverage.
+A pending metadata sidecar blocks recovery.
+
+A valid log rolls back the interrupted filesystem update before the
+root becomes available to startup services. An invalid log, failed check
+or I/O error stops boot before init. A failed write can leave a partially
+restored partition. While the dirty flag remains set the journal is
+available for retry. There is no fallback root. GPT identities and journal
+checksums do not authenticate the contents of a disk.
+
+For offline recovery extract a standalone copy of the system partition
+and use the [offline recovery procedure](testing.md#testing-exfat-replacement-recovery)
+with `--mountpoint /fat`. For an exFAT recovery entry add
+`--filesystem exfat` to `console-recovery-config`.
+
+## Testing installed disks
 
 To test using disposable QEMU disks, set `OVMF_CODE` and `OVMF_VARS` to
 matching firmware templates and run
 
 ```sh
-make -j2 install-image build/srvros.exfat
+make -j2 install-image build/srvros.exfat build/tests/exfat-driver
 python3 tools/installed_ext4_smoke.py --ovmf "$OVMF_CODE" --ovmf-vars "$OVMF_VARS"
 ```
 
@@ -59,7 +101,9 @@ desktop boots and checks recovery refusals and console sign-in. It prints
 a directory under `build/review/installed-ext4` containing `receipt.json`.
 The default emulator is QEMU TCG. Add `--accel kvm` to request KVM.
 To repeat just publication and the two desktop boots with an exFAT root,
-build `build/tests/exfat-driver` and add `--legacy`.
+add `--legacy` to the smoke test. Add `--legacy --replay` to interrupt an
+update between boots. This also checks that a changed root identity and
+a corrupted log leave both disks unchanged.
 
 The [MacBookAir7,2 hardware trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
 used a separately prepared external USB disk with USB writes enabled and
@@ -1041,8 +1085,9 @@ The new `inspect-installed` path is separate from strict publication `inspect`
 and `reconcile`; guest-modified output remains ineligible for publication recovery.
 It uses retained plan/journal/ready/bootstrap records. Used v2 images also need
 the unchanged retained `profile.exfat`; other original provisioning sources may
-be absent. Used legacy v1 images need the exact original exFAT source as their
-data baseline, otherwise inspection refuses with a baseline diagnostic. The
+be absent. Used v1 images need the exact exFAT source recorded in the plan. This is
+`system.exfat` for automatically provisioned plans and the supplied source
+for unchanged layouts. The
 current protected image bytes are combined with that verified original partition
 and checked against the original whole-image hash; all GPT/ESP/padding bytes
 remain bound while current user data may differ. The original private directory and candidate inode still

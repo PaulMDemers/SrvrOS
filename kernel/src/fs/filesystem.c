@@ -105,7 +105,11 @@ static bool can_mount(const struct fs_driver *driver,const char *path) {
 
 bool fs_mount_block(const struct fs_driver *d,const char *path,struct block_device *device,
                     enum fs_admission policy) {
-    return device && (unsigned)policy<=FS_REQUIRE_WRITE && can_mount(d,path) &&
+    if(policy==FS_INSTALLED || policy==FS_INSTALLED_AUTH) {
+        if(!path || !equal(path,"/fat") || !device || !device->backing ||
+           !device->backing_offset || device->backing->backing) return false;
+    }
+    return device && (unsigned)policy<=FS_INSTALLED_AUTH && can_mount(d,path) &&
            d->mount && d->mount(path,device,policy);
 }
 
