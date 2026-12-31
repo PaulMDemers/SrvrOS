@@ -205,6 +205,9 @@ identifies a live object and cannot detect edits in place. For GTK and Qt
 [dialog selections](wayland.md#preserve-a-selection-through-file-io),
 build the adapters and clients with the matching version 3 SDK. Path-only
 callers and handlers that ignore the startup tag resolve paths independently.
+Use `srv_document_state` for native editors. Keep the bytes as read and
+advance the saved snapshot only on successful publication. A separate
+stat after saving could bind the next Ctrl+S to a replacement.
 
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.

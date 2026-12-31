@@ -3,6 +3,35 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Ordinary GTK and Qt saves
+
+2026-12-31. OS `6eab10a87fa`, ports `718555fd0ce`, Apps `cfd3576dd00`
+and UI `85cc018b3` on `device/macbookair7-1/editor-save-identity`.
+Keep the opened or committed snapshot through Ctrl+S. Check for
+replacement, removal and changes to the original bytes under the
+filesystem gate, including equal-size edits within a timestamp tick.
+
+Rebuilt the kernel, SDK, GTK editor, Qt editor and viewer, desktop and
+installer images. Reused the staged toolkit libraries and ran the
+generated Qt client compile and link commands. Both directions of
+`--save-conflict` passed on 768 MiB Q35 guests with the release kernel.
+Checked the two saved files after shutdown, including CRLF, UTF-8,
+two saves by the other editor, conflict recovery via Save As and another
+Ctrl+S. On the 512 MiB full image with Files and GTK already running,
+the Qt child exited with signal 11 before opening a window. The initial
+free count fell from 67,443 frames in the earlier text-transfer image
+to 34,482 here. Increasing guest memory allowed the test to run. The
+cause of the 512 MiB failure remains unconfirmed.
+
+At 512 MiB both `--documents` and `--live-documents` passed, as did
+`--windows` with each standalone editor. Reused the original Files
+selection after an ordinary save. Text startup traces split the
+preference reset message in two different places. The test now checks
+that the saved handler was removed from the stopped disk and that Text
+read the expected length. Host checks passed for GTK document I/O, saved
+state, guarded publish, file verification, syscall I/O, chooser, picker
+and documentation. No physical boot.
+
 ## GTK and Qt dialog identity
 
 2026-12-31. Starting from OS `59ba273609f`, Apps `cfd3576dd00`, UI

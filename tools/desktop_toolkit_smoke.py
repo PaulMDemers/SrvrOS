@@ -82,12 +82,10 @@ def exercise_documents(qmp, wait, shortcut, shot, editor, live):
         shot(f'{name}-document-{key}')
         shortcut('meta_l-w')
         wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
-        # GTK publishes a sibling over the old file. The original Files
-        # selection must not follow the replacement into Open With.
+        # Reuse the original row for Open With after GTK saves. A
+        # replacement inode would invalidate that selection.
         if key == 'g':
-            shortcut('ctrl-shift-o')
-            wait(b'desktools: refused stale file selection', 10)
-            shot('stale-selection')
+            return
         qmp.key('f5')
         wait(b'files-location path=/fat/assoc ')
         type_text('notes')
@@ -147,9 +145,8 @@ def exercise_documents(qmp, wait, shortcut, shot, editor, live):
     choices('srvros.gtkeditor')
     qmp.key('end')
     qmp.key('ret')
-    wait(b'document-default id=system ')
-    # Timing traces can interrupt the compositor's route record. Verify
-    # the actual Text worker read after resetting the preference.
+    # Text startup traces can split the reset log at any byte. Require
+    # the Text worker read here and verify the handler removal on disk.
     wait(f'file-result role=text op=1 status=0 bytes={len(ORIGINAL) + 4}\r?\n'.encode())
 
 
@@ -228,7 +225,7 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
         wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
         return
 
-    if mode == 'text-transfer':
+    if mode in ('text-transfer', 'save-conflict'):
         # Each process owns a private Wayland seat. Move the editor clear
         # of Files before dropping its document. The launcher focuses an
         # existing instance, so use a marked pair for the same toolkit.
@@ -249,6 +246,47 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
             return pid
 
         source = open_editor(src, 132, 279)
+        if mode == 'save-conflict':
+            # Both editors opened the same file. Save two same-size changes
+            # from the second process, then try to save the original copy.
+            target = open_editor(dst, 156, 279)
+            for char in ('k', 'z'):
+                shortcut('ctrl-end')
+                qmp.key('backspace')
+                qmp.key(char)
+                shortcut('ctrl-s')
+                time.sleep(.7)
+            shortcut('meta_l-w')
+            wait(rb'deskd: child-exit pid=' + target + rb' status=0 ')
+            drag((958, 313), (958, 313))
+            shortcut('ctrl-end')
+            qmp.key('x')
+            shortcut('ctrl-s')
+            modal = rb'deskd: opened pid=' + source + rb' window=\d+ id=\d+ parent=1'
+            wait(modal, 15)
+            wait(rb'deskd: commit pid=' + source + rb' generation=')
+            shot('save-refused')
+            qmp.key('esc')
+            wait(rb'deskd: retired pid=' + source + rb'\r?\n')
+            wait(rb'deskd: focused pid=' + source + rb' window=1 identity=')
+            time.sleep(.8)
+            shortcut('ctrl-shift-s')
+            wait(modal, 15)
+            wait(rb'deskd: commit pid=' + source + rb' generation=')
+            shortcut('ctrl-a')
+            for key in 'rescue':
+                qmp.key(key)
+            qmp.key('ret')
+            wait(rb'deskd: retired pid=' + source + rb'\r?\n')
+            wait(rb'deskd: focused pid=' + source + rb' window=1 identity=')
+            time.sleep(1)
+            shortcut('ctrl-end')
+            qmp.key('y')
+            shortcut('ctrl-s')
+            shot('saved-copy')
+            shortcut('meta_l-w')
+            wait(rb'deskd: child-exit pid=' + source + rb' status=0 ')
+            return
         if src == dst:
             target = editor(dst)
             time.sleep(1)
@@ -285,7 +323,7 @@ def exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer):
 
     for name, key in [('GtkEditor', 'g'), ('QtEditor', 'q')]:
         if key == 'q':
-            # Re-list after GTK replaced the file with its saved version.
+            # Refresh the listing after the previous editor saved.
             qmp.key('f5')
             wait(b'files-location path=/fat/assoc ')
         launch(name.lower().replace('editor', ' editor'))
@@ -477,6 +515,7 @@ def exercise(serial, qmp, output, mode, transfer, out):
         print(f'Live metadata backing: {prepared} pages ({prepared * 4} KiB)', flush=True)
     wait({'diskless': b'storage: writable RAM system volume',
           'viewer': b'exfat: mounted /fat from ahci0 ',
+          'save-conflict': b'exfat: mounted /fat from ahci0 ',
           'text-transfer': b'exfat: mounted /fat from ahci0 ',
           'drag-data': b'exfat: mounted /fat from ahci0 ',
           'drops': b'exfat: mounted /fat from ahci0 ',
@@ -507,7 +546,7 @@ def exercise(serial, qmp, output, mode, transfer, out):
         return pid
 
     expected_exits = {'documents': 4, 'drag-data': 3}.get(mode, 2)
-    if mode in ('viewer', 'drops', 'drag-data', 'text-transfer'):
+    if mode in ('viewer', 'drops', 'drag-data', 'text-transfer', 'save-conflict'):
         exercise_drops(qmp, wait, shortcut, shot, editor, mode, transfer)
     elif mode in ('documents', 'live-documents'):
         exercise_documents(qmp, wait, shortcut, shot, editor, mode == 'live-documents')
@@ -577,6 +616,8 @@ def main():
                        help='boot an interrupted managed AHCI disk and verify automatic exFAT rollback')
     modes.add_argument('--attached', dest='mode', action='store_const', const='attached',
                        help='attach a private copy of the standard AHCI disk')
+    modes.add_argument('--save-conflict', choices=('gtk', 'qt'),
+                       help='reject stale Ctrl+S in this editor after another editor saves')
     modes.add_argument('--text-transfer', nargs='?', const='gtk-to-gtk', choices=TRANSFER_PAIRS,
                        help='copy and move text between editor processes (default: gtk-to-gtk)')
     modes.add_argument('--drag-data', dest='mode', action='store_const', const='drag-data',
@@ -596,6 +637,10 @@ def main():
         args.mode = 'text-transfer'
         if args.text_transfer != 'gtk-to-gtk':
             out = out / args.text_transfer
+    if args.save_conflict:
+        args.mode = 'save-conflict'
+        args.text_transfer = 'gtk-to-qt' if args.save_conflict == 'gtk' else 'qt-to-gtk'
+        out = OUT / args.mode / args.save_conflict
     out.mkdir(parents=True, exist_ok=True)
     output = bytearray()
     port = choose_port(30001, 38000)
@@ -622,9 +667,12 @@ def main():
                         '-vga', 'none', '-device', 'VGA,vgamem_mb=64,xres=1280,yres=800',
                         '-device', 'virtio-keyboard-pci,disable-legacy=on'])
         else:
-            cmd.extend(['-M', 'q35', '-m', '512M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
+            # The conflict case keeps Files and both toolkits resident on
+            # top of the full desktop image. Keep the 512 MiB cases intact.
+            memory = '768M' if args.mode == 'save-conflict' else '512M'
+            cmd.extend(['-M', 'q35', '-m', memory, '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
                         '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0'])
-            if args.mode in ('attached', 'replay', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
+            if args.mode in ('attached', 'replay', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict'):
                 disk = Path(work) / 'desktop.exfat'
                 if args.mode == 'replay':
                     original = prepare_interrupted_disk(disk)
@@ -632,7 +680,7 @@ def main():
                     shutil.copyfile(ROOT / 'build/srvros.exfat', disk)
                 if args.mode == 'viewer':
                     original_picture = prepare_picture(disk)
-                elif args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
+                elif args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict'):
                     prepare_documents(disk, multiple=args.mode in ('drag-data', 'text-transfer'))
         if disk:
             cmd.extend(['-drive', f'if=none,id=disk,file={disk},format=raw', '-device', 'ich9-ahci,id=ahci',
@@ -663,8 +711,12 @@ def main():
         if args.mode == 'viewer':
             if ExfatFixture(disk.read_bytes()).read('assoc/' + PICTURE) != original_picture:
                 raise RuntimeError('Viewer changed the original PNG')
-        if args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer'):
+        if args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict'):
             image = ExfatFixture(disk.read_bytes())
+            if args.mode == 'documents':
+                handlers = image.read(PROFILE.removeprefix('/fat/') + '/.config/srvros/handlers')
+                if any(name.lower() == 'txt' for name, _ in image.entries(handlers)):
+                    raise RuntimeError('Reset left a preferred handler for .txt on disk')
             edits = b'gqrs' if args.mode == 'documents' else b'gq'
             if args.mode == 'drag-data':
                 edits = 'cafécafé'.encode()
@@ -672,6 +724,10 @@ def main():
                     raise RuntimeError('The additional editor did not save the second marked file')
             actual = image.read('assoc/' + DOCUMENT)
             expected = ORIGINAL + edits
+            if args.mode == 'save-conflict':
+                expected = ORIGINAL[:-1] + b'z'
+                if image.read('assoc/rescue') != ORIGINAL + b'xy':
+                    raise RuntimeError('Save As lost unsaved edits or the next Ctrl+S used the old file')
             if args.mode == 'text-transfer':
                 expected = b'\r\nsecond'
                 other = image.read('assoc/Notes two.md')

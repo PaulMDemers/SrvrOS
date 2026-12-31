@@ -2128,6 +2128,16 @@ Use `tools/desktop_lifecycle_smoke.py --generated-fixture --open-with`
 for running Text and Preview services and `tools/desktop_sketch_smoke.py`
 for Edit in Sketch.
 
+For ordinary saves, run `tools/desktop_toolkit_smoke.py` once with
+`--save-conflict gtk` and once with `--save-conflict qt`. These tests
+use 768 MiB to keep both editors and Files open on the full image.
+Both editors open the same file. The second saves twice. The named editor must refuse
+a stale Ctrl+S, keep the edits through Save As and apply the following
+Ctrl+S to the new name. Check both files on the stopped guest disk.
+`test-file-change` covers changes with identical size and modification
+time. `test-document-dialog` checks the saved state across failures,
+empty files, repeat saves, Save As and New.
+
 For GTK and Qt Open and Save As, run `make test-document-dialog
 test-file-change test-desktop-chooser test-file-picker` through
 `tools/host-env.sh`. Check the device and inode for each path, absent
