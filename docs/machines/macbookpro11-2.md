@@ -6,8 +6,9 @@ Retina desktop selects 2× at 2880 × 1800. Built-in BCM4360 Wi-Fi passed
 WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Home.
 Two consecutive lid closes suspended Home to idle. Opening the lid resumed
 the same desktop and restored Wi-Fi each time. Private Wi-Fi Home also
-passed two consecutive automatic battery dim cycles with coordinated
-1.2 GHz requests, core C7 and restoration by input and AC.
+passed two consecutive battery idle cycles. CPU and graphics idle
+start after 15 seconds, the screen dims after one minute, and input
+or AC restores the original settings.
 Edimax, Realtek and Netgear USB Wi-Fi passed their release checks through
 the same hub.**
 
@@ -18,14 +19,37 @@ Dated sections retain the bring-up history.
 
 ### Battery idle before dimming · 31 December 2026
 
-**Next measurement.** Can the verified CPU and graphics policy save
-power during a pause at the selected screen brightness? Start it after
-15 seconds without input on fresh battery power. Keep the existing
-one-minute dim and restore on input or AC. Use the active presenter
-lease and a Pro11,2-only opt-in from deskd. Compare the two bright
-idle windows with the preceding release at the same brightness.
-Verify both restores, dragging, Wi-Fi and Return to console.
-Stop on an incorrect restore. Keep the installed recovery.
+**Verified on this Mac.** Release `30889afdf3a29d06` at `0735bffbb`
+used the same integration base and companion revisions as
+`9136fa38c5d22f04`. Both boots of the new release were archived and
+replayed separately. The table compares the complete two-cycle session
+with the preceding release, using the same battery sample windows
+and the same selected brightness (about 60%). Wi-Fi and USB stayed on.
+
+| Restore | Before dim, previous → new | Dimmed, previous → new | CPU package before dim, previous → new |
+|---|---:|---:|---:|
+| Pointer | 22.99 → 19.94 W | 17.92 → 17.87 W | 9.32 → 5.92 W |
+| AC | 22.69 → 19.89 W | 17.87 → 17.82 W | 8.93 → 5.89 W |
+
+At selected brightness the two windows averaged 12.8% lower draw.
+Each window spans 26–29 seconds of samples. Dimmed draw was essentially
+unchanged. The separate single-cycle boot measured 19.92 W before
+dimming and 17.86 W after. These short intervals do not establish runtime.
+
+CPU and graphics idle began about 45 seconds before each panel dim.
+The operator confirmed the one-minute dim, both brightness restores
+and smooth Text dragging. Active clocks were 1200 → 3691 → 1200 MHz.
+All eight requests restored and the seven peers stopped. Core C7
+covered 91.89% and 92.18% of the two idle periods. Package C2 covered
+91.73% and 92.02%, with no C3/C6/C7. Graphics RC6 covered 99.87% of
+released time. All 620 flips latched in the two-cycle boot.
+
+Both boots returned all three gateway probes and synced and released
+Home. Both exit snapshots verified. All 617 pre-existing workspace
+files were intact and the installed recovery matched its archive.
+The earlier USB descriptor warnings on slots 3 and 4 persisted.
+The remaining power question is what limits package residency beyond C2
+on the connected desktop.
 
 ### Deeper battery idle · 31 December 2026
 

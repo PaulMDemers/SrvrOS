@@ -457,7 +457,7 @@ read-only battery, CPU and dual-fan monitoring. Allow about 15 seconds
 for the first percentage in the menu bar and System → Sensors.
 
 On battery, the menu bar shows power draw while it gathers readings
-for a remaining-time estimate. The Pro11,2 private Wi-Fi Home trial
+for a remaining-time estimate. Pro11,2 private Wi-Fi Home
 starts CPU and graphics idle after 15 seconds without input on battery.
 It requests 1.2 GHz across all eight threads and C7s during idle waits.
 Graphics can idle between frames. The screen stays at the selected
