@@ -3004,7 +3004,8 @@ they differ. The last three counts are each 1 through 5. Given counts
 `A B C D`, compute `n = 25*(B-1) + 5*(C-1) + D-1`. The inventory index
 is `n // 7` and the added mask is `n % 7 + 1`. Mask bits 1, 2 and 4
 mean I/O decode, memory decode and bus mastering. Report the first
-offending index only. A match still stops the trial. A first-wake
+offending index only. On builds without the withdrawal policy a
+match still stops the trial. A first-wake
 refusal or absent comparison retains 2–1–4–4.
 
 Use `tools/air72_power.py BOOT_LOG --s3-entry` with one
@@ -3027,8 +3028,9 @@ the same permissions were new relative to the second park. Recovery
 stopped during planning. The signal cannot identify later grants.
 
 The first firmware return also left I/O decoding active on SMBus.
-Its post-repair command was zero. The second state is unobserved.
-The next trial considers each of the following assignments separately.
+Its post-repair command was zero. The refusal on MEI left the second
+SMBus state unknown for that run. The withdrawal policy checks each
+of the following assignments separately.
 The cached BAR0 values come from the Ubuntu PCI capture on this Air.
 The kernel checks them against its own PCI inventory. The firmware
 words and first parked commands come from the first SrvrOS receipt.
@@ -3065,8 +3067,53 @@ contain verified bits on wake two. Bit `0x40` means MEI and `0x4000`
 means SMBus. A zero bit does not prove a withdrawal. Check both
 receipts and the full Home continuation before accepting this trial.
 
+### Two native S3 wakes in one Home session
+
+On December 31, release `cdbf89dcbb60f039` from `5488ed0dc` completed
+both power-button wakes on AC with the lid open. The operator confirmed
+both returns. The 17 snapshots from session `000663f5233119eb-00`
+extend one another from startup through the clean automatic exit.
+
+| Evidence | Wake one | Wake two |
+| --- | --- | --- |
+| PM1 status / lid status | `0x8100` / 0 | `0x8100` / 0 |
+| Stable pre-reset power / reader | 3 / `0x1263` | 3 / `0x1020340` |
+| xHCI reset waits of 10 ms | 0 | 0 |
+| Verified / repeated withdrawals | `0x4040` / 0 | `0x4040` / `0x4040` |
+| Workspace generation on port 13 | 2 | 4 |
+| Presented frames in Home PID 2 | 5 → 10 | 10 → 14 |
+| Wi-Fi lease after wake | 2 | 3 |
+
+The first receipt saved all 13 PCI root images. Both cached BAR0
+values matched the table above. On wake two the kernel again withdrew
+MEI memory decode and bus mastering and SMBus I/O decode. The
+`repeated` mask confirms both paths ran. The earlier MEI refusal
+alone could not establish the SMBus change.
+
+Before sleep two the reader acknowledgement changed port 14 from
+`0x220340` to `0x340`. Both controller resets completed on the first
+read after the quiet period. This run cannot isolate the effect of
+clearing the reader flags. The retained EC query returned `0x40`
+before field access. Both sampling windows completed 25 fresh checks.
+The panel, input queues, SMC samples and Wi-Fi recovered on each
+wake. All three DHCP leases completed and retired.
+
+To replay an archived session, keep the numbered and unnumbered
+checkpoints together. From the checkout with `SESSION` set to the
+session directory, run
+
+```sh
+python3 tools/air72_power.py --s3-entry "$SESSION/boot.log" \
+    --wake-log "$SESSION/wake.log" --resume-log "$SESSION/exit.log"
+```
+
+Check for 12 progress markers and `'cycles': 2` in the continuation.
+The startup and first receipt alone cannot establish a second wake.
+
 ## Remaining sleep work
 
-The two-cycle path needs physical validation. Ordinary lid closure
-still uses connected idle. Busy audio streams, other removable devices,
-battery operation and S3 lid wake remain open.
+Repeatability across boots and longer sequences remain unmeasured.
+Test real keyboard and trackpad input and audible playback after
+each wake. Ordinary lid closure still uses connected idle. Busy
+audio streams, other removable devices, battery operation and S3
+lid wake remain open.

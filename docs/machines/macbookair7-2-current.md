@@ -5,6 +5,29 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
+**December 31, two S3 wakes passed in one Home session.** On release
+`cdbf89dcbb60f039` from `5488ed0dc`, the operator confirmed both wakes
+in session `000663f5233119eb-00`. The Air ran on AC with the lid open,
+the workspace directly on port 13 and the SD slot empty. Both receipts
+recorded power-button status `0x8100`, lid status zero and zero 10 ms
+reset waits. The [second wake](../air72-sleep.md#two-native-s3-wakes-in-one-home-session)
+repeated both verified PCI withdrawals (`0x4040`). Firmware had enabled
+MEI memory decode and bus mastering and SMBus I/O decode again.
+
+The 17 snapshots form one continuous record. Both sets of six
+checkpoints passed. Home PID 2 advanced from 5 to 10 to 14 frames,
+both panel CRC checks passed and the same task remounted the workspace
+twice. The BCM4360 connected at startup and after each wake. All three
+DHCP leases completed and retired. Home exited cleanly after the
+second reconnect. All 20 hashes, Ubuntu return, the installed release
+and recovery `ae7b5048c0683033` verified against their records.
+
+**Next check.** Repeat the same two-cycle profile to assess consistency
+across boots. The input workers resumed and the audio codec returned,
+but this run exercised neither typing, trackpad motion nor playback.
+Check those interactively before extending the claim. Ordinary lid
+closure still uses connected idle. Battery S3 and lid wake remain open.
+
 **December 31 retained MEI permission change.** Release
 `fb7cc545a8ad6387` from `9611c5836` saved session `000663f4d352634e-00`.
 Wake one recorded power 3, reader `0x1263`, zero reset waits and
@@ -18,14 +41,10 @@ mastering were new relative to park. No second receipt or exit was
 saved. All 12 hashes, Ubuntu return and recovery `ae7b5048c0683033`
 verified.
 
-**Next experiment.** [Repeat the verified withdrawal](../air72-sleep.md#repeated-firmware-permission-withdrawal)
-only for the exact MEI and SMBus assignments successfully disabled
-on wake one. SMBus had I/O decode enabled on the first firmware
-return. Its second state remains unknown. Keep both controllers
-disabled, preserve DMA reservations and require all normal readbacks.
-Keep the reader policy and desktop pins fixed. Require both receipts,
-fresh frames in the same Home on both wakes, three Wi-Fi connections
-and clean exit.
+This signal identified only the first refusal. The subsequent
+[withdrawal trial](../air72-sleep.md#repeated-firmware-permission-withdrawal)
+checked MEI and SMBus independently with the reader policy and
+desktop pins unchanged.
 
 **December 31 second controller reset completed.** On release
 `7d0677361c610acd` from `1a758e93f`, session `000663f484686974-00`
@@ -127,8 +146,9 @@ passed host replay with the Air tables, all 256 EC replies, loss of
 AC, a power button event, a vanished request, repeated SCI, stale output
 and timeout. The receipt tests require a single passive reply and 25
 fresh samples. Desktop, power, USB, Wi-Fi and 447 boot tests passed.
-Generic Q35 suspended and resumed in one boot. The Air reached the
-second wake, but no saved log shows whether it needed the query.
+Generic Q35 suspended and resumed in one boot. Those Air attempts
+lacked a second receipt. The December 31 two-wake run later recorded
+the early query and reply `0x40`.
 
 **December 29 wake-source diagnostics.** Repeat the attended revision 47
 trial on the December 26 integration baseline (`7a0b472bf`, Apps
@@ -232,11 +252,9 @@ The second wake-source check refused sleep before the timer and wake
 vector steps. The [USB rollback](../air72-sleep.md#revision-47-handles-a-rejected-second-sleep)
 restored the workspace and saved the exit log. Ubuntu restarted.
 
-The EC reported `0x20` at rearm and at the start of event setup. On
-resumption, identify the exact failed source check and whether that
-notification persisted into the first idle check. Keep the existing
-wake-source guards. Two physical wakes remain unverified. Ordinary
-lid closure still uses connected idle.
+The EC reported `0x20` at rearm and at the start of event setup.
+That run could not identify the failed source check or establish
+whether the notification persisted into the first idle check.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
