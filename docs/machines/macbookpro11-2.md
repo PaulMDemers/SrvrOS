@@ -63,12 +63,22 @@ confirmed Wi-Fi remained connected, brightness returned on AC and
 Text dragged smoothly. Home synced and released, all 633 prior USB
 files were intact and installed recovery matched its archive.
 
-**Next check.** Reuse the installed image and collect a fresh session.
-After the initial gateway check, use Settings to disconnect the saved
-network for one battery interval and reconnect on AC. Verify the
-absence of net-wifi turns during idle and check for a second successful
-association. This isolates the cost of a live connection. A disconnected
-adapter can still draw power.
+**Second connected sample.** The attempted disconnected test reused
+`51304cc4c2ea3073`. The RAM guide still described the connected test.
+The verified 103.607 s interval contained 6,335 net-wifi turns, one
+association for the whole session and no rejoin. Keep it as a second
+connected reference. CPU0 was active 6.09%, the package measured
+5.90 W with 0% C3, and the battery measured 19.93 W before dimming
+and 17.85 W afterwards. All 637 prior files and recovery verified.
+
+**Next comparison.** In an attended Pro11,2-only RAM trial, use the
+desktop Wi-Fi control requests to disconnect the saved row on unplug
+after a successful gateway check. Return to the same saved row on AC,
+then check the gateway again. Bound this to one attempt per trial boot
+and limit the disconnected duration. Scope is deskd, its trial helper
+and a host fixture. No driver, profile, key or ordinary Home policy
+changes. Check the actual guide and exact VM pair, network worker
+absence during idle, power windows, reconnection and exit on Ubuntu.
 
 ### CPU0 activity during battery idle · 31 December 2026
 
