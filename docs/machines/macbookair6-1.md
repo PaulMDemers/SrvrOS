@@ -3,7 +3,7 @@
 ## GCC 14.4 from TinyCC
 
 December 30, 2026. Testing a C-only entry to the native compiler bootstrap
-on SrvrOS `86d0f7ec2` with the Ports bridge at `541632c`. Scope covers GNU compiler
+on SrvrOS `86d0f7ec2` with the Ports bridge at `328a539`. Scope covers GNU compiler
 recipes in SrvrPorts, live SDK assembly, and the empty-volume VM test.
 The first checkpoint is building a C++11 compiler from TinyCC through
 the existing GCC 4.2.4 port. No hardware changes are planned.
