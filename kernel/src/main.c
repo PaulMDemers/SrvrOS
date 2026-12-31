@@ -4180,7 +4180,7 @@ void kmain(void) {
     }
     if (installed == INSTALLED_ROOT_SELECTED) {
         bool mounted = fs_mount_block(fs_driver_named(installed_driver), "/fat", installed_volume,
-            authenticated_boot ? FS_AUTHENTICATED : FS_CLEAN);
+            authenticated_boot ? FS_INSTALLED_AUTH : FS_INSTALLED);
         if (!mounted) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";

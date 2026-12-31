@@ -3,6 +3,36 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Identity-bound exFAT root recovery
+
+2026-12-30. Based on OS `1e25acabb`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. On
+`device/macbookair7-1/exfat-root-replay`, the selected exFAT system
+partition can [roll back an interrupted update](../disk-installation.md#automatic-recovery-at-boot)
+before init. The host tests verified retry after a torn rollback with
+both metadata policies. The sign-in policy refused a missing sidecar
+without writes. Generic clean and authenticated mounts still refused
+replay. Metadata restore, installed-root admission, exFAT undo and replay,
+ext2, ext3 and ext4 host checks passed.
+
+The QEMU TCG run `build/review/installed-ext4/proof-bcohohs5` passed
+publication and both desktop boots. Wrong identity and corrupt log copies
+halted before init with both disk hashes unchanged. After reversing disk
+order, the guest restored the interrupted file before mounting `ahci1p2`.
+The neighbour, saved document, preferences and writable workspace survived.
+Both offline allocation checks passed. The default ext4 TCG run
+`build/review/installed-ext4/proof-pp68x0v5` passed two desktop boots,
+five refusal cases including a dirty journal, enrollment, sign-in and
+reboot. All tests used disposable images.
+
+An early KVM attempt stalled in firmware. In an earlier TCG fixture,
+adding files offline to the root after assigning workspace identities
+led to a read-only `/work` on reboot. A clean control reproduced this
+without a journal rollback (`build/provision/control-qm1tcfoj`).
+The passing fixture creates both files before the first boot and only
+interrupts a replacement between boots. Investigate the independent
+offline addition case before relying on that workflow.
+
 ## Persistent exFAT provisioning and journal I/O
 
 2026-12-30. Based on OS `f036b600e`, Apps `ad5f2b9`, UI

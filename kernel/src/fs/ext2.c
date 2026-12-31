@@ -945,6 +945,9 @@ static bool mount_ext3(const char *path,struct block_device *d,enum fs_admission
     return mount_classic(path,d,policy,SRV_MOUNT_EXT3);
 }
 static bool mount_ext4(const char *path,struct block_device *d,enum fs_admission policy) {
+    /* Keep the ext4 journal and orphan checks mandatory for installed roots. */
+    if(policy==FS_INSTALLED)policy=FS_CLEAN;
+    if(policy==FS_INSTALLED_AUTH)policy=FS_AUTHENTICATED;
     return mount_classic(path,d,policy,SRV_MOUNT_EXT4);
 }
 static bool unmount_classic(const char *path) {

@@ -186,6 +186,47 @@ def permissions(driver, root):
     print('exfat-replay: PASS permissions rollback, subsequent replacement and mountpoint refusal')
 
 
+def installed_root(driver, root):
+    source, image = root/'root-template', root/'root-partition'
+    source.write_bytes(empty_image(4 << 20).data)
+    transform('provision', source, image, driver, mountpoint='/fat', large=True)
+
+    def refused(mode):
+        before = image.read_bytes()
+        assert 'REFUSED writes=0 flushes=0' in run(driver, image, mode, status=1)
+        assert image.read_bytes() == before
+
+    # No preexisting sidecar. A sign-in boot must reject the old view even
+    # if the interrupted write would have populated the missing sidecar.
+    empty = image.read_bytes()
+    run(driver, image, 'desktop-append-seed', 0, 0, 0, 3, status=78)
+    refused('root-auth')
+    run(driver, image, 'root-replay')
+    assert image.read_bytes() == empty
+
+    run(driver, image, 'desktop-append-seed')
+    old = image.read_bytes()
+    assert b'/fat/keep.txt' in old
+    run(driver, image, 'desktop-append-changed', 0, 0, 0, 3, status=78)
+    dirty = image.read_bytes()
+    assert dirty[106] == 2
+    for mode in ('root-clean-check', 'root-auth-check'):
+        refused(mode)
+    for mode in ('root-replay', 'root-auth'):
+        for pos in (START+12, START+SECTOR+8, 12*SECTOR):
+            damaged = bytearray(dirty)
+            damaged[pos] ^= 1
+            image.write_bytes(damaged)
+            refused(mode)
+        image.write_bytes(dirty)
+        run(driver, image, mode, 0, 0, 0, 0, 1, status=79)
+        assert image.read_bytes()[106] == 2
+        run(driver, image, mode)
+        assert image.read_bytes() == old
+        assert 'PASS writes=0 flushes=0' in run(driver, image, mode)
+    print('exfat-replay: PASS selected root, sign-in metadata, strict inspection and interrupted replay')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--driver', required=True, type=Path)
@@ -196,5 +237,6 @@ if __name__ == '__main__':
         root = Path(directory)
         replay_faults(driver, root)
         permissions(driver, root)
+        installed_root(driver, root)
         for shift in (9, 12):
             persistent(driver, args.stack.resolve(), root, shift)

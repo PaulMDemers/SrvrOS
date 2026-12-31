@@ -31,7 +31,11 @@ struct fs_info {
  * inode numbers for generated nodes on the private boot RAM copy. */
 enum fs_admission {
     FS_NORMAL, FS_BOOT_IMAGE, FS_CLEAN, FS_AUTHENTICATED, FS_REMOVABLE,
-    FS_VOLATILE_BOOT, FS_REQUIRE_WRITE
+    FS_VOLATILE_BOOT, FS_REQUIRE_WRITE,
+    /* Only after installed_root_select has validated every GPT and selected
+     * a unique system partition. May restore a verified exFAT undo log before
+     * publishing /fat. Ordinary clean and authenticated mounts never replay. */
+    FS_INSTALLED, FS_INSTALLED_AUTH
 };
 
 /* Driver descriptors are immutable for the life of the kernel. Probing is

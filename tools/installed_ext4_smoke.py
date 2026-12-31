@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import uuid
 
+import exfat_undo
+from exfat_test_image import ExfatFixture
 import installation_image as install
 import installed_disk_smoke as proof
 import installed_root_smoke as legacy
@@ -13,6 +15,59 @@ import local_signin_smoke as signin
 import source_provenance
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def interrupt_root(target, work, out, args, record):
+    """Create the cut between desktop boots using the actual journal writer."""
+    _, (offset, size) = proof.partitions(target)
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        volume = Path(tmp) / 'system.exfat'
+        volume.write_bytes(proof.data_image(target, offset, size))
+        before = ExfatFixture(volume.read_bytes()).read('keep.txt')
+        cut = subprocess.run([exfat_undo.DRIVER, volume, 'desktop-append-changed', '0', '0', '0', '3'])
+        dirty = ExfatFixture(volume.read_bytes())
+        if (cut.returncode != 78 or dirty.data[106] != 2 or len(dirty.data) != size or
+                dirty.read('keep.txt') == before):
+            raise RuntimeError('expected interrupted replacement on journaled system partition')
+        with target.open('r+b') as stream:
+            stream.seek(offset)
+            if stream.write(dirty.data) != size:
+                raise RuntimeError('short system partition write')
+        del dirty
+    for name, reason in (('wrong-root', 'missing'), ('corrupt-log', 'filesystem-recovery')):
+        directory = out / name
+        directory.mkdir()
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            candidate = Path(tmp) / 'target.img'
+            legacy.clone(target, candidate)
+            if name == 'wrong-root':
+                other = uuid.uuid4().bytes_le
+                legacy.edit_gpt(candidate, lambda table: legacy.set_part(table, 16, other))
+            else:
+                with candidate.open('r+b') as stream:
+                    stream.seek(offset + exfat_undo.START)
+                    stream.write(b'!')
+            hashes = [install.digest(p) for p in (candidate, work)]
+            proof.boot(candidate, directory, name, args, other_disk=work, reverse=True,
+                       recovery_reason=reason)
+            if hashes != [install.digest(p) for p in (candidate, work)]:
+                raise RuntimeError(f'{name} recovery modified a disk')
+            record(name)
+    return before
+
+
+def verify_replay(out, before):
+    serial = (out / 'serial-2.log').read_bytes()
+    rollback = b'exfat: rolled back interrupted update on /fat'
+    mounted = b'exfat: mounted /fat from ahci1p2 '
+    if serial.count(rollback) != 1 or not (serial.index(rollback) < serial.index(mounted) <
+                                          serial.index(b'installed-root: selected device=ahci1p2')):
+        raise RuntimeError('expected one rollback before root mount and selection')
+    volume = out / 'data-2.exfat'
+    fs = ExfatFixture(volume.read_bytes())
+    if fs.data[106] or fs.read('keep.txt') != before or fs.read('anchor.txt') != b'unchanged':
+        raise RuntimeError('interrupted update was not restored cleanly')
+    exfat_undo.validate(volume, exfat_undo.DRIVER, '/fat')
 
 
 def verify_ext4(target, out, number):
@@ -79,7 +134,10 @@ def main():
     parser.add_argument('--accel', choices=('tcg', 'kvm'), default='tcg')
     parser.add_argument('--boot-wait', type=int, default=120)
     parser.add_argument('--legacy', action='store_true', help='repeat desktop boots with an explicit exFAT root')
+    parser.add_argument('--replay', action='store_true', help='interrupt an exFAT update between boots (requires --legacy)')
     args = parser.parse_args()
+    if args.replay and not args.legacy:
+        parser.error('--replay requires --legacy')
     if Path.cwd() != ROOT or any(not Path(p).is_file() or ',' in p for p in (args.ovmf, args.ovmf_vars)):
         parser.error('run from the repository root with regular OVMF files')
     base = ROOT / 'build/review/installed-ext4'
@@ -100,6 +158,13 @@ def main():
         options = {}
         if name == 'workspace' or args.legacy:
             options = dict(exfat=ROOT / 'build/srvros.exfat', identity_bound=True)
+        if args.replay and name == 'target':
+            # Establish both files before the first boot assigns /work inode
+            # numbers. Only the interrupted replacement belongs between boots.
+            template = out / 'template.exfat'
+            legacy.clone(options['exfat'], template)
+            subprocess.run([exfat_undo.DRIVER, template, 'desktop-append-seed'], check=True)
+            options['exfat'] = template
         install.prepare(stage, ROOT / 'build/kernel/srvros.elf', ROOT / 'build/limine-binary/BOOTX64.EFI',
                         init=ROOT / 'build/userspace/init.elf', **options)
         receipt[name] = install.apply(stage)
@@ -115,6 +180,8 @@ def main():
     work_protected = proof.outside_data(work, *work_range)
     prefs = None
     for number, reverse, selected in ((1, False, 'ahci0p2'), (2, True, 'ahci1p2')):
+        if args.replay and number == 2:
+            before = interrupt_root(target, work, out, args, record)
         proof.boot(target, out, number, args, other_disk=work, reverse=reverse,
                    expected_device=selected, require_identity=True, canonical_paths=True, root_fs=fs)
         saved = (legacy.verify_saved if args.legacy else verify_ext4)(target, out, number)
@@ -124,6 +191,9 @@ def main():
         if (proof.outside_data(target, offset, size) != protected or
                 proof.outside_data(work, *work_range) != work_protected):
             raise RuntimeError('boot or partition table changed')
+        if args.replay and number == 2:
+            verify_replay(out, before)
+            record('installed-root-replay')
         record(f'desktop-boot-{number}-{selected}')
 
     if not args.legacy:

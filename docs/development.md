@@ -143,8 +143,16 @@ log, overlays the old bytes for the directory scan, checks allocations
 and validates the metadata sidecar before writing. Restoring the old
 sectors uses the same flush, clean and erase sequence as committing.
 A crash before clean publication leaves the log available for another
-attempt. Clean-only, authenticated, read-only and removable mounts
-refuse dirty journaled volumes. No format conversion happens on mount.
+attempt. Generic clean-only, authenticated, read-only and removable
+mounts refuse dirty journaled volumes. No format conversion happens on
+mount.
+
+After a unique GPT system partition has been selected, the boot path
+uses `FS_INSTALLED` or `FS_INSTALLED_AUTH` at `/fat`. Only a direct
+partition view is eligible. Both [installed exFAT policies](disk-installation.md#automatic-recovery-at-boot)
+validate the old metadata before rollback. The authenticated policy
+requires a complete sidecar. Ext4 uses its existing clean admission for
+both policies. A failed mount never falls back to normal admission.
 
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.

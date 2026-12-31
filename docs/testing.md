@@ -2049,8 +2049,9 @@ SrvrOS validates the log and reconstructed filesystem before restoring
 the pre-update bytes. It refuses the mount on validation or I/O failure.
 The device must support writes and durable flushes. The filesystem
 sector must be a multiple of the device block size (at least 512 bytes).
-Installed-root clean and authenticated checks, removable mounts and
-diagnostic inspection never replay the journal.
+Generic clean and authenticated checks, removable mounts and diagnostic
+inspection never replay the journal. The selected [installed exFAT root](disk-installation.md#automatic-recovery-at-boot)
+can replay after validating its previous allocation graph and metadata.
 
 To recover offline, use the original guest mountpoint for validation.
 The tool detects both log sizes automatically.
@@ -2087,6 +2088,9 @@ Check both source hashes, the larger partition, reuse of both existing
 formats, publication recovery, profile inspection and refusal of dirty
 or conflicting templates. Use `installed_ext4_smoke.py --legacy` with the
 documented firmware options for two desktop boots with an exFAT root.
+Add `--replay` to interrupt a replacement after the first boot, check
+refusal on a wrong identity and on log damage, then reverse disk order
+and verify rollback before startup, file contents and offline admission.
 
 The replay tests count host write calls and bytes on 512-byte and 4 KiB
 devices. They check that unchanged padding is absent, combined writes
