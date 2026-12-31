@@ -4,6 +4,16 @@
 #include <assert.h>
 static int started,poll_result,spawn_fail,launched,child_mode,close_calls,retire_polls;static unsigned launch_app;static char launch_path[160],child_root[160],child_query[96];
 static struct { struct desk_search_header header;struct desk_search_entry entries[3]; } payload;
+static unsigned changed_device;
+long srv_stat(const char *path,struct srv_stat *st) {
+    for(unsigned i=0;i<payload.header.count;i++) {
+        const struct desk_search_entry *e=&payload.entries[i];
+        if(strcmp(e->path,path)) continue;
+        *st=(struct srv_stat){.device=e->device+changed_device,.inode=e->inode,.size=e->size,.mtime=e->modified,.type=e->directory};
+        return 0;
+    }
+    return -1;
+}
 long srv_ticks(void) { return 42; }
 long srv_sleep_ticks(uint64_t ticks) { assert(ticks==1);return 0; }
 void srv_puts(const char *s) { (void)s; }
@@ -19,9 +29,9 @@ int desk_command_job_poll(struct desk_command_job *j,uint64_t now) { (void)now;i
 static void set(struct desk_text_buffer *t,const char *s) { assert(desk_text_buffer_set(t,s,strlen(s))>=0); }
 static void finish(void) {
     payload.header=(struct desk_search_header){DESK_SEARCH_MAGIC,DESK_SEARCH_VERSION,3,0,10,3,0};
-    payload.entries[0]=(struct desk_search_entry){.path="/fat/home/z-report.txt",.inode=10,.size=30};
-    payload.entries[1]=(struct desk_search_entry){.path="/fat/home/a-report.png",.inode=11,.size=10};
-    payload.entries[2]=(struct desk_search_entry){.path="/fat/home/reports",.inode=12,.directory=1};
+    payload.entries[0]=(struct desk_search_entry){.path="/fat/home/z-report.txt",.device=12,.inode=10,.size=30};
+    payload.entries[1]=(struct desk_search_entry){.path="/fat/home/a-report.png",.device=12,.inode=11,.size=10};
+    payload.entries[2]=(struct desk_search_entry){.path="/fat/home/reports",.device=12,.inode=12,.directory=1};
     poll_result=1;poll_job();poll_result=0;
 }
 int main(void) {
@@ -32,6 +42,7 @@ int main(void) {
     set(&app.query_text,"newer");set(&app.root_text,"/elsewhere");run();assert(started==1 && !strcmp(child_query,"report") && !strcmp(child_root,"/fat/home"));
     action((struct desk_action){FIND_FILES,DESK_WIDGET_ACTIVATED});assert(desk_tabs_selected(&app.tabs)==FIND_ALL);
     finish();assert(app.header.count==3 && app.table.body.selected==0 && selected()->directory && strstr(app.status,"report") && app.table.body.focused);
+    changed_device=1;open_result(0);open_result(1);assert(!launched && strstr(app.status,"changed"));changed_device=0;
     open_result(0);assert(launched==1 && launch_app==DESK_APP_FILES && !strcmp(launch_path,"/fat/home/reports"));
     desk_list_select(&app.table.body,1);assert(!strcmp(selected()->path,"/fat/home/a-report.png"));open_result(0);assert(launch_app==DESK_APP_PREVIEW);
     open_result(1);assert(launch_app==DESK_APP_FILES && !strcmp(launch_path,"/fat/home"));
@@ -65,7 +76,7 @@ int main(void) {
     action((struct desk_action){FIND_NAME,DESK_WIDGET_ACTIVATED});assert(desk_tabs_selected(&app.mode_tabs)==FIND_CONTENTS);
     set(&app.query_text,"edited");set(&app.root_text,"/elsewhere");
     payload.header=(struct desk_search_header){DESK_SEARCH_MAGIC,DESK_SEARCH_CONTENT_VERSION,1,DESK_SEARCH_BYTE_LIMIT,10,1,3};
-    payload.entries[0]=(struct desk_search_entry){.path="/fat/home/unrelated.txt",.inode=10,.size=30};
+    payload.entries[0]=(struct desk_search_entry){.path="/fat/home/unrelated.txt",.device=12,.inode=10,.size=30};
     poll_result=1;poll_job();poll_result=0;
     assert(app.header.count==1 && !strcmp(selected()->path,"/fat/home/unrelated.txt") && strstr(app.status,"Partial") && strstr(app.status,"3 skipped") && strstr(app.status,"needle/inside"));
     set(&app.query_text,"needle");set(&app.root_text,"/fat/home");run();

@@ -75,7 +75,7 @@ static unsigned import_wallpaper(const char *home,void *data,size_t size,uint32_
 }
 
 static unsigned change_wallpaper(const struct desk_image_request *q) {
-    if(!srv_profile_home_valid(q->path) || !desk_wallpaper_is_custom(q->wallpaper) || !q->file.inode ||
+    if(!srv_profile_home_valid(q->path) || !desk_wallpaper_is_custom(q->wallpaper) || !q->file.device || !q->file.inode ||
        !q->file.size || q->file.size>SRV_IMAGE_MAX_FILE) return DESK_IMAGE_INVALID;
     int folder=open_gallery(q->path,0);
     if(folder<0) return errno==ENOENT?DESK_IMAGE_NOT_FOUND:DESK_IMAGE_IO;
@@ -85,7 +85,7 @@ static unsigned change_wallpaper(const struct desk_image_request *q) {
         struct stat st;
         char name[DESK_WALLPAPER_FILENAME];desk_wallpaper_filename(name,q->wallpaper);
         if(fstatat(folder,name,&st,AT_SYMLINK_NOFOLLOW)) result=errno==ENOENT?DESK_IMAGE_NOT_FOUND:DESK_IMAGE_IO;
-        else if(!S_ISREG(st.st_mode) || st.st_ino!=q->file.inode || (uint64_t)st.st_size!=q->file.size ||
+        else if(!S_ISREG(st.st_mode) || st.st_dev!=q->file.device || st.st_ino!=q->file.inode || (uint64_t)st.st_size!=q->file.size ||
                 (uint64_t)st.st_mtime!=q->file.modified) result=DESK_IMAGE_WALLPAPER_CHANGED;
         else if(q->operation==DESK_IMAGE_CHECK_WALLPAPER) result=DESK_IMAGE_OK;
         else if(!unlinkat(folder,name,0)) result=DESK_IMAGE_OK;
@@ -112,13 +112,20 @@ static unsigned load(const char *home,const struct desk_image_request *request,u
     if(stat(path,&st)) return errno==ENOENT?DESK_IMAGE_NOT_FOUND:DESK_IMAGE_IO;
     if(!S_ISREG(st.st_mode) || st.st_size<=0) return DESK_IMAGE_FORMAT;
     if((uint64_t)st.st_size>SRV_IMAGE_MAX_FILE) return DESK_IMAGE_LIMIT;
+    if((request->file.device || request->file.inode) &&
+       (st.st_dev!=request->file.device || st.st_ino!=request->file.inode)) return DESK_IMAGE_IO;
+    struct stat original=st;
     int fd=open(path,O_RDONLY);if(fd<0) return DESK_IMAGE_IO;
     if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<=0 || (uint64_t)st.st_size>SRV_IMAGE_MAX_FILE) {
         close(fd);return DESK_IMAGE_LIMIT;
     }
+    if(st.st_dev!=original.st_dev || st.st_ino!=original.st_ino) { close(fd);return DESK_IMAGE_IO; }
     size_t size=(size_t)st.st_size;unsigned char *data=mmap(NULL,size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(data==MAP_FAILED) { close(fd);return DESK_IMAGE_MEMORY; }
-    int failed=transfer(fd,data,size,0);if(close(fd)) failed=1;
+    struct stat after;
+    int failed=transfer(fd,data,size,0) || fstat(fd,&after) || after.st_dev!=st.st_dev ||
+        after.st_ino!=st.st_ino || after.st_size!=st.st_size || after.st_mtime!=st.st_mtime;
+    if(close(fd) || stat(path,&after) || after.st_dev!=st.st_dev || after.st_ino!=st.st_ino)failed=1;
     unsigned result=failed?DESK_IMAGE_IO:image_decode(data,size,pixels,&response->width,&response->height);
     if(result) {
         char message[256];int n=snprintf(message,sizeof(message),"imageworker: status=%u bytes=%zu reason=%s\n",result,size,failed?"read":image_decode_reason());
@@ -128,7 +135,7 @@ static unsigned load(const char *home,const struct desk_image_request *request,u
         result=import_wallpaper(home,data,size,&response->wallpaper,&st);
     munmap(data,size);
     if(!result && request->operation!=DESK_IMAGE_DECODE) {
-        response->file=(struct desk_wallpaper_file){st.st_ino,st.st_size,st.st_mtime};
+        response->file=(struct desk_wallpaper_file){st.st_ino,st.st_size,st.st_mtime,st.st_dev};
         thumbnail(*pixels,&response->width,&response->height);
     }
     return result;

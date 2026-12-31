@@ -6,15 +6,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
-static unsigned verify(const char *path,const unsigned char *data,size_t length,capture_progress_fn progress,void *context,unsigned phase) {
+static unsigned verify(const char *path,const struct stat *owned,const unsigned char *data,size_t length,capture_progress_fn progress,void *context,unsigned phase) {
     if(progress)progress(context,phase,0);
     struct stat st;
-    if(stat(path,&st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_size!=length)return DESK_CAPTURE_IO;
+    if(stat(path,&st) || st.st_dev!=owned->st_dev || st.st_ino!=owned->st_ino || !S_ISREG(st.st_mode) || (uint64_t)st.st_size!=length)return DESK_CAPTURE_IO;
     /* Ordinary reopen/read can reuse a live shared RAM buffer. This operation
      * instead owns a fresh VFS media snapshot through complete comparison and
      * release, without changing any ordinary reader's shared-file semantics. */
     struct srv_file_verify_request request={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(request),
-        .path=path,.data=data,.length=length,.expected_inode=st.st_ino,.expected_mtime=st.st_mtime};
+        .path=path,.data=data,.length=length,.expected_device=st.st_dev,.expected_inode=st.st_ino,.expected_mtime=st.st_mtime};
     if(srv_file_verify(&request))return DESK_CAPTURE_IO;
     if(progress)progress(context,phase,length);
     return DESK_CAPTURE_OK;
@@ -51,28 +51,38 @@ unsigned capture_save_progress(const char *path,const unsigned char *data,size_t
     }
     if(progress)progress(context,CAPTURE_FSYNC,offset);
     if(!result && fsync(fd)) result=DESK_CAPTURE_IO;
+    struct stat owned;
+    int have_identity=!fstat(fd,&owned) && owned.st_dev && owned.st_ino;
+    if(!have_identity)result=DESK_CAPTURE_IO;
     if(close(fd)) result=DESK_CAPTURE_IO;
     if(progress)progress(context,CAPTURE_TEMP_SYNC,offset);
-    if(!result && (srv_sync() || verify(temporary,data,length,progress,context,CAPTURE_TEMP_VERIFY))) result=DESK_CAPTURE_IO;
+    if(!result && (srv_sync() || verify(temporary,&owned,data,length,progress,context,CAPTURE_TEMP_VERIFY))) result=DESK_CAPTURE_IO;
     if(!result) {
         if(progress)progress(context,CAPTURE_RENAME,length);
-        if(stat(temporary,&st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_size!=length) result=DESK_CAPTURE_IO;
+        if(stat(temporary,&st) || st.st_dev!=owned.st_dev || st.st_ino!=owned.st_ino || !S_ISREG(st.st_mode) || (uint64_t)st.st_size!=length) result=DESK_CAPTURE_IO;
         else {
             struct srv_file_change change={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(change),.operation=SRV_FILE_RENAME,
-                .expected_inode=st.st_ino,.expected_size=st.st_size,.expected_mtime=st.st_mtime,.path=temporary,.destination=path};
+                .expected_device=st.st_dev,.expected_inode=st.st_ino,.expected_size=st.st_size,.expected_mtime=st.st_mtime,.path=temporary,.destination=path};
             long moved=srv_file_change(&change);
             if(moved==SRV_FILE_EXISTS) result=DESK_CAPTURE_EXISTS;
             else if(moved) result=DESK_CAPTURE_IO;
             else {
+                have_identity=0;
                 if(progress)progress(context,CAPTURE_FINAL_SYNC,length);
-                if(srv_sync() || verify(path,data,length,progress,context,CAPTURE_FINAL_VERIFY))result=DESK_CAPTURE_IO;
+                if(srv_sync() || verify(path,&owned,data,length,progress,context,CAPTURE_FINAL_VERIFY))result=DESK_CAPTURE_IO;
             }
         }
     }
     /* Only our exclusive temporary name is eligible for cleanup; the destination
      * may exist after an uncertain sync and must be left available for inspection. */
     if(progress)progress(context,CAPTURE_CLEANUP,length);
-    if(result) unlink(temporary);
+    if(result && have_identity && !stat(temporary,&st) &&
+       st.st_dev==owned.st_dev && st.st_ino==owned.st_ino) {
+        struct srv_file_change cleanup={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(cleanup),
+            .operation=SRV_FILE_UNLINK,.path=temporary,.expected_device=owned.st_dev,.expected_inode=owned.st_ino,
+            .expected_size=st.st_size,.expected_mtime=st.st_mtime};
+        (void)srv_file_change(&cleanup);
+    }
     return result;
 }
 

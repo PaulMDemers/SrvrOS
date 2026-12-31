@@ -73,7 +73,7 @@ long srv_write(int fd,const void *data,size_t bytes) {
         assert(admitted_count<256);admitted[admitted_count++]=r.id;
         const void *reply=r.operation==DESK_FILE_READ?r.path:NULL;
         unsigned length=r.operation==DESK_FILE_READ?strlen(r.path):0;
-        struct desk_file_response response={.magic=DESK_FILE_MAGIC,.id=r.id+(bad_response?1:0),.length=length,.crc=desk_file_crc(reply,length)};
+        struct desk_file_response response={.magic=DESK_FILE_MAGIC,.identity={5,9},.id=r.id+(bad_response?1:0),.length=length,.crc=desk_file_crc(reply,length)};
         const struct desk_file_type type = {"image/png"};
         if (r.operation == DESK_FILE_IDENTIFY) {
             response.count = 1;

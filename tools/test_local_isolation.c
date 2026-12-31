@@ -67,7 +67,7 @@ static int copy_checks(int setup) {
         mode_t previous=umask(0077);
         struct srv_file_change q={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(q),
             .operation=SRV_FILE_DUPLICATE,.path=src,.destination=A "/duplicate",
-            .expected_inode=original.inode,.expected_size=original.size,.expected_mtime=original.mtime};
+            .expected_device=original.device,.expected_inode=original.inode,.expected_size=original.size,.expected_mtime=original.mtime};
         CHECK(srv_file_change(&q)==0);
         CHECK(run_command("/fat/bin/cp","--",src,A "/plain",0)==0);
         CHECK(run_command("/fat/bin/cp","-p",src,A "/denied",1)==0);

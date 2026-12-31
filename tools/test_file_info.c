@@ -10,15 +10,15 @@ int desk_file_job_start(struct desk_file_job *job,unsigned operation,const char 
 }
 static void ready(unsigned status) {
     t.job.busy=0;t.job.response.status=status;t.job.response.length=status?0:sizeof(struct desk_file_info);
-    struct desk_file_info info={.inode=77,.size=UINT64_C(123456789012),.modified=1792326896,.kind=DESK_FILE_KIND_FILE,.permissions=0644};memcpy(t.job.incoming,&info,sizeof(info));
+    struct desk_file_info info={.device=12,.inode=77,.size=UINT64_C(123456789012),.modified=1792326896,.kind=DESK_FILE_KIND_FILE,.permissions=0644};memcpy(t.job.incoming,&info,sizeof(info));
     tool_files_info_finish(&t,1);
 }
 int main(void) {
     t.role=DESK_APP_FILES;t.window.width=720;t.window.height=480;t.window.focused=1;t.window.server=42;t.body_size=16;t.worker_ready=1;
     desk_ui_init(&t.ui);desk_table_init(&t.table);desk_ui_add(&t.ui,TOOL_LIST,DESK_CONTROL_TABLE,&t.table,NULL);desk_ui_window_focus(&t.ui,1);
-    desk_clipboard_init(&t.clip,t.clipboard);strcpy(t.saved_path,"/fat");t.file_count=1;t.table.body.selected=0;strcpy(t.entries[0].name,"test.txt");t.entries[0].inode=77;
+    desk_clipboard_init(&t.clip,t.clipboard);strcpy(t.saved_path,"/fat");t.file_count=1;t.table.body.selected=0;strcpy(t.entries[0].name,"test.txt");t.entries[0].device=12;t.entries[0].inode=77;
     tool_files_info_open(&t);assert(t.info_mode==1 && !t.info_ready && !t.ui.active && t.job.busy && t.job.request.operation==DESK_FILE_STAT);
-    assert(!strcmp(t.info_path,"/fat/test.txt") && ((struct desk_file_probe *)t.job.outgoing)->inode==77);
+    assert(!strcmp(t.info_path,"/fat/test.txt") && ((struct desk_file_probe *)t.job.outgoing)->device==12 && ((struct desk_file_probe *)t.job.outgoing)->inode==77);
     ready(0);assert(t.info_mode==2 && t.info_ready && t.properties.enabled && t.properties.focused && t.properties.count==5);
     assert(!strcmp(t.properties.fields[2].value,"123456789012 bytes"));
     tool_files_info_action(&t,(struct desk_action){INFO_DETAILS,DESK_WIDGET_ACTIVATED});assert(t.clip.mode && strstr(t.clipboard,"Name: test.txt\nKind: File\nSize: 123456789012 bytes\nLocation: /fat/test.txt\n"));t.clip.mode=0;

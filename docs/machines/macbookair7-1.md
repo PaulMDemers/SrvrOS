@@ -3,6 +3,40 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Desktop file identity
+
+2026-12-30 to 2026-12-31. Guest checks used the file identity changes
+over OS `1e15e25987f`, Apps `ad5f2b90788` and UI `7ddcbd3e60e`
+with ports `5e4a4205183`. The desktop host suite and file-operation
+checks passed again on OS baseline `6b06883623e` with the exact trees
+merged in Apps `a530811d6ac` and UI `85cc018b36d`.
+The desktop uses device and inode together in listings, chooser
+snapshots, search results, properties, saved documents, preferences
+and wallpaper jobs. Kernel changes guard file publication, mutation,
+temporary cleanup and media verification. Runtime identities are never
+persisted as mount identifiers.
+
+The desktop host suite and 34 standalone SrvrUI core tests passed.
+Host checks covered device-only changes with identical inode numbers,
+alias selection, stale worker replies, byte-identical temporary name
+replacement, guarded mutations, old directory record packing,
+reserved append, file verification and the profile request adapter.
+
+QEMU on disposable disks passed desktop application saves and
+preferences, content search, and two-window Files transfers. The
+transfer harness now waits for the original window to regain focus
+after canceling a picker. Both search and transfer passed guest fsck
+and offline allocation checks. The capture media test exposed a busy
+temporary file with an open reader. With guarded unlink, all seven
+media cases passed, including retained readers and corruption. Rebuilt
+the live ISO and installation image and passed the QEMU screenshot
+workflow, including exact pixel and stored BMP checks and Preview.
+The installed ext4 system and exFAT workspace passed QEMU boots in
+both disk orders, with offline checks of the document and preferences.
+The wrong type, ID, format, dirty journal and bad checksum refusals
+passed, along with console enrollment and sign-in. All disks were
+disposable. No physical boot was attempted.
+
 ## Per-volume inode identity
 
 2026-12-30. Based on OS `86d0f7ec2`, Apps `ad5f2b9`, UI
