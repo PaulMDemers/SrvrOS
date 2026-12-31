@@ -5,27 +5,28 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
-**December 31, two S3 wakes passed in one Home session.** On release
-`cdbf89dcbb60f039` from `5488ed0dc`, the operator confirmed both wakes
-in session `000663f5233119eb-00`. The Air ran on AC with the lid open,
-the workspace directly on port 13 and the SD slot empty. Both receipts
-recorded power-button status `0x8100`, lid status zero and zero 10 ms
-reset waits. The [second wake](../air72-sleep.md#two-native-s3-wakes-in-one-home-session)
-repeated both verified PCI withdrawals (`0x4040`). Firmware had enabled
-MEI memory decode and bus mastering and SMBus I/O decode again.
+**December 31, two S3 wakes passed on each of two boots.** The operator
+confirmed all four wakes on release `cdbf89dcbb60f039` from `5488ed0dc`.
+Both boots used the same image and profile, AC power, an open lid,
+the direct workspace on port 13 and an empty SD slot.
 
-The 17 snapshots form one continuous record. Both sets of six
-checkpoints passed. Home PID 2 advanced from 5 to 10 to 14 frames,
-both panel CRC checks passed and the same task remounted the workspace
-twice. The BCM4360 connected at startup and after each wake. All three
-DHCP leases completed and retired. Home exited cleanly after the
-second reconnect. All 20 hashes, Ubuntu return, the installed release
-and recovery `ae7b5048c0683033` verified against their records.
+| Session | Home PID 2 frames | DHCP leases | Clean exit |
+| --- | --- | --- | --- |
+| `000663f5233119eb-00` | 5 → 10 → 14 | 3 | Yes |
+| `000663f583370d4a-00` | 5 → 9 → 13 | 3 | Yes |
 
-**Next check.** Repeat the same two-cycle profile to assess consistency
-across boots. The input workers resumed and the audio codec returned,
-but this run exercised neither typing, trackpad motion nor playback.
-Check those interactively before extending the claim. Ordinary lid
+Each session has a distinct EFI trace, 17 continuous snapshots and
+12 recovery checkpoints. All four wakes recorded power-button status
+`0x8100`, lid status zero and zero 10 ms reset waits. The panel CRCs
+passed, the same task remounted the workspace and Wi-Fi reconnected
+after each wake. Both second wakes [repeated the PCI withdrawals](../air72-sleep.md#same-build-repeat)
+for MEI memory decode and bus mastering and SMBus I/O decode
+(`0x4040`). All 40 archive hashes, both Ubuntu returns, the installed
+release and recovery `ae7b5048c0683033` verified.
+
+**Next check.** Exercise typing, trackpad motion and audible playback
+after each wake. The input workers and audio codec resumed in both
+trials. Longer sequences in one boot remain untested. Ordinary lid
 closure still uses connected idle. Battery S3 and lid wake remain open.
 
 **December 31 retained MEI permission change.** Release

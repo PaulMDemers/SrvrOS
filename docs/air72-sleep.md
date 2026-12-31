@@ -3110,9 +3110,32 @@ python3 tools/air72_power.py --s3-entry "$SESSION/boot.log" \
 Check for 12 progress markers and `'cycles': 2` in the continuation.
 The startup and first receipt alone cannot establish a second wake.
 
+### Same-build repeat
+
+On December 31, the Air booted the same release `cdbf89dcbb60f039`
+again. The repeat used a fresh EFI trace and excluded all 38 earlier
+sessions. Its one new session, `000663f583370d4a-00`, independently
+passed both wakes and ended with a clean exit. The operator confirmed
+both returns. The same Home process drew four new frames after each
+wake, and all three Wi-Fi leases completed and retired.
+
+| Observation | First boot | Repeat |
+| --- | --- | --- |
+| Home PID 2 frames | 5 → 10 → 14 | 5 → 9 → 13 |
+| Port 14 before and after acknowledgement | `0x220340` → `0x340` | `0x201343` → `0x1343` |
+| Port 14 before the second xHCI reset | `0x1020340` | `0x10202e0` |
+| Second wake repeated withdrawals | `0x4040` | `0x4040` |
+
+The two boots covered both eligible reader states. All four resets
+completed without a 10 ms wait. The 13 first-wake PCI images matched
+across boots. Both second attempts recorded early EC reply `0x40`
+and repeated the verified MEI and SMBus withdrawals. The reader
+state varied while the policy stayed fixed, so the two runs cannot
+isolate the effect of clearing the reader flags.
+
 ## Remaining sleep work
 
-Repeatability across boots and longer sequences remain unmeasured.
+The longest verified sequence is two consecutive wakes per boot.
 Test real keyboard and trackpad input and audible playback after
 each wake. Ordinary lid closure still uses connected idle. Busy
 audio streams, other removable devices, battery operation and S3

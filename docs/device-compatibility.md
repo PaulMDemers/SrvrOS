@@ -96,10 +96,10 @@ does not qualify a physical device.
 
 ### MacBookAir7,2
 
-- [Two firmware S3 wakes](air72-sleep.md#two-native-s3-wakes-in-one-home-session)
-  resumed the same Home session on AC with the lid open. The power
-  button woke the Air each time. The panel, USB workspace and built-in
-  Wi-Fi recovered on both wakes. Lid wake from S3 remains unverified.
+- [Two firmware S3 wakes per boot](air72-sleep.md#same-build-repeat)
+  passed on two boots of the same release on AC with the lid open.
+  Each power-button wake restored the running Home session, panel,
+  USB workspace and built-in Wi-Fi. Lid wake from S3 remains unverified.
 - [Read-only internal SSD access](disk-installation.md#macbookair72-read-only-ubuntu-volume)
   passed on the Samsung SM0256G. The [unattended hardware check](machines/macbookair7-2-current.md#december-24-read-only-internal-ssd)
   verified two files, SMART and port shutdown. A second physical test
