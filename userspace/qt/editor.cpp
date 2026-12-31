@@ -125,19 +125,26 @@ class Editor final : public QMainWindow {
                           .arg(cursor.positionInBlock() + 1));
     }
 
-    QString askPath(bool saveAs)
+    QString askPath(bool saveAs, DialogSelection &selection)
     {
-        QString name = chooseDocument(this, path, saveAs);
+        QString name = chooseDocument(this, path, saveAs, selection);
         text->setFocus();
         return name;
     }
 
     bool save(bool saveAs = false)
     {
-        QString name = saveAs || path.isEmpty() ? askPath(true) : path;
+        DialogSelection selection;
+        const bool choose = saveAs || path.isEmpty();
+        QString name = choose ? askPath(true, selection) : path;
         if (name.isEmpty()) return false;
         name = QFileInfo(name).absoluteFilePath();
-        if (name != path && QFileInfo::exists(name) &&
+#ifdef __SRVROS__
+        const bool replace = choose && selection.checked.snapshots[0].identity.device;
+#else
+        const bool replace = name != path && QFileInfo::exists(name);
+#endif
+        if (replace &&
             QMessageBox::question(this, tr("Replace file?"), tr("Replace the existing file?"),
                                   QMessageBox::Yes | QMessageBox::Cancel,
                                   QMessageBox::Cancel) != QMessageBox::Yes) return false;
@@ -149,10 +156,22 @@ class Editor final : public QMainWindow {
             QMessageBox::warning(this, tr("Cannot save"), tr("Use plain text up to 1 MiB without NUL bytes."));
             return false;
         }
-        QSaveFile file(name);
-        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-            QMessageBox::warning(this, tr("Cannot save"), file.errorString());
-            return false;
+#ifdef __SRVROS__
+        if (choose) {
+            if (srv_document_publish(&selection.checked, name.toUtf8().constData(),
+                                     data.constData(), size_t(data.size()))) {
+                QMessageBox::warning(this, tr("Cannot save"),
+                    tr("The destination changed or could not be saved. Select it again."));
+                return false;
+            }
+        } else
+#endif
+        {
+            QSaveFile file(name);
+            if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+                QMessageBox::warning(this, tr("Cannot save"), file.errorString());
+                return false;
+            }
         }
         path = name;
         text->document()->setModified(false);
@@ -174,7 +193,13 @@ class Editor final : public QMainWindow {
         if (!mayReplace()) return;
         QByteArray data;
         if (!fresh) {
-            if (name.isEmpty()) name = askPath(false);
+            if (name.isEmpty()) {
+                DialogSelection selection;
+                name = askPath(false, selection);
+#ifdef __SRVROS__
+                expected = selection.checked.snapshots[0].identity;
+#endif
+            }
             if (name.isEmpty()) return;
             name = QFileInfo(name).absoluteFilePath();
             QFile file(name);

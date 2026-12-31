@@ -2128,6 +2128,15 @@ Use `tools/desktop_lifecycle_smoke.py --generated-fixture --open-with`
 for running Text and Preview services and `tools/desktop_sketch_smoke.py`
 for Edit in Sketch.
 
+For GTK and Qt Open and Save As, run `make test-document-dialog
+test-file-change test-desktop-chooser test-file-picker` through
+`tools/host-env.sh`. Check the device and inode for each path, absent
+Save As destinations, cancellation, wrong versions, stale overwrites
+and the 1 MiB publication limit. Rebuild both toolkit adapters with
+the matching SDK. Run `tools/wayland_smoke.py` separately with
+`--gtk-editor --windows`, `--editor --windows` and `--viewer --clipboard`
+through `tools/host-env.sh python3`, using `--kernel build/kernel/srvros.elf`.
+
 The [installed disk test](disk-installation.md#testing-installed-disks)
 covers clean offline additions and additions followed by rollback.
 

@@ -4,6 +4,74 @@
 #include "../userspace/wayland/document_filter.h"
 #include "../userspace/wayland/document_drop.h"
 #include <srvros/io_limits.h>
+#include <srvros/sys.h>
+
+static struct srv_file_change published;
+static int publish_status, publishes;
+
+long srv_file_change(const struct srv_file_change *change) {
+    assert(change->abi_version == SRV_ABI_VERSION && change->struct_size == sizeof(*change));
+    assert(change->operation == SRV_FILE_PUBLISH && !change->destination);
+    published = *change;
+    publishes++;
+    return publish_status;
+}
+
+static int checked_exchange(int pair[2], const struct srv_document_selection *reply, size_t size,
+                            struct srv_document_selection *out) {
+    struct srv_document_request request = {.version = SRV_DOCUMENT_BOUND, .mode = reply->result.mode};
+    assert(write(pair[1], reply, size) == (ssize_t)size);
+    int count = srv_document_select_bound(&request, out);
+    struct srv_document_request received;
+    assert(read(pair[1], &received, sizeof(received)) == sizeof(received));
+    assert(!memcmp(&received, &request, sizeof(request)));
+    return count;
+}
+
+static void bound(int pair[2]) {
+    struct srv_document_selection reply = {
+        .result = {SRV_DOCUMENT_BOUND, SRV_DOCUMENT_OPEN_MANY, 2, 0, {"/fat/a", "/fat/b"}},
+        .snapshots = {{{UINT64_MAX, 42}, 18, 67}, {{2, 42}, 19, 68}}
+    }, out;
+    assert(sizeof(reply) <= SRV_PIPE_BUF);
+    assert(checked_exchange(pair, &reply, sizeof(reply), &out) == 2);
+    assert(out.snapshots[0].identity.device == UINT64_MAX && out.snapshots[1].identity.device == 2);
+    assert(srv_document_matches(&out, SRV_DOCUMENT_OPEN_MANY, 1, "/fat/b"));
+    assert(!srv_document_matches(&out, SRV_DOCUMENT_OPEN_MANY, 1, "/fat/a"));
+    reply.snapshots[1].identity.device = 0;
+    assert(checked_exchange(pair, &reply, sizeof(reply), &out) < 0);
+    reply.snapshots[1] = (struct srv_document_snapshot){0};
+    assert(checked_exchange(pair, &reply, sizeof(reply), &out) < 0);
+    reply.result.count = 0;
+    assert(!checked_exchange(pair, &reply, sizeof(reply), &out));
+    assert(out.result.count == 2 && out.snapshots[1].identity.device == 2);
+    reply.result.count = 1;
+    reply.result.mode = SRV_DOCUMENT_OPEN;
+    assert(checked_exchange(pair, &reply, sizeof(reply.result), &out) < 0);
+    reply.result.version = 2;
+    assert(checked_exchange(pair, &reply, sizeof(reply), &out) < 0);
+    reply.result.version = SRV_DOCUMENT_BOUND;
+    assert(checked_exchange(pair, &reply, sizeof(reply), &out) == 1);
+    assert(srv_document_publish(&out, "/fat/a", "x", 1) == SRV_FILE_INVALID && !publishes);
+
+    reply.result.mode = SRV_DOCUMENT_SAVE_AS;
+    assert(checked_exchange(pair, &reply, sizeof(reply), &out) == 1);
+    assert(srv_document_publish(&out, "/fat/b", "x", 1) == SRV_FILE_INVALID && !publishes);
+    publish_status = SRV_FILE_CHANGED;
+    assert(srv_document_publish(&out, "/fat/a", "x", 1) == SRV_FILE_CHANGED && publishes == 1);
+    assert(published.expected_device == UINT64_MAX && published.expected_inode == 42);
+    assert(published.expected_size == 18 && published.expected_mtime == 67);
+    reply.snapshots[0].identity = (struct desk_file_identity){0};
+    assert(checked_exchange(pair, &reply, sizeof(reply), &out) < 0);
+    reply.snapshots[0] = (struct srv_document_snapshot){0};
+    assert(checked_exchange(pair, &reply, sizeof(reply), &out) == 1);
+    publish_status = SRV_FILE_EXISTS;
+    assert(srv_document_publish(&out, "/fat/a", NULL, 0) == SRV_FILE_EXISTS && publishes == 2);
+    assert(!published.expected_device && !published.expected_inode && !published.length);
+    publish_status = 0;
+    assert(!srv_document_publish(&out, "/fat/a", "abc", 3) && publishes == 3);
+    assert(!strcmp(published.path, "/fat/a") && published.length == 3 && !memcmp(published.data, "abc", 3));
+}
 
 static int exchange(int pair[2], struct srv_document_request *request,
                     struct srv_document_result *reply, struct srv_document_result *out) {
@@ -186,7 +254,8 @@ int main(void) {
     assert(read(pair[1], &request, sizeof(request)) == sizeof(request));
     rules();
     advanced(pair);
+    bound(pair);
     close(pair[0]);
     close(pair[1]);
-    puts("document dialog: MIME and glob filters, multiple paths, folders, cancellation and invalid replies passed");
+    puts("document dialog: MIME and glob filters, bound Open and Save As, multiple paths, folders, cancellation and invalid replies passed");
 }

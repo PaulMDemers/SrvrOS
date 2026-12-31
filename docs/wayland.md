@@ -401,9 +401,8 @@ pipe (SRVROS_DOCUMENT_V2_FD). Additional launches and Open With pass
 the pair via SRVROS_DOCUMENT_ID. GTK Editor, Qt Editor and Qt Image
 Viewer compare it with the opened file before reading, including after
 an unsaved-work prompt. If the name now points elsewhere, select the
-file again. This does not detect in-place edits or bind the toolkit's
-own Open or Save As dialog replies. The operation leaves the clipboard
-unchanged.
+file again. This does not detect in-place edits. The operation leaves
+the clipboard unchanged.
 
 ### Selected text
 
@@ -762,8 +761,9 @@ a wrapping GtkTextView, File, Edit, View and Search menus, and modal GTK dialogs
 
 [Document I/O](../userspace/gtk/document.c) accepts regular UTF-8 files
 up to 1 MiB including the optional byte order mark. It rejects embedded
-NULs, preserves a BOM and uniform CRLF line endings, and saves using
-a sibling temporary file and rename. There is no autosave or recovery
+NULs and preserves a BOM and uniform CRLF line endings. Ordinary Save
+uses a sibling temporary file and rename. The native Save As path uses
+guarded publication. There is no autosave or recovery
 journal. The Linux GTK test covers encoding, file limits and replacement.
 
 The guest test copies a multiline selection, changes focus through Find,
@@ -832,6 +832,32 @@ use `GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER` or
 `QFileDialog::getExistingDirectory()`. Enter the desired folder and
 activate **Choose folder** to return the displayed directory.
 
+### Preserve a selection through file I/O
+
+Use the [selection SDK](../userspace/lib/include/srvros/document_selection.h)
+with `version = SRV_DOCUMENT_BOUND` (3) and `srv_document_select_bound()`.
+A positive return fills `srv_document_selection`. Each path has a snapshot
+at the same index with device, inode, size and modification time. The
+snapshot comes from the worker's final check, including for typed paths.
+Cancel and error leave the caller's output untouched.
+
+The GTK chooser stores a copy under `SRV_DOCUMENT_SELECTION_KEY` as
+GObject data. Copy it or take ownership before releasing the chooser.
+For Qt, keep the QFileDialog instance and read its QByteArray property
+with the same key after acceptance. Check the length before copying.
+Static Qt convenience calls return only paths. A URL changed by adding
+a default suffix has no snapshot for that new name.
+
+Use `srv_document_matches()` to check mode, index and path. For Open,
+compare the device and inode with the opened descriptor before reading.
+For Save As, keep the original selection through overwrite confirmation
+and call `srv_document_publish()` with the same path. The kernel checks
+the snapshot and writes up to 1 MiB under one namespace lock. A zero
+snapshot means the name was absent and permits creation only. On failure
+keep the unsaved document and let the user choose again. The snapshot
+cannot detect edits that preserve identity, size and modification time.
+Ordinary Save on an already named document still uses the toolkit writer.
+
 ### Filename and MIME filters
 
 The numbered button cycles through up to eight named groups. A file
@@ -883,7 +909,7 @@ replaces the MIME list. Unknown MIME types, malformed patterns, named
 POSIX classes and oversized requests use toolkit fallbacks.
 
 The [extended SDK](../userspace/lib/include/srvros/document_selection.h)
-uses version 2 of the private protocol. Initialize a zeroed request with
+also supports path-only version 2 requests. Initialize a zeroed request with
 `version = 2`, a mode, an optional starting path and optional named
 filters. Append rules with `srv_document_pattern()` or
 `srv_document_mime()` and check for a negative return before showing
@@ -892,8 +918,9 @@ the dialog. Labels hold up to 55 bytes and patterns up to 63 bytes.
 a negative value on error. Only success replaces the result. The bridge
 continues to handle version 1 clients.
 
-On Linux, `tools/host-env.sh make test-document-dialog` exercises both
-wire versions over a socket pair, including invalid replies and cancellation.
+On Linux, `tools/host-env.sh make test-document-dialog` exercises all three
+wire versions over a socket pair, including invalid replies, cancellation
+and the arguments passed to guarded publication.
 It also runs with `make test-file-picker`. To repeat the advanced guest
 scenario, use a folder containing `a.png`, `b.md`, `c.txt` and `d.bin`.
 Choose that directory with the toolkit folder API, then pass it to
@@ -1050,7 +1077,7 @@ Edit and View menus. It supports Ctrl+N/O/S, Save As, undo and redo, cut, copy,
 paste, select all, Ctrl+F and F3. Open and Save As use the
 [shared desktop picker](#desktop-document-dialogs).
 Use `/fat/tmp/doc` on the disposable disk. The editor accepts UTF-8 files
-up to 1 MiB without NUL bytes and uses QSaveFile for replacement. Closing,
+up to 1 MiB without NUL bytes and uses QSaveFile for ordinary Save. Closing,
 opening or starting a new document prompts for unsaved changes.
 
 Use `--editor` to add `QtEditor.app` to the test image. The guest test

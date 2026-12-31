@@ -76,6 +76,8 @@
 #define MAX_PATH_LENGTH SRV_PATH_MAX
 #include <srvros/vector_io.h>
 #define MAX_SYSCALL_COPY (256 * 1024)
+/* Guarded whole-document publication supports the native editors' limit. */
+#define MAX_DOCUMENT_PUBLISH (1024 * 1024)
 #define MAX_POLL_FDS 64
 #include <srvros/exec_limits.h>
 #include <srvros/spawn_actions.h>
@@ -2134,7 +2136,7 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
     if(q.operation==SRV_FILE_PUBLISH) {
         if(q.destination || q.expected_type!=VFS_NODE_FILE || !!q.expected_inode!=!!q.expected_device ||
            (!q.expected_inode && (q.expected_size || q.expected_mtime)) || (q.length && !q.data)) return SRV_FILE_INVALID;
-        if(q.length>MAX_SYSCALL_COPY) return SRV_FILE_LIMIT;
+        if(q.length>MAX_DOCUMENT_PUBLISH) return SRV_FILE_LIMIT;
         const struct vfs_node *current=vfs_lookup(path);
         if(q.expected_inode) {
             if(!current || current->type!=VFS_NODE_FILE || vfs_node_device(current)!=q.expected_device ||

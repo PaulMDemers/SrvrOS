@@ -163,10 +163,22 @@ int main(void) {
     assert(syscall_file_change(&publish)==SRV_FILE_INVALID);
     publish.expected_device=2;
     assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);
-    publish.expected_device=1;publish.length=MAX_SYSCALL_COPY+1;
+    publish.expected_device=1;
+    /* Mutations between selection and overwrite confirmation. */
+    exists=0;assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);exists=1;
+    node.metadata.inode++;assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);node.metadata.inode--;
+    node.size++;assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);node.size--;
+    node.metadata.mtime++;assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);node.metadata.mtime--;
+    assert(calls==1);
+    publish.length=MAX_DOCUMENT_PUBLISH+1;
     assert(syscall_file_change(&publish)==SRV_FILE_LIMIT && calls==1);
     publish.length=3;
     assert(!syscall_file_change(&publish) && calls==2);
+    static uint8_t large[MAX_DOCUMENT_PUBLISH];
+    for(size_t i=0;i<sizeof(large);i++)large[i]=(uint8_t)(i*29);
+    publish.data=large;publish.length=publish.expected_size=node.size=sizeof(large);
+    assert(!syscall_file_change(&publish) && calls==3);
+    node.size=3;
     exists=calls=operation=0;
     struct srv_file_change q={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(q),.operation=SRV_FILE_RENAME,.expected_device=1,.expected_inode=71,.expected_size=3,.expected_mtime=123,.path="/fat/source/old",.destination="/fat/target/new"};
     const struct srv_file_change rename=q;

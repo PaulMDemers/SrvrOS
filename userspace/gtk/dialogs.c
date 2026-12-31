@@ -16,7 +16,9 @@ GtkDialog *editor_dialog(GtkWindow *parent, const char *title, const char *actio
 }
 
 #ifdef __SRVROS__
-char *choose_document(GtkWindow *parent, const char *current, gboolean save) {
+#include <srvros/document_selection.h>
+char *choose_document(GtkWindow *parent, const char *current, gboolean save,
+                      struct srv_document_selection **selection) {
     GtkFileChooserNative *dialog = gtk_file_chooser_native_new(save ? "Save As" : "Open", parent,
         save ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN, NULL, NULL);
     GtkFileChooser *chooser = GTK_FILE_CHOOSER(dialog);
@@ -28,6 +30,11 @@ char *choose_document(GtkWindow *parent, const char *current, gboolean save) {
     }
     int response = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog));
     char *path = response == GTK_RESPONSE_ACCEPT ? gtk_file_chooser_get_filename(chooser) : NULL;
+    *selection = g_object_steal_data(G_OBJECT(chooser), SRV_DOCUMENT_SELECTION_KEY);
+    if (path && !srv_document_matches(*selection, save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN, 0, path)) {
+        g_clear_pointer(&path, g_free);
+        g_clear_pointer(selection, g_free);
+    }
     g_object_unref(dialog);
     return path;
 }
@@ -104,7 +111,9 @@ static void activated(GtkTreeView *tree, GtkTreePath *path, GtkTreeViewColumn *c
     gtk_dialog_response(p->dialog, GTK_RESPONSE_ACCEPT);
 }
 
-char *choose_document(GtkWindow *parent, const char *current, gboolean save) {
+char *choose_document(GtkWindow *parent, const char *current, gboolean save,
+                      struct srv_document_selection **selection) {
+    *selection = NULL;
     Picker p = {0};
     p.dialog = editor_dialog(parent, save ? "Save As" : "Open", save ? "_Save" : "_Open");
     GtkBox *box = GTK_BOX(gtk_dialog_get_content_area(p.dialog));

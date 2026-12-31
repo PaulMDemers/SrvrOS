@@ -85,11 +85,14 @@ class Viewer final : public QMainWindow {
         decode(&file, QFileInfo(path).fileName());
     }
 
-    void setFiles(const QStringList &paths, desk_file_identity identity = {})
+    void setFiles(const QStringList &paths, desk_file_identity identity = {},
+                  const QList<desk_file_identity> &identities = {})
     {
         if (paths.isEmpty()) return;
         files->clear();
-        for (const auto &path : paths) {
+        for (qsizetype i = 0; i < paths.size(); ++i) {
+            const auto &path = paths[i];
+            if (!identities.isEmpty()) identity = identities.at(i);
             auto *item = new QListWidgetItem(QFileInfo(path).fileName(), files);
             item->setData(Qt::UserRole, path);
             item->setData(Qt::UserRole + 1, qulonglong(identity.device));
@@ -154,8 +157,21 @@ public:
         });
         auto *file = menuBar()->addMenu(tr("&File"));
         file->addAction(tr("&Open…"), QKeySequence::Open, this, [this] {
-            setFiles(QFileDialog::getOpenFileNames(this, tr("Open images"),
-                     QStringLiteral("/fat/tmp"), tr("PNG images (*.png)")));
+            QFileDialog dialog(this, tr("Open images"), QStringLiteral("/fat/tmp"), tr("PNG images (*.png)"));
+            dialog.setFileMode(QFileDialog::ExistingFiles);
+            if (dialog.exec() != QDialog::Accepted) return;
+            const auto paths = dialog.selectedFiles();
+            QList<desk_file_identity> identities;
+#ifdef __SRVROS__
+            DialogSelection selection;
+            if (!selection.capture(dialog, paths, SRV_DOCUMENT_OPEN_MANY)) {
+                statusBar()->showMessage(tr("Select the images again."));
+                return;
+            }
+            for (qsizetype i = 0; i < paths.size(); ++i)
+                identities.append(selection.checked.snapshots[i].identity);
+#endif
+            setFiles(paths, {}, identities);
         });
         file->addAction(tr("&Close"), QKeySequence::Close, this, &QWidget::close);
         auto *edit = menuBar()->addMenu(tr("&Edit"));
