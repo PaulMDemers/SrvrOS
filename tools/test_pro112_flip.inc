@@ -78,7 +78,7 @@ bool live112_client(void) {
             if (n==7 || n==12) assert(live112_dim(true));
             if ((n>=3 && n<=5) || (n>=8 && n<=10) || (n>=13 && n<=313)) {
                 assert(live112.off_at && !(requests&1));
-                clock_us+=500000;
+                clock_us+=n==13 ? 10000000 : 500000;
             } else assert(!live112.off_at && (requests&1));
             /* Restore on activity after more than 256 releases and 105 s. */
             if (n==313) assert(live112_dim(false) && !live112.off_at && (requests&1));

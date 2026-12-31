@@ -57,6 +57,12 @@ uint32_t pro112_test_wake_read(unsigned offset) {
     if (offset==HSW_ACK) return ((requests&1) && !(problem==LOST && disables)) ||
                                 (requests==2 && problem==STUCK);
     assert(requests&1);
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (offset==GT112_RC6) {
+        /* Include a rollover and an unreadable pair. */
+        return requests==7 ? UINT32_MAX : (uint32_t)(clock_us/2-5000000u);
+    }
+#endif
     switch(offset) {
     case 0x22030: case 0x22034: case 0x22074:
         return problem==MOVED && park112.backing && offset==0x22034 ? 0x978 : 0x970;

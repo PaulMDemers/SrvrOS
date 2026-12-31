@@ -299,6 +299,8 @@ int64_t gui_brightness(uint64_t percent) {
             light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AUDIO_TRIAL ||
             light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP;
         if(percent==0 || (percent>=5 && percent<=100)) result=gui_panel_percent((unsigned)percent);
+        else if(percent==SRV_LIGHT_IDLE_BEGIN && light_active==SRV_LIGHT_PRO112_KEYS)
+            result=display_present_idle_begin(server_pid)?0:-1;
         else if(percent==SRV_LIGHT_IDLE_DIM || percent==SRV_LIGHT_RESTORE)
             result=display_present_idle_dim(server_pid,percent==SRV_LIGHT_IDLE_DIM)?0:-1;
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;

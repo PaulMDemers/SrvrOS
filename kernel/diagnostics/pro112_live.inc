@@ -11,6 +11,8 @@ static struct {
     enum { GT112_HELD, GT112_DIMMED, GT112_RELEASING } idle;
     uint64_t intervals,first_off,off_at,last_on,off_us,max_resume,gaps;
     unsigned off_frame;
+    uint32_t rc6_start;
+    uint64_t rc6_ticks,rc6_invalid;
 #endif
 } live112;
 extern bool pro112_live_copy(uint64_t,uint64_t,unsigned,const void *,const uint32_t *);
@@ -55,6 +57,13 @@ static bool idle112_resume(void) {
     if (!hsw_wake_wait(&step,io,true)) return idle112_fault();
     r->last=step.last;
     if (!idle112_identity() || !fp112_state(r,io,n)) return idle112_fault();
+    /* Bracket each gap with reads while awake. 32-bit subtraction
+     * handles one wrap. A bad counter must never prevent restoration. */
+    uint32_t rc6=io->read(GT112_RC6);
+    uint64_t ticks=(uint32_t)(rc6-live112.rc6_start);
+    if (rc6==UINT32_MAX || live112.rc6_start==UINT32_MAX ||
+        ticks*128 > (r->last-live112.off_at+HSW_WAIT_US)*100) live112.rc6_invalid++;
+    else live112.rc6_ticks+=ticks;
     live112.off_us+=start-live112.off_at;
     live112.last_on=start;
     if (r->last-start>live112.max_resume) live112.max_resume=r->last-start;
@@ -76,6 +85,7 @@ static bool idle112_release(void) {
     if (!live112.service || live112.off_at || !idle112_identity() ||
         r->writes!=1+2*live112.gaps || !fp112_state(r,io,n)) return idle112_fault();
     struct hsw_wake_result step={.last=r->last};
+    live112.rc6_start=io->read(GT112_RC6);
     io->request(false);
     r->writes++;
     if (!hsw_wake_wait(&step,io,false)) return idle112_fault();

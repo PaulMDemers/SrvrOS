@@ -120,6 +120,11 @@ def graphics_intervals(text, dims=None):
     return gt, events
 
 
+def early_events(text):
+    return [tuple(map(int, event)) for event in re.findall(
+        r'^pro112-early: active=([01]) at_us=(\d+) input_us=(\d+)$', text, re.M)]
+
+
 def analyze_idle(text):
     gt, events = graphics_intervals(text)
     gaps, start, end = gt['gaps'], gt['first_us'], gt['last_us']
@@ -130,8 +135,20 @@ def analyze_idle(text):
             raise ValueError("Need two dim intervals with graphics wake released")
         (dim, prior), (restore, activity), (again, last), (ac, still) = [
             tuple(map(int, e[1:])) for e in events]
-        duration = restore-dim + ac-again
-        if not (dim-prior >= 60_000_000 and dim <= start < activity <= restore < again and activity <= last
+        first, second = dim, again
+        if 'pro112-early:' in text:
+            early = early_events(text)
+            if [e[0] for e in early] != [1, 0, 1, 0]:
+                raise ValueError("Expected two early idle cycles")
+            first, second = early[0][1], early[2][1]
+            if (any(p[2] != int(d[2]) for p, d in zip(early, events))
+                    or not (first-prior >= 15_000_000 and second-last >= 15_000_000
+                            and activity <= early[1][1] <= restore and again < early[3][1] <= ac)
+                    or any(not 43_000_000 <= delay <= 47_000_000 for delay in (dim-first, again-second))):
+                raise ValueError("Expected uninterrupted bright idle before each dim")
+        duration = restore-first + ac-second
+        if not (dim-prior >= 60_000_000 and first <= start < activity <= restore < second and activity <= last
+                and dim < activity and (first == dim or start < first+1_000_000)
                 and again-last >= 60_000_000 and last == still and again <= end <= ac
                 and 2 <= gaps and 0.8*duration <= gt['off_us'] <= duration):
             raise ValueError("Expected input then power restoration across two dim intervals")
