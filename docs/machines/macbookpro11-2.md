@@ -7,7 +7,7 @@ WPA2 save, automatic reconnection, DHCP and gateway checks in private Unified Ho
 Two consecutive lid closes suspended Home to idle. Opening the lid resumed
 the same desktop and restored Wi-Fi each time. Private Wi-Fi Home also
 passed two consecutive automatic battery dim cycles with coordinated
-1.2 GHz requests, core C6 and restoration by input and AC.
+1.2 GHz requests, core C7 and restoration by input and AC.
 Edimax, Realtek and Netgear USB Wi-Fi passed their release checks through
 the same hub.**
 
@@ -16,18 +16,37 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Battery idle before dimming · 31 December 2026
+
+**Next measurement.** Can the verified CPU and graphics policy save
+power during a pause at the selected screen brightness? Start it after
+15 seconds without input on fresh battery power. Keep the existing
+one-minute dim and restore on input or AC. Use the active presenter
+lease and a Pro11,2-only opt-in from deskd. Compare the two bright
+idle windows with the preceding release at the same brightness.
+Verify both restores, dragging, Wi-Fi and Return to console.
+Stop on an incorrect restore. Keep the installed recovery.
+
 ### Deeper battery idle · 31 December 2026
 
-**Trial planned on main at `5b2352d9b`.** Can coordinated C7s waits
-and fewer idle cursor redraws reduce the 17.90–17.91 W dimmed draw?
-Ubuntu reports MWAIT 0x32 on this i7-4870HQ. Scope is Pro11,2 Home,
-its private CPU and peer paths, Retina idle presentation and log replay.
-Keep 1.2 GHz, the same dim level, Wi-Fi, USB and normal input service.
-Measure actual core and package residency, graphics RC6 and battery
-draw over the same two cycles. No changes to firmware limits.
-Check input and AC restoration, all eight ratios and clean handback.
-End the trial on failed wake or display restore. Return to Ubuntu
-via Return to console. Keep the installed fallback.
+**Verified on this Mac.** Release `9136fa38c5d22f04` at `49c37380e`
+used main through `5b2352d9b`. The operator confirmed both restores
+and smooth dragging. The two dim intervals lasted 56.32 and 52.76 s.
+
+| Restore | Active MHz | Core C7 | Package C2 | Package W | Battery W |
+|---|---:|---:|---:|---:|---:|
+| Pointer | 1200 | 92.36% | 92.20% | 5.91 | 17.92 |
+| AC | 1200 | 91.99% | 91.84% | 5.92 | 17.87 |
+
+Package C3/C6/C7 remained zero. The graphics wake request was released
+for 99.54% of dimmed time, with RC6 counted for 99.87% of those gaps.
+There were 30 releases over 109.08 seconds, down from 202 over 99.81 s.
+The battery readings bracket the previous 17.90–17.91 W, so there
+is no clear whole-machine improvement at the same dim level.
+The first selected-brightness idle window averaged 22.99 W (9.32 W
+package). All eight ratios restored. All seven peers stopped. All
+707 flips latched, three gateway probes returned, and Home synced and
+released the workspace. Exit replay and recovery verified.
 
 ### Automatic battery idle · 30 December 2026
 
