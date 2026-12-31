@@ -17,6 +17,45 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Extended battery dim · 31 December 2026
+
+**Connected versus disconnected.** The marked trial `ea87a5d5e2ca63e4`
+at `f33a74f02` passed both eight-vCPU Retina VM cases. It rejoined
+the same saved network on AC in 5.09 seconds after the request. Both
+leases and all six gateway replies verified, with no profile writes
+or unexpected losses. The operator saw Ping OK again, full brightness
+restoration and smooth dragging. All 355 flips latched. Home synced
+and released, all 641 prior files matched, and installed recovery and
+the archived exit verified. This diagnostic image disconnects on the
+first early unplug each boot. Omit its marker from subsequent images.
+
+| Same selected panel duty, 1191/1953 | Connected | Disconnected |
+|---|---:|---:|
+| CPU idle interval | 103.607 s | 99.449 s |
+| net-wifi turns/s | 61.14 | 0 |
+| CPU0 active | 6.09% | 2.23% |
+| Package C2 | 93.24% | 97.08% |
+| Package C3, C6 and C7 | 0% | 0% |
+| CPU package | 5.90 W | 5.84 W |
+| Battery at selected brightness | 19.93 W | 19.22 W |
+| Battery after dimming | 17.85 W | 17.14 W |
+
+The 113.469 s disconnected period spanned the entire CPU interval
+and both battery windows. Draw fell by 0.71 W in each window, with
+only 0.06 W difference at the package. The controller still ran.
+Keep Wi-Fi connected. The cause of zero package C3 remains open.
+
+**Next trial.** On the same branch and pins, after the normal one-minute
+dim, lower the display to the existing 5% minimum at two minutes of
+uninterrupted battery idle. Scope is the Pro11,2 Wi-Fi Home panel backend,
+optional compositor brightness command and display dispatch, timer and
+host fixtures. Keep the exact selection through both stages. Retain
+existing CPU, GT, lid and network policies. Exercise stale samples,
+drift, input and AC in host tests. Verify the guide and both exact VM
+cases, then measure all three windows with the saved connection live.
+Check pointer and AC restore, return to console and collect in Ubuntu.
+Keep installed recovery and Ubuntu default.
+
 ### Idle BCM4360 polling · 31 December 2026
 
 **CPU0 accounting verified.** Release `8faf87cbc60f4704` at `544c98177`
