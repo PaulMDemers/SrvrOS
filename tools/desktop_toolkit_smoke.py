@@ -667,10 +667,7 @@ def main():
                         '-vga', 'none', '-device', 'VGA,vgamem_mb=64,xres=1280,yres=800',
                         '-device', 'virtio-keyboard-pci,disable-legacy=on'])
         else:
-            # The conflict case keeps Files and both toolkits resident on
-            # top of the full desktop image. Keep the 512 MiB cases intact.
-            memory = '768M' if args.mode == 'save-conflict' else '512M'
-            cmd.extend(['-M', 'q35', '-m', memory, '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
+            cmd.extend(['-M', 'q35', '-m', '512M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
                         '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0'])
             if args.mode in ('attached', 'replay', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict'):
                 disk = Path(work) / 'desktop.exfat'

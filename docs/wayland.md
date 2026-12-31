@@ -324,7 +324,15 @@ The profile test also exercises reopening with Enter and changing defaults.
 The first toolkit ISO boot entry and the diskless QEMU launch targets
 set `srvros.ram-fallback=on`. When there is no AHCI or VirtIO system
 disk, the kernel mounts a writable 256 MiB exFAT volume. The embedded
-image stays immutable. A 512 KiB page map tracks private 4 KiB pages.
+image stays immutable. The toolkit ISO stores the boot disk as a GNU
+sparse tar member when it can omit at least 1 MiB of trailing zeros.
+The kernel maps the stored prefix and a shared read-only zero page
+for the rest before launching applications. This keeps free disk space
+from consuming the RAM needed to start both editors, including when an
+attached disk supplies the root. The standalone `build/initramfs.tar`
+and the disk image remain full size.
+
+A 512 KiB page map tracks private 4 KiB pages.
 The RAM disk prepares existing filesystem metadata at mount and allocates
 file data on first write. Changes disappear at reboot. When exFAT releases
 clusters after deletion, replacement or truncation, private frames first

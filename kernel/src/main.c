@@ -88,6 +88,7 @@
 #include <srvros/fpu.h>
 #include <srvros/halt.h>
 #include <srvros/initramfs.h>
+#include "boot_image.h"
 #include <srvros/installed_root.h>
 #include <srvros/usb_storage.h>
 #include <srvros/usb_media.h>
@@ -744,13 +745,13 @@ static void load_initramfs(void) {
     for (uint64_t i = 0; i < module_request.response->module_count; i++) {
         struct limine_file *module = module_request.response->modules[i];
         if (module->string != NULL && module->string[0] == 'i') {
-            initramfs_init(module->address, module->size);
+            initramfs_init_mapped(module->address, module->size, vmm_boot_image);
             return;
         }
     }
 
     struct limine_file *module = module_request.response->modules[0];
-    initramfs_init(module->address, module->size);
+    initramfs_init_mapped(module->address, module->size, vmm_boot_image);
 }
 
 static void partition_name(char *out, uint64_t out_size, const char *base, uint64_t number) {
@@ -3183,6 +3184,7 @@ void kmain(void) {
 #ifdef SRVROS_AIR71_SAVED
     air71_battery_tables("discovery");
 #endif
+    vmm_init();
     load_initramfs();
     test_pmm();
     heap_init();
@@ -3198,7 +3200,6 @@ void kmain(void) {
     if (!scheduler_start_idle_worker()) {
         console_write("scheduler: idle worker failed\n");
     }
-    vmm_init();
     timer_reference_init();
 #ifdef SRVROS_AIR71_AP_TIMER
     extern bool air_timer_early(const char *,bool *);

@@ -2174,15 +2174,16 @@ $(INITRAMFS): tools/pack_runtime_elf.py $(USER_INIT) $(USER_SH) $(USER_LS) $(USE
 	$(PYTHON) tools/pack_runtime_elf.py $(INITRAMFS_ROOT)
 	tar --format=ustar --owner=0 --group=0 --numeric-owner -C $(INITRAMFS_ROOT) -cf $(INITRAMFS) .
 
-$(IMAGE): $(LIMINE_DIR)/.ready $(KERNEL) $(INITRAMFS) boot/limine.conf
+$(IMAGE): $(LIMINE_DIR)/.ready $(KERNEL) $(INITRAMFS) boot/limine.conf tools/pack_desktop_initramfs.py
 	rm -rf $(ISO_ROOT)
 	mkdir -p $(ISO_ROOT)/boot/limine
 	mkdir -p $(ISO_ROOT)/EFI/BOOT
 	cp $(KERNEL) $(ISO_ROOT)/boot/srvros.elf
-	cp $(INITRAMFS) $(ISO_ROOT)/boot/initramfs.tar
 ifeq ($(TOOLKIT_ENABLED),1)
+	$(PYTHON) tools/pack_desktop_initramfs.py $(INITRAMFS) $(ISO_ROOT)/boot/initramfs.tar
 	sed '/srvros.a1466.capture=1/s/$$/ srvros.ram-fallback=on/' boot/limine.conf > $(ISO_ROOT)/boot/limine/limine.conf
 else
+	cp $(INITRAMFS) $(ISO_ROOT)/boot/initramfs.tar
 	cp boot/limine.conf $(ISO_ROOT)/boot/limine/limine.conf
 endif
 	cp $(LIMINE_DIR)/limine-bios.sys $(ISO_ROOT)/boot/limine/
@@ -2656,7 +2657,8 @@ test-core: test-pmm
 .PHONY: test-initramfs test-vmm-user-range
 test-initramfs: build/tests/initramfs-host$(HOST_EXE)
 	$<
-build/tests/initramfs-host$(HOST_EXE): tools/test_initramfs.c kernel/src/initramfs.c $(KERNEL_HEADERS)
+	$(PYTHON) tools/test_pack_desktop_initramfs.py
+build/tests/initramfs-host$(HOST_EXE): tools/test_initramfs.c kernel/src/initramfs.c kernel/src/boot_image.h $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/initramfs.c -o $@
 test-vmm-user-range: build/tests/vmm-user-range-host$(HOST_EXE)
@@ -9344,7 +9346,7 @@ test-vmm-diagnostic-range: build/tests/vmm-diagnostic-range$(HOST_EXE)
 	$<
 build/tests/vmm-diagnostic-range$(HOST_EXE): tools/test_vmm_diagnostic_range.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 # Post-reset BCS re-arm and original-source child lifetime, isolated from old images.
 .PHONY: test-intel-engine-rehold
@@ -10072,7 +10074,7 @@ test-vmm-alias-inventory: build/tests/vmm-alias-inventory$(HOST_EXE)
 	$<
 build/tests/vmm-alias-inventory$(HOST_EXE): tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ikernel/include -I shared/include -I$(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 .PHONY: test-x86-private-clean
 build/tests/x86-private-clean$(HOST_EXE): tools/test_x86_private_clean.c kernel/src/drivers/x86_private_clean.inc
@@ -11904,7 +11906,7 @@ test-vmm-physical-unmapped: build/tests/vmm-physical-unmapped$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_vmm_physical_unmapped
 build/tests/vmm-physical-unmapped$(HOST_EXE): tools/test_vmm_physical_unmapped.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 .PHONY: test-vmm-reserved-guard
 test-core: test-vmm-reserved-guard
@@ -11912,7 +11914,7 @@ test-vmm-reserved-guard: build/tests/vmm-reserved-guard$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_vmm_reserved_guard
 build/tests/vmm-reserved-guard$(HOST_EXE): tools/test_vmm_reserved_guard.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc kernel/src/memory/vmm_reserved_guard.inc $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 # These host fixtures include the actual VMM source; follow its private engine.
 build/tests/vmm-user-range-host$(HOST_EXE) build/tests/vmm-prepare-host$(HOST_EXE) build/tests/vmm-diagnostic-range$(HOST_EXE) build/tests/vmm-kernel-alias$(HOST_EXE) build/tests/vmm-alias-inventory$(HOST_EXE) build/tests/vmm-physical-unmapped$(HOST_EXE): kernel/src/memory/vmm_reserved_guard.inc
@@ -13097,7 +13099,7 @@ test-air62-saved: build/tests/air62-saved$(HOST_EXE)
 test-core: test-vmm-file-pages
 test-vmm-file-pages: build/tests/vmm-file-pages-host$(HOST_EXE)
 	$<
-build/tests/vmm-file-pages-host$(HOST_EXE): tools/test_vmm_file_pages.c kernel/src/memory/vmm.c kernel/src/memory/file_pages.inc kernel/src/memory/file_pages.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/vmm-file-pages-host$(HOST_EXE): tools/test_vmm_file_pages.c kernel/src/memory/vmm.c kernel/src/boot_image.h kernel/src/memory/boot_image.inc kernel/src/memory/file_pages.inc kernel/src/memory/file_pages.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
 

@@ -2128,10 +2128,16 @@ Use `tools/desktop_lifecycle_smoke.py --generated-fixture --open-with`
 for running Text and Preview services and `tools/desktop_sketch_smoke.py`
 for Edit in Sketch.
 
+For the toolkit ISO, run `make test-initramfs test-vmm-file-pages` and
+`tar -xOf build/iso_root/boot/initramfs.tar ./srvros.exfat | cmp - build/srvros.exfat`.
+Confirm the serial log reports the sparse member's logical size of
+268435456 bytes. Run the diskless `tools/desktop_toolkit_smoke.py`
+without arguments to exercise writes into the zero tail and reclamation.
+
 For ordinary saves, run `tools/desktop_toolkit_smoke.py` once with
-`--save-conflict gtk` and once with `--save-conflict qt`. These tests
-use 768 MiB to keep both editors and Files open on the full image.
-Both editors open the same file. The second saves twice. The named editor must refuse
+`--save-conflict gtk` and once with `--save-conflict qt`. Keep the
+standard 512 MiB Q35 setting with both editors and Files open. Check
+that both editors can launch and open the same file. The second saves twice. The named editor must refuse
 a stale Ctrl+S, keep the edits through Save As and apply the following
 Ctrl+S to the new name. Check both files on the stopped guest disk.
 `test-file-change` covers changes with identical size and modification

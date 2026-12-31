@@ -178,6 +178,7 @@ static uint64_t active_address_space(void) {
 #if !defined(SRVROS_VMM_HOST_TEST) || defined(SRVROS_VMM_FILE_PAGES_TEST)
 #include "file_pages.h"
 #include "file_pages.inc"
+#include "boot_image.inc"
 #endif
 
 static bool is_kernel_virtual(uint64_t virtual_address) {

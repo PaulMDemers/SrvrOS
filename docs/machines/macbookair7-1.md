@@ -3,6 +3,32 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Qt editor startup at 512 MiB
+
+2026-12-31. OS `f39c1c29b`, ports `718555fd0ce`, Apps `cfd3576dd00`
+and UI `85cc018b3` on `device/macbookair7-1/qt-startup-512`.
+Reproduce the Qt startup fault with GTK and Files on the full desktop.
+Check physical frame and heap use during launch. Verify any change on
+disposable Q35 disks with 512 MiB and both editor launch orders.
+
+With the original desktop archive the Qt client faulted at RIP
+`0xc71740` writing `0x118c000`. The allocator refused one user frame at
+the 64 MiB floor with 1,575 frames still free below it. The diagnostic
+kernel used the same merged source with temporary serial instrumentation.
+Kept the allocator limits unchanged.
+
+Rebuilt the kernel and ISO using the previously staged Ctrl+S userspace
+and disk. The toolkit ISO now stores 127,095,808 of the 268,435,456
+disk bytes and maps the zero suffix read-only. Free frames on the
+attached-disk boot rose from 34,482 to 68,851. Both `--save-conflict`
+directions passed at 512 MiB. The diskless guest mounted the entire
+live volume, reached 137,928 KiB used in both copy cycles and returned
+from 3,772 general frames to 308 each time. The interleaved append
+test recovered 256 frames and preserved its neighbour. Host archive,
+mapping, fault, PMM, heap, RAM disk and guard checks passed after adding
+the shared header path to four VMM test recipes. GNU tar reproduced the
+full disk byte for byte. No physical boot.
+
 ## Ordinary GTK and Qt saves
 
 2026-12-31. OS `6eab10a87fa`, ports `718555fd0ce`, Apps `cfd3576dd00`
