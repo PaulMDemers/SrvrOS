@@ -3,6 +3,28 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Offline additions and workspace admission
+
+2026-12-30. Based on OS `1422097e0`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. On
+`device/macbookair7-1/exfat-workspace-inodes`, the host driver
+reproduced the previous read-only mount from the retained disk pair.
+After adding two files offline, `/fat/.srvros` and `/fat/.srvros/meta`
+took the saved inode numbers of `/work/bin` (527) and `/work` (526).
+The metadata subtree has no saved inode records of its own. Boot-local
+allocation for that subtree restored writable admission on the same
+images. The two-volume regression failed on the merged kernel and passed
+with the change. Real collisions still block writable admission.
+
+[Installed QEMU tests](../disk-installation.md#testing-installed-disks)
+passed clean offline additions (`proof-83jrv4db`) and offline additions
+followed by an interrupted replacement (`proof-r0rm6cea`). Both reversed
+disk order, mounted `/work` writable and preserved the checked workspace
+identities, document and preferences. The second also verified rollback
+and unchanged disks on wrong identity and log damage. Evidence is under
+`build/review/installed-ext4`. The undo and replay sweeps passed 158 and
+54 interruptions respectively. No physical disk or native boot was used.
+
 ## Identity-bound exFAT root recovery
 
 2026-12-30. Based on OS `1e25acabb`, Apps `ad5f2b9`, UI
