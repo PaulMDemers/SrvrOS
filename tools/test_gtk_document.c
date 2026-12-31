@@ -8,9 +8,9 @@ static void round_trip(const char *disk, const char *editor, gboolean bom, gbool
     g_assert_true(g_file_set_contents("note", disk, -1, NULL));
     struct stat st;g_assert_cmpint(stat("note", &st), ==, 0);
     struct desk_file_identity identity = {st.st_dev + 1, st.st_ino};
-    g_assert_null(document_read_selected("note", &format, NULL, identity));
+    g_assert_null(document_read_selected("note", &format, NULL, identity, NULL));
     identity.device = st.st_dev;
-    g_autofree char *text = document_read_selected("note", &format, NULL, identity);
+    g_autofree char *text = document_read_selected("note", &format, NULL, identity, NULL);
     g_assert_cmpstr(text, ==, editor);
     g_assert_cmpint(format.bom, ==, bom);
     g_assert_cmpint(format.crlf, ==, crlf);

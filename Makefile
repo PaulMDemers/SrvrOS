@@ -3329,8 +3329,14 @@ test-widgets: test-file-picker
 ifeq ($(shell uname -s),Linux)
 .PHONY: test-document-dialog
 test-file-picker: test-document-dialog
-test-document-dialog: build/tests/document-dialog-host$(HOST_EXE)
+test-document-dialog: build/tests/document-dialog-host$(HOST_EXE) build/tests/document-state-host$(HOST_EXE)
 	$<
+	build/tests/document-state-host$(HOST_EXE)
+build/tests/document-state-host$(HOST_EXE): tools/test_document_state.c userspace/lib/src/document_state.c \
+    userspace/lib/include/srvros/document_state.h userspace/lib/include/srvros/document_selection.h \
+    shared/include/srvros/document_commit.h shared/include/srvros/document_identity.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $< userspace/lib/src/document_state.c -o $@
 build/tests/document-dialog-host$(HOST_EXE): tools/test_document_dialog.c userspace/lib/src/document_publish.c shared/include/srvros/document_identity.h userspace/wayland/document_drop.h userspace/wayland/document_filter.h userspace/lib/include/srvros/document_rules.h \
     userspace/lib/include/srvros/document_dialog.h userspace/lib/include/srvros/document_selection.h shared/include/srvros/io_limits.h
 	@mkdir -p $(@D)

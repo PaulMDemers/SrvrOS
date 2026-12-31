@@ -761,10 +761,11 @@ a wrapping GtkTextView, File, Edit, View and Search menus, and modal GTK dialogs
 
 [Document I/O](../userspace/gtk/document.c) accepts regular UTF-8 files
 up to 1 MiB including the optional byte order mark. It rejects embedded
-NULs and preserves a BOM and uniform CRLF line endings. Ordinary Save
-uses a sibling temporary file and rename. The native Save As path uses
-guarded publication. There is no autosave or recovery
-journal. The Linux GTK test covers encoding, file limits and replacement.
+NULs and preserves a BOM and uniform CRLF line endings. On SrvrOS
+both Save and Save As use
+[guarded publication](#preserve-a-selection-through-file-io).
+There is no autosave or recovery journal. The Linux GTK test covers
+encoding, file limits and replacement.
 
 The guest test copies a multiline selection, changes focus through Find,
 pastes, clicks Save in the File menu, replaces and reopens the file,
@@ -856,7 +857,21 @@ the snapshot and writes up to 1 MiB under one namespace lock. A zero
 snapshot means the name was absent and permits creation only. On failure
 keep the unsaved document and let the user choose again. The snapshot
 cannot detect edits that preserve identity, size and modification time.
-Ordinary Save on an already named document still uses the toolkit writer.
+
+For repeated saves, keep one zero-initialized
+[`srv_document_state`](../userspace/lib/include/srvros/document_state.h)
+per document. Call `srv_document_begin_read()` and `srv_document_finish_read()`
+on the same descriptor. Supply the original bytes before removing a BOM
+or converting line endings. Pass the chooser selection to `srv_document_save()`
+for Save As and NULL for Ctrl+S. Reset the state on New and close.
+
+The bundled GTK and Qt editors keep up to 1 MiB of original bytes.
+Ctrl+S checks the path, device, inode, size, modification time and those
+bytes. The kernel compares and writes under the same filesystem gate
+and returns the committed snapshot for the next save. If another editor
+changed the file, the original name disappeared or now points elsewhere,
+the editor keeps your edits. Use Save As with a new name to keep both
+versions.
 
 ### Filename and MIME filters
 
@@ -1077,7 +1092,8 @@ Edit and View menus. It supports Ctrl+N/O/S, Save As, undo and redo, cut, copy,
 paste, select all, Ctrl+F and F3. Open and Save As use the
 [shared desktop picker](#desktop-document-dialogs).
 Use `/fat/tmp/doc` on the disposable disk. The editor accepts UTF-8 files
-up to 1 MiB without NUL bytes and uses QSaveFile for ordinary Save. Closing,
+up to 1 MiB without NUL bytes. On SrvrOS it uses
+[guarded publication](#preserve-a-selection-through-file-io). Closing,
 opening or starting a new document prompts for unsaved changes.
 
 Use `--editor` to add `QtEditor.app` to the test image. The guest test

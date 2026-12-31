@@ -4,6 +4,7 @@
 #include "document_picker.h"
 #ifdef __SRVROS__
 #include "../wayland/document_drop.h"
+#include <srvros/document_state.h>
 #include <QtCore/QSocketNotifier>
 #endif
 #include <QtCore/QFile>
@@ -104,6 +105,7 @@ using EditorText = QPlainTextEdit;
 class Editor final : public QMainWindow {
 #ifdef __SRVROS__
     editor_drop drop{};
+    srv_document_state state{};
 #endif
     static constexpr int maxBytes = 1024 * 1024;
     QPlainTextEdit *text = new EditorText(this);
@@ -157,15 +159,13 @@ class Editor final : public QMainWindow {
             return false;
         }
 #ifdef __SRVROS__
-        if (choose) {
-            if (srv_document_publish(&selection.checked, name.toUtf8().constData(),
-                                     data.constData(), size_t(data.size()))) {
-                QMessageBox::warning(this, tr("Cannot save"),
-                    tr("The destination changed or could not be saved. Select it again."));
-                return false;
-            }
-        } else
-#endif
+        if (srv_document_save(&state, name.toUtf8().constData(), choose ? &selection.checked : nullptr,
+                              data.constData(), size_t(data.size()))) {
+            QMessageBox::warning(this, tr("Cannot save"),
+                tr("The file changed or could not be saved. Use Save As to keep your edits."));
+            return false;
+        }
+#else
         {
             QSaveFile file(name);
             if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
@@ -173,6 +173,7 @@ class Editor final : public QMainWindow {
                 return false;
             }
         }
+#endif
         path = name;
         text->document()->setModified(false);
         updateTitle();
@@ -207,7 +208,12 @@ class Editor final : public QMainWindow {
                 QMessageBox::warning(this, tr("Cannot open"), tr("Choose a readable file."));
                 return;
             }
+#ifdef __SRVROS__
+            srv_document_snapshot before{};
+            if (srv_document_begin_read(file.handle(), expected, &before)) {
+#else
             if (!matchesDocument(file, expected)) {
+#endif
                 QMessageBox::warning(this, tr("Cannot open"), tr("The selected file changed. Select it again."));
                 return;
             }
@@ -217,7 +223,17 @@ class Editor final : public QMainWindow {
                 QMessageBox::warning(this, tr("Cannot open"), tr("Choose a UTF-8 text file up to 1 MiB."));
                 return;
             }
+#ifdef __SRVROS__
+            if (srv_document_finish_read(&state, name.toUtf8().constData(), file.handle(), &before,
+                                         data.constData(), size_t(data.size()))) {
+                QMessageBox::warning(this, tr("Cannot open"), tr("Could not verify the file. Open it again."));
+                return;
+            }
+#endif
         }
+#ifdef __SRVROS__
+        if (fresh) srv_document_reset(&state);
+#endif
         path = name;
         bom = data.startsWith("\xef\xbb\xbf");
         crlf = data.contains("\r\n");
@@ -250,6 +266,9 @@ class Editor final : public QMainWindow {
     }
 
 public:
+#ifdef __SRVROS__
+    ~Editor() override { srv_document_reset(&state); }
+#endif
     explicit Editor(const QString &document, desk_file_identity identity)
     {
         resize(640, 420);
