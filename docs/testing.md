@@ -2081,6 +2081,18 @@ after the data flush, requires the recovery message before the AHCI
 mount, exercises the desktop, then checks the restored file, its
 neighbour and the filesystem. The original disk stays unchanged.
 
+For [fresh exFAT installation](disk-installation.md#fresh-exfat-installation)
+tests, run `tools/host-env.sh make test-installed-root` with exfatprogs.
+Check both source hashes, the larger partition, reuse of both existing
+formats, publication recovery, profile inspection and refusal of dirty
+or conflicting templates. Use `installed_ext4_smoke.py --legacy` with the
+documented firmware options for two desktop boots with an exFAT root.
+
+The replay tests count host write calls and bytes on 512-byte and 4 KiB
+devices. They check that unchanged padding is absent, combined writes
+stay within a device block and a rollback immediately after dirty
+publication issues no writes to the filesystem data or metadata.
+
 Fault tests exercise both commit and recovery. They assume a single
 writer, honest flushes, readable boot regions and prefix tears.
 Checksums detect accidental damage only. Interrupted logs can retain

@@ -190,7 +190,7 @@ def setup(root, variant):
     if variant == 'profile':
         options = dict(profile_bundle=bundle, profile_home='/fat/home/alice', profile_alias='alice',
                        profile_uid=1001, profile_gid=1001, profile_driver=driver)
-    image.prepare(root / 'stage', root / 'kernel', root / 'boot', root / 'source.exfat', root / 'init',
+    image.prepare(root / 'stage', root / 'kernel', root / 'boot', root / 'source.exfat', root / 'init', keep_exfat_layout=True,
                   identity_bound=variant != 'legacy', **options)
 
 

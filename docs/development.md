@@ -115,11 +115,20 @@ holds 512 distinct 512-byte records. The optional 8 MiB log holds
 the same OEM marker. The larger format adds version 2 in the next
 four bytes and reserves the gap immediately after the boot regions.
 Older journal-aware kernels refuse writes on the larger geometry.
+[Fresh exFAT installations](disk-installation.md#fresh-exfat-installation)
+use this larger format unless the input already has a journal or the
+operator asks to preserve the layout. The default installation uses ext4.
 
 The driver allocates memory in batches of 64 records (64.5 KiB per
 batch) and keeps both the old and intended bytes. Reads see staged
 changes. A staging failure leaves the disk unchanged. Remount after
 an I/O or staging error to discard tentative VFS state.
+
+The writer compares final staged sectors to their original bytes before
+logging. Identical sectors still count toward the staging bound but need
+no log, write or erasure. Contiguous 512-byte slices within one device
+block share a write. Replay keeps the full log intact for validation and
+skips writes to sectors that already contain their original bytes.
 
 The primary dirty flag selects recovery. The writer flushes a complete
 checksummed log, sets and flushes the flag, writes and flushes the home
