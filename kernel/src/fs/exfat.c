@@ -473,7 +473,17 @@ struct undo_stage {
     uint32_t count;
     bool restoring;
     struct undo_entry *batch[UNDO_MAX/UNDO_BATCH];
+    uint8_t restored[UNDO_MAX/8];
+    uint8_t block[];
 };
+
+/* Reserve one device block for coalescing before dirty publication.
+ * The original 512-byte path writes straight from the staged records. */
+static struct undo_stage *undo_create(const struct exfat_volume *v) {
+    uint64_t size=v->device->block_size;
+    if(size<UNDO_SECTOR || size>4096 || size%UNDO_SECTOR)return NULL;
+    return kcalloc(1,sizeof(struct undo_stage)+(size==UNDO_SECTOR?0:size));
+}
 _Static_assert(sizeof(struct undo_entry)==1032 &&
     UNDO_SECTOR+UNDO_MAX*sizeof(struct undo_entry)<=8u*1024*1024,"undo layout");
 
@@ -1812,7 +1822,7 @@ static bool undo_load(struct exfat_volume *v) {
     for(unsigned i=32;i<sizeof(buffer);i++)if(buffer[i])return false;
     uint32_t count=read_u32(buffer+8),expected=read_u32(buffer+12),actual;
     if(!count || count>undo_limit(v))return false;
-    v->undo=kcalloc(1,sizeof(*v->undo));
+    v->undo=undo_create(v);
     if(!v->undo)return false;
     v->undo->count=count;
     v->undo->restoring=true;
@@ -1823,12 +1833,55 @@ static bool undo_load(struct exfat_volume *v) {
         if(at<v->fat_offset_bytes || at%UNDO_SECTOR || at>v->image_size-UNDO_SECTOR)return false;
         for(unsigned j=0;j<i;j++)if(read_u64(undo_at(v->undo,j)->offset)==at)return false;
         if(!block_read(v->device,at,buffer,sizeof(buffer)) || !undo_matches(entry,buffer))return false;
+        /* The mount claim covers verification through replay. Keep these
+         * records for the private view, CRC and erasure, but skip home I/O. */
+        if(streqn((const char *)buffer,(const char *)entry->before,UNDO_SECTOR))
+            v->undo->restored[i/8]|=1u<<(i%8);
+    }
+    return true;
+}
+
+/* Collapse only final, byte-identical records. A sector can be edited
+ * multiple times by one outer mutation, including by nested sidecars. */
+static void undo_compact(struct undo_stage *stage) {
+    unsigned changed=0;
+    for(unsigned i=0;i<stage->count;i++) {
+        const struct undo_entry *entry=undo_at(stage,i);
+        if(streqn((const char *)entry->before,(const char *)entry->after,UNDO_SECTOR))continue;
+        if(changed!=i)copy_memory(undo_at(stage,changed),entry,sizeof(*entry));
+        changed++;
+    }
+    stage->count=changed;
+}
+
+static bool undo_home_writes(struct exfat_volume *v) {
+    struct undo_stage *stage=v->undo;
+    uint64_t block=v->device->block_size;
+    for(unsigned i=0;i<stage->count;) {
+        if(stage->restored[i/8]&(1u<<(i%8))) { i++;continue; }
+        const struct undo_entry *entry=undo_at(stage,i++);
+        uint64_t offset=read_u64(entry->offset);
+        const uint8_t *data=stage->restoring?entry->before:entry->after;
+        /* Adjacent slices of one physical block otherwise trigger a full
+         * read-modify-write for every 512 bytes. Preserve record order. */
+        unsigned length=UNDO_SECTOR;
+        while(i<stage->count && length<block-offset%block &&
+              !(stage->restored[i/8]&(1u<<(i%8)))) {
+            const struct undo_entry *next=undo_at(stage,i);
+            if(read_u64(next->offset)!=offset+length)break;
+            if(length==UNDO_SECTOR)copy_memory(stage->block,data,length);
+            copy_memory(stage->block+length,stage->restoring?next->before:next->after,UNDO_SECTOR);
+            length+=UNDO_SECTOR;
+            i++;
+        }
+        if(!block_write(v->device,offset,length==UNDO_SECTOR?data:stage->block,length))return false;
     }
     return true;
 }
 
 static bool undo_commit(struct exfat_volume *v) {
     struct undo_stage *stage=v->undo;
+    if(!stage->restoring)undo_compact(stage);
     if(!stage->count)return true;
     uint8_t header[UNDO_SECTOR]={0};
     /* Recovery never overwrites the log until all old sectors are durable.
@@ -1845,12 +1898,7 @@ static bool undo_commit(struct exfat_volume *v) {
         if(!block_write(v->device,undo_start(v),header,sizeof(header)) ||
            !volume_flush(v) || !write_volume_flags(v,2))return false;
     }
-    for(unsigned i=0;i<stage->count;i++) {
-        const struct undo_entry *entry=undo_at(stage,i);
-        const uint8_t *data=stage->restoring?entry->before:entry->after;
-        if(!block_write(v->device,read_u64(entry->offset),data,UNDO_SECTOR))return false;
-    }
-    if(!volume_flush(v) || !write_volume_flags(v,0))return false;
+    if(!undo_home_writes(v) || !volume_flush(v) || !write_volume_flags(v,0))return false;
     /* A cleanup fault can report failure with a committed clean image. */
     for(unsigned i=0;i<sizeof(header);i++)header[i]=0;
     return block_write(v->device,undo_start(v),header,sizeof(header)) &&
@@ -1982,7 +2030,7 @@ static bool mutation_begin_result(struct exfat_mount *mount, struct mutation_sco
         /* Main VolumeFlags are authoritative; backup flags may be stale and
          * neither flags field participates in the boot-region checksum. */
         if (volume->undo_enabled) {
-            volume->undo = kcalloc(1,sizeof(*volume->undo));
+            volume->undo = undo_create(volume);
             if (!volume->undo) {
                 cost_end(&volume->cost,false);
                 if (retryable) *retryable=true;

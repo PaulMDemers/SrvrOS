@@ -23,6 +23,7 @@ import tarfile
 import uuid
 from types import SimpleNamespace
 
+import exfat_undo
 import mk_usb_image as usb
 import profile_bundle as profiles
 import profile_image
@@ -229,7 +230,39 @@ def load_profile(record, home, alias, uid, gid):
         return bundle.metadata, profile_metadata(bundle, home, alias, uid, gid)
 
 
-def prepare(staging_dir, kernel, bootx64, exfat=None, init=None, *, ext4=None, identity_bound=False, console_auth=False, desktop_auth=False,
+def needs_exfat_journal(record):
+    path = Path(record['path'])
+    with path.open('rb') as stream:
+        boot, _, sector, _ = exfat_undo.boot_region(stream, False)
+    oem = boot[9 * sector:10 * sector]
+    if not any(oem):
+        return True
+    if not oem.startswith(exfat_undo.UNDO_GUID):
+        raise ValueError('OEM parameters already in use')
+    # Preserve existing v1/v2 layouts only after a read-only admission check.
+    exfat_undo.validate(path, exfat_undo.DRIVER, '/fat')
+    if source(path) != record:
+        raise ValueError('exFAT source changed during validation')
+    return False
+
+
+def prepared_files(target, plan):
+    names = {'plan.json', 'plan.sha256'}
+    sources = plan['sources']
+    if 'exfat_template' in sources:
+        path = target / 'system.exfat'
+        if (system_fs(plan) != 'exfat' or sources['exfat']['path'] != str(path) or
+                sources['exfat']['size'] != sources['exfat_template']['size'] + exfat_undo.LARGE_GAP):
+            raise ValueError('invalid provisioned exFAT layout')
+        regular(path)
+        names.add(path.name)
+    elif os.path.lexists(target / 'system.exfat'):
+        raise ValueError('unexpected staged system image')
+    return names
+
+
+def prepare(staging_dir, kernel, bootx64, exfat=None, init=None, *, ext4=None, keep_exfat_layout=False,
+            identity_bound=False, console_auth=False, desktop_auth=False,
             profile_bundle=None, profile_home=None, profile_alias=None, profile_uid=None,
             profile_gid=None, profile_driver=None, profile_expected_id=None):
     target = checked_path(staging_dir)
@@ -237,6 +270,8 @@ def prepare(staging_dir, kernel, bootx64, exfat=None, init=None, *, ext4=None, i
         raise ValueError('choose one system volume')
     fs = 'exfat' if exfat is not None else 'ext4'
     if fs == 'ext4':
+        if keep_exfat_layout:
+            raise ValueError('--keep-exfat-layout requires --exfat')
         identity_bound = True
         if profile_bundle is not None:
             raise ValueError('offline profile provisioning requires explicit --exfat')
@@ -278,8 +313,18 @@ def prepare(staging_dir, kernel, bootx64, exfat=None, init=None, *, ext4=None, i
     with open(sources['bootx64']['path'], 'rb') as f:
         if f.read(2) != b'MZ':
             raise ValueError('bootx64 is not a PE executable')
-    spec = layout(sources[fs]['size'], fs)
+    provision = fs == 'exfat' and not keep_exfat_layout and needs_exfat_journal(sources[fs])
+    size = sources[fs]['size'] + (exfat_undo.LARGE_GAP if provision else 0)
+    spec = layout(size, fs)
     os.mkdir(target, 0o700)  # exclusive: existing files, directories and devices are refused
+    if provision:
+        template = sources['exfat']
+        path = target / 'system.exfat'
+        exfat_undo.transform('provision', template['path'], path, mountpoint='/fat', large=True)
+        if source(template['path']) != template or path.stat().st_size != size:
+            raise ValueError('exFAT source or size changed during provisioning')
+        sources['exfat_template'] = template
+        sources['exfat'] = source(path)
     st = target.stat()
     version = 3 if fs == 'ext4' else 2 if profile is not None else 1
     plan = {'version': version, 'target_uuid': str(uuid.uuid4()), 'target_directory': str(target),
@@ -430,6 +475,7 @@ def validate_plan(target):
         (st.st_dev, st.st_ino) != (plan['target_device'], plan['target_inode']) or
         plan['layout'] != layout(plan['sources'][fs]['size'], fs)):
         raise ValueError('target or plan identity mismatch')
+    prepared_files(target, plan)
     uuid.UUID(plan['target_uuid'])
     selection = validate_identity_plan(plan)
     for name, item in plan['sources'].items():
@@ -499,7 +545,7 @@ def apply(staging_dir, checkpoint=None):
 
 
 def _apply(target, checkpoint):
-    if set(os.listdir(target)) != {'plan.json', 'plan.sha256'}:
+    if (set(os.listdir(target)) - {'system.exfat'}) != {'plan.json', 'plan.sha256'}:
         raise ValueError('unknown, already used, or interrupted staging target')
     plan, selection, profile, bundle = validate_plan(target)
     write_json(target / 'in-progress.json', {'target_uuid': plan['target_uuid']})
@@ -600,7 +646,7 @@ def inspect(staging_dir):
 
 def _inspect(target):
     names = set(os.listdir(target))
-    allowed = {'plan.json', 'plan.sha256', 'in-progress.json', 'bootstrap.tar', 'limine.conf',
+    allowed = {'system.exfat', 'plan.json', 'plan.sha256', 'in-progress.json', 'bootstrap.tar', 'limine.conf',
                'profile.exfat', 'image.partial', 'image.img', 'publication.json',
                'ready.partial', 'ready.json'}
     if names - allowed:
@@ -618,7 +664,7 @@ def _inspect(target):
         if pair[0] == 'ready.partial' and any(info.st_size > 1024 * 1024 for info in stats):
             raise ValueError('ready metadata exceeds size limit')
     plan, selection, profile, _ = validate_plan(target)
-    if names == {'plan.json', 'plan.sha256'}:
+    if names == prepared_files(target, plan):
         return {'state': 'prepared', 'can_reconcile': False, 'reason': 'apply has not started'}
     if 'publication.json' not in names:
         return {'state': 'incomplete', 'can_reconcile': False, 'reason': 'no verified publication record'}
@@ -764,7 +810,9 @@ def main():
         prep.add_argument('--' + name, required=True)
     volume = prep.add_mutually_exclusive_group()
     volume.add_argument('--ext4', help='system image (default build/srvros.ext4, identity-bound)')
-    volume.add_argument('--exfat', help='use a legacy exFAT system image')
+    volume.add_argument('--exfat', help='use exFAT, provisioning an 8 MiB journal if absent')
+    prep.add_argument('--keep-exfat-layout', action='store_true',
+                      help='use the supplied exFAT layout without adding a journal')
     prep.add_argument('--identity-bound', action='store_true')
     auth = prep.add_mutually_exclusive_group()
     auth.add_argument('--console-auth', action='store_true')
@@ -812,7 +860,8 @@ def main():
             return
         if args.action == 'prepare':
             result = prepare(args.staging_dir, args.kernel, args.bootx64, args.exfat, args.init,
-                ext4=args.ext4, identity_bound=args.identity_bound, console_auth=args.console_auth, desktop_auth=args.desktop_auth,
+                ext4=args.ext4, keep_exfat_layout=args.keep_exfat_layout, identity_bound=args.identity_bound,
+                console_auth=args.console_auth, desktop_auth=args.desktop_auth,
                 profile_bundle=args.profile_bundle,
                 profile_home=args.profile_home, profile_alias=args.profile_alias, profile_uid=args.profile_uid,
                 profile_gid=args.profile_gid, profile_driver=args.profile_driver,

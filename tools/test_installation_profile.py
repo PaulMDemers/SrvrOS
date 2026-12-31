@@ -100,7 +100,7 @@ class ProfileInstallationTests(unittest.TestCase):
         stream_fixture.write_stream(self.bundle_path, self.bundle['profile'], self.bundle['preferences'],
                                     [('Documents/test.txt', content)])
         self.document = content
-        self.options = dict(identity_bound=True, profile_bundle=self.bundle_path,
+        self.options = dict(identity_bound=True, keep_exfat_layout=True, profile_bundle=self.bundle_path,
                             profile_home='/fat/home/alice', profile_alias='alice',
                             profile_uid=1001, profile_gid=1001, profile_driver=self.driver)
 

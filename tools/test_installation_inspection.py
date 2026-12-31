@@ -115,7 +115,7 @@ class InstalledInspectionTests(unittest.TestCase):
                                             [('Documents/notes.txt', PROFILE_DATA)])
 
     def publish(self, profile=True, identity=True):
-        opts = {'identity_bound': identity}
+        opts = {'identity_bound': identity, 'keep_exfat_layout': not identity}
         if profile:
             opts.update(profile_bundle=self.bundle, profile_home='/fat/home/alice',
                         profile_alias='alice', profile_uid=1001, profile_gid=1001,

@@ -33,6 +33,8 @@ def replay_faults(driver, root):
     assert numbers(run(driver, image, 'mount-replay')) == (0, 0)
     count, = struct.unpack_from('<I', dirty, START+8)
     assert writes == count+3
+    records = list(ENTRY.iter_unpack(dirty[START+SECTOR:START+SECTOR+count*ENTRY.size]))
+    assert all(before != after for _, before, after in records)
     cases = 0
     for slot, maximum in enumerate((writes, writes, flushes, flushes, writes)):
         for number in range(1, maximum+1):
@@ -43,7 +45,8 @@ def replay_faults(driver, root):
             interrupted = image.read_bytes()
             retry = numbers(run(driver, image, 'mount-replay'))
             if interrupted[106] == 2:
-                assert retry == (writes, flushes) and image.read_bytes() == old
+                remaining = sum(interrupted[at:at+SECTOR] != before for at, before, _ in records)
+                assert retry == (remaining+3, flushes) and image.read_bytes() == old
             else:
                 # After durable clean publication a torn log cleanup is harmless.
                 assert retry == (0, 0) and image.read_bytes() == interrupted
@@ -51,7 +54,6 @@ def replay_faults(driver, root):
             cases += 1
 
     # Tear a payload write, then tear its rollback at a smaller byte count.
-    records = list(ENTRY.iter_unpack(dirty[START+SECTOR:START+SECTOR+count*ENTRY.size]))
     i = next(i for i, (_, before, after) in enumerate(records)
              if all(before[n] != after[n] for n in (1, 200, 400)))
     offset, before, after = records[i]
@@ -117,7 +119,7 @@ def persistent(driver, stack, root, shift):
     transform('provision', source, image, driver, large=True)
     old = image.read_bytes()
     assert old[at+LARGE_GAP:] == source.read_bytes()[at:]
-    result = run(driver, image, 'append-changed', **opts)
+    result = run(driver, image, 'append-changed', SRVROS_TRACE_WRITES='1', **opts)
     assert 'operation=PASS' in result
     validate(image, driver, '/vol')
     new = ExfatFixture(image.read_bytes())
@@ -126,11 +128,24 @@ def persistent(driver, stack, root, shift):
     image.write_bytes(old)
     run(driver, image, 'append-changed', 0, 0, 0, 3, status=78, **opts)
     count, = struct.unpack_from('<I', image.read_bytes(), at+8)
-    assert 512 < count <= 4096
-    run(driver, image, 'mount-replay', 0, 0, 0, 0, 515, status=79, **opts)
+    # Six allocated clusters contain only 641 sectors of actual data.
+    # Identical zero padding must never reach the log or home location.
+    assert 641 <= count < 650
+    writes = [(int(o), int(n)) for o, n in re.findall(r'offset=(\d+) bytes=(\d+)', result)]
+    home = [(o, n) for o, n in writes if o >= new.fat]
+    assert sum(n for _, n in home) == count * SECTOR
+    assert all(o//sector == (o+n-1)//sector for o, n in home)
+    assert len(home) <= (count*SECTOR + sector-1)//sector + 3
+    assert sum(n for _, n in writes) == count*(2*ENTRY.size + SECTOR) + 2*SECTOR + 4
+    run(driver, image, 'mount-replay', 0, 0, 0, 0, len(home)//2, status=79, **opts)
     transform('recover', image, output, driver)
     assert output.read_bytes() == old
     run(driver, image, 'mount-replay', **opts)
+    assert image.read_bytes() == old
+    # A cut immediately after dirty publication needs only log cleanup.
+    run(driver, image, 'append-changed', 0, 0, 0, 2, status=78, **opts)
+    unchanged = run(driver, image, 'mount-replay', SRVROS_TRACE_WRITES='1', **opts)
+    assert all(int(o) < new.fat for o in re.findall(r'offset=(\d+)', unchanged))
     assert image.read_bytes() == old
     # The production write-through cache translates byte operations into
     # aligned device requests. Interrupt a much larger commit and its replay.

@@ -3,6 +3,38 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Persistent exFAT provisioning and journal I/O
+
+2026-12-30. Based on OS `f036b600e`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. On
+`device/macbookair7-1/exfat-install-journal`, [exFAT installation](../disk-installation.md#fresh-exfat-installation)
+now provisions a separate 264 MiB system image from the 256 MiB desktop
+template. Ext4 remains the default. An identity-bound boot still requires
+a clean root. All 111 installation tests passed with
+`SRVROS_EXHAUSTIVE_IO_TEST=1`, including template and copy changes,
+interrupted publication and inspection of a used installation. The host
+I/O matrix passed 8 controls, 11 baselines and 442 fault cases. All 300
+eligible stages reconciled and 142 refused without stage changes.
+The selector and installed exFAT admission checks also passed.
+
+For a 128 KiB file replaced with 320.5 KiB on 64 KiB clusters, the host
+driver recorded 1,657,396 bytes written, down from 1,984,548. On a 4 KiB
+block device this took 109 calls instead of 800. The final images matched
+the previous writer on both device sizes. An interruption just after dirty
+publication needed no home writes during recovery. The update sweep
+passed 158 interruptions and replay passed 54, including repeated tears.
+These counts reflect fewer write boundaries. The padded-FAT tests used
+643 direct records and 3842 records through the block cache.
+
+QEMU/KVM passed two desktop boots with the same system selected on
+`ahci0p2` and then `ahci1p2`. The saved document and preferences survived.
+Both extracted partitions retained the version 2 marker and passed the
+allocation check. Evidence is in `build/review/installed-ext4/proof-llwz9kqn`.
+The Q35 replay smoke test rolled back a dirty AHCI volume before mounting
+`/fat`, launched both editors and the image viewer, and verified restored
+and adjacent file contents and writable admission after shutdown.
+All tests used disposable images. No physical installation or boot.
+
 ## Managed exFAT mount recovery
 
 2026-12-30. Based on OS `668e7c539`, Apps `ad5f2b9`, UI
