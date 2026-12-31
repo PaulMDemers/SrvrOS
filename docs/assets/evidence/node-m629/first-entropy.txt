@@ -1,0 +1,10 @@
+run: entering pid=221 /fat/bin/as-user entry=0x0000000000500000 stack=0x0000000000ffff80
+exec: entering pid=221 /fat/bin/node entry=0x0000000005edaf18 stack=0x000000000fffef00
+/fat/bin/node: OpenSSL could not seed the random generator
+0100000000000000:error:1C8000BA:Provider routines:seed_get_seed:entropy source strength too weak:../../../deps/openssl-srvros/openssl/providers/implementations/rands/seed_src.c:203:
+
+
+
+process: exited status=1
+run: pid=221 exited status=1
+srv>

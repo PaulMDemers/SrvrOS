@@ -443,6 +443,8 @@ static void scoped_desktop_admission(void) {
     assert(!isolated_syscall_allowed(&frame));
     frame.rax=SYS_NET_IPV6;
     assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_NET_ROUTE;
+    assert(!isolated_syscall_allowed(&frame));
     frame.rax=SYS_NET_DHCP;
     assert(!isolated_syscall_allowed(&frame));
     frame.rax=SYS_NET_IPV4_TTL;frame.rdi=SRV_NET_TTL_LISTEN_NEW;frame.rsi=80;

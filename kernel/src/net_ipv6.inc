@@ -12,6 +12,8 @@ struct ip6_interface {
         uint8_t address[16],router[16],mac[6],dns[16];
         uint64_t prefix_until,router_until,dns_until;
         bool on_link;
+        uint8_t network[8];
+        uint64_t network_until;
     } ip6_config;
     struct dad_probe link_probe,prefix_probe;
     uint64_t next_rs;
@@ -55,7 +57,13 @@ static bool ip6_scoped(const uint8_t *a) {
     return true;
 }
 static bool ip6_direct(struct ip6_interface *nic,const uint8_t *a) {
-    if(!ip6_assigned(nic) || !nic->ip6_config.on_link) return false;
+    if(!ip6_assigned(nic)) return false;
+    if(auto6[nic!=interfaces]) {
+        if(!ip6_valid(nic->ip6_config.network_until)) return false;
+        for(unsigned i=0;i<8;i++) if(a[i]!=nic->ip6_config.network[i]) return false;
+        return true;
+    }
+    if(!nic->ip6_config.on_link) return false;
     for(unsigned i=0;i<8;i++) if(a[i]!=nic->ip6_config.address[i]) return false;
     return true;
 }
@@ -176,7 +184,7 @@ static bool ip6_emit_from(struct ip6_interface *nic,const uint8_t *source,const 
     copy_bytes(data,body,n);
     unsigned offset=next==IP_PROTO_TCP?16:next==IP_PROTO_UDP?6:2;
     write_be16(data+offset,0);
-    uint16_t sum=ip6_sum(ip,next,data,n);
+    uint16_t sum=ip6_sum(ip,next,data,next==103 && n>=8 && data[0]==0x21?8:n);
     write_be16(data+offset,!sum && next==IP_PROTO_UDP?0xffff:sum);
     return ip6_transmit(nic,frame,54+n);
 }
@@ -212,10 +220,12 @@ static void dad_poll(struct ip6_interface *nic,struct dad_probe *probe,const uin
         probe->state=DAD_READY;
     }
 }
+#include "net_dhcp6.inc"
 static void discovery_poll(struct ip6_interface *nic,bool drained) {
     uint64_t now=timer_monotonic_us();
     dad_poll(nic,&nic->link_probe,nic->ip6_link,now,drained);
     if(nic->link_probe.state!=DAD_READY) return;
+    dh6_poll(nic,now);
     if(ip6_valid(nic->ip6_config.prefix_until)) dad_poll(nic,&nic->prefix_probe,nic->ip6_config.address,now,drained);
     if(ip6_valid(nic->ip6_config.router_until)) { nic->rs_sent=0;return; }
     if(nic->rs_sent<3 && now>=nic->next_rs) {
@@ -267,7 +277,7 @@ static void ip6_advert(struct ip6_interface *nic,const uint8_t *src,const uint8_
         const uint8_t *opt=data+off;
         unsigned size=8u*opt[1];
         if(!size || size>n-off) return;
-        if(opt[0]==3 && size==32 && opt[2]==64 && (opt[3]&64) &&
+        if(opt[0]==3 && size==32 && opt[2]==64 && (opt[3]&(auto6[nic!=interfaces]?128:64)) &&
            ip6_global(opt+16) && read_be32(opt+8)<=read_be32(opt+4)) prefix=opt;
         if(opt[0]==25 && size>=24 && (opt[1]&1) &&
            (ip6_scoped(opt+8) || ip6_global(opt+8))) dns=opt;
@@ -280,7 +290,10 @@ static void ip6_advert(struct ip6_interface *nic,const uint8_t *src,const uint8_
         copy_bytes(nic->ip6_config.mac,mac,6);
         nic->ip6_config.router_until=now+1000000ull*lifetime;
     }
-    if(prefix) {
+    if(prefix && auto6[nic!=interfaces]) {
+        copy_bytes(nic->ip6_config.network,prefix+16,8);
+        nic->ip6_config.network_until=now+1000000ull*read_be32(prefix+4);
+    } else if(prefix) {
         bool changed=!ip6_valid(nic->ip6_config.prefix_until);
         for(unsigned i=0;i<8;i++) if(nic->ip6_config.address[i]!=prefix[i+16]) changed=true;
         if(changed) nic->prefix_probe.state=DAD_PENDING;
@@ -289,7 +302,7 @@ static void ip6_advert(struct ip6_interface *nic,const uint8_t *src,const uint8_
         nic->ip6_config.on_link=(prefix[3]&128)!=0;
         nic->ip6_config.prefix_until=now+1000000ull*read_be32(prefix+4);
     }
-    if(dns) {
+    if(dns && (!auto6[nic!=interfaces] || !ip6_valid(nic->ip6_config.dns_until))) {
         copy_bytes(nic->ip6_config.dns,dns+8,16);
         nic->ip6_config.dns_until=now+1000000ull*read_be32(dns+4);
     }
@@ -343,9 +356,15 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
         mld_query(nic,ip,n);
         return;
     }
-    if(ip6_sum(ip,ip[6],data,n)!=0) return;
+    if(ip6_sum(ip,ip[6],data,n)!=0 && !(ip[6]==103 && data[0]==0x21 && !ip6_sum(ip,103,data,8))) return;
+    if(ip[6]==103 && !local && (managed_worker || bounded_connection.started ||
+       (frame[6]&1) || mac_equals(frame+6,iface_mac(nic)))) return;
+    if(ip[6]==103 && !local && data[0]!=0x20 && dst[0]!=255) {
+        pim_control(true,nic!=interfaces,src,dst,frame+6,data,n);
+        return;
+    }
     if(ip[6]==103 && !local && ip[7]==1 && ip6_equal(dst,pim_all6)) {
-        pim_input(true,nic!=interfaces,src,data,n);
+        pim_receive(true,nic!=interfaces,src,data,n,frame+6);
         return;
     }
     bool global=ip6_assigned(nic) && ip6_equal(dst,nic->ip6_config.address);
@@ -357,6 +376,11 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
         if(ip[6]==58 && dad_input(nic,ip,data,n)) return;
         if(nic->link_probe.state!=DAD_READY || ip6_equal(src,ip6_loop) || ip6_equal(src,nic->ip6_link) ||
            (ip6_assigned(nic) && ip6_equal(src,nic->ip6_config.address))) return;
+        if(ip[6]==17 && read_be16(data+2)==546 && auto6[nic!=interfaces] &&
+           ip6_equal(dst,nic->ip6_link) && (ip6_scoped(src) || ip6_global(src))) {
+            dh6_input(nic,data,n);
+            return;
+        }
         if(ip[6]==58 && ip[7]==255 && data[0]==134 && !data[1] &&
            (unicast || ip6_equal(dst,all_nodes))) {
             ip6_advert(nic,src,frame+6,data,n);
@@ -389,21 +413,13 @@ static void ip6_receive(struct ip6_interface *nic,const uint8_t *frame,uint16_t 
     if(ip[6]!=IP_PROTO_TCP && ip[6]!=IP_PROTO_UDP) return;
     if(ip[6]==IP_PROTO_UDP && (read_be16(data+4)!=n || !read_be16(data+6))) return;
     uint16_t port=read_be16(data+2);
-    /* Two-link route. Require a connected source on ingress and
-     * preserve the original IPv6 header and UDP checksum on egress. */
     if(multicast && !local && (net_ip6_mroute || dynamic_multicast) && (dst[1]&15)==14 &&
-       ip[7]>1 && ip6_global(src) && ip6_assigned(nic) &&
-       (ip6_direct(nic,src) || (pim_group(true,dst) && pim_upstream(true,nic!=interfaces,src)))) {
-        struct ip6_interface *out=nic==interfaces?&interfaces[1]:interfaces;
+       ip[7]>1 && ip6_global(src) && ip6_assigned(nic)) {
+        bool second=nic!=interfaces,direct=ip6_direct(nic,src);
+        struct ip6_interface *out=&interfaces[!second];
         if(iface_mac(out) && ip6_assigned(out) && !ip6_direct(out,src) &&
-           (!dynamic_multicast || route_wanted(true,out!=interfaces,dst,src))) {
-            uint8_t copy[1514];
-            copy_bytes(copy,frame,54+n);
-            copy[0]=copy[1]=0x33;copy_bytes(copy+2,dst+12,4);
-            copy_bytes(copy+6,iface_mac(out),6);
-            copy[21]--;
-            (void)ip6_transmit(out,copy,54+n);
-        }
+           (dynamic_multicast?pim_forward(true,second,ip,40+n,direct):direct))
+            pim_copy(true,!second,ip,40+n);
     }
     if(multicast) {
         uint32_t group=ip6_intern(nic,dst,false);

@@ -8,7 +8,10 @@
 #define RNG_BYTES 4096u
 static struct virtio_pci_device *rng;
 static uint64_t dma, received, consumed;
-static uint8_t pool[RNG_BYTES];
+/* Refill while readers still have a page in reserve. A Node startup can
+ * make multiple entropy reads in a single service interval. The worker
+ * remains the sole owner of the device queue and its one DMA page. */
+static uint8_t pool[2*RNG_BYTES];
 static uint32_t position, available;
 static uint16_t pending_token;
 static bool attempted, ready, pending;
@@ -50,7 +53,7 @@ bool virtio_rng_init(void) {
 bool virtio_rng_ready(void) { return ready; }
 void virtio_rng_stop(void) { retire(); }
 void virtio_rng_poll(void) {
-    if(!ready || available) return;
+    if(!ready || available>sizeof(pool)-RNG_BYTES) return;
     if(!pending) { if(!submit()) retire(); return; }
     struct virtio_pci_completion completion;
     int result=virtio_pci_poll(rng,0,&completion);
@@ -61,19 +64,21 @@ void virtio_rng_poll(void) {
     pending=false;
     /* A zero or short reply is legal; never expose the untouched tail. */
     uint8_t *source=pmm_phys_to_virt(dma);
-    for(uint32_t i=0;i<completion.length;i++) pool[i]=source[i];
+    uint32_t tail=position+available;
+    for(uint32_t i=0;i<completion.length;i++) pool[(tail+i)%sizeof(pool)]=source[i];
     clear(source,RNG_BYTES);
-    position=0; available=completion.length; received+=completion.length;
+    available+=completion.length; received+=completion.length;
 }
 bool virtio_rng_take_u64(uint64_t *value) {
-    if(!value || !ready || available<8) {
+    if(!value || !ready) return false;
+    if(available<8) {
         /* Discard a final short tail so it cannot stall future replenishment. */
-        if(available && available<8) { clear(pool+position,available); available=0; position=0; }
+        clear(pool+position,available); available=0; position=0;
         return false;
     }
     uint64_t out=0;
     for(unsigned i=0;i<8;i++) { out|=(uint64_t)pool[position+i]<<(i*8); pool[position+i]=0; }
-    position+=8; available-=8; consumed+=8; *value=out;
+    position=(position+8)%sizeof(pool); available-=8; consumed+=8; *value=out;
     return true;
 }
 void virtio_rng_print_status(void) {

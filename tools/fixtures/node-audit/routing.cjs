@@ -19,6 +19,19 @@ async function send (address, type, data) {
 async function main () {
   assert.equal(process.getuid(), 1001)
   const { eth0, eth1 } = os.networkInterfaces()
+  if (process.argv[2] === 'sparse') {
+    assert.ok(eth0.some(a => a.address === '2001:db8:1::15'))
+    assert.ok(eth1.some(a => a.address === '2001:db8:2::15'))
+    console.log('DHCPv6 ready')
+    process.env.DNS_INTERFACE = 'eth1'
+    const { address } = await dns.lookup('leased.example', { family: 4 })
+    assert.equal(address, '198.51.100.44')
+    console.log('DHCPv6 DNS passed')
+    await send(address, 'udp4', 'runtime4')
+    await send('2001:db8:7::44', 'udp6', 'runtime6')
+    console.log('runtime routes passed')
+    return
+  }
   assert.ok(eth0.some(a => a.cidr === '10.0.2.15/24'))
   assert.ok(eth1.some(a => a.cidr === '10.42.7.15/23'))
   console.log('leases ready')

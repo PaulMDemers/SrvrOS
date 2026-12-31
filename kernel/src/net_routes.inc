@@ -8,7 +8,8 @@ static struct route6_entry routes6[ROUTE_LIMIT];
 static unsigned count4,count6;
 static uint32_t link_mask[2]={0xffffff00u,0xffffff00u};
 static uint32_t lease_gateway[2];
-static bool auto4[2],pim_enabled;
+static bool auto4[2],auto6[2],pim_enabled,pim_sm;
+static uint8_t rp[2][16];
 
 static bool token_starts(const char *s,const char *prefix) {
     while(*prefix) if(*s++!=*prefix++) return false;
@@ -49,10 +50,10 @@ static bool route_v6_literal(const char **pos,uint8_t address[16]) {
         if(p[1]!=':') return false;
         gap=0;p+=2;
     }
-    while(*p!='/') {
+    while(*p!='/' && !token_end(*p)) {
         unsigned value=0,digits=0;
         if(used==16) return false;
-        while(*p!=':' && *p!='/') {
+        while(*p!=':' && *p!='/' && !token_end(*p)) {
             unsigned c=*p++;
             if(c>='0' && c<='9') c-='0';
             else if((c|32)>='a' && (c|32)<='f') c=(c|32)-'a'+10;
@@ -67,7 +68,7 @@ static bool route_v6_literal(const char **pos,uint8_t address[16]) {
             if(*p==':') {
                 if(gap!=17) return false;
                 gap=used;p++;
-            } else if(*p=='/') return false;
+            } else if(*p=='/' || token_end(*p)) return false;
         }
     }
     if(gap!=17) {
@@ -103,10 +104,27 @@ static void add_route6(const char *p) {
     routes6[count6++]=r;
 }
 static void boot_routes(const char *line) {
-    count4=count6=0;auto4[0]=auto4[1]=pim_enabled=false;
+    clear_bytes((uint8_t *)rp,sizeof(rp));
+    pim_sm=false;
+    count4=count6=0;auto4[0]=auto4[1]=auto6[0]=auto6[1]=pim_enabled=false;
     for(const char *p=line;p && *p;) {
         if(token_is(p,"srvros.eth0=dhcp")) auto4[0]=true;
         if(token_is(p,"srvros.eth1=dhcp")) auto4[1]=true;
+        if(token_is(p,"srvros.dhcp6=eth0")) auto6[0]=true;
+        if(token_is(p,"srvros.dhcp6=eth1")) auto6[1]=true;
+        if(token_is(p,"srvros.pim=sm")) pim_enabled=pim_sm=true;
+        if(token_starts(p,"srvros.rp4=")) {
+            uint32_t a;
+            const char *q=p+11;
+            if(route_v4_literal(&q,&a) && token_end(*q) && a>>24 && a>>24!=127 && a<0xe0000000u)
+                write_be32(rp[0],a);
+        }
+        if(token_starts(p,"srvros.rp6=")) {
+            uint8_t a[16];
+            const char *q=p+11;
+            if(route_v6_literal(&q,a) && token_end(*q) &&
+               ((a[0]&0xe0)==0x20 || (a[0]&0xfe)==0xfc)) copy_bytes(rp[1],a,16);
+        }
         if(token_is(p,"srvros.pim=ssm")) pim_enabled=true;
         if(token_starts(p,"srvros.route4=")) add_route4(p+14);
         if(token_starts(p,"srvros.route6=")) add_route6(p+14);
@@ -146,4 +164,58 @@ static uint32_t next_hop4(uint32_t ip) {
 }
 static bool ipv4_second(uint32_t ip) {
     return second_online() && connected4(true,next_hop4(ip));
+}
+
+/* Called with the same IRQ exclusion as net_ipv6_address. GET indexes
+ * configured entries only. A replacement changes the metric for one path. */
+int64_t net_route_control(uint64_t op,uint64_t index,struct srv_route *r) {
+    if(op==SRV_ROUTE_GET) {
+        *r=(struct srv_route){0};
+        if(index<count4) {
+            const struct route4_entry *a=&routes4[index];
+            r->family=4;r->metric=a->metric;
+            while(r->bits<32 && (a->mask&(0x80000000u>>r->bits))) r->bits++;
+            write_be32(r->prefix,a->prefix);
+            write_be32(r->gateway,a->gateway);
+        } else if(index-count4<count6) {
+            const struct route6_entry *a=&routes6[index-count4];
+            r->family=6;r->bits=a->bits;r->link=a->link;r->metric=a->metric;
+            copy_bytes(r->prefix,a->prefix,16);
+        } else return SRV_ERR_NOENT;
+        return 0;
+    }
+    bool v6=r->family==6;
+    if(op>SRV_ROUTE_REPLACE || (!v6 && r->family!=4) || r->metric>65535 ||
+       r->bits>(v6?128:32) || r->reserved || r->link>v6) return SRV_ERR_INVAL;
+    for(unsigned bit=r->bits;bit<128;bit++)
+        if(r->prefix[bit/8]&(128u>>(bit%8))) return SRV_ERR_INVAL;
+    uint32_t gateway=read_be32(r->gateway);
+    if(v6?gateway!=0:(!gateway || gateway>=0xe0000000u || gateway>>24==127)) return SRV_ERR_INVAL;
+    unsigned *count=v6?&count6:&count4,i=0;
+    for(;i<*count;i++) {
+        if(v6) {
+            if(routes6[i].bits!=r->bits || routes6[i].link!=r->link) continue;
+            unsigned j=0;
+            while(j<16 && routes6[i].prefix[j]==r->prefix[j]) j++;
+            if(j==16) break;
+        } else if(routes4[i].prefix==read_be32(r->prefix) &&
+                  routes4[i].mask==prefix_mask(r->bits) && routes4[i].gateway==gateway) break;
+    }
+    if(op==SRV_ROUTE_DELETE) {
+        if(i==*count) return SRV_ERR_NOENT;
+        for(;i+1<*count;i++) {
+            if(v6) routes6[i]=routes6[i+1];
+            else routes4[i]=routes4[i+1];
+        }
+        (*count)--;
+        return 0;
+    }
+    if(i<*count && op==SRV_ROUTE_ADD) return SRV_ERR_EXIST;
+    if(i==ROUTE_LIMIT) return SRV_ERR_NOSPC;
+    if(v6) {
+        routes6[i]=(struct route6_entry){.link=r->link,.bits=r->bits,.metric=r->metric};
+        copy_bytes(routes6[i].prefix,r->prefix,16);
+    } else routes4[i]=(struct route4_entry){read_be32(r->prefix),prefix_mask(r->bits),gateway,r->metric};
+    if(i==*count) (*count)++;
+    return 0;
 }

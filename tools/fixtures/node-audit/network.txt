@@ -46,3 +46,13 @@ dgram-close
 dgram-listen-after-bind
 dgram-send-address-types
 dgram-send-bad-arguments
+net-normalize-args
+net-connect-no-arg
+net-connect-options-invalid
+net-socket-connect-invalid-autoselectfamily
+net-socket-connect-invalid-autoselectfamilyattempttimeout
+dns-resolvens-typeerror
+dgram-createSocket-type
+net-options-lookup
+net-server-close-before-calling-lookup-callback
+net-socket-connecting

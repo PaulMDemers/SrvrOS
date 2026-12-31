@@ -4308,6 +4308,9 @@ DNS and multicast forwarding based on IGMP and MLD reports.
 The [M62.8 audit](node-routing-control.md) covers DHCP on both links,
 prefix and metric selection, PIM-SSM and IGMP/MLD querier election.
 
+The [M62.9 audit](node-sparse-routing.md) covers DHCPv6, runtime route
+changes and static-RP PIM sparse mode for IPv4 and IPv6.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

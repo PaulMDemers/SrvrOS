@@ -31,7 +31,7 @@ and VirtIO 1.2 section 4.1.4.9.
 | --- | --- | --- |
 | GPU | Two fenced resources with independent pending damage; unchanged frames skip presentation | Full scanout/flush; command completion does not establish host vblank |
 | Input | QEMU keyboard, relative mouse and absolute tablet; modifiers/releases/repeat, buttons and wheel; independent source state | Four devices; 64 events per device per poll; no LED output or host-device passthrough |
-| RNG | One writable request and a private 4 KiB pool, validated partial replies, nonblocking syscall consumption | Exhaustion keeps the existing random syscall fallback; no new cryptographic guarantee |
+| RNG | One 4 KiB writable request and a private 8 KiB ring refilled at half capacity, validated partial replies, nonblocking syscall consumption | Exhaustion keeps the existing random syscall fallback; no new cryptographic guarantee |
 | Block | Up to four disks, 512-byte sectors, 16 KiB batches, partial-sector read/modify/write, explicit flush | Media without FLUSH or with RO remain read-only; capacity changes/faults retire the device |
 | Network | One RX/TX pair, MAC and optional live link status, Ethernet packets up to 1514 bytes | No offloads, mergeable buffers or live provider replacement |
 

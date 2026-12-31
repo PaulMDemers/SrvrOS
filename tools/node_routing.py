@@ -60,7 +60,8 @@ class Link:
             try:
                 frame = wire.ethernet(self.peer, self.mac)
             except TimeoutError:
-                print('waiting on', self.ip.hex(), [f[12:48].hex() for f in self.queue[-6:]])
+                if timeout >= 1:
+                    print('waiting on', self.ip.hex(), [f[12:48].hex() for f in self.queue[-6:]])
                 raise
             assert len(self.queue) < 128
             self.queue.append(frame)
@@ -78,14 +79,14 @@ class Link:
             ip = f[14:54]
             body = f[54:54+int.from_bytes(ip[4:6], 'big')]
             if proto:
-                assert wire.checksum(ip[8:24], ip[24:], proto, body) == 0
+                assert wire.checksum(ip[8:24], ip[24:], proto, body[:8] if proto == 103 and body[0] == 0x21 else body) == 0
         else:
             size = 4*(f[14]&15)
             ip = f[14:14+size]
             assert check4(ip) == 0
             body = f[14+size:14+int.from_bytes(ip[2:4], 'big')]
             if proto in (2, 103):
-                assert check4(body) == 0
+                assert check4(body[:8] if proto == 103 and body[0] == 0x21 else body) == 0
         return ip, body
 
     def dhcp(self, state):

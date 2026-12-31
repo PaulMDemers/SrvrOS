@@ -6,6 +6,8 @@
 
 #include <srvros/syscall_numbers.h>
 #include <srvros/ipv6.h>
+#include <srvros/route.h>
+int64_t net_route_control(uint64_t op,uint64_t index,struct srv_route *entry);
 
 struct process;
 struct net_bounded_probe;

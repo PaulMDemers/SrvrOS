@@ -2129,7 +2129,6 @@ static void lease_changed(bool second) {
         if(!r->v6 && r->second==second) r->until=0;
     }
     pim_forget(second,false);
-    neighbors[second][0].hello=0;
     other_querier[second][0]=next_query[second][0]=0;
     startup_queries[second][0]=0;
     igmp1_until[second]=legacy_until[second?3:0]=0;
@@ -2799,11 +2798,16 @@ static void receive_ipv4(const uint8_t *frame, uint16_t length,bool second) {
     }
     if(clients[second].enabled && !link_address(second)) return;
     if(ip[9]==103) {
+        if(managed_worker || bounded_connection.started || (frame[6]&1) || mac_equals(frame+6,second?second_mac:local_mac)) return;
+        if(payload_length>=8 && dst_ip==link_address(second) &&
+           (!checksum_bytes(ip+header_length,payload_length,0) ||
+            (ip[header_length]==0x21 && !checksum_bytes(ip+header_length,8,0))))
+            pim_control(false,second,ip+12,ip+16,frame+6,ip+header_length,payload_length);
         if(ip[8]==1 && dst_ip==0xe000000du && !checksum_bytes(ip+header_length,payload_length,0))
-            pim_input(false,second,ip+12,ip+header_length,payload_length);
+            pim_receive(false,second,ip+12,ip+header_length,payload_length,frame+6);
         return;
     }
-    if(second_online() && (ipv4_second(src_ip)!=second || src_ip==second_address ||
+    if(second_online() && ((ipv4_second(src_ip)!=second && !(pim_sm && ip[9]==17 && pim_asm(false,ip+16))) || src_ip==second_address ||
        (second && connected4(true,src_ip) && !usable_host4(src_ip,link_mask[1])))) return;
     if (ip[9]==2 && !managed_worker && !bounded_connection.started) {
         uint64_t flags=bounded_connection_lock();
@@ -3021,6 +3025,7 @@ static void net_init_mode(bool quiet) {
     }
 
     clear_bytes((uint8_t *)interfaces,sizeof(interfaces));
+    clear_bytes((uint8_t *)dh6,sizeof(dh6));
     clear_bytes((uint8_t *)reports,sizeof(reports));
     igmp1_until[0]=igmp1_until[1]=0;
     clear_bytes((uint8_t *)legacy_until,sizeof(legacy_until));

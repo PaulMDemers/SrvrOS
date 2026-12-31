@@ -137,23 +137,14 @@ static void route_report(bool v6,bool second,const uint8_t *host,const uint8_t *
         if(off!=n) return;
     }
 }
-static void multicast_forward4(const uint8_t *ip,uint16_t n,bool second) {
-    uint32_t src=read_be32(ip+12),self=second?second_address:local_ip;
-    if(!second_online() || n>1500 || ip[0]!=0x45 || ip[8]<=1 || src==self ||
-       (!(usable_host4(src,link_mask[second]) && connected4(second,src)) &&
-        !(ip[16]==232 && pim_upstream(false,second,ip+12))) || !routable_group(false,ip+16) ||
-       !route_wanted(false,!second,ip+16,ip+12)) return;
-    uint8_t frame[1514]={1,0,0x5e};
-    copy_bytes(frame+3,ip+17,3);frame[3]&=127;
-    copy_bytes(frame+6,second?local_mac:second_mac,6);
-    write_be16(frame+12,ETH_TYPE_IPV4);
-    copy_bytes(frame+14,ip,n);
-    frame[22]--;write_be16(frame+24,0);
-    write_be16(frame+24,checksum_bytes(frame+14,20,0));
-    (void)transmit4(!second,frame,14+n);
-}
 #include "net_pim.inc"
-
+static void multicast_forward4(const uint8_t *ip,uint16_t n,bool second) {
+    uint32_t src=read_be32(ip+12);
+    if(!second_online() || n>1500 || ip[0]!=0x45 || ip[8]<=1 || !pim_source(false,ip+12) ||
+       src==second_address || src==local_ip || !routable_group(false,ip+16)) return;
+    bool direct=usable_host4(src,link_mask[second]) && connected4(second,src);
+    if(pim_forward(false,second,ip,n,direct)) pim_copy(false,!second,ip,n);
+}
 /* General queries use QRV 2, QQI 125 seconds, response interval 10 s. */
 static void multicast_router_poll(void) {
     if(!dynamic_multicast || !interfaces[1].mac) return;

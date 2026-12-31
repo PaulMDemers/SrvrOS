@@ -4576,7 +4576,7 @@ static bool signal_experimental_raw_allowed(const struct isr_frame *frame) {
     case SYS_NET_CONNECT:case SYS_NET_UDP_OPEN:case SYS_NET_UDP_BIND:case SYS_NET_UDP_SENDTO:
     case SYS_NET_UDP_RECVFROM:case SYS_NET_SOCKNAME:case SYS_NET_PEERNAME:case SYS_NET_SHUTDOWN:
     case SYS_NET_ERROR:case SYS_NET_LIST:case SYS_NET_STATUS_INFO:case SYS_NET_ARP_LIST:case SYS_NET_PING:
-    case SYS_NET_IPV6:case SYS_NET_IPV4_TTL:case SYS_NET_UDP_BROADCAST:
+    case SYS_NET_ROUTE:case SYS_NET_IPV6:case SYS_NET_IPV4_TTL:case SYS_NET_UDP_BROADCAST:
     case SYS_NET_PEEK:case SYS_UNIX_BIND:case SYS_UNIX_LISTEN:case SYS_UNIX_CONNECT:case SYS_UNIX_ACCEPT:
     case SYS_UNIX_UNLINK:case SYS_SOCKET_TRY_IO:return false;
     case SYS_PREAD:case SYS_PWRITE:case SYS_PIPE_MESSAGE:
@@ -4688,6 +4688,21 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_NET_CONNECT:
         frame->rax = (uint64_t)syscall_net_connect((uint32_t)frame->rdi, (uint16_t)frame->rsi, frame->rdx);
         return;
+    case SYS_NET_ROUTE: {
+        struct srv_route entry;
+        if(frame->rdi!=SRV_ROUTE_GET && process_get_credentials(process_current()).uid) {
+            frame->rax=SRV_ERR_PERM;return;
+        }
+        if(frame->rdi!=SRV_ROUTE_GET && !copy_from_user(&entry,(const void *)frame->rdx,sizeof(entry))) {
+            frame->rax=SRV_ERR_FAULT;return;
+        }
+        uint64_t irq=irq_save();
+        frame->rax=net_route_control(frame->rdi,frame->rsi,&entry);
+        irq_restore(irq);
+        if(frame->rdi==SRV_ROUTE_GET && !frame->rax && !copy_to_user((void *)frame->rdx,&entry,sizeof(entry)))
+            frame->rax=SRV_ERR_FAULT;
+        return;
+    }
     case SYS_NET_IPV6: {
         uint8_t address[16];
         void *user=(void *)frame->rdx;

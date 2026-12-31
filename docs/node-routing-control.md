@@ -105,7 +105,10 @@ ports, UDP lifecycle, byte counts and send argument validation.
 record lengths, route fallback, election timers, PIM tree expiry and
 neighbor withdrawal.
 
-## Limits
+## Limits at M62.8
+
+[M62.9](node-sparse-routing.md) adds managed IPv6 addresses, live route
+updates and static-RP sparse mode.
 
 This implementation targets two non-overlapping Ethernet networks.
 DHCPv4 expects directly attached servers. It does not implement relay
