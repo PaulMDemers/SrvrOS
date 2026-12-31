@@ -267,11 +267,13 @@ struct wallpaper_removal {
 struct wallpaper_target { unsigned image;struct desk_daylight_mix daylight; };
 enum wallpaper_daylight_fallback { DAYLIGHT_RENDER,DAYLIGHT_STATIC_FALLBACK,DAYLIGHT_GRADIENT_FALLBACK };
 #include "wifi_reconnect.h"
+#include "radio_check.h"
 struct session {
     int side_by_side;
     struct desktop_layout layout;
     int gap_x,gap_y;
     struct wifi_reconnect reconnect;
+    struct radio_check radio;
     const char *home,*profile_transfer_stop;
     struct srv_profile_session profile;
     struct lifecycle_worker *worker;
@@ -1402,6 +1404,22 @@ static void wifi_update(struct session *s) {
             s->gateway_passed=status==0;
             s->gateway_notice_until=srv_ticks()+600;
             desk_log("air61-gateway: exited=1 status=%llu\n",(unsigned long long)status);
+        }
+    }
+    if(s->radio.phase && s->radio.phase<RADIO_DONE && s->retina_wifi && !s->exiting) {
+        unsigned previous=s->radio.phase;
+        int ac=!s->battery_result && desk_battery_view(&s->battery_status).fresh?
+            (int)s->battery_latest_ac:-1;
+        uint64_t now=srv_monotonic_us();
+        radio_check_step(&s->radio,available?&v:NULL,s->gateway_passed,ac,now);
+        if(previous!=s->radio.phase) {
+            desk_log("pro112-radio: phase=%u ac=%d at_us=%llu\n",
+                (unsigned)s->radio.phase,ac,(unsigned long long)now);
+            if(s->radio.phase==RADIO_LEAVING)s->gateway_notice_until=0;
+            if(s->radio.phase==RADIO_DONE) {
+                s->gateway_started=s->gateway_passed=false;
+                gateway_start(s,true);
+            }
         }
     }
     /* Wait for Text and a fresh status sample. Latch once so a later
@@ -4313,6 +4331,7 @@ int main(int argc,char **argv) {
         bar_audio.codec_vendor,bar_audio.codec_subsystem);
     bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
     s.pro112_home=pro112_keys;
+    if(pro112_keys && !access("/Home-radio-check",R_OK))s.radio.phase=RADIO_WAIT;
     if(pro112_keys)ordinary_lid_poll=true;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
     s.air71_range=light_mode==SRV_LIGHT_AIR71_RANGE;
