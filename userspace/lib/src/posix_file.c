@@ -46,7 +46,7 @@ int __posix_event_identity_current(int fd, uint64_t identity);
 
 static void fill_stat(struct stat *st, const struct srv_stat *info) {
     memset(st, 0, sizeof(*st));
-    st->st_dev = 1;
+    st->st_dev = info->struct_size >= sizeof(*info) ? info->device : 1;
     st->st_ino = (ino_t)info->inode;
     st->st_size = (off_t)info->size;
     st->st_mode = (mode_t)info->mode;

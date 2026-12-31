@@ -55,9 +55,9 @@ static int can_preserve(const struct srv_stat *src, const struct srv_stat *exist
     return src->uid == uid && src->gid == gid;
 }
 
-static int apply_attributes(const char *path, uint64_t inode, const struct srv_stat *src, unsigned attrs) {
+static int apply_attributes(const char *path, uint64_t device, uint64_t inode, const struct srv_stat *src, unsigned attrs) {
     struct srv_stat dst;
-    if (srv_stat(path, &dst) < 0 || dst.inode != inode || dst.type != src->type) return metadata_error(path);
+    if (srv_stat(path, &dst) < 0 || dst.device != device || dst.inode != inode || dst.type != src->type) return metadata_error(path);
     if ((attrs & KEEP_OWNER) && (src->uid != dst.uid || src->gid != dst.gid)) {
         if (chown(path, src->uid, src->gid) < 0) return metadata_error(path);
     }
@@ -193,7 +193,7 @@ static int copy_file(const char *source, const char *dest) {
     }
     struct srv_stat src, dst;
     int exists = srv_stat(dest, &dst) == 0;
-    if (srv_fstat(in_fd, &src) < 0 || (exists && src.inode == dst.inode)) {
+    if (srv_fstat(in_fd, &src) < 0 || (exists && src.device == dst.device && src.inode == dst.inode)) {
         srv_close(in_fd);
         cli_puts("cp: cannot copy onto the same file or inspect source\n");
         return 1;
@@ -243,7 +243,7 @@ static int copy_file(const char *source, const char *dest) {
         return 1;
     }
     if (stat_failed) return metadata_error(dest);
-    return preserve ? apply_attributes(dest, dst.inode, &src, preserve) : 0;
+    return preserve ? apply_attributes(dest, dst.device, dst.inode, &src, preserve) : 0;
 }
 
 static int map_dest(char *out, size_t capacity, const char *source_root, const char *dest_root, const char *source_path) {
@@ -261,7 +261,7 @@ struct copy_entry {
     char path[CLI_PATH_MAX];
     struct srv_stat info;
     unsigned restore;
-    uint64_t dest_inode;
+    uint64_t dest_device, dest_inode;
 };
 static struct copy_entry entries[CP_MAX_PATHS + 1];
 
@@ -338,6 +338,7 @@ static int copy_recursive(const char *source, const char *dest) {
             status = 1;
             break;
         }
+        e->dest_device = dst.device;
         e->dest_inode = dst.inode;
         e->restore = preserve;
         if (!exists && !(preserve & KEEP_MODE) && (e->info.mode & 0700) != 0700) {
@@ -349,7 +350,7 @@ static int copy_recursive(const char *source, const char *dest) {
     while (done) {
         struct copy_entry *e = &entries[--done];
         if (e->restore && map_dest(mapped, sizeof(mapped), source, final_dest, e->path))
-            status |= apply_attributes(mapped, e->dest_inode, &e->info, e->restore);
+            status |= apply_attributes(mapped, e->dest_device, e->dest_inode, &e->info, e->restore);
     }
     return status;
 }

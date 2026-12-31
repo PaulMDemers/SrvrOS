@@ -33,6 +33,15 @@ struct vfs_metadata {
     uint64_t ctime;
 };
 
+/* A driver owns one zeroed space per mount, from the first registration
+ * until the last node retires. Device numbers are never serialized. */
+struct vfs_inode_space {
+    uint64_t device, next;
+    bool wrapped;
+};
+typedef struct vfs_inode_space *(*vfs_inode_space_fn)(const char *path);
+void vfs_set_inode_space_lookup(vfs_inode_space_fn lookup);
+
 struct vfs_node;
 typedef bool (*vfs_read_all_fn)(const struct vfs_node *node, const uint8_t **data, uint64_t *size);
 typedef void (*vfs_release_data_fn)(const struct vfs_node *node, const uint8_t *data);
@@ -44,12 +53,17 @@ struct vfs_node {
     enum vfs_node_type type;
     uint64_t size;
     struct vfs_metadata metadata;
+    struct vfs_inode_space *space;
     const void *private_data;
     vfs_read_all_fn read_all;
     vfs_release_data_fn release_data;
     bool immutable; /* Refuse writable descriptors before buffered I/O. */
     struct vfs_node *alias_next; /* Circular for shared files, NULL for a single name. */
 };
+
+static inline uint64_t vfs_node_device(const struct vfs_node *node) {
+    return node && node->space ? node->space->device : 1;
+}
 
 /* One consumer; invoked before any matching live node is retired. The callback
  * must not mutate the VFS. A prefix event includes the named path and subtree. */
@@ -126,7 +140,8 @@ bool vfs_set_metadata(const char *path, const struct vfs_metadata *metadata);
 /* Restore metadata before publishing a newly mounted subtree. Caller holds
  * filesystem/namespace exclusion (exFAT fs_enter masks IRQs) and retains
  * immutable entries. Commit allocates nothing and invokes no callbacks.
- * Desired IDs displace only same-subtree provisional IDs; any outside collision
+ * Desired IDs displace only same-subtree provisional IDs. A collision on
+ * another volume is independent. A same-volume collision outside the subtree
  * refuses atomically. Unlisted nodes retain every attribute except a displaced
  * provisional inode. Existing live/borrowed mounts must not use this operation. */
 struct vfs_metadata_restore {

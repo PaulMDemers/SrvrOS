@@ -223,6 +223,7 @@ int main(int argc,char **argv) {
     assert(exfat_stream_close((uint64_t)h)<0);
     h=exfat_stream_open_read("/vol/stream.bin");assert(h>0);
     struct srv_file_stream_stat info;assert(exfat_stream_stat((uint64_t)h,&info)==0 && info.size==count && (info.mode&0777)==0640);
+    assert(info.device>1 && info.device==vfs_node_device(vfs_lookup("/vol/stream.bin")));
     assert(exfat_stream_pread((uint64_t)h,buf,65537,0)==SRV_ERR_INVAL);
     for(at=0;at<count;) {
         uint64_t n=count-at;if(n>65536)n=65536;

@@ -3,6 +3,29 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Per-volume inode identity
+
+2026-12-30. Based on OS `86d0f7ec2`, Apps `ad5f2b9`, UI
+`7ddcbd3e6` and ports `5e4a420`. The VFS now allocates ordinary
+inodes separately per mount. Runtime device numbers travel through
+stat, descriptors and streams. Existing exFAT metadata stays unchanged.
+The shell and copy utility compare both parts of the identity.
+
+On disposable media, the original two-volume failure reproduced before
+the fix. Independent writes and remounts in both orders passed afterward.
+Host checks covered VFS, process, file streams, filesystem dispatch, FAT,
+ext2, ISO 9660, exFAT sidecars, 54 replay interruptions and 158 undo
+interruptions. All 17 guest profile stream tests and the focused offline
+export regression passed. Rebuilt the x86_64 desktop ISO and the separate
+ext4 installation image.
+
+QEMU TCG passed with exFAT and ext4 system disks, each paired with an
+exFAT workspace. Both disk orders passed the alias, legacy stat buffer,
+persistence and open-unlink checks. The workspace mounted read-write
+on all four desktop boots. Offline additions and interrupted-update
+recovery passed on exFAT. The ext4 run also passed the five recovery
+refusals and console enrollment and sign-in. No physical trial.
+
 ## Offline additions and workspace admission
 
 2026-12-30. Based on OS `1422097e0`, Apps `ad5f2b9`, UI

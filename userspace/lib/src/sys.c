@@ -246,6 +246,7 @@ long srv_seek(int fd, int64_t offset, uint64_t whence) {
 
 long srv_fstat(int fd, struct srv_stat *info) {
     if (info != NULL) {
+        info->device = 1; /* Older kernels return only the original prefix. */
         info->abi_version = SRV_ABI_VERSION;
         info->struct_size = sizeof(*info);
     }
@@ -318,6 +319,7 @@ long srv_fs_append(const char *path, const void *buffer, size_t length) {
 long srv_stat(const char *path, struct srv_stat *info) {
     char full[CLI_PATH_MAX];
     if (info != NULL) {
+        info->device = 1; /* Older kernels return only the original prefix. */
         info->abi_version = SRV_ABI_VERSION;
         info->struct_size = sizeof(*info);
     }

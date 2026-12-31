@@ -200,6 +200,7 @@ struct exfat_directory {
 #define EXFAT_NODE_BLOCK 64
 struct exfat_file_slot { struct exfat_file file; char path[EXFAT_MAX_PATH]; };
 struct exfat_mount {
+    struct vfs_inode_space vfs_inodes;
     bool used;
     bool ready;
     bool credential_mount;
@@ -4916,6 +4917,7 @@ static bool mount_image_impl(const char *mountpoint, const uint8_t *image, uint6
     mount->volume = volume;
     mount->volume.image = image;
     remember_mountpoint(mount, mountpoint);
+    fs_bind_vfs();
 
     if (!scan_root_directory(mount)) {
         console_write("exfat: failed to scan root directory\n");
@@ -4924,7 +4926,6 @@ static bool mount_image_impl(const char *mountpoint, const uint8_t *image, uint6
         return false;
     }
     (void)load_mount_metadata(mount, EXFAT_ADMIT_LEGACY);
-    fs_bind_vfs();
 
     console_printf("exfat: mounted %s files=%u cluster=%u bytes\n",
         mountpoint,
@@ -5015,6 +5016,7 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
         mount->volume.write_blocked=false;
     }
     remember_mountpoint(mount, mountpoint);
+    fs_bind_vfs();
 
     if (!scan_root_directory(mount)) {
         console_write("exfat: failed to scan block root directory\n");
@@ -5086,7 +5088,6 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
         console_printf("exfat: rolled back interrupted update on %s\n",mountpoint);
     } else if (!clean) (void)load_mount_metadata(mount, admission);
     mount->credential_mount=clean && streq(mountpoint,"/fat");
-    fs_bind_vfs();
 
     console_printf("exfat: mounted %s from %s files=%u cluster=%u bytes\n",
         mountpoint,
@@ -5370,7 +5371,7 @@ void exfat_print_costs(void) {
 static bool exfat_volume_at(unsigned i,struct fs_volume *out) {
     if(i>=EXFAT_MAX_VOLUMES || !mounts[i].used) return false;
     struct exfat_mount *m=&mounts[i];
-    *out=(struct fs_volume){
+    *out=(struct fs_volume){.inodes=&m->vfs_inodes,
         .path=m->mountpoint, .source=m->volume.device?m->volume.device->name:"srvros-image",
         .ready=m->ready, .writable=m->ready && mount_is_writable(m),
         .files=m->file_count, .allocation_unit=m->volume.cluster_size

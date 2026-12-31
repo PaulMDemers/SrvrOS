@@ -24,6 +24,7 @@ static void observe(const char *path,uint32_t kind,const char *to) {
 
 static bool (*access_hook)(const char *);
 static vfs_metadata_changed_fn metadata_hook;
+void vfs_set_inode_space_lookup(vfs_inode_space_fn fn) { assert(fn); }
 void vfs_set_access_guard(bool (*guard)(const char *)) { access_hook=guard; }
 void vfs_set_metadata_changed_callback(vfs_metadata_changed_fn fn) { metadata_hook=fn; }
 static bool allow(const char *path) { return !strcmp(path,"/vol/x"); }
@@ -31,8 +32,8 @@ static bool persist(const char *path,const struct vfs_metadata *metadata) {
     return allow(path) && metadata->uid==4;
 }
 static struct fs_volume volumes[]={
-    {"/vol","one",true,true,0,0}, {"/volume","two",true,true,0,0},
-    {"/pending","three",false,false,0,0}, {"/ro","four",true,false,0,0}
+    {"/vol","one",true,true,0,0,NULL}, {"/volume","two",true,true,0,0,NULL},
+    {"/pending","three",false,false,0,0,NULL}, {"/ro","four",true,false,0,0,NULL}
 };
 static bool spare;
 static unsigned extra;
@@ -48,10 +49,10 @@ static bool other_volume(unsigned i,struct fs_volume *out) {
     assert(i<SRV_MOUNT_VOLUME_MAX-4);
     if(i) {
         if(i>extra)return false;
-        *out=(struct fs_volume){paths[i-1],"extra",true,true,0,0};
+        *out=(struct fs_volume){paths[i-1],"extra",true,true,0,0,NULL};
         return true;
     }
-    *out=(struct fs_volume){"/other/fs","other",true,true,0,0};
+    *out=(struct fs_volume){"/other/fs","other",true,true,0,0,NULL};
     return true;
 }
 static struct block_device device;

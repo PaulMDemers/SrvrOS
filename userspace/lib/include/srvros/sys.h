@@ -61,6 +61,7 @@ struct srv_stat {
     uint64_t ctime;
     uint64_t blksize;
     uint64_t blocks;
+    uint64_t device; /* Runtime mount ID. Compare together with inode. */
 };
 
 struct srv_fsinfo {

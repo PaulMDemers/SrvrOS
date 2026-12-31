@@ -31,9 +31,9 @@ static void setup(unsigned external){
 static void unique(void){for(uint64_t i=0;i<vfs_count();i++){assert(vfs_node_at(i)->metadata.inode);for(uint64_t j=0;j<i;j++)assert(vfs_node_at(i)->metadata.inode!=vfs_node_at(j)->metadata.inode);}}
 static void exact(void){for(unsigned i=0;i<568;i++)assert(!memcmp(&entries[i].node->metadata,&entries[i].metadata,sizeof entries[i].metadata));unique();assert(!notifications);}
 static void unchanged_refusal(const char *prefix,struct vfs_metadata_restore *e,uint64_t count){
- uint64_t n=vfs_count(),before_next=next_inode;struct vfs_metadata *before=malloc(n*sizeof *before);assert(before);
+ uint64_t n=vfs_count(),before_next=root_space.next;struct vfs_metadata *before=malloc(n*sizeof *before);assert(before);
  for(uint64_t i=0;i<n;i++)before[i]=vfs_node_at(i)->metadata;
- assert(!vfs_restore_metadata(prefix,e,count));assert(next_inode==before_next && vfs_count()==n && !notifications);
+ assert(!vfs_restore_metadata(prefix,e,count));assert(root_space.next==before_next && vfs_count()==n && !notifications);
  for(uint64_t i=0;i<n;i++)assert(!memcmp(&before[i],&vfs_node_at(i)->metadata,sizeof *before));
  free(before);
 }

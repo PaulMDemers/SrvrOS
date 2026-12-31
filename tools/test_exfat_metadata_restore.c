@@ -108,15 +108,17 @@ static void boot_image_identity_regression(void) {
     unsigned prior_writes = writes, prior_flushes = flushes;
 
     with_boot_archive = true;
-    /* The original SSD desktop copied the image to writable RAM. Even
-     * a clean RAM device consumes the saved workspace root identity. */
+    /* A clean RAM device and the workspace can both own inode 1. */
     vfs_init();
     boot.write = block_write;
     boot.flush = flush;
     assert(fs_mount_block(fs_driver_named("exfat"), "/fat", &boot, FS_CLEAN));
     assert(fs_is_writable("/fat") && vfs_lookup("/fat")->metadata.inode == home_root.inode);
     assert(fs_mount_block(fs_driver_named("exfat"), "/work", &device, FS_NORMAL));
-    assert(!fs_is_writable("/work") && fs_unmount("/work") && fs_unmount("/fat"));
+    assert(fs_is_writable("/work"));
+    assert(vfs_lookup("/work")->space->device != vfs_lookup("/fat")->space->device);
+    assert(vfs_lookup("/work")->metadata.inode == home_root.inode);
+    assert(fs_unmount("/work") && fs_unmount("/fat"));
     /* The compiler USB also uses writable RAM. Changes to the set of
      * boot files (including newly created logs) must not consume saved IDs. */
     uint8_t *ram_image = malloc(BYTES);
@@ -143,7 +145,7 @@ static void boot_image_identity_regression(void) {
     assert(fs_mount_block(fs_driver_named("exfat"), "/fat", &boot, FS_NORMAL));
     assert(vfs_lookup("/fat")->metadata.inode == home_root.inode);
     assert(vfs_lookup("/fat/source")->metadata.inode == home_file.inode);
-    assert(fs_mount_block(fs_driver_named("exfat"), "/work", &device, FS_NORMAL) && !fs_is_writable("/work"));
+    assert(fs_mount_block(fs_driver_named("exfat"), "/work", &device, FS_NORMAL) && fs_is_writable("/work"));
     assert(fs_unmount("/work") && fs_unmount("/fat"));
 
     vfs_init();
@@ -163,7 +165,9 @@ static void boot_image_identity_regression(void) {
     assert(file && !memcmp(&file->metadata, &home_file, sizeof home_file));
     struct vfs_metadata_restore collision = {file, home_file};
     collision.metadata.inode = boot_ids[1];
-    assert(!vfs_restore_metadata("/work", &collision, 1));
+    assert(vfs_restore_metadata("/work", &collision, 1) && file->metadata.inode == boot_ids[1]);
+    collision.metadata = home_file;
+    assert(vfs_restore_metadata("/work", &collision, 1));
     assert(!memcmp(&file->metadata, &home_file, sizeof home_file));
     for (unsigned i = 0; i < 4; i++)
         assert(vfs_lookup(boot_paths[i])->metadata.inode == boot_ids[i]);
@@ -175,7 +179,7 @@ static void boot_image_identity_regression(void) {
     system_bytes = NULL;
     free(usb_before);
     free(boot_image);
-    puts("exfat-boot-inodes: PASS legacy collision, dual-mount exact restore, live collision refusal, USB bytes unchanged");
+    puts("exfat-boot-inodes: PASS independent low and high IDs, dual-mount exact restore, USB bytes unchanged");
 }
 
 static void paired_sidecar_regression(void) {
@@ -232,6 +236,37 @@ static void paired_sidecar_regression(void) {
     assert(fs_unmount("/work"));
     assert(fs_mount_block(driver, "/work", &device, FS_NORMAL) && fs_is_writable("/work"));
     assert(vfs_lookup("/work/.srvros-other")->metadata.inode == new_id);
+    assert(fs_unmount("/work") && fs_unmount("/fat"));
+
+    /* Reverse discovery order. Both sidecars own identical saved numbers.
+     * A rename reimports metadata and must not renumber either volume. */
+    vfs_init();
+    assert(fs_mount_block(driver, "/work", &device, FS_AUTHENTICATED));
+    assert(fs_mount_block(driver, "/fat", &system, FS_INSTALLED_AUTH));
+    const struct vfs_node *a = vfs_lookup("/work/source"), *b = vfs_lookup("/fat/source");
+    assert(a && b && a->metadata.inode == b->metadata.inode && a->metadata.inode == file.inode);
+    assert(a->space->device > 1 && b->space->device > 1 && a->space->device != b->space->device);
+    uint64_t workspace_device = a->space->device;
+    assert(!vfs_bind_file_alias("/work/source", "/fat/source", 2));
+    assert(!fs_rename("/work/source", "/fat/source"));
+    assert(fs_rename("/work/source", "/work/moved"));
+    assert(vfs_lookup("/work/moved")->metadata.inode == file.inode);
+    assert(vfs_lookup("/work/moved")->space->device == workspace_device);
+    assert(fs_write_file("/work/moved", (const uint8_t *)"work", 4));
+    assert(fs_write_file("/fat/source", (const uint8_t *)"system", 6));
+    assert(fs_unmount("/work") && fs_unmount("/fat"));
+    assert(fs_mount_block(driver, "/fat", &system, FS_INSTALLED_AUTH));
+    assert(fs_mount_block(driver, "/work", &device, FS_AUTHENTICATED));
+    a = vfs_lookup("/work/moved");
+    b = vfs_lookup("/fat/source");
+    assert(a && b && a->space->device != workspace_device && a->space != b->space);
+    assert(a->metadata.inode == file.inode && b->metadata.inode == file.inode);
+    const uint8_t *bytes;
+    uint64_t size;
+    assert(vfs_read_all(a, &bytes, &size) && size == 4 && !memcmp(bytes, "work", 4));
+    vfs_release_data(a, bytes);
+    assert(vfs_read_all(b, &bytes, &size) && size == 6 && !memcmp(bytes, "system", 6));
+    vfs_release_data(b, bytes);
     assert(fs_unmount("/work") && fs_unmount("/fat"));
     free(saved);
     free(system_bytes);
@@ -301,9 +336,10 @@ int main(void){
   assert(writes==wr);vfs_release_data(meta,raw);assert(fs_unmount("/vol"));
  }
  outside_nodes(1001);uint8_t *before=malloc(BYTES);assert(before);memcpy(before,disk,BYTES);unsigned wr=writes;
- assert(!fs_mount_block(fs_driver_named("exfat"), "/vol",&device, FS_CLEAN));assert(!vfs_lookup("/vol") && vfs_count()==1001 && writes==wr && !memcmp(before,disk,BYTES));
- assert(fs_mount_block(fs_driver_named("exfat"), "/vol",&device, FS_NORMAL));assert(!fs_is_writable("/vol"));
- assert(!fs_write_file("/vol/new",(const uint8_t *)"bad",3) && writes==wr && !memcmp(before,disk,BYTES));assert(fs_unmount("/vol"));free(before);
+ assert(fs_mount_block(fs_driver_named("exfat"), "/vol",&device, FS_CLEAN) && fs_is_writable("/vol"));
+ assert(vfs_lookup("/vol")->metadata.inode==vfs_lookup("/outside-999")->metadata.inode);
+ assert(vfs_lookup("/vol")->space->device!=vfs_lookup("/outside-999")->space->device);
+ assert(writes==wr && !memcmp(before,disk,BYTES));assert(fs_unmount("/vol"));free(before);
  /* Existing malformed main sidecar stays read-only and byte-preserved. */
  outside_nodes(10);fixture(1100,true);assert(fs_mount_block(fs_driver_named("exfat"), "/vol",&device, FS_NORMAL));
  assert(fs_write_file("/vol/extra",NULL,0));
