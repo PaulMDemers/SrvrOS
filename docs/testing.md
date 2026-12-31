@@ -724,6 +724,8 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   The [M62.11 process suite](node-subnets.md) adds 20 files under UID 1001.
   Use `--suite process --cat build/userspace/cat.elf` with the guest shell,
   echo, ls and pwd helpers. The same guide covers multi-subnet and PIM checks.
+  [M62.12](node-jobs.md) includes a PTY and a non-root Node job probe in
+  `process` and `all`. Run `--suite jobs` to isolate those two probes.
   See [M62.9](node-sparse-routing.md) for DHCPv6, runtime routes and static-RP PIM-SM.
   See [M62.8](node-routing-control.md) for DHCPv4 and querier election. Both network
   groups run as UID 1001. Run

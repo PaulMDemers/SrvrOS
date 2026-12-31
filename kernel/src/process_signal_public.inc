@@ -323,7 +323,7 @@ static bool signal_public_call_shape(const struct srv_signal_io_v1 *wire,const s
     else if(number==SYS_SOCKET_TRY_IO)actual_selector=wire->args[1];
     else if(number==SYS_PIPE_MESSAGE)actual_selector=wire->args[3];
     if(number==SYS_FCNTL && wire->args[1]!=SRV_F_SETLKW)return false;
-    if(number==SYS_WAIT && (wire->args[2]&~(uint64_t)(SRV_WAIT_NOHANG|SRV_WAIT_POSIX)))return false;
+    if(number==SYS_WAIT && (wire->args[2]&~(uint64_t)(SRV_WAIT_NOHANG|SRV_WAIT_POSIX|SRV_WAIT_UNTRACED)))return false;
     if(number==primary)return actual_selector==selector && signal_public_primary_valid(kind,primary,selector);
     return number==SYS_POLL && (kind==SRV_SIGNAL_ROOT_READ || kind==SRV_SIGNAL_ROOT_WRITE || kind==SRV_SIGNAL_ROOT_EPOLL);
 }

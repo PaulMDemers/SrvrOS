@@ -1,0 +1,6 @@
+run: entering pid=2787 /fat/bin/as-user entry=0x0000000000500000 stack=0x0000000000ffff70
+exec: entering pid=2787 /fat/bin/node entry=0x0000000005edaf18 stack=0x000000000fffeef0
+
+process: exited status=0
+run: pid=2787 exited status=0
+srv>

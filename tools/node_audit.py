@@ -136,7 +136,7 @@ def main():
     parser.add_argument('--qemu', default=os.environ.get('QEMU', 'qemu-system-x86_64'))
     parser.add_argument('--kvm', action='store_true')
     parser.add_argument('--timeout', type=int, default=120)
-    parser.add_argument('--suite', choices=['network', 'ipv6', 'process', 'identity', 'platform', 'parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
+    parser.add_argument('--suite', choices=['network', 'ipv6', 'process', 'jobs', 'identity', 'platform', 'parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
     parser.add_argument('--resume', action='store_true', help='continue a matching interrupted suite after reboot')
     parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel, network, ipv6, process or platform')
     parser.add_argument('--compare', type=Path, help='fail on lost passes from an earlier JSON result')
@@ -157,15 +157,21 @@ def main():
                   cat_sha256=sha(args.cat) if args.cat else None, selection=args.case, results={})
     unprivileged = {'test-' + case + '.js' for group in ('network', 'ipv6', 'process')
                     for case in selected_cases(group)}
-    unprivileged.update(('identity', 'test-fs-access.js'))
+    unprivileged.update(('identity', 'jobs', 'test-fs-access.js'))
     identity = args.suite in ('identity', 'platform', 'all') and (
         not args.case or 'test-fs-access.js' in args.case)
-    launcher = identity or args.suite in ('network', 'ipv6', 'process')
+    jobs = args.suite in ('jobs', 'process', 'all') and not args.case
+    launcher = jobs or identity or args.suite in ('network', 'ipv6', 'process')
     if launcher:
         report['launcher_sha256'] = sha(BUILD / 'as-user')
     helpers = {}
     if args.suite in ('process', 'all'):
         helpers = {name: Path('build/userspace') / (name + '.elf') for name in ('pwd', 'ls', 'echo', 'sh')}
+    if jobs:
+        helpers.update({'job-probe': BUILD / 'job-probe', 'jobs.cjs': FIXTURES / 'jobs.cjs',
+                        'cat': args.cat or Path('build/userspace/cat.elf'),
+                        'sh': Path('build/userspace/sh.elf')})
+    if helpers:
         report['process_helpers'] = {name: sha(path) for name, path in helpers.items()}
     checkpoint = args.out / (args.suite + '.partial')
     if args.resume:
@@ -189,16 +195,19 @@ def main():
             (bundle / 'parallel').mkdir()
             if identity:
                 shutil.copyfile(FIXTURES / 'identity.cjs', bundle / 'identity.cjs')
-            for name in sorted(unprivileged - {'identity'}):
+            for name in sorted(unprivileged - {'identity', 'jobs'}):
                 shutil.copyfile(SOURCE / 'test/parallel' / name, bundle / 'parallel' / name)
             programs.extend(['as-user=' + str(BUILD / 'as-user'), '--bundle=' + str(bundle)])
         programs.extend(f'{name}={path}' for name, path in helpers.items())
-        if args.cat:
+        if args.cat and 'cat' not in helpers:
             programs.append('cat=' + str(args.cat))
         subprocess.run([sys.executable, 'tools/mk_exfat_image.py', disk, *programs], check=True)
         root = tmp / 'root'
         root.mkdir()
         commands = {}
+        if jobs:
+            commands["terminal"] = "terminal"
+            commands["jobs"] = "/fat/bin/jobs.cjs"
         if args.suite in ('scheduling', 'all'):
             shutil.copyfile(FIXTURES / 'scheduling.cjs', root / 'scheduling.cjs')
             commands['scheduling'] = '/vol/scheduling.cjs'
@@ -219,7 +228,7 @@ def main():
             commands['identity'] = '/fat/apps/audit.app/identity.cjs'
         if args.suite == 'identity':
             commands['test-fs-access.js'] = ''
-        for name in (commands.keys() & unprivileged) - {'identity'}:
+        for name in (commands.keys() & unprivileged) - {'identity', 'jobs'}:
             path = bundle / 'parallel' / name
             flags = re.findall(r'^// Flags: (.+)$', path.read_text(), re.M)
             commands[name] = ' '.join([*flags, '/fat/apps/audit.app/parallel/' + name])
@@ -240,6 +249,8 @@ def main():
                 while remaining:
                     name = remaining.pop(0)
                     program = 'as-user' if name in unprivileged else 'node'
+                    if name == 'terminal':
+                        program = 'job-probe'
                     result, log = execute(serial, commands[name], args.timeout, program)
                     result['launcher'] = program
                     (args.out / (name + '.log')).write_text(log)

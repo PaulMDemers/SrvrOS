@@ -135,6 +135,10 @@ static int spawn_path(pid_t *pid,
         }
     }
     uint64_t exec_flags=SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES;
+    if (attrp && (attrp->flags & POSIX_SPAWN_SETSID)) {
+        if (attrp->flags & POSIX_SPAWN_SETPGROUP) return EINVAL;
+        exec_flags |= SRV_EXEC_SETSID;
+    }
     if (attrp != 0 && (attrp->flags & POSIX_SPAWN_SETSIGMASK) != 0) {
         exec_flags |= SRV_EXEC_SET_SIGNAL_MASK;
     }
@@ -389,6 +393,7 @@ int posix_spawnattr_getflags(const posix_spawnattr_t *attr, short *flags) {
 int posix_spawnattr_setflags(posix_spawnattr_t *attr, short flags) {
     const short supported = POSIX_SPAWN_RESETIDS |
         POSIX_SPAWN_SETPGROUP |
+        POSIX_SPAWN_SETSID |
         POSIX_SPAWN_SETSIGDEF |
         POSIX_SPAWN_SETSIGMASK;
     if (attr == 0 || (flags & ~supported) != 0) {
@@ -449,7 +454,8 @@ int posix_spawnattr_setsigmask(posix_spawnattr_t *attr, const sigset_t *sigmask)
 __attribute__((noinline)) pid_t waitpid(pid_t pid, int *status, int options) {
     uint64_t raw_status = 0;
     uint64_t flags = SRV_WAIT_POSIX;
-    if ((options & ~WNOHANG) != 0) {
+    if (options & WUNTRACED) flags |= SRV_WAIT_UNTRACED;
+    if ((options & ~(WNOHANG|WUNTRACED)) != 0) {
         errno = EINVAL;
         return -1;
     }

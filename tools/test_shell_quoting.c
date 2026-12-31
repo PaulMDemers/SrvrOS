@@ -278,6 +278,8 @@ static void argument_limit(void) {
 }
 
 int main(void) {
+    /* Exercise the native exec stub independently of the host UID. */
+    shell_interactive = 1;
     setenv("PATH", "/build/portkit-bin:/fat/bin:/", 1);
     initialize_path();
     check(path_count == 3 && !strcmp(path_entries[0], "/build/portkit-bin") &&

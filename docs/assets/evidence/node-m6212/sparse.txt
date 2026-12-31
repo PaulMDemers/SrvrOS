@@ -1,0 +1,67 @@
+DHCPv6 on eth0 and eth1, IA_NA, DAD, renew and rebind passed
+Running /fat/bin/route add 198.51.100.1/24 10.42.7.2 10
+run: entering pid=3 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+route failed (-22)
+
+process: exited status=1
+run: pid=3 exited status=1
+Running /fat/bin/route add 198.51.100.0/24 10.42.7.2 20
+run: entering pid=4 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+
+process: exited status=0
+run: pid=4 exited status=0
+Running /fat/bin/route add 198.51.100.0/24 10.42.7.2 20
+run: entering pid=5 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+route failed (-17)
+
+process: exited status=1
+run: pid=5 exited status=1
+Running /fat/bin/route replace 198.51.100.0/24 10.42.7.2 5
+run: entering pid=6 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff80
+
+process: exited status=0
+run: pid=6 exited status=0
+Running /fat/bin/route add 2001:db8:7::/48 eth1 10
+run: entering pid=7 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+
+process: exited status=0
+run: pid=7 exited status=0
+Running /fat/bin/route del 2001:db8:7::/48 eth1
+run: entering pid=8 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+
+process: exited status=0
+run: pid=8 exited status=0
+Running /fat/bin/route del 2001:db8:7::/48 eth1
+run: entering pid=9 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+route failed (-2)
+
+process: exited status=1
+run: pid=9 exited status=1
+Running /fat/bin/route add 2001:db8:7::/48 eth1 7
+run: entering pid=10 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+
+process: exited status=0
+run: pid=10 exited status=0
+Running /fat/bin/route show
+run: entering pid=11 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffffb0
+198.51.100.0/24 via 10.42.7.2 metric 5
+2001:db8:7::/48 via eth1 metric 7
+
+process: exited status=0
+run: pid=11 exited status=0
+Runtime route add, replace, list, delete and invalid operations passed
+DR election, Assert loss and takeover, wildcard Join/Prune, SPT, Register and suppression passed IPv4
+DR election, Assert loss and takeover, wildcard Join/Prune, SPT, Register and suppression passed IPv6
+Running /fat/bin/as-user /fat/bin/routing.cjs sparse
+run: entering pid=12 /fat/bin/as-user entry=0x0000000000500000 stack=0x0000000000ffffa0
+exec: entering pid=12 /fat/bin/node entry=0x0000000005edaf18 stack=0x000000000fffef20
+DHCPv6 ready
+DHCPv6 DNS passed
+runtime4 198.51.100.44
+runtime6 2001:db8:7::44
+runtime routes passed
+
+process: exited status=0
+run: pid=12 exited status=0
+UID 1001 leased addresses and live routes passed
+qemu-system-x86_64: terminating on signal 15 from pid 399565 (python3)

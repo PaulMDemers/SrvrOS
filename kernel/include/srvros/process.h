@@ -44,7 +44,7 @@ struct process_file {
     uint64_t flags;
     bool dirty;
     bool failed;
-    char path[SRV_PATH_MAX];
+    /* The referenced open description owns the path. */
 };
 
 struct process_spawn_file_action {
@@ -226,6 +226,7 @@ bool process_kill_pid(uint64_t pid);
 /* Record an uncatchable synchronous fault after acquiring the I/O exit gate. */
 bool process_record_user_fault(uint64_t signal);
 bool process_signal_is_supported(uint64_t signal);
+void process_job_checkpoint(void);
 bool process_signal_pid(uint64_t pid, uint64_t signal);
 bool process_owns_child(const struct process *parent,uint64_t pid);
 bool process_signal_target(int64_t pid, uint64_t signal);

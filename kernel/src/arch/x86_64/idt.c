@@ -619,6 +619,7 @@ void isr_dispatch(struct isr_frame *frame) {
          * user-return suffix for a due timer yield, then restore its kernel
          * state before the existing final user-entry publication. */
         if(user_timer_return)scheduler_preempt_user_return_tick();
+        process_job_checkpoint();
         scheduler_user_enter();
     }
 #ifdef SRVROS_PRO121_JITTER

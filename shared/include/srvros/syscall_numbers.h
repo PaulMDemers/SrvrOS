@@ -385,6 +385,7 @@ struct srv_flock {
 #define SRV_TTY_VKILL 4
 #define SRV_TTY_VTIME 5
 #define SRV_TTY_VMIN 6
+#define SRV_TTY_VSUSP 7
 
 #define SRV_TCSANOW 0
 #define SRV_TCSADRAIN 1
@@ -643,6 +644,7 @@ struct srv_meminfo {
 
 #define SRV_WAIT_NOHANG 0x01
 #define SRV_WAIT_POSIX 0x02
+#define SRV_WAIT_UNTRACED 0x04
 
 #define SRV_SIGNAL_HUP 1
 #define SRV_SIGNAL_WINCH 28
@@ -679,6 +681,7 @@ struct srv_meminfo {
 #define SRV_EXEC_SET_SIGNAL_DEFAULT 0x04
 #define SRV_EXEC_SET_SIGNAL_MASK 0x08
 #define SRV_EXEC_INHERIT_FILES 0x10
+#define SRV_EXEC_SETSID 0x20
 
 #define SRV_THREAD_DETACHED 0x01
 

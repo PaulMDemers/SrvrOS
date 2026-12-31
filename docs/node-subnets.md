@@ -24,6 +24,8 @@ Two new cases failed in both focused and combined runs.
   The pinned libuv adapter returns `ENOTSUP` for detached children
   before looking up the command. Full session detachment remains open.
 
+[M62.12](node-jobs.md) addresses both failures and adds shell job control.
+
 ## Delegation
 
 For example, boot a two-interface router with

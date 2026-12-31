@@ -308,7 +308,9 @@ static void exec_syscall_contract(void) {
     assert(syscall_exec(&request,0)==SRV_ERR_PERM && !exec_attempts && close_waits==waits_before);
     request.flags|=SRV_EXEC_INHERIT_FILES;
     request.foreground=1;assert(syscall_exec(&request,0)==SRV_ERR_PERM);
-    request.foreground=0;request.process_group=42;assert(syscall_exec(&request,0)==SRV_ERR_PERM);
+    request.foreground=0;request.process_group=42;request.flags|=SRV_EXEC_SETSID;
+    assert(syscall_exec(&request,0)==SRV_ERR_INVAL);
+    request.flags&=~SRV_EXEC_SETSID;
     request.process_group=0;assert(syscall_exec(&request,42)==SRV_ERR_PERM);
     request.flags=SRV_EXEC_BACKGROUND;
     credentials=(struct process_credentials){0};

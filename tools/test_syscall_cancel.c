@@ -29,6 +29,7 @@ void scheduler_io_handoff(void) {
 }
 void scheduler_io_syscall(uint64_t number) { (void)number;trace_registered++; }
 void scheduler_io_set_user_safe(bool safe) { if(safe) safe_publications++; user_safe=safe; }
+void process_job_checkpoint(void) {}
 void scheduler_user_enter(void) { assert(!simulated_if); user_entries++; user_safe=true; }
 void scheduler_io_wait(void) { assert(trace_observed==trace_registered);assert(!user_safe); waits++; if(kill_while_waiting) killed=true; }
 bool syscall_io_safe(const struct isr_frame *frame) { (void)frame; return safe_call; }

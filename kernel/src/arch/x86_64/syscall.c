@@ -1587,8 +1587,11 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     if(!copy_from_user(&request,user_request,sizeof(request))) return SRV_ERR_FAULT;
     struct process *caller=process_current();
     bool isolated=process_get_credentials(caller).uid!=0;
-    bool ordinary_child=!scope_token && request.flags==(SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES) &&
-        !request.foreground && !request.process_group;
+    const uint64_t child_flags=SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES;
+    bool ordinary_child=!scope_token && (request.flags&child_flags)==child_flags &&
+        !request.foreground && !(request.flags&SRV_EXEC_REPLACE);
+    if((request.flags&SRV_EXEC_SETSID) && (!ordinary_child || request.process_group))
+        return SRV_ERR_INVAL;
     if(isolated) {
         const uint64_t terminal_flags=SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES|
             SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK;
@@ -1598,12 +1601,12 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
                request.foreground || request.file_action_count) return SRV_ERR_PERM;
         } else if(ordinary_child) {
             /* Ordered POSIX actions run under inherited credentials, with
-             * no terminal or process-group authority. */
+             * group membership checked by the process layer. */
         } else if(scope_token || !gui_scoped_member(process_pid(caller)) ||
                   (request.flags&~terminal_flags)) return SRV_ERR_PERM;
     }
     if(scope_token && (!(request.flags&SRV_EXEC_BACKGROUND) || (request.flags&SRV_EXEC_REPLACE))) return SRV_ERR_INVAL;
-    if(request.flags&~(SRV_EXEC_BACKGROUND|SRV_EXEC_REPLACE|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK|SRV_EXEC_INHERIT_FILES)) return SRV_ERR_INVAL;
+    if(request.flags&~(SRV_EXEC_BACKGROUND|SRV_EXEC_REPLACE|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK|SRV_EXEC_INHERIT_FILES|SRV_EXEC_SETSID)) return SRV_ERR_INVAL;
     if((request.flags&SRV_EXEC_REPLACE) && (request.file_action_count || (request.flags&SRV_EXEC_INHERIT_FILES))) return SRV_ERR_INVAL;
     if((request.flags&SRV_EXEC_INHERIT_FILES) && (request.stdin_fd!=-1 || request.stdout_fd!=-1 || request.stderr_fd!=-1)) return SRV_ERR_INVAL;
     int64_t error=copy_exec_string(request.path,path,sizeof(path),SRV_ERR_NAMETOOLONG);
@@ -3563,7 +3566,8 @@ static bool syscall_wait_copy(void *context,uint64_t status) {
     return true;
 }
 static int64_t syscall_wait(uint64_t pid,uint64_t *status_out,uint64_t flags) {
-    if(flags&~(SRV_WAIT_NOHANG|SRV_WAIT_POSIX))return SRV_ERR_INVAL;
+    if((flags&SRV_WAIT_UNTRACED) && !(flags&SRV_WAIT_POSIX))return SRV_ERR_INVAL;
+    if(flags&~(SRV_WAIT_NOHANG|SRV_WAIT_POSIX|SRV_WAIT_UNTRACED))return SRV_ERR_INVAL;
     if(status_out && !user_buffer_ok(status_out,sizeof(*status_out),true))return SRV_ERR_FAULT;
     int64_t result=0;
     if(!(flags&SRV_WAIT_POSIX) && process_try_wait_retired_checked(pid,syscall_wait_copy,status_out,&result))return result;
@@ -5372,10 +5376,15 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_PROC_EXIT_STATUS:
         return gui_scoped_peer(process_pid(process_current()),frame->rdi);
     case SYS_KILL:
+        if((int64_t)frame->rdi < -1)return true; /* checked per group member */
         return (int64_t)frame->rdi<=0 ? gui_scoped_member(process_pid(process_current())) :
             (gui_scoped_peer(process_pid(process_current()),frame->rdi) ||
              process_owns_child(process_current(),frame->rdi));
     case SYS_PROC_CONTROL:
+        if(frame->rdi==SRV_PROC_SET_SESSION)return !frame->rsi && !frame->rdx;
+        if((frame->rdi==SRV_PROC_GET_PGROUP || frame->rdi==SRV_PROC_GET_SESSION) &&
+           (!frame->rsi || frame->rsi==process_pid(process_current()) ||
+            process_owns_child(process_current(),frame->rsi))) return true;
         if(frame->rdi==SRV_PROC_EXEC_TREE_BUSY)return gui_scoped_member(process_pid(process_current()));
         return gui_scoped_member(process_pid(process_current())) &&
             (frame->rdi==SRV_PROC_GET_PGROUP || frame->rdi==SRV_PROC_GET_SESSION) &&

@@ -22,6 +22,7 @@ typedef unsigned int tcflag_t;
 #define VEOL SRV_TTY_VEOL
 #define VERASE SRV_TTY_VERASE
 #define VINTR SRV_TTY_VINTR
+#define VSUSP SRV_TTY_VSUSP
 #define VKILL SRV_TTY_VKILL
 #define VTIME SRV_TTY_VTIME
 #define VMIN SRV_TTY_VMIN

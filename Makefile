@@ -6271,11 +6271,16 @@ $(NODE_RUNTIME_BUILD)/as-user: tools/fixtures/node-audit/as-user.c $(USER_LIB_A)
 	$(CC) $(USER_CFLAGS) -c $< -o $@.o
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $@.o $(USER_LIB_A) -o $@
 
+$(NODE_RUNTIME_BUILD)/job-probe: tools/fixtures/node-audit/job-probe.c $(USER_LIB_A) $(USER_CRT0_OBJ) userspace/app.ld
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -c $< -o $@.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $@.o $(USER_LIB_A) -o $@
+
 $(NODE_RUNTIME_BUILD)/audit.iso: $(IMAGE) tools/node_qemu_iso.py tools/displayd_resolution_smoke.py
 	$(PYTHON) tools/node_qemu_iso.py $@ --clean
 
 .PHONY: audit-node
-audit-node: $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/audit.iso $(NODE_RUNTIME_BUILD)/as-user $(USER_LS) $(USER_PWD) $(USER_ECHO) $(USER_SH)
+audit-node: $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/audit.iso $(NODE_RUNTIME_BUILD)/as-user $(NODE_RUNTIME_BUILD)/job-probe $(USER_LS) $(USER_CAT) $(USER_PWD) $(USER_ECHO) $(USER_SH)
 	$(PYTHON) tools/node_audit.py --node $< --iso $(NODE_RUNTIME_BUILD)/audit.iso $(NODE_APP_FLAGS)
 
 include ports/srvros/awk/build.mk

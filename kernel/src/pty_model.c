@@ -11,7 +11,7 @@ void pty_model_init(struct pty_model *p) {
     p->attributes.oflag=SRV_TTY_OFLAG_OPOST|SRV_TTY_OFLAG_ONLCR;
     p->attributes.lflag=SRV_TTY_LFLAG_ECHO|SRV_TTY_LFLAG_ICANON|SRV_TTY_LFLAG_ISIG;
     p->attributes.cc[SRV_TTY_VEOF]=4;p->attributes.cc[SRV_TTY_VEOL]='\n';
-    p->attributes.cc[SRV_TTY_VERASE]=127;p->attributes.cc[SRV_TTY_VINTR]=3;
+    p->attributes.cc[SRV_TTY_VERASE]=127;p->attributes.cc[SRV_TTY_VINTR]=3;p->attributes.cc[SRV_TTY_VSUSP]=26;
     p->attributes.cc[SRV_TTY_VKILL]=21;p->attributes.cc[SRV_TTY_VMIN]=1;
     p->size=(struct srv_winsize){.row=24,.col=80};
 }
@@ -42,7 +42,7 @@ bool pty_model_write_ready(const struct pty_model *p,bool master,uint8_t c) {
     if(!master) return space(&p->output)>=output_width(p,c);
     bool echo=(p->attributes.lflag&SRV_TTY_LFLAG_ECHO)!=0;
     if(c=='\r' && (p->attributes.iflag&SRV_TTY_IFLAG_ICRNL)) c='\n';
-    if((p->attributes.lflag&SRV_TTY_LFLAG_ISIG) && p->attributes.cc[SRV_TTY_VINTR] && c==p->attributes.cc[SRV_TTY_VINTR])
+    if((p->attributes.lflag&SRV_TTY_LFLAG_ISIG) && c && (c==p->attributes.cc[SRV_TTY_VINTR] || c==p->attributes.cc[SRV_TTY_VSUSP]))
         return !echo || space(&p->output)>=4;
     if(!(p->attributes.lflag&SRV_TTY_LFLAG_ICANON))
         return space(&p->input) && (!echo || space(&p->output)>=output_width(p,c));
@@ -61,10 +61,11 @@ static bool input(struct pty_model *p,uint8_t c) {
     bool echo=(p->attributes.lflag&SRV_TTY_LFLAG_ECHO)!=0;
     bool canonical=(p->attributes.lflag&SRV_TTY_LFLAG_ICANON)!=0;
     if(c=='\r' && (p->attributes.iflag&SRV_TTY_IFLAG_ICRNL)) c='\n';
-    if((p->attributes.lflag&SRV_TTY_LFLAG_ISIG) && p->attributes.cc[SRV_TTY_VINTR] && c==p->attributes.cc[SRV_TTY_VINTR]) {
+    if((p->attributes.lflag&SRV_TTY_LFLAG_ISIG) && c && (c==p->attributes.cc[SRV_TTY_VINTR] || c==p->attributes.cc[SRV_TTY_VSUSP])) {
         if(echo && space(&p->output)<4) return false;
-        clear_input(p);p->signals|=1ull<<SRV_SIGNAL_INT;
-        if(echo) { put(&p->output,'^');put(&p->output,'C');put(&p->output,'\r');put(&p->output,'\n'); }
+        bool suspend=c==p->attributes.cc[SRV_TTY_VSUSP];
+        clear_input(p);p->signals|=1ull<<(suspend?SRV_SIGNAL_TSTP:SRV_SIGNAL_INT);
+        if(echo) { put(&p->output,'^');put(&p->output,suspend?'Z':'C');put(&p->output,'\r');put(&p->output,'\n'); }
         return true;
     }
     if(!canonical) {

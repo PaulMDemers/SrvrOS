@@ -4317,6 +4317,9 @@ PIM bootstrap and shared HTTP listeners in non-root Node clusters.
 The [M62.11 audit](node-subnets.md) adds multiple delegated /64s, PIM
 address lists, PruneEcho and unprivileged process and shell tests.
 
+The [M62.12 audit](node-jobs.md) covers pipe and descriptor allocation,
+detached Node children, process group waits and interactive shell job control.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).
