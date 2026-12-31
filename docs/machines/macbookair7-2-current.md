@@ -5,14 +5,22 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
-**December 31, quick desktop lid check.** The next attended check
-uses [ordinary Wi-Fi Home](../testing.md#air-bcm4360-in-ordinary-home) with
-`--air-bcm4360-desktop-lid`. Only the RAM checklist differs from
-the regular desktop. Keep AC and the workspace attached. Verify
-two five-second lid closures and spontaneous returns to the same
-window, a responsive pointer and Wi-Fi. Require fresh lid samples
-and a repaint after each open. Escape is a recovery path. Record
-this separately from S3 and the sustained battery trial.
+**December 31, both desktop lid cycles passed.** The operator confirmed
+normal operation after both openings in [ordinary Wi-Fi Home](../testing.md#air-bcm4360-in-ordinary-home).
+Release `1a8afb3de1fe19db` from `2afd8923d` used the regular desktop
+kernel with the short Text checklist. With AC and the workspace attached,
+the lid stayed closed for 4.28 and 5.69 seconds. Fresh sensor samples
+triggered both display restores without Escape. Home PID 2 repainted
+twice, Text stayed open and Wi-Fi kept one DHCP lease with zero losses
+or drops. The trackpad delivered 887 reports with no malformed reports
+or errors. This verifies short connected idle on AC.
+
+Session `000663f612bbf82e-00` exited cleanly. The first host report
+omitted the two display park and restore pairs from its expected totals.
+Replay of the same logs verified 328 frames, 333 retired flips, six
+invalidations, 17,808 page table writes and a clean display release.
+All six archive hashes, the Ubuntu return and recovery `ae7b5048c0683033`
+verified. No further boot is queued.
 
 **December 31, two S3 wakes passed on each of two boots.** The operator
 confirmed all four wakes on release `cdbf89dcbb60f039` from `5488ed0dc`.
@@ -36,7 +44,7 @@ release and recovery `ae7b5048c0683033` verified.
 **S3 coverage.** Typing, trackpad motion and audible playback after
 each firmware wake remain open. The input workers and audio codec
 resumed in both trials. Longer sequences in one boot remain untested. Ordinary lid
-closure still uses connected idle. Battery S3 and lid wake remain open.
+closure uses connected idle. Battery S3 and lid-triggered S3 wake remain open.
 
 **December 31 retained MEI permission change.** Release
 `fb7cc545a8ad6387` from `9611c5836` saved session `000663f4d352634e-00`.
@@ -872,7 +880,8 @@ Home continues to use connected idle. The Air7,2 presenter now withdraws
 both private mappings while blanked and restores the saved front on a
 validated original pipe. Host tests exercised three cycles, a changed
 reader, table drift, an invalidation failure, an uncertain flip and a
-backlight retry. Hardware validation of this change is pending.
+backlight retry. The December 31 desktop lid check verified two
+physical park and restore pairs.
 
 Shared scope includes x86 S3, xHCI, the Broadwell presenter, workspace
 logging and the Q35 fixture. Reviewed against main 86cca508e with the

@@ -1907,8 +1907,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     return result
 
 
-def verify_sleep(log, *, sustained=False):
-    """Require two complete, ordered, sensor-driven returns in the same desktop."""
+def _lid_returns(log, *, sustained=False):
+    """Validate each sensor-driven return, including the asynchronous repaint."""
     events = [s for s in log.splitlines() if s.startswith((
         "air72-lid:", "air72-sleep:", "air72-wake:", "air72-standby:", "deskd: Home awake", "deskd: desktop resumed"))]
     cycles = []
@@ -1956,6 +1956,13 @@ def verify_sleep(log, *, sustained=False):
             raise ValueError("Incomplete connected idle or desktop restore")
         last_sample, pid = end, resumed
         cycles.append(dict(elapsed_us=us, keyboard=level, hlt=hlt, returns=returns, **power))
+    return dict(pid=pid, cycles=cycles)
+
+
+def verify_sleep(log, *, sustained=False):
+    """Require two complete, ordered, sensor-driven returns in the same desktop."""
+    result = _lid_returns(log, sustained=sustained)
+    cycles = result["cycles"]
     if len(cycles) < 2:
         raise ValueError("Need two complete lid cycles")
     if sustained:
@@ -1964,7 +1971,7 @@ def verify_sleep(log, *, sustained=False):
                 second["elapsed_us"] <= 30000000 or second["ac"] or
                 second["discharging"] < 10 or second["keyboard"] != first["keyboard"]):
             raise ValueError("Need a lit keyboard, an AC cycle, then sustained battery idle")
-    return dict(pid=pid, cycles=cycles)
+    return result
 
 
 def verify_home(log, *, battery=False, dim=False, services=False):
@@ -1985,21 +1992,32 @@ def verify_home(log, *, battery=False, dim=False, services=False):
 
     desk = fields("intel-desktop")
     frames, tiles = desk.get("frames", 0), desk.get("tiles", 0)
+    # Each connected-idle park switches to the original plane and back,
+    # unbinding and rebinding both 1,484-page surfaces. Older backlight-only
+    # captures predate the Air trackpad service counters and have one bind pair.
+    parks = 0
+    if re.search(r"^air72-sleep:", log, re.M):
+        cycles = _lid_returns(log)["cycles"]
+        if desk.get("invalidations") != 2 or re.search(r"^air72-trackpad:", log, re.M):
+            parks = len(cycles)
+    retired = frames + 1 + 2*parks
+    invalidations = 2 + 2*parks
     if (frames < 3 or not 2*1356 <= tiles <= 1356*frames or
-            desk != dict(v=1, step=9, sessions=1, frames=frames, retired=frames+1,
-                         tiles=tiles, stores=5936, invalidations=2, front=2,
+            desk != dict(v=1, step=9, sessions=1, frames=frames, retired=retired,
+                         tiles=tiles, stores=2968*invalidations, invalidations=invalidations, front=2,
                          bound=0, active=0, fault=0, released=1)):
         raise ValueError("Incomplete Air7,2 desktop handback")
     pace = fields("intel-desktop-pace")
     if (pace.get("polling") != 0 or pace.get("fallback") != 0 or
-            pace.get("slow", 0) < 2 or pace.get("fast", 0) < 1 or
-            pace["fast"] + pace["slow"] != frames+1):
+            pace.get("slow", 0) < invalidations or pace.get("fast", 0) < 1 or
+            pace["fast"] + pace["slow"] != retired or
+            (parks and (pace.get("masks") != invalidations or pace.get("acks") != retired))):
         raise ValueError("Incomplete paced presentation")
     motion = fields("desktop-motion")
     minimum = 0 if battery or dim or services else 1
     if not all(minimum <= motion.get(k, -1) <= frames for k in ("cursor_frames", "drag_frames")):
         raise ValueError("Missing interactive window movement")
-    result = dict(frames=frames, drag_frames=motion["drag_frames"], retired=frames+1)
+    result = dict(frames=frames, drag_frames=motion["drag_frames"], retired=retired)
     if services:
         if fields("air72-home") != dict(services=1, hotplug=1, smc=1):
             raise ValueError("Missing Air7,2 Home services")

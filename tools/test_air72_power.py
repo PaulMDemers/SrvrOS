@@ -1840,6 +1840,39 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             with self.assertRaises(ValueError):
                 compare(log.replace(old,new), panel=True)
 
+    def test_lid_graphics_handback(self):
+        def cycle(n):
+            return (f"\nair72-lid: open=1 sample={100*n}"
+                    f"\nair72-sleep: cycle={n} closed=1 sample={100*n+1} blank=1 keyboard=-2"
+                    f"\nair72-wake: cycle={n} opened=1 sample={100*n+42} elapsed_us=4284208 lit=1 keys=1 hlt=429 returns=428"
+                    f"\nair72-standby: cycle={n} escape=0 ac=3 battery=0 discharging=0 mean_mw=0"
+                    f"\ndeskd: Home awake cycle={n} connected=1\ndeskd: desktop resumed pid=2")
+
+        base = self.gpu_log() + "\ndesktop-motion: cursor_frames=316 drag_frames=59"
+        legacy = ("\nintel-desktop-pace: fast=327 slow=2 acks=329 masks=2 polling=0 fallback=0"
+                  "\nintel-desktop: v=1 step=9 sessions=1 frames=328 retired=329 tiles=27525 stores=5936 "
+                  "invalidations=2 front=2 bound=0 active=0 fault=0 released=1")
+        modern = base + "\nair72-trackpad: waits=3715"
+        display = ("\nintel-desktop-pace: fast=327 slow=6 acks=333 masks=6 polling=0 fallback=0"
+                   "\nintel-desktop: v=1 step=9 sessions=1 frames=328 retired=333 tiles=27525 stores=17808 "
+                   "invalidations=6 front=2 bound=0 active=0 fault=0 released=1")
+        events = cycle(1) + cycle(2)
+        log = modern + events + display
+        self.assertEqual(verify_home(log)["retired"], 333)
+        self.assertEqual(verify_home(base + events + legacy)["retired"], 329)
+        self.assertEqual(verify_home(modern + legacy)["retired"], 329)
+        for invalid in (modern + display, modern + events + legacy, modern + cycle(1) + display,
+                        log + cycle(2), log + cycle(3), log.replace("escape=0", "escape=1", 1),
+                        log.replace("sample=242", "sample=201"), log.replace("pid=2", "pid=3", 1)):
+            with self.assertRaises(ValueError):
+                verify_home(invalid)
+        for old, new in (("retired=333","retired=332"), ("stores=17808","stores=17807"),
+                         ("invalidations=6","invalidations=4"), ("acks=333","acks=332"),
+                         ("masks=6","masks=4"), ("fast=327","fast=326"),
+                         ("fast=327 slow=6","fast=328 slow=5")):
+            with self.assertRaises(ValueError):
+                verify_home(log.replace(old, new))
+
     def test_home_graphics(self):
         log = self.gpu_log() + (
             "\ndesktop-motion: cursor_frames=188 drag_frames=180"

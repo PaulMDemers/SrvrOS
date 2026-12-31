@@ -1823,6 +1823,15 @@ mapping or uncertain flip keeps the pages pinned. This path assumes an
 operational display engine. S3 can lose the original pipe, clocks, panel
 link, GGTT and fences.
 
+For the Air7,2 panel each bind or unbind writes 2,968 page table
+entries and invalidates the translation cache once. Startup and exit
+account for two invalidations and one extra flip at exit. Each verified
+lid cycle adds two invalidations and two flips. The December 31
+[desktop lid check](machines/macbookair7-2-current.md#sleep-and-wake-on-air72)
+recorded 328 frames and 333 retired flips, including four for the two
+lid cycles. The host checks the ordered sensor events and same-process
+repaints before counting those additional flips.
+
 ### Revision 23 first Home transition
 
 Use the private Air7,2 desktop image with `--air72-s3-entry`. The last
