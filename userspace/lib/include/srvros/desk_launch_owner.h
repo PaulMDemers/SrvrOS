@@ -1,6 +1,7 @@
 #ifndef SRVROS_DESK_LAUNCH_OWNER_H
 #define SRVROS_DESK_LAUNCH_OWNER_H
 #include <srvros/sys.h>
+#include <srvros/document_identity.h>
 #include <srvros/profile_session.h>
 #include <srvros/app_bundle.h>
 #include <srvros/app_store.h>
@@ -11,9 +12,10 @@
  * The small server is the actual parent and reaps only its recorded children.
  * 64 is the existing global process-table capacity, not a new app quota. */
 #define DESK_LAUNCH_CHILDREN 64
-#define DESK_LAUNCH_MAGIC 0x4c41554e434832ull
+#define DESK_LAUNCH_MAGIC 0x4c41554e434833ull
 struct desk_launch_request {
     uint64_t magic,sequence,operation,pid,flags;
+    struct desk_file_identity identity;
     char program[160],role[32],path[160],bundle[SRV_BUNDLE_PATH];
     struct srv_profile_session profile;
 };
@@ -75,11 +77,11 @@ fail:
 }
 static inline long desk_launch_owner_launch_bundle(struct desk_launch_owner *o,const char *program,
                                                    const char *role,const char *path,const char *bundle,
-                                                   const struct srv_profile_session *profile) {
+                                                   const struct srv_profile_session *profile,struct desk_file_identity identity) {
     int slot=desk_launch_index(o->children,0);
     if(slot<0 || strlen(program)>=160 || strlen(role)>=32 || strlen(path)>=160 || strlen(bundle)>=SRV_BUNDLE_PATH)
         return SRV_ERR_INVAL;
-    struct desk_launch_request q={.operation=1,.profile=*profile};struct desk_launch_reply a;
+    struct desk_launch_request q={.operation=1,.profile=*profile,.identity=identity};struct desk_launch_reply a;
     strcpy(q.program,program);strcpy(q.role,role);strcpy(q.path,path);strcpy(q.bundle,bundle);
     if(desk_launch_rpc(o,&q,&a))return SRV_ERR_IO;
     if(a.result>0) {
@@ -93,11 +95,11 @@ static inline long desk_launch_owner_launch_bundle(struct desk_launch_owner *o,c
 }
 static inline long desk_launch_owner_launch(struct desk_launch_owner *o,const char *program,
                                             const char *role,const char *path,const struct srv_profile_session *profile) {
-    return desk_launch_owner_launch_bundle(o,program,role,path,"",profile);
+    return desk_launch_owner_launch_bundle(o,program,role,path,"",profile,(struct desk_file_identity){0});
 }
 /* Keep the legacy argv contract and let bundles receive standard user arguments. */
 static inline long desk_launch_exec(const char *program,const char *role,const char *path,const char *bundle,
-                                    const struct srv_profile_session *profile) {
+                                    const struct srv_profile_session *profile,struct desk_file_identity identity) {
     struct srv_profile_environment env;
     if(!srv_profile_environment_init(&env,profile,"/fat/bin:/:/fat"))return SRV_ERR_INVAL;
     char *argv[]={(char *)program,(char *)role,(char *)path,NULL};
@@ -108,6 +110,13 @@ static inline long desk_launch_exec(const char *program,const char *role,const c
         strcpy(bundle_env+sizeof(SRV_BUNDLE_ROOT_ENV),bundle);
         env.envp[env.count++]=bundle_env;env.envp[env.count]=NULL;
         argv[1]=*path?(char *)path:NULL;argv[2]=NULL;
+    }
+    char tag[sizeof(DESK_DOCUMENT_ID_ENV)+DESK_DOCUMENT_ID_LENGTH+1]=DESK_DOCUMENT_ID_ENV "=";
+    if(!desk_identity_valid(identity))return SRV_ERR_INVAL;
+    if(identity.device) {
+        if(*path!='/' || env.count+1>=SRV_PROFILE_ENV_CAPACITY)return SRV_ERR_INVAL;
+        desk_identity_format(tag+sizeof(DESK_DOCUMENT_ID_ENV),identity);
+        env.envp[env.count++]=tag;env.envp[env.count]=NULL;
     }
     struct srv_exec_request r={.path=program,.argv=argv,.envp=env.envp,.flags=SRV_EXEC_BACKGROUND,
         .stdin_fd=-1,.stdout_fd=-1,.stderr_fd=-1};
@@ -169,7 +178,7 @@ static inline int desk_launch_owner_serve(void) {
                memchr(q.role,0,sizeof(q.role)) && memchr(q.path,0,sizeof(q.path)) &&
                memchr(q.bundle,0,sizeof(q.bundle)) && memchr(q.profile.home,0,sizeof(q.profile.home)) &&
                memchr(q.profile.id,0,sizeof(q.profile.id))) {
-                a.result=desk_launch_exec(q.program,q.role,q.path,q.bundle,&q.profile);
+                a.result=desk_launch_exec(q.program,q.role,q.path,q.bundle,&q.profile,q.identity);
                 if(a.result>0)children[slot]=(uint64_t)a.result;
             }
         } else if(q.operation==2 && !(q.flags&~(SRV_WAIT_NOHANG|SRV_WAIT_POSIX))) {

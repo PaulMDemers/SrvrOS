@@ -1,5 +1,6 @@
 // A small raster Qt editor for the private Wayland session.
 #include "platform.h"
+#include "document_identity.h"
 #include "document_picker.h"
 #ifdef __SRVROS__
 #include "../wayland/document_drop.h"
@@ -168,7 +169,7 @@ class Editor final : public QMainWindow {
         return choice == QMessageBox::Discard || (choice == QMessageBox::Save && save());
     }
 
-    void load(bool fresh, QString name = {})
+    void load(bool fresh, QString name = {}, desk_file_identity expected = {})
     {
         if (!mayReplace()) return;
         QByteArray data;
@@ -179,6 +180,10 @@ class Editor final : public QMainWindow {
             QFile file(name);
             if (!QFileInfo(name).isFile() || !file.open(QIODevice::ReadOnly)) {
                 QMessageBox::warning(this, tr("Cannot open"), tr("Choose a readable file."));
+                return;
+            }
+            if (!matchesDocument(file, expected)) {
+                QMessageBox::warning(this, tr("Cannot open"), tr("The selected file changed. Select it again."));
                 return;
             }
             data = file.read(maxBytes + 1);
@@ -220,7 +225,7 @@ class Editor final : public QMainWindow {
     }
 
 public:
-    explicit Editor(const QString &document)
+    explicit Editor(const QString &document, desk_file_identity identity)
     {
         resize(640, 420);
         setCentralWidget(text);
@@ -284,13 +289,13 @@ public:
                 int ready = editor_drop_read(&drop, fd);
                 if (ready < 0) watch->setEnabled(false);
                 if (ready == 1 && !QApplication::activeModalWidget() && !QApplication::activePopupWidget())
-                    load(false, QString::fromUtf8(drop.path));
+                    load(false, QString::fromUtf8(drop.document.path), drop.document.identity);
             });
         }
 #endif
         // Present the parent before a failed open can create a modal dialog.
         if (!document.isEmpty())
-            QTimer::singleShot(0, this, [this, document] { load(false, document); });
+            QTimer::singleShot(0, this, [this, document, identity] { load(false, document, identity); });
     }
 };
 
@@ -298,7 +303,9 @@ int main(int argc, char **argv)
 {
     if (!prepareWayland()) return 1;
     QApplication app(argc, argv);
-    Editor window(argc == 2 ? QString::fromUtf8(argv[1]) : QString());
+    desk_file_identity identity{};
+    if (argc == 2 && desk_identity_parse(std::getenv(DESK_DOCUMENT_ID_ENV), &identity)) return 1;
+    Editor window(argc == 2 ? QString::fromUtf8(argv[1]) : QString(), identity);
     window.show();
     return app.exec();
 }

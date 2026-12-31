@@ -83,6 +83,8 @@ int main(void) {
     struct desk_image_response response;
     for(unsigned i=0;i<4;i++) {
         uint32_t *p=NULL;assert(!load_fixture(paths[i],DESK_IMAGE_DECODE,&p,&response));
+        struct stat decoded;assert(!stat(paths[i],&decoded));
+        assert(response.file.device==decoded.st_dev && response.file.inode==decoded.st_ino);
         assert(p && response.width==(i==3?1600u:19u) && response.height==(i==3?1000u:13u));image_decode_free(p);
     }
     uint32_t *p=NULL;

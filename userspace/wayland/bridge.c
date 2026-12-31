@@ -1073,11 +1073,11 @@ static int desktop(void) {
             host.text_size = window->preferences.text_size;
         } else if (p.type == DESK_OPEN_DOCUMENT) {
             if (desk_open_document_receive(&host.drop, &p) == 1) {
-                char record[SRV_BUNDLE_PATH] = {0};
-                strcpy(record, host.drop.path);
+                struct editor_document record = {.identity=host.drop.identity};
+                strcpy(record.path, host.drop.path);
                 int accepted = host.drop_fd >= 0 && !window->parent_window && !v->child &&
                     !dialog_owns_parent(window) &&
-                    !v->close_requested && write(host.drop_fd, record, sizeof(record)) == sizeof(record);
+                    !v->close_requested && write(host.drop_fd, &record, sizeof(record)) == sizeof(record);
                 desk_open_document_finish(&host.drop, accepted);
             }
         } else if (p.type == DESK_OUTPUT_VIEW || p.type == DESK_CONFIGURE) {
@@ -1150,6 +1150,8 @@ static int desktop(void) {
 }
 
 static int start_client(const char *path, char *document) {
+    struct desk_file_identity identity;
+    if (desk_identity_parse(document ? getenv(DESK_DOCUMENT_ID_ENV) : NULL, &identity)) return -1;
 #ifdef __SRVROS__
     struct srv_profile_session session;
     struct srv_profile_environment profile;
@@ -1182,10 +1184,15 @@ static int start_client(const char *path, char *document) {
     }
     if (editor && !pipe2(sizes, O_NONBLOCK))
         snprintf(size_env, sizeof(size_env), EDITOR_SIZE_ENV "=%d", sizes[0]);
-    /* Seven bridge entries, the validated desktop profile and a terminator.
+    /* Eight bridge entries, the validated desktop profile and a terminator.
      * Keep the bundle's private TMPDIR even in a local account session. */
-    char *env[8 + SRV_PROFILE_ENV_CAPACITY] = {socket_env, tmp, runtime};
+    char *env[9 + SRV_PROFILE_ENV_CAPACITY] = {socket_env, tmp, runtime};
     int count = 3;
+    char tag[sizeof(DESK_DOCUMENT_ID_ENV) + DESK_DOCUMENT_ID_LENGTH + 1] = DESK_DOCUMENT_ID_ENV "=";
+    if (identity.device) {
+        desk_identity_format(tag + sizeof(DESK_DOCUMENT_ID_ENV), identity);
+        env[count++] = tag;
+    }
     if (root) env[count++] = bundle;
     if (drop[0] >= 0) env[count++] = drop_env;
     if (sizes[0] >= 0) env[count++] = size_env;

@@ -396,8 +396,14 @@ The desktop validates the release serial, destination identity, focus
 and all extensions before opening anything. Unsupported types reject the
 group. The editor checks readability and UTF-8 after delivery, so an
 individual read or launch can still fail. The private bridge forwards
-the first absolute path through a nonblocking pipe to its editor.
-The operation leaves the clipboard unchanged.
+the first absolute path and its device and inode through a nonblocking
+pipe (SRVROS_DOCUMENT_V2_FD). Additional launches and Open With pass
+the pair via SRVROS_DOCUMENT_ID. GTK Editor, Qt Editor and Qt Image
+Viewer compare it with the opened file before reading, including after
+an unsaved-work prompt. If the name now points elsewhere, select the
+file again. This does not detect in-place edits or bind the toolkit's
+own Open or Save As dialog replies. The operation leaves the clipboard
+unchanged.
 
 ### Selected text
 

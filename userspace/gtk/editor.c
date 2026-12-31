@@ -184,7 +184,7 @@ static gboolean may_replace(Editor *e) {
     return response == GTK_RESPONSE_REJECT || (response == GTK_RESPONSE_ACCEPT && save(e, FALSE));
 }
 
-static void load(Editor *e, gboolean fresh, const char *document) {
+static void load(Editor *e, gboolean fresh, const char *document, struct desk_file_identity identity) {
     if (!may_replace(e)) return;
     g_autofree char *path = NULL;
     g_autofree char *text = NULL;
@@ -194,7 +194,7 @@ static void load(Editor *e, gboolean fresh, const char *document) {
         path = document ? g_strdup(document) : choose_document(e->window, e->path, FALSE);
         if (!path) return;
         g_autoptr(GError) error = NULL;
-        text = document_read(path, &format, &error);
+        text = document_read_selected(path, &format, &error, identity);
         if (!text) {
             prompt(e, "Cannot open", error->message, "_Close", FALSE);
             return;
@@ -266,7 +266,7 @@ static void activate(GtkMenuItem *item, Editor *e) {
     }
     e->busy = TRUE;
     switch (action) {
-        case NEW: case OPEN: load(e, action == NEW, NULL); break;
+        case NEW: case OPEN: load(e, action == NEW, NULL, (struct desk_file_identity){0}); break;
         case SAVE: case SAVE_AS: save(e, action == SAVE_AS); break;
         case FIND: case NEXT: find(e, action == FIND); break;
         case CUT: g_signal_emit_by_name(e->view, "cut-clipboard"); break;
@@ -318,7 +318,7 @@ static gboolean dropped(gint fd, GIOCondition events, gpointer data) {
     if (ready < 0) return G_SOURCE_REMOVE;
     if (ready && !e->busy && !gtk_grab_get_current()) {
         e->busy = TRUE;
-        load(e, FALSE, e->drop.path);
+        load(e, FALSE, e->drop.document.path, e->drop.document.identity);
         e->busy = FALSE;
     }
     return G_SOURCE_CONTINUE;
@@ -391,7 +391,9 @@ int main(int argc, char **argv) {
     gtk_widget_grab_focus(GTK_WIDGET(e.view));
     if (argc == 2) {
         e.busy = TRUE;
-        load(&e, FALSE, argv[1]);
+        struct desk_file_identity identity;
+        if (desk_identity_parse(g_getenv(DESK_DOCUMENT_ID_ENV), &identity)) return 1;
+        load(&e, FALSE, argv[1], identity);
         e.busy = FALSE;
     }
 #ifdef SRVROS_GTK_BUNDLE

@@ -4,6 +4,12 @@
 #include <assert.h>
 #include <srvros/desktop_apps.h>
 #include <sys/mman.h>
+static unsigned sketch_launches;
+int desk_app_launch_file(struct desk_app *window,unsigned application,const char *path,struct desk_file_identity identity) {
+    assert(window==&app.window && application==DESK_APP_SKETCH && !strcmp(path,"/fat/pictures/test.png"));
+    assert(identity.device==12 && identity.inode==11);
+    sketch_launches++;return 0;
+}
 long srv_ticks(void) { return 0; }
 void srv_puts(const char *text) { (void)text; }
 int desk_file_job_start(struct desk_file_job *j,unsigned op,const char *path,
@@ -37,12 +43,13 @@ int main(void) {
     app.window.width=760;app.window.height=520;app.window.focused=1;layout();
     assert(app.buttons[0].enabled && !app.buttons[1].enabled && !app.buttons[2].enabled);
     app.image_job.busy=1;layout();assert(!app.buttons[0].enabled && app.buttons[1].enabled);
-    app.image_job.busy=0;app.image_job.ready=1;app.image_job.response=(struct desk_image_response){.width=64,.height=48};
+    app.image_job.busy=0;app.image_job.ready=1;app.image_job.response=(struct desk_image_response){.width=64,.height=48,.file={11,300,20,12}};
     app.image_job.pixels=pixels(64,48);strcpy(app.pending_path,"/fat/pictures/test.png");image_finish(1);
     assert(app.pixels && app.view.pixels==app.pixels && app.view.width==64 && app.view.height==48 && app.title_dirty);
     assert(!strcmp(app.path,app.pending_path) && app.buttons[2].enabled && app.view.focused);
     uint32_t *original=app.pixels;app.image_job.response.status=DESK_IMAGE_FORMAT;image_finish(1);
     assert(app.pixels==original && app.view.pixels==original && strstr(app.status,"decoded"));
+    edit_in_sketch();assert(sketch_launches==1);
     image_finish(-1);assert(app.pixels==original && strstr(app.status,"previous image"));
     app.image_job.response=(struct desk_image_response){.width=128,.height=128};app.image_job.pixels=pixels(128,128);app.image_job.ready=1;
     strcpy(app.pending_path,"/fat/second.png");image_finish(1);assert(app.pixels!=original && app.view.width==128);
