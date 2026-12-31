@@ -14,6 +14,27 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Automatic battery idle · 30 December 2026
+
+**Coordinated scaling verified on hardware.** Release `18bffd9e7fabe72b`
+at `a33ccc3a5` delivered 3668 MHz initially and 1197, 1200 and 1200 MHz
+while scaled. C6 residency reached 90.60% on the boot core. Package
+draw in that phase was 5.97 W and battery draw was 17.89 W, compared
+with 6.67 W and 18.69 W for the same phase with CPU0-only requests
+and seven parked threads. All eight ratios restored from 12 to 37.
+All peers stopped, the longest response was 22 µs and the exit
+snapshot replayed. Brightness restore and dragging were confirmed.
+
+**Next step on draft #804.** Replace the four timed phases with a
+repeatable policy in the private Pro11,2 Wi-Fi Home link. Keep peers
+parked, request 1.2 GHz on every thread and use C6 for idle waits when
+Home dims on battery. Restore on input, AC, manual brightness, lid sleep
+and teardown. Test two cycles on one boot, first restoring by pointer
+and second by AC. Scope covers the existing AP mailbox, private scheduler,
+Home startup, build selection, tests and reader. Main through `1422097e0`
+is included with Apps `ad5f2b907`, UI `7ddcbd3e6` and Ports `5e4a42051`.
+Keep the tested image archived and retain recovery `b9104e58fb899f42`.
+
 ### Deep core idle and coordinated clock requests · 30 December 2026
 
 **Core C6 verified in the private trial.** Release `a026d0b6dbd0fa6d`
@@ -28,7 +49,7 @@ was still 3666–3700 MHz. Input restored brightness, Text dragged smoothly,
 Wi-Fi answered all three gateway checks, the exit log replayed and the
 installed recovery verified.
 
-**Next trial on draft #804.** Hold the four intervals, graphics, periodic
+**Previous comparison on draft #804.** Hold the four intervals, graphics, periodic
 wake, firmware settings and source base fixed. Test whether a 1.2 GHz
 request on all eight logical CPUs lowers measured active frequency.
 Coordinate through the private AP mailbox and CPU0 policy callbacks.
