@@ -3,6 +3,35 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## System memory pressure
+
+2026-12-31. OS `3410cd6ae`, ports `718555fd0ce`, Apps `cfd3576dd00`
+and UI `85cc018b3` on `device/macbookair7-1/memory-pressure`.
+Track eligible physical frames for kernel, table and user allocations,
+reclaim unused heap and clean file cache pages, gate application startup
+and report resource failures through the desktop. Exercise recovery
+using concurrent GTK and Qt clients on disposable Q35 disks.
+
+Built the toolkit ISO with the staged Qt binaries, refreshed bridges,
+desktop and kernel. Host allocator, file page, cache, loader, private
+spawn, failure, fault, service, mapping and desktop session checks passed.
+At 384 MiB with Files and GTK open the Qt client had 1,739 eligible
+frames after mapping. The loader required 4,096 and rolled back once.
+The first rehearsal exposed a bridge cleanup error that masked the memory
+refusal. After fixing it, the desktop showed the complete app name with
+retry instructions. GTK saved its edit and closed, Qt started on retry
+and both clients exited cleanly. The launch owner reaped all five children.
+User frames returned to 1,065 and the final disk contained no stale
+Wayland runtimes. No heap or cache frames were eligible for reclamation
+in this guest. The host fixtures exercised both reclaim paths.
+
+Both launch orders passed the concurrent Ctrl+S conflict and Save As
+checks at 416 and 512 MiB. Each run used a separate disposable AHCI
+disk and verified both documents after stopping the guest. The 512 MiB
+diskless desktop also passed. Both copy and delete cycles returned
+general frames from 3,772 to 308. Interleaved appends recovered 256
+frames and preserved the adjacent file. No physical boot.
+
 ## Qt editor startup at 512 MiB
 
 2026-12-31. OS `f39c1c29b`, ports `718555fd0ce`, Apps `cfd3576dd00`

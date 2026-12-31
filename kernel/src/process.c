@@ -2,6 +2,7 @@
 #include "arch/x86_64/pro121_order.h"
 #endif
 #include <srvros/file_buffer.h>
+#include "memory/pressure.h"
 #include <srvros/filesystem.h>
 #include <srvros/session_scope.h>
 #include <srvros/sync_timing.h>
@@ -76,7 +77,6 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define PROCESS_NAME_MAX 64
 #define PROCESS_KERNEL_STACK_SIZE 131072
 #define PROCESS_KERNEL_STACK_MIN_PHYSICAL 0x100000ull
-#define PROCESS_USER_PAGE_MIN_PHYSICAL 0x4000000ull
 #include <srvros/exec_limits.h>
 #include <srvros/thread_limits.h>
 #include <srvros/spawn_actions.h>
@@ -2091,6 +2091,7 @@ static bool validate_elf(const uint8_t *data, uint64_t size, const struct elf64_
     return true;
 }
 
+#include "process_pressure.inc"
 #include "process_executable.inc"
 
 static bool map_image_frame(struct process *process, uint64_t virtual_page,
@@ -2128,6 +2129,13 @@ static bool map_image_frame(struct process *process, uint64_t virtual_page,
     uint64_t physical = shared_frame ? shared_frame : pmm_alloc_frames_above_tagged(1,
         PROCESS_USER_PAGE_MIN_PHYSICAL,
         PMM_FRAME_USER);
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRESSURE_HOST_TEST)
+    /* No cache I/O or scheduling on the anonymous fault path. */
+    if (!physical && !shared_frame && heap_trim(PROCESS_USER_PAGE_MIN_PHYSICAL, 4)) {
+        ++pressure_retries;
+        physical = pmm_alloc_frames_above_tagged(1, PROCESS_USER_PAGE_MIN_PHYSICAL, PMM_FRAME_USER);
+    }
+#endif
     if (physical == 0) {
         if(service && (!process || !process->private_build))console_printf("run: map page pmm exhausted virt=%x\n", virtual_page);
         return false;
@@ -2602,6 +2610,7 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
     const struct elf64_program_header *programs =
         (const struct elf64_program_header *)(data + header->phoff);
 
+    const uint64_t entry = header->entry;
     uint64_t image_end = 0;
     uint64_t tls_program = UINT64_MAX;
     for (uint64_t i = 0; i < header->phnum; i++) {
@@ -2615,6 +2624,19 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
         }
     }
 
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRESSURE_HOST_TEST)
+    /* Reclaim before allocating the private stack and writable segments.
+     * The final decision waits for actual sharing and release of file data. */
+    if (!view) {
+        uint64_t goal = USER_STACK_PAGES + launch_margin(path);
+        for (uint64_t i = 0; i < header->phnum; ++i) {
+            const struct elf64_program_header *p = &programs[i];
+            if (p->type != PT_LOAD || (!(p->flags & PF_W) && size >= 1024 * 1024)) continue;
+            goal += (page_up(p->vaddr + p->memsz) - page_down(p->vaddr)) / PAGE_SIZE;
+        }
+        (void)pressure_supply(goal, false);
+    }
+#endif
     if (!choose_process_stack_top(image_end, stack_top, &stack_top,view!=NULL)) {
         if(!view)vfs_release_data(node, data);
         vmm_destroy_address_space(process->address_space);
@@ -2660,14 +2682,22 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
         return SRV_ERR_NOMEM;
     }
 
-    *entry_out = header->entry;
-    process->entry = header->entry;
+    if(!view)vfs_release_data(node, data);
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRESSURE_HOST_TEST)
+    if (!launch_memory_ok(path, view != NULL)) {
+        cleanup_process_mappings(process);
+        vmm_destroy_address_space(process->address_space);
+        process->address_space = 0;
+        return SRV_ERR_NOMEM;
+    }
+#endif
+    *entry_out = entry;
+    process->entry = entry;
     process->stack_top = stack_top;
     process->heap_base = page_up(image_end);
     process->program_break = process->heap_base;
     process->mapped_break = process->heap_base;
     process->heap_limit = stack_top - (USER_STACK_PAGES * PAGE_SIZE) - (USER_STACK_GUARD_PAGES * PAGE_SIZE);
-    if(!view)vfs_release_data(node, data);
     return 0;
 }
 

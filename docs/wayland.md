@@ -332,6 +332,14 @@ from consuming the RAM needed to start both editors, including when an
 attached disk supplies the root. The standalone `build/initramfs.tar`
 and the disk image remain full size.
 
+If the kernel refuses the client spawn for lack of memory, the bridge
+closes its descriptors, removes its private runtime and exits with
+status 75 after successful cleanup. For a known toolkit bundle that
+never opened a window, the desktop names the app and suggests closing
+another app before retrying. A cleanup failure or a later client crash
+still follows the normal error path. See [memory pressure during
+launch](development.md#memory-pressure-during-launch).
+
 A 512 KiB page map tracks private 4 KiB pages.
 The RAM disk prepares existing filesystem metadata at mount and allocates
 file data on first write. Changes disappear at reboot. When exFAT releases

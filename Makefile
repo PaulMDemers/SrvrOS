@@ -4109,6 +4109,14 @@ test-process-mapping-storage: build/tests/process-mapping-storage-host$(HOST_EXE
 build/tests/process-mapping-storage-host$(HOST_EXE): tools/test_process_mapping_storage.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+.PHONY: test-memory-pressure
+test-memory-pressure: test-pmm test-heap test-vmm-file-pages test-process-loader test-process-output test-process-private-spawn test-process-spawn-failure build/tests/desktop-session-host$(HOST_EXE)
+	build/tests/desktop-session-host$(HOST_EXE)
+
+build/tests/desktop-session-host$(HOST_EXE): userspace/wayland/startup.h
+build/tests/pmm-host$(HOST_EXE) build/tests/heap-host$(HOST_EXE) build/tests/vmm-file-pages-host$(HOST_EXE): kernel/src/memory/pressure.h
+build/tests/process-loader-host$(HOST_EXE) build/tests/process-output-host$(HOST_EXE) build/tests/file-stream-process-host$(HOST_EXE): kernel/src/memory/pressure.h kernel/src/process_pressure.inc kernel/src/process_cache.inc kernel/src/process_executable.inc
+
 test-core: test-process-loader
 test-process-loader: build/tests/process-loader-host$(HOST_EXE)
 	$<
