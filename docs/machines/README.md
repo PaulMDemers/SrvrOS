@@ -7,6 +7,9 @@ For a new unit start with the [bringup standard](../device-bringup.md),
 The records below own release-specific results and failures. Keep this index
 short and put new trial details in the matching record.
 
+The [single-image proposal](../unified-machine-image.md) describes how to
+select a machine at boot and qualify one shared desktop release across units.
+
 ## Native units
 
 | Model | Record | Where to start |

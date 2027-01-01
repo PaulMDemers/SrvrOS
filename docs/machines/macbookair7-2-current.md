@@ -3,6 +3,15 @@
 Updated 2026-12-31 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Single-image planning · December 31
+
+The [proposed rollout](../unified-machine-image.md) covers boot identification,
+EFI display handoff, driver selection and Home packaging across the seven
+tested Macs. Planning branch `device/macbookair7-2/unified-image-plan` starts
+at `e50f4cf7f` and reviews main through `c785fa46e`. The first proposed check
+is a host replay of exact model and board matches, including mixed Air7
+records. No trial, change to the installed desktop or new acceptance.
+
 ## Sleep and wake on Air7,2
 
 **December 31, both desktop lid cycles passed.** The operator confirmed
