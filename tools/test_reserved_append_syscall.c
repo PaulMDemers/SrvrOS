@@ -176,3 +176,7 @@ int main(void) {
     puts("reserved-append-syscall: PASS exact raw token, full-request/FSIZE-short user proof, partial hidden-tail fault, bounded copy, fresh gated refusal/cancellation and explicit reserve command");
 #endif
 }
+
+int64_t process_tty_access(struct process *p,uint64_t fd,uint64_t signal) {
+    (void)p;(void)fd;(void)signal;assert(0);return SRV_ERR_IO;
+}

@@ -1,0 +1,293 @@
+DHCPv6 on eth0 and eth1, IA_NA, DAD, renew and rebind passed
+Running /fat/bin/route add 198.51.100.1/24 10.42.7.2 10
+run: entering pid=3 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+route failed (-22)
+
+process: exited status=1
+run: pid=3 exited status=1
+Running /fat/bin/route add 198.51.100.0/24 10.42.7.2 20
+run: entering pid=4 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+
+process: exited status=0
+run: pid=4 exited status=0
+Running /fat/bin/route add 198.51.100.0/24 10.42.7.2 20
+run: entering pid=5 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+route failed (-17)
+
+process: exited status=1
+run: pid=5 exited status=1
+Running /fat/bin/route replace 198.51.100.0/24 10.42.7.2 5
+run: entering pid=6 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff80
+
+process: exited status=0
+run: pid=6 exited status=0
+Running /fat/bin/route add 2001:db8:7::/48 eth1 10
+run: entering pid=7 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+
+process: exited status=0
+run: pid=7 exited status=0
+Running /fat/bin/route del 2001:db8:7::/48 eth1
+run: entering pid=8 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+
+process: exited status=0
+run: pid=8 exited status=0
+Running /fat/bin/route del 2001:db8:7::/48 eth1
+run: entering pid=9 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+route failed (-2)
+
+process: exited status=1
+run: pid=9 exited status=1
+Running /fat/bin/route add 2001:db8:7::/48 eth1 7
+run: entering pid=10 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffff90
+
+process: exited status=0
+run: pid=10 exited status=0
+Running /fat/bin/route show
+run: entering pid=11 /fat/bin/route entry=0x0000000000500000 stack=0x0000000000ffffb0
+198.51.100.0/24 via 10.42.7.2 metric 5
+2001:db8:7::/48 via eth1 metric 7
+
+process: exited status=0
+run: pid=11 exited status=0
+Runtime route add, replace, list, delete and invalid operations passed
+Bootstrap fragments, relay and candidate RP advertisement passed IPv4
+DR election, Assert loss and takeover, wildcard Join/Prune, SPT, Register and suppression passed IPv4
+LAN prune delay, override, PruneEcho and non-UDP forwarding passed IPv4
+Bootstrap fragments, relay and candidate RP advertisement passed IPv6
+DR election, Assert loss and takeover, wildcard Join/Prune, SPT, Register and suppression passed IPv6
+LAN prune delay, override, PruneEcho and non-UDP forwarding passed IPv6
+IPv4 Hello address ownership, malformed update, withdrawal and RPF recovery passed
+Running /fat/bin/as-user /fat/bin/cluster.cjs
+run: entering pid=12 /fat/bin/as-user entry=0x0000000000500000 stack=0x0000000000ffffa0
+exec: entering pid=12 /fat/bin/node entry=0x0000000005edaf18 stack=0x000000000fffef20
+non-root spawn, cwd, ignored stdio, ownership and access checks passed
+non-root shared HTTP listener and worker shutdown passed
+
+process: exited status=0
+run: pid=12 exited status=0
+reading from file -, link-type EN10MB (Ethernet), snapshot length 65535
+tcpdump decoded 35 PIM frames
+IP (tos 0x0, ttl 1, id 0, offset 0, flags [DF], proto PIM (103), length 54)
+    10.0.2.15 > 224.0.0.13: PIMv2, length 34
+	Hello, cksum 0x47b5 (correct)
+	  Hold Time Option (1), length 2, Value: 1m45s
+	    0x0000:  0069
+	  Generation ID Option (20), length 4, Value: 0x534538ab
+	    0x0000:  5345 38ab
+	  DR Priority Option (19), length 4, Value: 1
+	    0x0000:  0000 0001
+	  LAN Prune Delay Option (2), length 4, Value:
+	    T-bit=0, LAN delay 500ms, Override interval 2500ms
+	    0x0000:  01f4 09c4
+IP (tos 0x0, ttl 1, id 4, offset 0, flags [DF], proto PIM (103), length 56)
+    10.0.2.15 > 224.0.0.13: PIMv2, length 36
+	Bootstrap, cksum 0x5174 (correct) tag=1 hashmlen=30 BSRprio=100 BSR=198.51.100.2 (group0: 224.0.0.0/4 RPcnt=2 FRPcnt=1 RP0=198.51.100.2,holdtime=3m,prio=50)
+IP (tos 0x0, ttl 1, id 6, offset 0, flags [DF], proto PIM (103), length 56)
+    10.0.2.15 > 224.0.0.13: PIMv2, length 36
+	Bootstrap, cksum 0x794a (correct) tag=1 hashmlen=30 BSRprio=100 BSR=198.51.100.2 (group0: 224.0.0.0/4 RPcnt=2 FRPcnt=1 RP0=198.51.100.44,holdtime=3m,prio=10)
+IP (tos 0x0, ttl 1, id 2, offset 0, flags [DF], proto PIM (103), length 54)
+    10.0.2.15 > 224.0.0.13: PIMv2, length 34
+	Hello, cksum 0x47b5 (correct)
+	  Hold Time Option (1), length 2, Value: 1m45s
+	    0x0000:  0069
+	  Generation ID Option (20), length 4, Value: 0x534538ab
+	    0x0000:  5345 38ab
+	  DR Priority Option (19), length 4, Value: 1
+	    0x0000:  0000 0001
+	  LAN Prune Delay Option (2), length 4, Value:
+	    T-bit=0, LAN delay 500ms, Override interval 2500ms
+	    0x0000:  01f4 09c4
+IP (tos 0x0, ttl 1, id 9, offset 0, flags [DF], proto PIM (103), length 46)
+    10.0.2.15 > 224.0.0.13: PIMv2, length 26
+	Assert, cksum 0xca71 (correct) group=225.2.3.4 src=198.51.100.45 pref=1 metric=5
+IP (tos 0x0, ttl 1, id 16, offset 0, flags [DF], proto PIM (103), length 54)
+    10.0.2.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xab39 (correct), upstream-neighbor: 10.0.2.15
+	  1 group(s), holdtime: 3m30s
+	    group #1: 232.10.11.12, joined sources: 0, pruned sources: 1
+	      pruned source #1: 198.51.100.88(S)
+IP6 (hlim 1, next-header PIM (103), payload length 34) fe80::5054:ff:fe12:3456 > ff02::d: PIMv2, length 34
+	Hello, cksum 0xc5de (correct)
+	  Hold Time Option (1), length 2, Value: 1m45s
+	    0x0000:  0069
+	  Generation ID Option (20), length 4, Value: 0x534538ab
+	    0x0000:  5345 38ab
+	  DR Priority Option (19), length 4, Value: 1
+	    0x0000:  0000 0001
+	  LAN Prune Delay Option (2), length 4, Value:
+	    T-bit=0, LAN delay 500ms, Override interval 2500ms
+	    0x0000:  01f4 09c4
+IP6 (hlim 1, next-header PIM (103), payload length 72) fe80::5054:ff:fe12:3456 > ff02::d: PIMv2, length 72
+	Bootstrap, cksum 0x465b (correct) tag=1 hashmlen=126 BSRprio=100 BSR=2001:db8:7::2 (group0: ff00::/8 RPcnt=2 FRPcnt=1 RP0=2001:db8:7::2,holdtime=3m,prio=50)
+IP6 (hlim 1, next-header PIM (103), payload length 72) fe80::5054:ff:fe12:3456 > ff02::d: PIMv2, length 72
+	Bootstrap, cksum 0x6e19 (correct) tag=1 hashmlen=126 BSRprio=100 BSR=2001:db8:7::2 (group0: ff00::/8 RPcnt=2 FRPcnt=1 RP0=2001:db8:7::44,holdtime=3m,prio=10)
+IP6 (hlim 1, next-header PIM (103), payload length 56) fe80::5054:ff:fe12:3456 > ff02::d: PIMv2, length 56
+	Hello, cksum 0x95cf (correct)
+	  Hold Time Option (1), length 2, Value: 1m45s
+	    0x0000:  0069
+	  Generation ID Option (20), length 4, Value: 0x534538ab
+	    0x0000:  5345 38ab
+	  DR Priority Option (19), length 4, Value: 1
+	    0x0000:  0000 0001
+	  LAN Prune Delay Option (2), length 4, Value:
+	    T-bit=0, LAN delay 500ms, Override interval 2500ms
+	    0x0000:  01f4 09c4
+	  Address List Option (24), length 18, Value:
+	    2001:db8:1::15
+	    0x0000:  0200 2001 0db8 0001 0000 0000 0000 0000
+	    0x0010:  0015
+IP6 (hlim 1, next-header PIM (103), payload length 50) fe80::5054:ff:fe12:3456 > ff02::d: PIMv2, length 50
+	Assert, cksum 0xf326 (correct) group=ff0e::3456 src=2001:db8:7::45 pref=1 metric=7
+IP6 (hlim 1, next-header PIM (103), payload length 70) fe80::5054:ff:fe12:3456 > ff02::d: PIMv2, length 70
+	Join / Prune, cksum 0x27e4 (correct), upstream-neighbor: fe80::5054:ff:fe12:3456
+	  1 group(s), holdtime: 3m30s
+	    group #1: ff3e::7788, joined sources: 0, pruned sources: 1
+	      pruned source #1: 2001:db8:7::88(S)
+IP (tos 0x0, ttl 1, id 1, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Hello, cksum 0x47b6 (correct)
+	  Hold Time Option (1), length 2, Value: 1m45s
+	    0x0000:  0069
+	  Generation ID Option (20), length 4, Value: 0x534538aa
+	    0x0000:  5345 38aa
+	  DR Priority Option (19), length 4, Value: 1
+	    0x0000:  0000 0001
+	  LAN Prune Delay Option (2), length 4, Value:
+	    T-bit=0, LAN delay 500ms, Override interval 2500ms
+	    0x0000:  01f4 09c4
+IP (tos 0x0, ttl 64, id 5, offset 0, flags [DF], proto PIM (103), length 42)
+    10.42.7.15 > 198.51.100.2: PIMv2, length 22
+	Candidate RP Advertisement, cksum 0xe26b (correct) prefix-cnt=1 prio=192 holdtime=2m30s RP=10.42.7.15 Group0=224.0.0.0/4
+IP (tos 0x0, ttl 1, id 3, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Hello, cksum 0x47b6 (correct)
+	  Hold Time Option (1), length 2, Value: 1m45s
+	    0x0000:  0069
+	  Generation ID Option (20), length 4, Value: 0x534538aa
+	    0x0000:  5345 38aa
+	  DR Priority Option (19), length 4, Value: 1
+	    0x0000:  0000 0001
+	  LAN Prune Delay Option (2), length 4, Value:
+	    T-bit=0, LAN delay 500ms, Override interval 2500ms
+	    0x0000:  01f4 09c4
+IP (tos 0x0, ttl 1, id 7, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xb258 (correct), upstream-neighbor: 10.42.7.2
+	  1 group(s), holdtime: 3m30s
+	    group #1: 225.2.3.4, joined sources: 1, pruned sources: 0
+	      joined source #1: 198.51.100.44(SWR)
+IP (tos 0x0, ttl 1, id 8, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xb557 (correct), upstream-neighbor: 10.42.7.2
+	  1 group(s), holdtime: 3m30s
+	    group #1: 225.2.3.4, joined sources: 1, pruned sources: 0
+	      joined source #1: 198.51.100.45(S)
+IP (tos 0x0, ttl 1, id 10, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xb557 (correct), upstream-neighbor: 10.42.7.2
+	  1 group(s), holdtime: 3m30s
+	    group #1: 225.2.3.4, joined sources: 0, pruned sources: 1
+	      pruned source #1: 198.51.100.45(S)
+IP (tos 0x0, ttl 1, id 11, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xb258 (correct), upstream-neighbor: 10.42.7.2
+	  1 group(s), holdtime: 3m30s
+	    group #1: 225.2.3.4, joined sources: 0, pruned sources: 1
+	      pruned source #1: 198.51.100.44(SWR)
+IP (tos 0x0, ttl 64, id 13, offset 0, flags [DF], proto PIM (103), length 64)
+    10.42.7.15 > 198.51.100.44: PIMv2, length 44
+	Register, cksum 0xdeff (correct), Flags [ none ]
+	IP (tos 0x0, ttl 8, id 1, offset 0, flags [none], proto UDP (17), length 36)
+    10.0.2.33.28081 > 225.2.3.4.28082: [no cksum] UDP, length 8
+IP (tos 0x0, ttl 1, id 15, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xa61c (correct), upstream-neighbor: 10.42.7.2
+	  1 group(s), holdtime: 3m30s
+	    group #1: 232.10.11.12, joined sources: 1, pruned sources: 0
+	      joined source #1: 198.51.100.88(S)
+IP (tos 0x0, ttl 1, id 17, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xa61c (correct), upstream-neighbor: 10.42.7.2
+	  1 group(s), holdtime: 3m30s
+	    group #1: 232.10.11.12, joined sources: 0, pruned sources: 1
+	      pruned source #1: 198.51.100.88(S)
+IP6 (hlim 1, next-header PIM (103), payload length 34) fe80::5054:ff:fe12:3457 > ff02::d: PIMv2, length 34
+	Hello, cksum 0xc5de (correct)
+	  Hold Time Option (1), length 2, Value: 1m45s
+	    0x0000:  0069
+	  Generation ID Option (20), length 4, Value: 0x534538aa
+	    0x0000:  5345 38aa
+	  DR Priority Option (19), length 4, Value: 1
+	    0x0000:  0000 0001
+	  LAN Prune Delay Option (2), length 4, Value:
+	    T-bit=0, LAN delay 500ms, Override interval 2500ms
+	    0x0000:  01f4 09c4
+IP6 (hlim 64, next-header PIM (103), payload length 46) 2001:db8:2::15 > 2001:db8:7::2: PIMv2, length 46
+	Candidate RP Advertisement, cksum 0x48a9 (correct) prefix-cnt=1 prio=192 holdtime=2m30s RP=2001:db8:2::15 Group0=ff00::/8
+IP6 (hlim 1, next-header PIM (103), payload length 56) fe80::5054:ff:fe12:3457 > ff02::d: PIMv2, length 56
+	Hello, cksum 0x95ce (correct)
+	  Hold Time Option (1), length 2, Value: 1m45s
+	    0x0000:  0069
+	  Generation ID Option (20), length 4, Value: 0x534538aa
+	    0x0000:  5345 38aa
+	  DR Priority Option (19), length 4, Value: 1
+	    0x0000:  0000 0001
+	  LAN Prune Delay Option (2), length 4, Value:
+	    T-bit=0, LAN delay 500ms, Override interval 2500ms
+	    0x0000:  01f4 09c4
+	  Address List Option (24), length 18, Value:
+	    2001:db8:2::15
+	    0x0000:  0200 2001 0db8 0002 0000 0000 0000 0000
+	    0x0010:  0015
+IP6 (hlim 1, next-header PIM (103), payload length 70) fe80::5054:ff:fe12:3457 > ff02::d: PIMv2, length 70
+	Join / Prune, cksum 0xec43 (correct), upstream-neighbor: fe80::2
+	  1 group(s), holdtime: 3m30s
+	    group #1: ff0e::3456, joined sources: 1, pruned sources: 0
+	      joined source #1: 2001:db8:7::44(SWR)
+IP6 (hlim 1, next-header PIM (103), payload length 70) fe80::5054:ff:fe12:3457 > ff02::d: PIMv2, length 70
+	Join / Prune, cksum 0xef42 (correct), upstream-neighbor: fe80::2
+	  1 group(s), holdtime: 3m30s
+	    group #1: ff0e::3456, joined sources: 1, pruned sources: 0
+	      joined source #1: 2001:db8:7::45(S)
+IP6 (hlim 1, next-header PIM (103), payload length 70) fe80::5054:ff:fe12:3457 > ff02::d: PIMv2, length 70
+	Join / Prune, cksum 0xef42 (correct), upstream-neighbor: fe80::2
+	  1 group(s), holdtime: 3m30s
+	    group #1: ff0e::3456, joined sources: 0, pruned sources: 1
+	      pruned source #1: 2001:db8:7::45(S)
+IP6 (hlim 1, next-header PIM (103), payload length 70) fe80::5054:ff:fe12:3457 > ff02::d: PIMv2, length 70
+	Join / Prune, cksum 0xec43 (correct), upstream-neighbor: fe80::2
+	  1 group(s), holdtime: 3m30s
+	    group #1: ff0e::3456, joined sources: 0, pruned sources: 1
+	      pruned source #1: 2001:db8:7::44(SWR)
+IP6 (hlim 64, next-header PIM (103), payload length 64) 2001:db8:2::15 > 2001:db8:7::44: PIMv2, length 64
+	Register, cksum 0x82bc (correct), Flags [ none ]
+	IP6 (hlim 8, next-header UDP (17), payload length 16) 2001:db8:1::33.28081 > ff0e::3456.28082: [udp sum ok] UDP, length 8
+IP6 (hlim 1, next-header PIM (103), payload length 70) fe80::5054:ff:fe12:3457 > ff02::d: PIMv2, length 70
+	Join / Prune, cksum 0xab9d (correct), upstream-neighbor: fe80::2
+	  1 group(s), holdtime: 3m30s
+	    group #1: ff3e::7788, joined sources: 1, pruned sources: 0
+	      joined source #1: 2001:db8:7::88(S)
+IP6 (hlim 1, next-header PIM (103), payload length 70) fe80::5054:ff:fe12:3457 > ff02::d: PIMv2, length 70
+	Join / Prune, cksum 0xab9d (correct), upstream-neighbor: fe80::2
+	  1 group(s), holdtime: 3m30s
+	    group #1: ff3e::7788, joined sources: 0, pruned sources: 1
+	      pruned source #1: 2001:db8:7::88(S)
+IP (tos 0x0, ttl 1, id 19, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xa5e0 (correct), upstream-neighbor: 10.42.7.60
+	  1 group(s), holdtime: 3m30s
+	    group #1: 232.10.11.13, joined sources: 1, pruned sources: 0
+	      joined source #1: 198.51.100.89(S)
+IP (tos 0x0, ttl 1, id 20, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xa5e0 (correct), upstream-neighbor: 10.42.7.60
+	  1 group(s), holdtime: 3m30s
+	    group #1: 232.10.11.13, joined sources: 0, pruned sources: 1
+	      pruned source #1: 198.51.100.89(S)
+IP (tos 0x0, ttl 1, id 21, offset 0, flags [DF], proto PIM (103), length 54)
+    10.42.7.15 > 224.0.0.13: PIMv2, length 34
+	Join / Prune, cksum 0xa5e0 (correct), upstream-neighbor: 10.42.7.60
+	  1 group(s), holdtime: 3m30s
+	    group #1: 232.10.11.13, joined sources: 1, pruned sources: 0
+	      joined source #1: 198.51.100.89(S)
+qemu-system-x86_64: terminating on signal 15 from pid 478885 (python3)

@@ -578,7 +578,8 @@ static void targeted_signal_regression(void) {
     assert(process_thread_signal(10,0)==0 && process_thread_signal(10,9)==0 && !subject.killed);
     subject.user_threads[0].used=false;assert(process_thread_signal(10,0)==SRV_ERR_SRCH);
     assert(process_thread_signal(11,64)==SRV_ERR_INVAL);
-    assert(process_thread_signal(11,19)==SRV_ERR_INVAL); /* Stop/resume not implemented. */
+    assert(!process_thread_signal(11,SRV_SIGNAL_STOP) && subject.job_stop==SRV_SIGNAL_STOP);
+    assert(!process_thread_signal(11,SRV_SIGNAL_CONT) && !subject.job_stop && subject.continued_pending);
     assert(process_signal_config_current(SRV_SIGNAL_USR1,SRV_SIGNAL_DEFAULT));
     subject.main_signal_mask=bit;subject.user_threads[1].signal_mask=0;
     assert(process_queue_signal(&subject,SRV_SIGNAL_USR1) && subject.killed);
@@ -614,12 +615,23 @@ static void open_flags_regression(void) {
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_ACCES);
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE|SRV_OPEN_TRUNC)==SRV_ERR_ACCES && !saves);
     fixture_node.immutable=false;
-    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++) write_files[i].used=true;
+    for(unsigned i=0;i<FILE_RESERVE;i++)assert(write_file_alloc()==i+1);
+    fail_alloc=true;
+    assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_NOMEM);
+    fail_alloc=false;
+    for(unsigned i=FILE_RESERVE;i<PROCESS_MAX_WRITE_FILES;i++)assert(write_file_alloc()==i+1);
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_NFILE);
-    memset(write_files,0,sizeof(write_files));
-    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) read_files[i].used=true;
+    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++)write_file_free(i+1);
+    for(unsigned i=0;i<FILE_RESERVE;i++) read_files[i].used=true;
+    fail_alloc=true;
+    assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_NOMEM);
+    fail_alloc=false;
+    for(unsigned i=FILE_RESERVE;i<PROCESS_MAX_READ_FILES;i++) {
+        extra_reads[i-FILE_RESERVE]=calloc(1,sizeof(*read_slot(i)));
+        read_slot(i)->used=true;
+    }
     assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_NFILE);
-    memset(read_files,0,sizeof(read_files));
+    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++)read_free_slot(i);
     for(unsigned i=0;i<PROCESS_MAX_OPEN_FILES;i++) subject.files[i].used=true;
     assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_MFILE);
     clear_process(&subject);
@@ -779,7 +791,7 @@ static void null_device_regression(void) {
     assert(!process_file_stat(&child,2,&metadata,&size,&type));
     assert(!size && metadata.inode==9 && metadata.mode==(VFS_MODE_IFCHR|0666) && type==VFS_NODE_NULL);
     assert(!content_find("/dev/null") && !finish_process_files(&child,0) && !saves);
-    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) assert(!read_files[i].used);
+    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) assert(!read_slot(i) || !read_slot(i)->used);
     path_fixture=false;
     puts("process-null: PASS EOF, redirects, access, dup2, inheritance, CLOEXEC, stat and no storage");
 }
@@ -1978,6 +1990,24 @@ int main(int argc, char **argv) {
     assert(process_file_close(&subject,4)==0 && !pty_state(handle));
     assert(process_file_pty_pair(&subject,fds)==0 && process_tty_handle(&subject,fds[0])!=handle);
     assert(process_file_close(&subject,fds[0])==0 && process_file_close(&subject,fds[1])==0);
+    memset(processes,0,sizeof(processes));
+    /* An orphaned stopped group gets HUP then CONT. Stop signals
+     * cannot strand it afterwards, even when the last parent left. */
+    struct process *leader=&processes[0],*member=&processes[1];
+    *leader=(struct process){.allocated=true,.active=true,.pid=301,.session_id=301,.process_group=301};
+    *member=(struct process){.allocated=true,.active=true,.pid=302,.session_id=301,.parent_pid=301,
+        .process_group=302,.signal_catch_mask=1ull<<SRV_SIGNAL_HUP};
+    assert(process_queue_signal(member,SRV_SIGNAL_TSTP) && member->stop_pending);
+    job_leave_session(leader);
+    assert(!member->job_stop && member->continued_pending && !member->stop_pending);
+    assert(member->pending_signals==(1ull<<SRV_SIGNAL_HUP));
+    leader->active=false;
+    assert(process_queue_signal(member,SRV_SIGNAL_TTIN) && !member->job_stop);
+    assert(process_queue_signal(member,SRV_SIGNAL_STOP) && member->job_stop==SRV_SIGNAL_STOP);
+    member->main_signal_mask=1ull<<SRV_SIGNAL_CONT;
+    assert(process_queue_signal(member,SRV_SIGNAL_CONT) && !member->job_stop);
+    assert(member->pending_signals&(1ull<<SRV_SIGNAL_CONT));
+    assert(process_queue_signal(member,SRV_SIGNAL_TTOU) && !(member->pending_signals&(1ull<<SRV_SIGNAL_CONT)));
     memset(processes,0,sizeof(processes));
     current_subject=&subject;subject.main_signal_mask=1ull<<SRV_SIGNAL_WINCH;
     subject.pending_signals=1ull<<SRV_SIGNAL_WINCH;subject.killed=false;

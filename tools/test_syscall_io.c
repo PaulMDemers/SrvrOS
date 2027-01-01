@@ -531,7 +531,10 @@ int main(void) {
     raw_console_reads();
     uint64_t saved_console_flags=console_termios.lflag;
     console_termios.lflag|=SRV_TTY_LFLAG_ISIG;assert(console_input_signals_enabled());
-    console_termios.lflag&=~SRV_TTY_LFLAG_ISIG;assert(!console_input_signals_enabled());
+    assert(console_input_signal(28)==SRV_SIGNAL_QUIT && console_input_signal(26)==SRV_SIGNAL_TSTP);
+    assert(console_flush_signals());console_termios.lflag|=SRV_TTY_LFLAG_NOFLSH;
+    assert(!console_flush_signals());
+    console_termios.lflag&=~SRV_TTY_LFLAG_ISIG;assert(!console_input_signals_enabled() && !console_input_signal(28));
     console_termios.lflag=saved_console_flags;
     directory_admission_regression();
     scoped_desktop_admission();
@@ -663,3 +666,7 @@ void scheduler_launch_trace_fcntl(uint64_t f,uint64_t c,uint64_t a,uint64_t t,ui
 
 void scheduler_launch_trace_entry(void){assert(trace_on && !user_safe && busy);trace_entries++;}
 bool process_file_buffer(uint64_t start,uint64_t length) { (void)start;(void)length;return demand_output; }
+
+int64_t process_tty_access(struct process *p,uint64_t fd,uint64_t signal) {
+    (void)p;(void)fd;(void)signal;return 0;
+}

@@ -454,8 +454,9 @@ int posix_spawnattr_setsigmask(posix_spawnattr_t *attr, const sigset_t *sigmask)
 __attribute__((noinline)) pid_t waitpid(pid_t pid, int *status, int options) {
     uint64_t raw_status = 0;
     uint64_t flags = SRV_WAIT_POSIX;
+    if (options & WCONTINUED) flags |= SRV_WAIT_CONTINUED;
     if (options & WUNTRACED) flags |= SRV_WAIT_UNTRACED;
-    if ((options & ~(WNOHANG|WUNTRACED)) != 0) {
+    if ((options & ~(WNOHANG|WUNTRACED|WCONTINUED)) != 0) {
         errno = EINVAL;
         return -1;
     }

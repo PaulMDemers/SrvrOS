@@ -21,6 +21,9 @@ benchmark runs passed. The guest unmounted the ext2 workspace and
 the host read-only filesystem check passed. Nine separate network
 scenarios, 29 host targets and ten Python tests passed as well.
 
+[M62.13](node-terminal.md) expands regular-file capacity, continued waits
+and terminal signal handling.
+
 ## Resource use
 
 The [kernel](../kernel/src/process.c) supports 256 native descriptors

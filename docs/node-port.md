@@ -4320,6 +4320,9 @@ address lists, PruneEcho and unprivileged process and shell tests.
 The [M62.12 audit](node-jobs.md) covers pipe and descriptor allocation,
 detached Node children, process group waits and interactive shell job control.
 
+The [M62.13 audit](node-terminal.md) covers regular-file allocation,
+continued waits, background terminal I/O and Node file handles.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

@@ -168,7 +168,7 @@ void reserved_append_case(const char *mode,struct block_device *device) {
     int64_t opened=process_file_open_write_raw(&reserved_writer,"/vol/work/capture.tmp",SRV_OPEN_WRITE|SRV_OPEN_CREATE|SRV_OPEN_EXCL);
     assert(opened==3);reserved_fd=(uint64_t)opened;
     reserved_image=write_files[reserved_writer.files[reserved_fd].handle-1].content;
-    assert(!reserved_image->node && !reserved_image->size);
+    assert(reserved_image->node==vfs_lookup(reserved_image->path) && !reserved_image->size);
     if(reserved_enabled)assert(process_file_reserve_append_ram(&reserved_writer,reserved_fd,BYTES)==0);
     else assert(!write_files[reserved_writer.files[reserved_fd].handle-1].append.valid);
     struct process_file_content *other=sync_fixture_content("/vol/work/other.txt");
@@ -248,3 +248,14 @@ void reserved_append_case(const char *mode,struct block_device *device) {
 }
 
 #include "test_process_file_pages.inc"
+
+/* File-only transactions must never enter a terminal wait or retire a pipe. */
+void pmm_free_frame_range(uint64_t start,uint64_t count) {
+    (void)start;(void)count;assert(0);
+}
+struct pty_model *pty_state(uint64_t handle) {
+    (void)handle;assert(0);return NULL;
+}
+bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn ready,void *arg) {
+    (void)q;(void)ready;(void)arg;assert(0);return false;
+}

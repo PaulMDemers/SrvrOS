@@ -36,7 +36,7 @@ def output(*args):
 
 def selected_cases(suite):
     names = []
-    for group in ('parallel', 'platform', 'ipv6', 'network', 'process'):
+    for group in ('parallel', 'platform', 'ipv6', 'network', 'process', 'files'):
         if suite in (group, 'all'):
             names.extend((FIXTURES / (group + '.txt')).read_text().split())
     if len(set(names)) != len(names):
@@ -136,13 +136,13 @@ def main():
     parser.add_argument('--qemu', default=os.environ.get('QEMU', 'qemu-system-x86_64'))
     parser.add_argument('--kvm', action='store_true')
     parser.add_argument('--timeout', type=int, default=120)
-    parser.add_argument('--suite', choices=['network', 'ipv6', 'process', 'jobs', 'identity', 'platform', 'parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
+    parser.add_argument('--suite', choices=['network', 'ipv6', 'files', 'process', 'jobs', 'identity', 'platform', 'parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
     parser.add_argument('--resume', action='store_true', help='continue a matching interrupted suite after reboot')
-    parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel, network, ipv6, process or platform')
+    parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel, network, ipv6, files, process or platform')
     parser.add_argument('--compare', type=Path, help='fail on lost passes from an earlier JSON result')
     args = parser.parse_args()
-    if args.case and args.suite not in ('network', 'ipv6', 'process', 'platform', 'parallel'):
-        parser.error('--case requires --suite parallel, network, ipv6, process or platform')
+    if args.case and args.suite not in ('network', 'ipv6', 'files', 'process', 'platform', 'parallel'):
+        parser.error('--case requires --suite parallel, network, ipv6, files, process or platform')
     baseline = json.loads(args.compare.read_text())['results'] if args.compare else None
     if args.timeout < 1:
         parser.error('timeout must be positive')
@@ -155,13 +155,13 @@ def main():
                   parallel_files=len(list((SOURCE / 'test/parallel').glob('test-*.*js'))),
                   fixtures={p.name: sha(p) for p in sorted(FIXTURES.iterdir()) if p.is_file()},
                   cat_sha256=sha(args.cat) if args.cat else None, selection=args.case, results={})
-    unprivileged = {'test-' + case + '.js' for group in ('network', 'ipv6', 'process')
+    unprivileged = {'test-' + case + '.js' for group in ('network', 'ipv6', 'files', 'process')
                     for case in selected_cases(group)}
     unprivileged.update(('identity', 'jobs', 'test-fs-access.js'))
     identity = args.suite in ('identity', 'platform', 'all') and (
         not args.case or 'test-fs-access.js' in args.case)
     jobs = args.suite in ('jobs', 'process', 'all') and not args.case
-    launcher = jobs or identity or args.suite in ('network', 'ipv6', 'process')
+    launcher = jobs or identity or args.suite in ('network', 'ipv6', 'files', 'process')
     if launcher:
         report['launcher_sha256'] = sha(BUILD / 'as-user')
     helpers = {}
@@ -173,6 +173,9 @@ def main():
                         'sh': Path('build/userspace/sh.elf')})
     if helpers:
         report['process_helpers'] = {name: sha(path) for name, path in helpers.items()}
+    # FileHandle.readFile validates the 2 GiB limit with a real truncate.
+    large_disk = args.suite in ('files', 'all')
+    report['exfat_profile'] = 'node-cache' if large_disk else 'default'
     checkpoint = args.out / (args.suite + '.partial')
     if args.resume:
         saved = json.loads(checkpoint.read_text())
@@ -182,7 +185,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         tmp = Path(tmp)
         disk = tmp / 'audit.exfat'
-        programs = ['node=' + str(args.node)]
+        programs = ['--node-cache'] if large_disk else []
+        programs.append('node=' + str(args.node))
         if launcher:
             bundle = tmp / 'audit.app'
             bundle.mkdir()
@@ -214,7 +218,7 @@ def main():
         if args.suite in ('limits', 'all'):
             shutil.copyfile(FIXTURES / 'limits.cjs', root / 'limits.cjs')
             commands['limits'] = '/vol/limits.cjs'
-        if args.suite in ('network', 'ipv6', 'process', 'platform', 'parallel', 'all'):
+        if args.suite in ('network', 'ipv6', 'files', 'process', 'platform', 'parallel', 'all'):
             if args.suite in ('platform', 'all') and not args.case:
                 shutil.copyfile(FIXTURES / 'platform.cjs', root / 'platform.cjs')
                 commands['platform'] = '/vol/platform.cjs'

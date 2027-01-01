@@ -401,11 +401,13 @@ static void keyboard_decode_scancode(uint8_t scancode) {
         (shift_down ? scancode_set1_shift[key] : scancode_set1[key]) :
         0;
     if (caps_lock && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) c ^= 0x20;
+    if(ctrl_down && key==43)c=28;
     if (ctrl_down && (key == 46 || key == 32 || key == 44)) {
         c = key == 46 ? 3 : (key == 32 ? 4 : 26);
     }
-    if ((c == 3 || c == 26) && console_input_signals_enabled() &&
-        process_interrupt_foreground(c == 26 ? SRV_SIGNAL_TSTP : SRV_SIGNAL_INT)) {
+    unsigned signal=console_input_signal(c);
+    if (signal && process_interrupt_foreground(signal)) {
+        if(console_flush_signals())read_index=write_index;
         scheduler_wake_all(&keyboard_wait_queue);
         return;
     }
@@ -463,12 +465,14 @@ static bool emit_hid_usage(uint8_t usage, uint8_t modifiers, bool caps, bool rep
         case 0x52: inject_escape_sequence("\x1b[A"); return true;
     }
     char c = shift ? hid_usage_shift[usage] : hid_usage[usage];
+    if(ctrl && usage==0x31)c=28;
     if (usage >= 0x04 && usage <= 0x1d) {
         if (caps) c ^= 0x20;
         if (ctrl) c = (char)(usage - 0x04 + 1);
     }
-    if ((c == 3 || c == 26) && console_input_signals_enabled() &&
-        process_interrupt_foreground(c == 26 ? SRV_SIGNAL_TSTP : SRV_SIGNAL_INT)) {
+    unsigned signal=console_input_signal(c);
+    if (signal && process_interrupt_foreground(signal)) {
+        if(console_flush_signals())read_index=write_index;
         keyboard_wake_waiters();
     } else if (c != 0) {
         keyboard_inject_char(c);

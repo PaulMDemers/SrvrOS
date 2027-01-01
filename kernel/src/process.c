@@ -90,8 +90,8 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 /* Small buffered files stay on the heap. Larger files and MAP_SHARED
  * views use growable, page-backed kernel windows. */
 #define PROCESS_FILE_HEAP_THRESHOLD (1024ull * 1024)
-#define PROCESS_MAX_WRITE_FILES 64
-#define PROCESS_MAX_READ_FILES 128
+#define PROCESS_MAX_WRITE_FILES 512
+#define PROCESS_MAX_READ_FILES 512
 #define PROCESS_MAX_PIPES 512
 #define PROCESS_PIPE_RIGHTS_QUEUE 8
 #define PROCESS_MAX_UNIX_LISTENERS 16
@@ -209,6 +209,7 @@ struct process_unix_listener {
  * until last close. Offsets/status belong to separate open descriptions. */
 struct process_file_content {
     uint64_t refs,diagnostic_identity;
+    unsigned slot;
     const struct vfs_node *node;
     const uint8_t *data;
     uint64_t size,capacity;
@@ -263,7 +264,7 @@ struct process {
     bool detached;
     bool killed;
     uint8_t job_stop;
-    bool stop_pending;
+    bool stop_pending, continued_pending;
     bool exiting;
     bool reapable;
     bool quiet;
@@ -402,9 +403,52 @@ void gdt_set_kernel_stack(uint64_t stack_top);
 
 static struct process processes[PROCESS_MAX_PROCESSES];
 static uint64_t system_reaper_pid;
-static struct process_file_content file_contents[PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES];
-static struct process_write_file write_files[PROCESS_MAX_WRITE_FILES];
-static struct process_read_file read_files[PROCESS_MAX_READ_FILES];
+
+static bool job_stop_signal(uint64_t signal) {
+    return signal==SRV_SIGNAL_STOP || signal==SRV_SIGNAL_TSTP ||
+           signal==SRV_SIGNAL_TTIN || signal==SRV_SIGNAL_TTOU;
+}
+static void job_stop_default(struct process *p,uint64_t signal);
+#define DEFAULT_IGNORED ((1ull<<SRV_SIGNAL_CHLD)|(1ull<<SRV_SIGNAL_WINCH)|(1ull<<SRV_SIGNAL_CONT))
+
+/* Keep a small allocation-free reserve for boot and low-memory opens.
+ * Overflow objects have stable addresses until final release. Only the
+ * pointer index (also the VMM window ID for content) grows with the cap. */
+#define FILE_RESERVE 16
+#define CONTENT_SLOTS (PROCESS_MAX_READ_FILES+PROCESS_MAX_WRITE_FILES)
+static struct process_read_file read_files[FILE_RESERVE];
+static struct process_write_file write_files[FILE_RESERVE];
+static struct process_file_content file_contents[FILE_RESERVE];
+static struct process_read_file *extra_reads[PROCESS_MAX_READ_FILES-FILE_RESERVE];
+static struct process_write_file *extra_writes[PROCESS_MAX_WRITE_FILES-FILE_RESERVE];
+static struct process_file_content *extra_contents[CONTENT_SLOTS-FILE_RESERVE];
+static unsigned first_read,first_write,first_content;
+
+static struct process_read_file *read_slot(unsigned i) {
+    return i<FILE_RESERVE?&read_files[i]:extra_reads[i-FILE_RESERVE];
+}
+static struct process_write_file *write_slot(unsigned i) {
+    return i<FILE_RESERVE?&write_files[i]:extra_writes[i-FILE_RESERVE];
+}
+static struct process_file_content *content_slot(unsigned i) {
+    return i<FILE_RESERVE?&file_contents[i]:extra_contents[i-FILE_RESERVE];
+}
+static void content_free_slot(struct process_file_content *c) {
+    unsigned i=c->slot;
+    if(i<first_content)first_content=i;
+    if(i<FILE_RESERVE)*c=(struct process_file_content){0};
+    else {extra_contents[i-FILE_RESERVE]=NULL;kfree(c);}
+}
+static void read_free_slot(unsigned i) {
+    if(i<first_read)first_read=i;
+    if(i<FILE_RESERVE)read_files[i]=(struct process_read_file){0};
+    else {
+        struct process_read_file *r=read_slot(i);
+        extra_reads[i-FILE_RESERVE]=NULL;
+        kfree(r);
+    }
+}
+
 static struct process_pipe pipes[PROCESS_MAX_PIPES];
 static unsigned first_pipe;
 static struct process_unix_listener unix_listeners[PROCESS_MAX_UNIX_LISTENERS];
@@ -930,7 +974,7 @@ uint64_t process_signal_return_private(struct isr_frame *frame,uint64_t token,ui
      * Local priority consumes only the selected copy of a fatal bit. */
     uint64_t unblocked=(pending_local|pending_shared)&~record.mask&
         ~(owner.process->signal_catch_mask|owner.process->signal_ignore_mask);
-    uint64_t ignored_defaults=unblocked&((1ull<<SRV_SIGNAL_CHLD)|(1ull<<SRV_SIGNAL_WINCH));
+    uint64_t ignored_defaults=unblocked&DEFAULT_IGNORED;
     pending_local &= ~ignored_defaults;pending_shared &= ~ignored_defaults;
     unblocked &= ~ignored_defaults;
     uint64_t fatal_signal=0;
@@ -950,6 +994,7 @@ uint64_t process_signal_return_private(struct isr_frame *frame,uint64_t token,ui
     if(owner.worker) owner.worker->signal_mask=record.mask;
     else owner.process->main_signal_mask=record.mask;
     *frame=record.frame;
+    if(job_stop_signal(fatal_signal)) {job_stop_default(owner.process,fatal_signal);fatal_signal=0;}
     if(fatal_signal) {owner.process->killed=true;owner.process->kill_signal=fatal_signal;}
     fpu_commit_user_trap_prepared(&commit);
     return fatal_signal?128+fatal_signal:PROCESS_SIGNAL_RETURN_RESTORED;
@@ -1250,7 +1295,8 @@ static bool process_all_threads_block_signal(struct process *process,uint64_t bi
 }
 
 static uint64_t process_supported_signal_mask(void) {
-    return (1ull << SRV_SIGNAL_HUP) | (1ull << SRV_SIGNAL_WINCH) | (1ull << SRV_SIGNAL_INT) |
+    return (1ull << SRV_SIGNAL_TSTP) | (1ull << SRV_SIGNAL_TTIN) |
+        (1ull << SRV_SIGNAL_TTOU) | (1ull << SRV_SIGNAL_CONT) | (1ull << SRV_SIGNAL_HUP) | (1ull << SRV_SIGNAL_WINCH) | (1ull << SRV_SIGNAL_INT) |
         (1ull << SRV_SIGNAL_QUIT) | (1ull << SRV_SIGNAL_ABRT) |
         (1ull << SRV_SIGNAL_SEGV) | (1ull << SRV_SIGNAL_PROF) |
         (1ull << SRV_SIGNAL_USR1) |
@@ -1263,7 +1309,6 @@ static uint64_t process_supported_signal_mask(void) {
 
 bool process_signal_is_supported(uint64_t signal) {
     return signal==0 || signal==SRV_SIGNAL_KILL || signal==SRV_SIGNAL_STOP ||
-        signal==SRV_SIGNAL_TSTP || signal==SRV_SIGNAL_CONT ||
         (signal<64 && (process_supported_signal_mask() & (1ull<<signal))!=0);
 }
 
@@ -1317,23 +1362,51 @@ bool process_record_user_fault(uint64_t signal) {
     return true;
 }
 
-static bool process_queue_signal_locked(struct process *process, uint64_t signal) {
-    if (process == NULL || !process->active || signal == 0 || signal >= 64) {
-        return false;
-    }
-    /* Job control is process-wide. Never suspend a thread halfway
-     * through a kernel operation. CONT also cancels a pending stop. */
-    if (signal==SRV_SIGNAL_STOP || signal==SRV_SIGNAL_TSTP || signal==SRV_SIGNAL_CONT) {
-        if(signal==SRV_SIGNAL_CONT) {
-            process->job_stop=0;
-            process->stop_pending=false;
-        } else if(!process->job_stop && !process->killed) {
-            process->job_stop=signal;
-            process->stop_pending=true;
+static void process_notify_parent_child_exit(struct process *child);
+
+/* An orphaned group has no member with a parent in the same session
+ * outside the group. Terminal stop signals cannot suspend such a job. */
+static bool job_orphaned_without(const struct process *p,const struct process *leaving) {
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+        const struct process *member=&processes[i];
+        if(member==leaving || !member->allocated || !member->active || member->session_id!=p->session_id ||
+           member->process_group!=p->process_group)continue;
+        for(unsigned j=0;j<PROCESS_MAX_PROCESSES;j++) {
+            const struct process *parent=&processes[j];
+            if(parent!=leaving && parent->allocated && parent->active && parent->pid==member->parent_pid &&
+               parent->session_id==p->session_id && parent->process_group!=p->process_group)return false;
         }
-        scheduler_wake_all(&process_wait_queue);
-        return true;
     }
+    return true;
+}
+
+static void job_stop_default(struct process *p,uint64_t signal) {
+    if(p->job_stop || p->killed || (signal!=SRV_SIGNAL_STOP && job_orphaned_without(p,NULL)))return;
+    p->job_stop=signal;
+    p->stop_pending=true;
+    p->continued_pending=false;
+    scheduler_wake_all(&process_wait_queue);
+    process_notify_parent_child_exit(p);
+}
+
+/* Generation effects happen even for a caught, ignored or blocked CONT.
+ * Discard opposite pending signals on every thread as well as the process. */
+static void job_signal_generated(struct process *p,uint64_t signal) {
+    if(signal==SRV_SIGNAL_CONT) {
+        process_discard_signals(p,(1ull<<SRV_SIGNAL_TSTP)|(1ull<<SRV_SIGNAL_TTIN)|(1ull<<SRV_SIGNAL_TTOU));
+        if(!p->job_stop)return;
+        p->job_stop=0;
+        p->stop_pending=false;
+        p->continued_pending=true;
+        scheduler_wake_all(&process_wait_queue);
+        process_notify_parent_child_exit(p);
+    } else if(job_stop_signal(signal))process_discard_signals(p,1ull<<SRV_SIGNAL_CONT);
+}
+
+static bool process_queue_signal_locked(struct process *process, uint64_t signal) {
+    if (!process || !process->active || !signal || signal>=64)return false;
+    job_signal_generated(process,signal);
+    if(signal==SRV_SIGNAL_STOP) {job_stop_default(process,signal);return true;}
     uint64_t mask = 1ull << signal;
     if ((process->signal_ignore_mask & mask) != 0) {
         return true;
@@ -1344,7 +1417,8 @@ static bool process_queue_signal_locked(struct process *process, uint64_t signal
         process_wake_for_signal(process);
         return true;
     }
-    if (signal == SRV_SIGNAL_CHLD || signal == SRV_SIGNAL_WINCH) {
+    if(job_stop_signal(signal)) {job_stop_default(process,signal);return true;}
+    if (mask & DEFAULT_IGNORED) {
         return true;
     }
     process->killed = true;
@@ -1352,6 +1426,25 @@ static bool process_queue_signal_locked(struct process *process, uint64_t signal
     process_wake_for_signal(process);
     return true;
 }
+/* A stopped job whose last outside parent leaves its session must not
+ * be stranded. Check the transition while the old links still exist. */
+static void job_leave_session(struct process *leaving) {
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+        struct process *p=&processes[i];
+        if(p==leaving || !p->allocated || !p->active || !p->job_stop ||
+           p->session_id!=leaving->session_id || job_orphaned_without(p,NULL) ||
+           !job_orphaned_without(p,leaving))continue;
+        for(unsigned j=0;j<PROCESS_MAX_PROCESSES;j++) {
+            struct process *peer=&processes[j];
+            if(peer!=leaving && peer->allocated && peer->active &&
+               peer->session_id==p->session_id && peer->process_group==p->process_group) {
+                process_queue_signal_locked(peer,SRV_SIGNAL_HUP);
+                process_queue_signal_locked(peer,SRV_SIGNAL_CONT);
+            }
+        }
+    }
+}
+
 static bool process_queue_signal(struct process *process, uint64_t signal) {
     uint64_t irq=process_irq_save();
     bool result=process_queue_signal_locked(process,signal);
@@ -3133,7 +3226,7 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
         process_configure_stdio_fds(child,parent,stdin_fd,stdout_fd,stderr_fd)) ||
         !process_apply_spawn_file_actions(child,parent,file_actions,file_action_count))) error=SRV_ERR_BADF;
     struct process_file *terminal_input=process_file_at(child,0);
-    if(!error && terminal_input && terminal_input->type==PROCESS_FILE_PTY_SLAVE)
+    if(!error && child->controlling_tty!=UINT64_MAX && terminal_input && terminal_input->type==PROCESS_FILE_PTY_SLAVE)
         child->controlling_tty=terminal_input->handle;
     struct pty_model *terminal=pty_state(child->controlling_tty);
     bool join_group=process_group && process_group!=UINT64_MAX;
@@ -3696,7 +3789,7 @@ static bool process_configure_stdio_fds(struct process *child, struct process *p
         child->files[i]=snapshots[i];
     }
     struct process_file *terminal=process_file_at(child,0);
-    if(terminal && terminal->type==PROCESS_FILE_PTY_SLAVE) child->controlling_tty=terminal->handle;
+    if(child->controlling_tty!=UINT64_MAX && terminal && terminal->type==PROCESS_FILE_PTY_SLAVE) child->controlling_tty=terminal->handle;
     return true;
 }
 
@@ -3819,7 +3912,7 @@ void process_job_checkpoint(void) {
     }
 }
 
-struct process_wait_request { uint64_t pid,owner,group; bool untraced; };
+struct process_wait_request { uint64_t pid,owner,group; bool untraced, continued; };
 bool process_set_reaper(uint64_t pid) {
     if(!pid) return false;
     for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) if(processes[i].allocated && processes[i].active && processes[i].pid==pid) {
@@ -3923,11 +4016,12 @@ bool process_try_wait_retired(uint64_t pid,uint64_t *status,int64_t *result) {
 bool process_try_wait_retired_checked(uint64_t pid,process_wait_copy_fn copy,void *context,int64_t *result) {
     return copy && process_try_wait_retired_impl(pid,NULL,result,copy,context);
 }
-static struct process *find_stopped_child(const struct process_wait_request *r) {
-    if(!r->untraced)return NULL;
+static struct process *find_job_event(const struct process_wait_request *r) {
+    if(!r->untraced && !r->continued)return NULL;
     for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
         struct process *p=&processes[i];
-        if(p->allocated && p->active && p->detached && !p->killed && p->stop_pending &&
+        if(p->allocated && p->active && p->detached && !p->killed &&
+           ((r->untraced && p->stop_pending) || (r->continued && p->continued_pending)) &&
            (!r->pid || p->pid==r->pid) && (!r->group || p->process_group==r->group) &&
            process_wait_owned(p,r->owner))return p;
     }
@@ -3936,7 +4030,7 @@ static struct process *find_stopped_child(const struct process_wait_request *r) 
 static bool process_wait_ready(void *arg) {
     const struct process_wait_request *request=arg;
     return process_should_exit_current() || process_signal_pending_current() ||
-        find_reapable_process(request)!=NULL || find_stopped_child(request)!=NULL || !has_wait_target(request);
+        find_reapable_process(request)!=NULL || find_job_event(request)!=NULL || !has_wait_target(request);
 }
 struct process_event_request {
     struct process_wait_request target;
@@ -3962,13 +4056,13 @@ static int64_t process_wait_request(struct process_wait_request request,uint64_t
     for (;;) {
         uint64_t flags=process_irq_save();
         if(process_should_exit_current()) {process_irq_restore(flags);return SRV_ERR_INTR;}
-        struct process *stopped=find_stopped_child(&request);
-        if(stopped) {
-            uint64_t encoded=((uint64_t)stopped->job_stop<<8)|0x7f;
+        struct process *changed=find_job_event(&request);
+        if(changed) {
+            uint64_t encoded=changed->continued_pending?0xffff:(((uint64_t)changed->job_stop<<8)|0x7f);
             if(copy && !copy(context,encoded)) { process_irq_restore(flags);return SRV_ERR_FAULT; }
             if(status_out)*status_out=encoded;
-            stopped->stop_pending=false;
-            uint64_t pid=stopped->pid;
+            changed->stop_pending=changed->continued_pending=false;
+            uint64_t pid=changed->pid;
             process_irq_restore(flags);
             return pid;
         }
@@ -4011,9 +4105,10 @@ int64_t process_wait_posix(int64_t selector,uint64_t *status_out,bool nohang) {
 }
 int64_t process_wait_checked(int64_t selector,uint64_t flags,process_wait_copy_fn copy,void *context) {
     struct process *current=process_current();
-    if(!current || !copy || (flags&~(uint64_t)(SRV_WAIT_NOHANG|SRV_WAIT_POSIX|SRV_WAIT_UNTRACED)) ||
+    if(!current || !copy || (flags&~(uint64_t)(SRV_WAIT_NOHANG|SRV_WAIT_POSIX|SRV_WAIT_UNTRACED|SRV_WAIT_CONTINUED)) ||
         ((flags&SRV_WAIT_POSIX) && selector==INT64_MIN))return SRV_ERR_INVAL;
     struct process_wait_request request={.owner=current->pid};
+    request.continued=(flags&SRV_WAIT_CONTINUED)!=0;
     request.untraced=(flags&SRV_WAIT_UNTRACED)!=0;
     if(flags&SRV_WAIT_POSIX) {
         if(selector>0)request.pid=(uint64_t)selector;
@@ -4167,7 +4262,7 @@ static struct signal_default_decision process_prepare_signal_default_view(
     struct process *process,uint64_t signal,const struct signal_default_view *view) {
     struct signal_default_decision decision={0};
     if(!process->allocated || !process->active || process->killed || process->exiting ||
-       signal==SRV_SIGNAL_CHLD || signal==SRV_SIGNAL_WINCH) return decision;
+       (DEFAULT_IGNORED&(1ull<<signal))) return decision;
     uint64_t bit=1ull<<signal,lowest=UINT64_MAX;
     bool shared_eligible=false;
     uint64_t main_mask=view && !view->worker?view->mask:process->main_signal_mask;
@@ -4203,7 +4298,8 @@ static void process_commit_signal_default(struct process *process,
     struct signal_default_decision decision) {
     if(decision.pending) {
         *decision.pending &= ~decision.bit;
-        process->killed=true;process->kill_signal=decision.signal;
+        if(job_stop_signal(decision.signal))job_stop_default(process,decision.signal);
+        else {process->killed=true;process->kill_signal=decision.signal;}
     }
 }
 
@@ -4300,7 +4396,7 @@ static bool process_signal_config_current_locked(uint64_t signal, uint64_t actio
         process_discard_signals(process,mask);
         return true;
     }
-    if (signal == SRV_SIGNAL_CHLD || signal == SRV_SIGNAL_WINCH)
+    if (mask & DEFAULT_IGNORED)
         process_discard_signals(process,mask);
     process_commit_signal_default(process,decision);
     return true;
@@ -4381,7 +4477,7 @@ static bool process_signal_mask_current_locked(uint64_t how, uint64_t set, uint6
         ~(process->signal_catch_mask | process->signal_ignore_mask);
     /* Default-ignored signals can be retained while blocked for sigwait,
      * but must not keep interrupting I/O after unmasking without a handler. */
-    uint64_t ignored_defaults=(1ull << SRV_SIGNAL_CHLD) | (1ull << SRV_SIGNAL_WINCH);
+    uint64_t ignored_defaults=DEFAULT_IGNORED;
     process->pending_signals &= ~(unblocked & ignored_defaults);
     *process_local_pending(process) &= ~(unblocked & ignored_defaults);
     unblocked &= ~ignored_defaults;
@@ -4390,6 +4486,7 @@ static bool process_signal_mask_current_locked(uint64_t how, uint64_t set, uint6
             uint64_t mask = 1ull << signal;
             if ((unblocked & mask) != 0) {
                 process_consume_signal_bit(process,mask);
+                if(job_stop_signal(signal)) {job_stop_default(process,signal);break;}
                 process->killed = true;
                 process->kill_signal = signal;
                 break;
@@ -4477,6 +4574,7 @@ bool process_create_session_current(uint64_t *session_out) {
     if (current == NULL || current->process_group == current->pid) {
         return false;
     }
+    job_leave_session(current);
     current->session_id = current->pid;
     current->process_group = current->pid;
     current->controlling_tty = UINT64_MAX; /* Detached; never fall back to the console. */
@@ -4518,7 +4616,7 @@ bool process_interrupt_foreground(uint64_t signal) {
             if (!candidate->allocated ||
                 !candidate->active ||
                 candidate->killed ||
-                candidate->process_group != foreground_process_group) {
+                candidate->controlling_tty || candidate->process_group != foreground_process_group) {
                 continue;
             }
             signaled = process_signal_pid(candidate->pid, signal) || signaled;
@@ -4533,7 +4631,7 @@ bool process_interrupt_foreground(uint64_t signal) {
         struct process *candidate = &processes[i];
         if (!candidate->allocated ||
             !candidate->active ||
-            candidate->detached ||
+            candidate->detached || candidate->controlling_tty ||
             candidate->killed ||
             is_root_interactive_shell(candidate)) {
             continue;
@@ -4705,8 +4803,10 @@ bool process_has_open_vfs_prefix(const char *prefix) {
      * rename/removal. This is an explicit busy boundary, not stale PWD state. */
     for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++)
         if(processes[i].allocated && path_under_prefix(processes[i].cwd_storage,prefix)) return true;
-    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++)
-        if(file_contents[i].refs && !file_contents[i].unlinked && path_under_prefix(file_contents[i].path,prefix)) return true;
+    for(unsigned i=0;i<CONTENT_SLOTS;i++) {
+        struct process_file_content *c=content_slot(i);
+        if(c && c->refs && !c->unlinked && path_under_prefix(c->path,prefix))return true;
+    }
     return false;
 }
 
@@ -5101,8 +5201,7 @@ int64_t process_thread_status(uint64_t tid) {
 
 int64_t process_thread_signal(uint64_t tid,uint64_t signal) {
     struct process *process=process_current();
-    if(signal>=64 || (signal && signal!=9 &&
-        !(process_supported_signal_mask() & (1ull<<signal)))) return SRV_ERR_INVAL;
+    if(!process_signal_is_supported(signal))return SRV_ERR_INVAL;
     uint64_t irq=process_irq_save();
     struct process_user_thread *thread=process_find_user_thread(process,tid);
     int64_t result=SRV_ERR_SRCH;
@@ -5114,12 +5213,14 @@ int64_t process_thread_signal(uint64_t tid,uint64_t signal) {
      * cannot receive delivery. Never apply its signal to another thread. */
     if(!signal || (thread && !thread->active) || (tid==1 && process->main_thread_exited)) goto done;
     uint64_t bit=1ull<<signal;
+    job_signal_generated(process,signal);
     if(process->signal_ignore_mask & bit) goto done;
     uint64_t mask=thread?thread->signal_mask:process->main_signal_mask;
     if((process->signal_catch_mask | mask) & bit) {
         uint64_t *pending=thread?&thread->pending_signals:&process->main_pending_signals;
         *pending |= bit;
-    } else if(signal!=SRV_SIGNAL_CHLD && signal!=SRV_SIGNAL_WINCH) {
+    } else if(job_stop_signal(signal))job_stop_default(process,signal);
+    else if(!(DEFAULT_IGNORED & bit)) {
         process->killed=true;process->kill_signal=signal;
     }
     process_wake_for_signal(process);
@@ -5429,12 +5530,52 @@ uint64_t process_tty_handle(struct process *process,uint64_t fd) {
 struct pty_model *process_tty_model(struct process *process,uint64_t fd) {
     return pty_state(process_tty_handle(process,fd));
 }
+/* Called for a slave or console before touching user data. A resumed
+ * reader must still own the same descriptor and be in the foreground. */
+int64_t process_tty_access(struct process *p,uint64_t fd,uint64_t signal) {
+    uint64_t irq=process_irq_save(),generation=process_fd_generation(p,fd);
+    int64_t result=0;
+    for(;;) {
+        struct process_file *file=process_file_at(p,fd);
+        if(!file || process_fd_generation(p,fd)!=generation) {result=SRV_ERR_BADF;break;}
+        if(file->type==PROCESS_FILE_PTY_MASTER)break;
+        uint64_t handle=process_tty_handle(p,fd);
+        if(p->controlling_tty!=handle)break;
+        struct pty_model *tty=handle?pty_state(handle):NULL;
+        uint64_t fg=tty?tty->foreground_group:foreground_process_group;
+        if(!fg || fg==p->process_group)break;
+        uint64_t bit=1ull<<signal;
+        if((p->signal_ignore_mask|process_current_signal_mask(p))&bit) {
+            if(signal==SRV_SIGNAL_TTIN)result=SRV_ERR_IO;
+            break;
+        }
+        if(job_orphaned_without(p,NULL)) {result=SRV_ERR_IO;break;}
+        for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+            struct process *peer=&processes[i];
+            if(peer->allocated && peer->active && peer->session_id==p->session_id &&
+               peer->process_group==p->process_group)process_queue_signal_locked(peer,signal);
+        }
+        if(!p->job_stop || !scheduler_wait(&process_wait_queue,process_job_runnable,p) ||
+           p->killed || p->exiting) {result=SRV_ERR_INTR;break;}
+    }
+    process_irq_restore(irq);
+    return result;
+}
+
+bool process_tty_controls(struct process *process,uint64_t fd) {
+    struct process_file *file=process_file_at(process,fd);
+    return file && (file->type==PROCESS_FILE_PTY_MASTER ||
+        process->controlling_tty==process_tty_handle(process,fd));
+}
 bool process_tty_set_group(struct process *process,uint64_t fd,uint64_t group) {
     uint64_t handle=process_tty_handle(process,fd);struct pty_model *terminal=pty_state(handle);
-    if(!terminal || !group) return false;
+    if(!group || (!terminal && (handle || (!process_fd_is_console(process,fd,true) &&
+       !process_fd_is_console(process,fd,false)))))return false;
     for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) if(processes[i].allocated &&
-        processes[i].process_group==group && processes[i].controlling_tty==handle) {
-        terminal->foreground_group=group;return true;
+        processes[i].session_id==process->session_id && processes[i].process_group==group && processes[i].controlling_tty==handle) {
+        if(terminal)terminal->foreground_group=group;
+        else foreground_process_group=group;
+        return true;
     }
     return false;
 }
@@ -5446,8 +5587,10 @@ void process_tty_signal(uint64_t handle,uint64_t signal) {
         (void)process_queue_signal(&processes[i],signal);
 }
 void process_tty_hangup(uint64_t handle) {
-    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) if(processes[i].allocated && processes[i].controlling_tty==handle)
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) if(processes[i].allocated && processes[i].controlling_tty==handle) {
         (void)process_queue_signal(&processes[i],SRV_SIGNAL_HUP);
+        (void)process_queue_signal(&processes[i],SRV_SIGNAL_CONT);
+    }
 }
 int64_t process_file_pty_pair(struct process *process,uint64_t fds_out[2]) {
     if(!process || !fds_out) return -1;
@@ -5465,8 +5608,10 @@ static void write_revoke_append(struct process_write_file *write) {
 }
 static void content_revoke_append(struct process_file_content *content) {
     if(!content)return;
-    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++)
-        if(write_files[i].used && write_files[i].content==content)write_revoke_append(&write_files[i]);
+    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++) {
+        struct process_write_file *w=write_slot(i);
+        if(w && w->used && w->content==content)write_revoke_append(w);
+    }
 }
 static void content_mark_dirty(struct process_file_content *content) {
     if(!content->dirty_generation)content->dirty_generation=1;
@@ -5497,8 +5642,8 @@ static void content_mutated(struct process_file_content *content) {
 
 static struct process_file_content *content_find(const char *path) {
     for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++) {
-        struct process_file_content *c=&file_contents[i];
-        if(!c->refs || c->unlinked) continue;
+        struct process_file_content *c=content_slot(i);
+        if(!c || !c->refs || c->unlinked) continue;
         if(process_path_equal(c->path,path)) return c;
         for(const struct vfs_node *a=c->node?c->node->alias_next:NULL;a && a!=c->node;a=a->alias_next)
             if(process_path_equal(a->path,path)) return c;
@@ -5528,14 +5673,21 @@ static struct process_file_content *content_acquire(const struct vfs_node *node,
         if(data) vfs_release_data(node,data);
         return content;
     }
-    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++) if(!file_contents[i].refs) {
-        content=&file_contents[i];
-        *content=(struct process_file_content){.refs=1,.node=node,.data=data,.size=size,
+    for(unsigned i=first_content;i<CONTENT_SLOTS;i++) {
+        content=content_slot(i);
+        if(content && content->refs)continue;
+        if(!content) {
+            content=kmalloc(sizeof(*content));
+            if(!content)break;
+            extra_contents[i-FILE_RESERVE]=content;
+        }
+        first_content=i;
+        *content=(struct process_file_content){.slot=i,.refs=1,.node=node,.data=data,.size=size,
             .dirty_generation=1,.committed_size=size,.cached=!data && size>CACHE_THRESHOLD};
         if(copy_process_path(content->path,sizeof(content->path),path)) {
             content->diagnostic_identity=sync_timing_content_identity();return content;
         }
-        content->refs=0;break;
+        content_free_slot(content);break;
     }
     if(data) vfs_release_data(node,data);
     return NULL;
@@ -5618,7 +5770,7 @@ static int64_t content_release(struct process_file_content *content) {
      * this fixed slot before the final free/reset of an IF1 kernel caller. */
     int64_t result=content_flush(content);
     content_free_data(content);
-    *content=(struct process_file_content){0};process_irq_restore(irq);return result;
+    content_free_slot(content);process_irq_restore(irq);return result;
 }
 static bool file_open_data(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
     *data=NULL;*size=0;
@@ -5667,17 +5819,24 @@ static int64_t alloc_read_description(struct process *process,
         return SRV_ERR_MFILE;
     }
 
-    uint64_t handle = 0;
-    for (uint64_t i = 0; i < PROCESS_MAX_READ_FILES; i++) {
-        if (!read_files[i].used) {
-            handle = i + 1;
-            break;
-        }
+    unsigned index=first_read;
+    struct process_read_file *read=NULL;
+    for(;index<PROCESS_MAX_READ_FILES;index++) {
+        read=read_slot(index);
+        if(!read || !read->used)break;
     }
-    if (handle == 0) {
-        vfs_release_data(node, data);
+    if(index==PROCESS_MAX_READ_FILES) {
+        vfs_release_data(node,data);
         return SRV_ERR_NFILE;
     }
+    if(!read) {
+        read=kmalloc(sizeof(*read));
+        if(!read) {vfs_release_data(node,data);return SRV_ERR_NOMEM;}
+        extra_reads[index-FILE_RESERVE]=read;
+    }
+    first_read=index;
+    uint64_t handle=index+1;
+    *read=(struct process_read_file){.used=true,.refs=1};
 
     /* Device descriptions share lifetime and flags across dup/fork, but
      * never own file contents, a write buffer or a writeback obligation. */
@@ -5685,15 +5844,8 @@ static int64_t alloc_read_description(struct process *process,
     struct process_file_content *content = NULL;
     if (!null_device) {
         content=content_acquire(node,node->path,data,size);
-        if(!content) return SRV_ERR_NOMEM;
+        if(!content) {read_free_slot(index);return SRV_ERR_NOMEM;}
     }
-    struct process_read_file *read = &read_files[handle - 1];
-    uint8_t *read_bytes = (uint8_t *)read;
-    for (uint64_t i = 0; i < sizeof(*read); i++) {
-        read_bytes[i] = 0;
-    }
-    read->used = true;
-    read->refs = 1;
     read->node = node;
     read->directory = node->type==VFS_NODE_DIRECTORY;
     read->content = content;
@@ -5737,8 +5889,8 @@ static struct process_read_file *read_file_at(uint64_t handle) {
     if (handle == 0 || handle > PROCESS_MAX_READ_FILES) {
         return NULL;
     }
-    struct process_read_file *file = &read_files[handle - 1];
-    return file->used ? file : NULL;
+    struct process_read_file *file = read_slot(handle-1);
+    return file && file->used ? file : NULL;
 }
 
 bool process_read_cached(uint64_t handle) {
@@ -5768,10 +5920,7 @@ static int64_t read_file_close(uint64_t handle) {
     if(file->content && !file->content->unlinked)
         content_notify(file->content,file->path,SRV_WATCH_CLOSE_READ|(file->directory?SRV_WATCH_DIRECTORY:0));
     int64_t result=file->content ? content_release(file->content) : 0;
-    uint8_t *bytes = (uint8_t *)file;
-    for (uint64_t i = 0; i < sizeof(*file); i++) {
-        bytes[i] = 0;
-    }
+    read_free_slot(handle-1);
     return result;
 }
 
@@ -5915,6 +6064,10 @@ static int64_t null_io(const struct process_file *file, const void *buffer, uint
 
 int64_t process_file_read(struct process *process, uint64_t fd, uint8_t *buffer, uint64_t length) {
     struct process_file *endpoint=process_file_at(process,fd);
+    if(length && endpoint && endpoint->type==PROCESS_FILE_PTY_SLAVE) {
+        int64_t access=process_tty_access(process,fd,SRV_SIGNAL_TTIN);
+        if(access<0)return access;
+    }
     if(endpoint && (endpoint->type==PROCESS_FILE_PTY_MASTER || endpoint->type==PROCESS_FILE_PTY_SLAVE))
         return pty_read(endpoint->handle,endpoint->type==PROCESS_FILE_PTY_MASTER,buffer,length,process_file_nonblocking(process,fd));
     uint64_t flags = process_irq_save();
@@ -5983,8 +6136,8 @@ static struct process_write_file *write_file_at(uint64_t handle) {
     if (handle == 0 || handle > PROCESS_MAX_WRITE_FILES) {
         return NULL;
     }
-    struct process_write_file *file = &write_files[handle - 1];
-    return file->used ? file : NULL;
+    struct process_write_file *file = write_slot(handle-1);
+    return file && file->used ? file : NULL;
 }
 
 static bool file_lock_ranges_overlap(uint64_t a_start, uint64_t a_end, uint64_t b_start, uint64_t b_end) {
@@ -6137,21 +6290,31 @@ static void file_lock_release_path(uint64_t pid, struct process_file_content *co
 }
 
 
-static uint64_t write_file_alloc(void) {
-    for (uint64_t i = 0; i < PROCESS_MAX_WRITE_FILES; i++) {
-        if (write_files[i].used) {
-            continue;
-        }
-        struct process_write_file *file = &write_files[i];
-        uint8_t *bytes = (uint8_t *)file;
-        for (uint64_t j = 0; j < sizeof(*file); j++) {
-            bytes[j] = 0;
-        }
-        file->used = true;
-        file->refs = 1;
-        return i + 1;
+static void write_file_free(uint64_t handle) {
+    unsigned i=handle-1;
+    if(i<first_write)first_write=i;
+    if(i<FILE_RESERVE)write_files[i]=(struct process_write_file){0};
+    else {
+        struct process_write_file *w=write_slot(i);
+        extra_writes[i-FILE_RESERVE]=NULL;
+        kfree(w);
     }
-    return 0;
+}
+
+static int64_t write_file_alloc(void) {
+    for(unsigned i=first_write;i<PROCESS_MAX_WRITE_FILES;i++) {
+        struct process_write_file *file=write_slot(i);
+        if(file && file->used)continue;
+        if(!file) {
+            file=kmalloc(sizeof(*file));
+            if(!file)return SRV_ERR_NOMEM;
+            extra_writes[i-FILE_RESERVE]=file;
+        }
+        first_write=i;
+        *file=(struct process_write_file){.used=true,.refs=1};
+        return i+1;
+    }
+    return SRV_ERR_NFILE;
 }
 
 static void write_file_ref(uint64_t handle) {
@@ -6177,7 +6340,7 @@ static bool content_reserve(struct process_file_content *content,uint64_t needed
     if(paged) {
         capacity=page_up(needed);
         uint64_t old=content->paged ? content->capacity : 0;
-        next=vmm_file_extend(content-file_contents,content->data,old,capacity);
+        next=vmm_file_extend(content->slot,content->data,old,capacity);
         if(!next) return false;
     } else {
         while(capacity<needed) capacity*=2;
@@ -6189,8 +6352,10 @@ static bool content_reserve(struct process_file_content *content,uint64_t needed
         if(content->size) copy_bytes(next,content->data,content->size);
         content_free_data(content);
     }
-    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++)
-        if(write_files[i].used && write_files[i].content==content)write_files[i].append.valid=false;
+    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++) {
+        struct process_write_file *w=write_slot(i);
+        if(w && w->used && w->content==content)w->append.valid=false;
+    }
     content->data=next;content->capacity=capacity;content->owned=true;content->paged=paged;
     return true;
 }
@@ -6229,7 +6394,7 @@ static int64_t cache_promote(struct process_file_content *c,uint64_t needed) {
 static bool cache_pin(struct process_file_content *c) {
     if (!c->cached) return true;
     uint64_t capacity=page_up(c->size?c->size:1);
-    uint8_t *data=vmm_file_extend(c-file_contents,NULL,0,capacity);
+    uint8_t *data=vmm_file_extend(c->slot,NULL,0,capacity);
     if (!data) return false;
     cache_revoke(c);
     if (cache_transfer(c,0,data,NULL,c->size)!=(int64_t)c->size) {
@@ -6401,15 +6566,15 @@ static void content_rebase(struct process_file_content *c,const char *old,const 
         c->node=next;
     }
     for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) {
-        struct process_read_file *r=&read_files[i];
-        if(r->used && r->content==c && process_path_equal(r->path,old)) {
+        struct process_read_file *r=read_slot(i);
+        if(r && r->used && r->content==c && process_path_equal(r->path,old)) {
             r->node=next;
             (void)copy_process_path(r->path,sizeof(r->path),next->path);
         }
     }
     for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++) {
-        struct process_write_file *w=&write_files[i];
-        if(w->used && w->content==c && process_path_equal(w->path,old))
+        struct process_write_file *w=write_slot(i);
+        if(w && w->used && w->content==c && process_path_equal(w->path,old))
             (void)copy_process_path(w->path,sizeof(w->path),next->path);
     }
 }
@@ -6636,22 +6801,22 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         return SRV_ERR_MFILE;
     }
 
-    uint64_t handle = write_file_alloc();
-    if (handle == 0) {
+    int64_t handle = write_file_alloc();
+    if (handle < 0) {
         if (old_data != NULL) {
             vfs_release_data(node, old_data);
         }
-        return SRV_ERR_NFILE;
+        return handle;
     }
 
     struct process_write_file *write=write_file_at(handle);
     write->content=content_acquire(node,path,old_data,old_size);
     if(!write->content || !copy_process_path(write->path,sizeof(write->path),path)) {
         if(write->content) (void)content_release(write->content);
-        *write=(struct process_write_file){0};return SRV_ERR_NOMEM;
+        write_file_free(handle);return SRV_ERR_NOMEM;
     }
     if((flags&SRV_OPEN_WRITE) && !write->content->cached && !ensure_write_capacity(write,write->content->size)) {
-        (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_NOMEM;
+        (void)content_release(write->content);write_file_free(handle);return SRV_ERR_NOMEM;
     }
     uint64_t mode=(flags&SRV_OPEN_PERMISSIONS)?
         creation_mode_for(process,path,(flags&SRV_OPEN_MODE_MASK)>>SRV_OPEN_MODE_SHIFT):UINT64_MAX;
@@ -6661,7 +6826,7 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
     if(ensure_empty && !(process->credentials.uid && !exists ?
         fs_write_file_owned(path,NULL,0,mode,process->credentials.uid,process->credentials.gid) :
         fs_write_file_mode(path,NULL,0,mode))) {
-        (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_IO;
+        (void)content_release(write->content);write_file_free(handle);return SRV_ERR_IO;
     }
     if(ensure_empty) {
         if(!write->content->node) write->content->node=vfs_lookup(path);
@@ -6721,6 +6886,11 @@ int64_t process_stream_write_allowed(uint64_t position,uint64_t length) {
 
 int64_t process_file_write(struct process *process, uint64_t fd, const uint8_t *buffer, uint64_t length) {
     struct process_file *endpoint=process_file_at(process,fd);
+    if(length && endpoint && endpoint->type==PROCESS_FILE_PTY_SLAVE &&
+       (pty_state(endpoint->handle)->attributes.lflag&SRV_TTY_LFLAG_TOSTOP)) {
+        int64_t access=process_tty_access(process,fd,SRV_SIGNAL_TTOU);
+        if(access<0)return access;
+    }
     if(endpoint && (endpoint->type==PROCESS_FILE_PTY_MASTER || endpoint->type==PROCESS_FILE_PTY_SLAVE))
         return pty_write(endpoint->handle,endpoint->type==PROCESS_FILE_PTY_MASTER,buffer,length,process_file_nonblocking(process,fd));
     uint64_t flags = process_irq_save();
@@ -7272,10 +7442,7 @@ static int64_t write_file_close(uint64_t handle) {
         content_notify(write->content,write->path,(write->open_flags&SRV_OPEN_WRITE)?
             SRV_WATCH_CLOSE_WRITE:SRV_WATCH_CLOSE_READ);
     if(content_release(write->content)<0) result=SRV_ERR_IO;
-    uint8_t *bytes = (uint8_t *)write;
-    for (uint64_t i = 0; i < sizeof(*write); i++) {
-        bytes[i] = 0;
-    }
+    write_file_free(handle);
     return result;
 }
 
@@ -7342,8 +7509,8 @@ int64_t process_file_sync_all(void) {
      * Visit each live content object once, including those survivors, rather
      * than retrying once per independent write description. */
     for (uint64_t i = 0; i < PROCESS_MAX_WRITE_FILES + PROCESS_MAX_READ_FILES; i++) {
-        struct process_file_content *content=&file_contents[i];
-        if (content->refs && content->dirty) {
+        struct process_file_content *content=content_slot(i);
+        if (content && content->refs && content->dirty) {
             int64_t flushed=content_flush_observed(content,i,true);
             if(flushed<0)result=-1;
         }
@@ -10072,6 +10239,16 @@ void process_exit(uint64_t status) {
     gui_process_cleanup(process->pid);
     console_release_framebuffer_mute_owner(process->pid);
     net_process_cleanup(process);
+    job_leave_session(process);
+    if(process->session_id==process->pid && process->controlling_tty!=UINT64_MAX) {
+        uint64_t foreground=process_foreground_group();
+        for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+            struct process *p=&processes[i];
+            if(p==process || !p->allocated || !p->active || p->session_id!=process->session_id)continue;
+            if(foreground && p->process_group==foreground)process_queue_signal_locked(p,SRV_SIGNAL_HUP);
+            if(p->controlling_tty==process->controlling_tty)p->controlling_tty=UINT64_MAX;
+        }
+    }
     process->active = false;
 #if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRIVATE_LIFECYCLE_HOST_TEST)
     if(process->private_retiring) {

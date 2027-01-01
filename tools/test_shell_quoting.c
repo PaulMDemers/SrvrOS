@@ -195,7 +195,7 @@ static void inherited_search_path(void) {
 static unsigned exec_calls;
 long srv_exec(const struct srv_exec_request *request) {
     exec_calls++;
-    if (request->flags == SRV_EXEC_REPLACE) {
+    if (request->flags & SRV_EXEC_REPLACE) {
         check(!strcmp(request->path, "/build/my cc") && !strcmp(request->argv[0], request->path),
               "exec decodes command name once");
         check(!strcmp(request->argv[1], "two words") && !request->argv[2], "exec argument boundaries");

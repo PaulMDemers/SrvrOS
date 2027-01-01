@@ -38,9 +38,10 @@ static bool reserved_copy(void *opaque,void *destination,uint64_t count,uint64_t
 }
 static uint8_t payload[65536];
 static uint64_t fresh(unsigned limit) {
-    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++)
+    for(unsigned i=0;i<FILE_RESERVE;i++)
         if(file_contents[i].owned)free((void *)file_contents[i].data);
     memset(file_contents,0,sizeof(file_contents));memset(write_files,0,sizeof(write_files));
+    first_write=first_read=first_content=0;
     memset(read_files,0,sizeof(read_files));memset(&subject,0,sizeof(subject));
     subject.allocated=subject.active=true;subject.image_generation=17;subject.pid=400;
     subject.fsize_limit.current=UINT64_MAX;subject.signal_catch_mask=1ull<<SRV_SIGNAL_XFSZ;
@@ -49,7 +50,7 @@ static uint64_t fresh(unsigned limit) {
     fail_alloc=fail_save=clean_refusal=false;saved_size=0;saves=0;teardown_irq=true;
     reserved_entry_ok=reserved_actual_ok=true;reserved_gate_admit=true;reserved_gate_depth=0;
     int64_t fd=process_file_open_write_raw(&subject,"/test/output",SRV_OPEN_WRITE|SRV_OPEN_CREATE|SRV_OPEN_EXCL);
-    assert(fd==3 && write_files[0].fresh_exclusive && !write_files[0].content->node);
+    assert(fd==3 && write_files[0].fresh_exclusive && write_files[0].content->node==&fixture_node);
     struct process_file_content before=*write_files[0].content;
     uint64_t cursor=write_files[0].offset,media=saves;
     assert(process_file_reserve_append_ram(&subject,3,limit)==0);

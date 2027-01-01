@@ -87,17 +87,17 @@ static int64_t signal_public_action_parse(const struct srv_signal_control_v1 *wi
         .mask=a->mask&~(UINT64_C(1)|(UINT64_C(1)<<9)|(UINT64_C(1)<<19))};
     return signal_action_descriptor_valid(out)?0:SRV_ERR_INVAL;
 }
-struct signal_public_mask_plan {uint64_t mask,local,shared,fatal;};
+struct signal_public_mask_plan {uint64_t mask,local,shared,fatal,stop;};
 static struct signal_public_mask_plan signal_public_prepare_mask(
     const struct process_signal_owner *owner,uint64_t next) {
     const struct process *p=owner->process;
     struct signal_public_mask_plan plan={.mask=next&~((UINT64_C(1)<<9)|(UINT64_C(1)<<19)),
         .local=owner->worker?owner->worker->pending_signals:p->main_pending_signals,.shared=p->pending_signals};
     uint64_t pending=(plan.local|plan.shared)&~plan.mask&~(p->signal_catch_mask|p->signal_ignore_mask);
-    uint64_t ignored=pending&((UINT64_C(1)<<SRV_SIGNAL_CHLD)|(UINT64_C(1)<<SRV_SIGNAL_WINCH));
+    uint64_t ignored=pending&DEFAULT_IGNORED;
     plan.local&=~ignored;plan.shared&=~ignored;pending&=~ignored;
     if(!p->killed)for(uint64_t s=1;s<64;s++)if(pending&(UINT64_C(1)<<s)) {
-        plan.fatal=s;
+        if(job_stop_signal(s))plan.stop=s;else plan.fatal=s;
         if(plan.local&(UINT64_C(1)<<s))plan.local&=~(UINT64_C(1)<<s);
         else plan.shared&=~(UINT64_C(1)<<s);
         break;
@@ -109,6 +109,7 @@ static void signal_public_commit_mask(const struct process_signal_owner *owner,
     owner->process->pending_signals=plan.shared;
     if(owner->worker){owner->worker->signal_mask=plan.mask;owner->worker->pending_signals=plan.local;}
     else {owner->process->main_signal_mask=plan.mask;owner->process->main_pending_signals=plan.local;}
+    if(plan.stop)job_stop_default(owner->process,plan.stop);
     if(plan.fatal){owner->process->killed=true;owner->process->kill_signal=plan.fatal;}
 }
 uint64_t process_signal_public_entry(struct isr_frame *frame) {
@@ -190,7 +191,7 @@ static int64_t signal_public_control(struct isr_frame *frame,const struct proces
             if(action.mode==SIGNAL_ACTION_INFO || action.mode==SIGNAL_ACTION_LEGACY)p->signal_catch_mask|=bit;
             if(action.mode==SIGNAL_ACTION_IGNORE){p->signal_ignore_mask|=bit;process_discard_signals(p,bit);}
             process_commit_signal_default(p,decision);
-            if(decision.pending)*exit_status=128+decision.signal;
+            if(decision.pending && !job_stop_signal(decision.signal))*exit_status=128+decision.signal;
         }
         return 0;
     }
@@ -227,7 +228,7 @@ static int64_t signal_public_control(struct isr_frame *frame,const struct proces
                 p->signal_catch_mask&=~bit;p->signal_ignore_mask&=~bit;
             }
             process_commit_signal_default(p,decision);
-            if(decision.pending)*exit_status=128+decision.signal;
+            if(decision.pending && !job_stop_signal(decision.signal))*exit_status=128+decision.signal;
         }
         return 0;
     }

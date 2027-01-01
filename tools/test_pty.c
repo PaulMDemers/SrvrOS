@@ -110,3 +110,7 @@ int main(void) {
     assert(wakes>0);
     puts("pty-manager: PASS capacity/generations, wait/wake, interruption, output backpressure/drain, foreground signals and hangup");
 }
+
+int64_t process_tty_access(struct process *p,uint64_t fd,uint64_t signal) {
+    (void)p;(void)fd;(void)signal;return 0;
+}

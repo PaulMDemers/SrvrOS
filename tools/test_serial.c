@@ -26,6 +26,8 @@ static void outb(uint16_t port, uint8_t c) { assert(port==0x3f8 && !irq_enabled)
 #include "../kernel/src/arch/x86_64/serial.c"
 static bool console_signals=true,foreground;static unsigned signals;
 bool console_input_signals_enabled(void) {return console_signals;}
+bool console_flush_signals(void) { return true; }
+unsigned console_input_signal(unsigned char c) {return console_signals && c==3?SRV_SIGNAL_INT:0;}
 bool process_interrupt_foreground(uint64_t signal) { assert(signal==SRV_SIGNAL_INT);signals++;return foreground; }
 void keyboard_wake_waiters(void) {}
 int main(void) {

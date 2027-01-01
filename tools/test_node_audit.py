@@ -41,7 +41,8 @@ class NodeAudit(unittest.TestCase):
         ipv6 = audit.selected_cases('ipv6')
         self.assertTrue(ipv6)
         self.assertEqual(audit.selected_cases('all'), original + extra + ipv6 +
-                         audit.selected_cases('network') + audit.selected_cases('process'))
+                         audit.selected_cases('network') + audit.selected_cases('process') +
+                         audit.selected_cases('files'))
 
     def test_regressions_include_missing_skipped_and_timed_out_files(self):
         previous = {name: {'status': 'pass'} for name in 'abcd'}

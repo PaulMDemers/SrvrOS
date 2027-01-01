@@ -254,3 +254,7 @@ void process_capture_write_result(uint64_t start,uint64_t n,int64_t result) {
 
 void syscall_gate_trace(const struct isr_frame *frame){(void)frame;assert(!user_safe && trace_observed+1==trace_registered);trace_observed++;}
 bool process_page_fault(uint64_t address,uint64_t error) { (void)address;(void)error;return false; }
+
+int64_t process_tty_access(struct process *p,uint64_t fd,uint64_t signal) {
+    (void)p;(void)fd;(void)signal;return 0;
+}

@@ -36,6 +36,7 @@ static char path_entries[PATH_MAX_ENTRIES][CLI_PATH_MAX] = {
 static size_t path_count = 3;
 static uint64_t last_status = 0;
 static int workspace_interactive, history_dirty, shell_interactive;
+#define SHELL_JOB_SIGNALS ((1ull<<SRV_SIGNAL_TSTP)|(1ull<<SRV_SIGNAL_TTIN)|(1ull<<SRV_SIGNAL_TTOU)|(1ull<<SRV_SIGNAL_QUIT))
 static uint64_t shell_pid = 0;
 static uint64_t substitution_counter = 0;
 static int shell_argc = 1;
@@ -2534,7 +2535,10 @@ static uint64_t wait_members(struct shell_job *job) {
         if (job->pids[i] < 0) continue;
         int status;
         pid_t pid;
-        do { pid = waitpid(job->pids[i], &status, WUNTRACED); } while (pid < 0 && errno == EINTR);
+        do {
+            pid = waitpid(job->pids[i], &status, WUNTRACED | WCONTINUED);
+            if (pid > 0 && WIFCONTINUED(status)) job->stopped = 0;
+        } while ((pid < 0 && errno == EINTR) || (pid > 0 && WIFCONTINUED(status)));
         if (pid < 0) result = 127;
         else if (WIFSTOPPED(status)) {
             job->stopped = 1;
@@ -2771,6 +2775,9 @@ static uint64_t kill_command(const char *args) {
         const char *name = argv[0] + 1;
         if (cli_streq(name, "STOP")) parsed_signal = SRV_SIGNAL_STOP;
         else if (cli_streq(name, "TSTP")) parsed_signal = SRV_SIGNAL_TSTP;
+        else if (cli_streq(name, "TTIN")) parsed_signal = SRV_SIGNAL_TTIN;
+        else if (cli_streq(name, "TTOU")) parsed_signal = SRV_SIGNAL_TTOU;
+        else if (cli_streq(name, "QUIT")) parsed_signal = SRV_SIGNAL_QUIT;
         else if (cli_streq(name, "CONT")) parsed_signal = SRV_SIGNAL_CONT;
         else if (cli_streq(name, "TERM")) parsed_signal = SRV_SIGNAL_TERM;
         else if (cli_streq(name, "KILL")) parsed_signal = SRV_SIGNAL_KILL;
@@ -2821,7 +2828,8 @@ static uint64_t kill_command(const char *args) {
             cli_puts("\n");
             failures++;
         } else if (job) {
-            job->stopped = signal == SRV_SIGNAL_STOP || signal == SRV_SIGNAL_TSTP;
+            job->stopped = signal == SRV_SIGNAL_STOP || signal == SRV_SIGNAL_TSTP ||
+                signal == SRV_SIGNAL_TTIN || signal == SRV_SIGNAL_TTOU;
         }
     }
     return failures == 0 ? 0 : 1;
@@ -5384,7 +5392,8 @@ static long exec_external_command(const char *path,
         .path = path,
         .argv = argv,
         .envp = environ,
-        .flags = background ? SRV_EXEC_BACKGROUND : 0,
+        .flags = (background ? SRV_EXEC_BACKGROUND : 0) | (shell_interactive ? SRV_EXEC_SET_SIGNAL_DEFAULT : 0),
+        .signal_default = shell_interactive ? SHELL_JOB_SIGNALS : 0,
         .stdin_fd = stdin_fd,
         .stdout_fd = stdout_fd,
         .stderr_fd = stderr_fd,
@@ -5451,7 +5460,8 @@ static uint64_t exec_replace_command(const char *args,
         .path = path,
         .argv = argv,
         .envp = environ,
-        .flags = SRV_EXEC_REPLACE,
+        .flags = SRV_EXEC_REPLACE | (shell_interactive ? SRV_EXEC_SET_SIGNAL_DEFAULT : 0),
+        .signal_default = shell_interactive ? SHELL_JOB_SIGNALS : 0,
         .stdin_fd = input_fd,
         .stdout_fd = output_fd,
         .stderr_fd = error_fd,
@@ -7106,6 +7116,10 @@ int main(int argc, char **argv) {
     }
 
     shell_interactive=command_text==NULL && script_path==NULL && isatty(STDIN_FILENO);
+    if(shell_interactive) {
+        for(unsigned sig=1;sig<64;sig++)if(SHELL_JOB_SIGNALS&(1ull<<sig))
+            (void)srv_signal_config(sig,SRV_SIGNAL_IGNORE);
+    }
     if (positional_start > 0 && positional_start < argc) {
         shell_argv = &argv[positional_start];
         shell_argc = argc - positional_start;

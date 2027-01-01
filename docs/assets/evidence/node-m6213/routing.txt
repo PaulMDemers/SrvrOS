@@ -1,0 +1,22 @@
+DHCP discover 10.0.2.15
+DHCP discover 10.42.7.15
+DHCP request 10.0.2.15
+DHCP request 10.42.7.15
+IGMP and MLD lower querier timeout and takeover passed
+DHCP renew 10.42.7.15
+DHCP rebind 10.0.2.15
+PIM IPv4 Hello, upstream Join/Prune and data passed
+PIM IPv6 Hello, upstream Join/Prune and data passed
+Running /fat/bin/as-user /fat/bin/routing.cjs
+run: entering pid=3 /fat/bin/as-user entry=0x0000000000500000 stack=0x0000000000ffffa0
+exec: entering pid=3 /fat/bin/node entry=0x0000000005edaf18 stack=0x000000000fffef20
+leases ready
+longest 198.51.100.44
+metric 198.51.101.44
+IPv6 route 2001:db8:7::44
+routing passed
+
+process: exited status=0
+run: pid=3 exited status=0
+UID 1001 DHCP DNS, route metrics, longest prefix and IPv6 routing passed
+qemu-system-x86_64: terminating on signal 15 from pid 479173 (python3)

@@ -315,8 +315,9 @@ milestone by itself; the later combined gate is recorded in the supported profil
 `abort()` now raises SIGABRT, including when the signal was ignored or a handler
 returns; wait status identifies signal termination. Explicit SIGSEGV/SIGPROF
 signals have catchable dispositions, but this does not add hardware exception
-recovery or a profiling timer. The [job control tests](node-jobs.md) cover SIGSTOP,
-SIGTSTP, SIGCONT and WUNTRACED waits. WCONTINUED remains unsupported.
+recovery or a profiling timer. The [job control tests](node-terminal.md) cover SIGSTOP,
+SIGTSTP, SIGCONT, SIGTTIN, SIGTTOU, SIGQUIT and waits using WUNTRACED
+and WCONTINUED.
 Thread-specific storage supports 128 keys, with exhaustion and repeated-use tests.
 The `_POSIX_*` minimum constants no longer alias local limits. Filesystem/process
 paths now use a shared 1,024-byte capacity (including NUL), and components and

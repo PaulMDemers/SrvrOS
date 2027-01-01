@@ -37,6 +37,7 @@ bool vmm_unmap_page_in_space(uint64_t root,uint64_t page,uint64_t *physical){
  unmapped++;if(unmap_fail)return false;*physical=mappings[i].physical_address;return true;
 }
 void pmm_free_frame(uint64_t frame){assert(frame && frame%4096==0);freed++;}
+void pmm_free_frame_range(uint64_t start,uint64_t count){assert(start==0x10000 && count==PIPE_FRAMES);freed+=count;}
 void kfree(void *ptr){assert(ptr==mappings);}
 void scheduler_wake_all(struct scheduler_wait_queue *queue){(void)queue;}
 static void process_private_test_halt(void){longjmp(stopped,1);}
@@ -86,9 +87,9 @@ int main(void){
  pipes[0].rights[0].used=false;
  assert(process_private_exit_admit() && !p.files[4].used && pipes[0].refs==1 && !pipes[0].read_refs && p.private_retiring);
  /* EOF endpoint without a peer remains a valid, callback-free close. */
- reset();pipes[0]=(struct process_pipe){.used=true,.refs=1,.read_refs=1};
+ reset();pipes[0]=(struct process_pipe){.used=true,.refs=1,.read_refs=1,.physical=0x10000};
  p.files[0]=(struct process_file){.used=true,.type=PROCESS_FILE_PIPE_READ,.handle=1};
- assert(process_private_exit_admit() && !p.files[0].used && !pipes[0].used);
+ assert(process_private_exit_admit() && !p.files[0].used && !pipes[0].used && freed==PIPE_FRAMES);
  reset();worker=&p.user_threads[0];struct process_user_thread *t=worker;
  *t=(struct process_user_thread){.used=true,.active=true,.owner=&p};
  p.tls_memsz=16;p.tls_align=16;t->tls_base=USER_TLS_BASE+4096;t->tls_thread_pointer=t->tls_base+16;

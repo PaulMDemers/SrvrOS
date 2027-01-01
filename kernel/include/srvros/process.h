@@ -306,6 +306,8 @@ struct pty_model;
 int64_t process_file_pty_pair(struct process *process,uint64_t fds_out[2]);
 struct pty_model *process_tty_model(struct process *process,uint64_t fd);
 uint64_t process_tty_handle(struct process *process,uint64_t fd);
+int64_t process_tty_access(struct process *p,uint64_t fd,uint64_t signal);
+bool process_tty_controls(struct process *process,uint64_t fd);
 bool process_tty_set_group(struct process *process,uint64_t fd,uint64_t group);
 void process_tty_hangup(uint64_t handle);
 void process_tty_signal(uint64_t handle,uint64_t signal);

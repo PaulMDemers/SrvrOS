@@ -193,6 +193,8 @@ static struct srv_termios console_termios = {
         [SRV_TTY_VEOL] = '\n',
         [SRV_TTY_VERASE] = 127,
         [SRV_TTY_VINTR] = 3,
+        [SRV_TTY_VQUIT] = 28,
+        [SRV_TTY_VSUSP] = 26,
         [SRV_TTY_VKILL] = 21,
         [SRV_TTY_VTIME] = 0,
         [SRV_TTY_VMIN] = 1,
@@ -490,6 +492,10 @@ static bool console_write_eligible(void *opaque) {
     return true;
 }
 static int64_t console_write_checked(uint64_t fd,const char *buffer,uint64_t length,bool owned) {
+    if(length && (console_termios.lflag&SRV_TTY_LFLAG_TOSTOP)) {
+        int64_t access=process_tty_access(process_current(),fd,SRV_SIGNAL_TTOU);
+        if(access<0)return access;
+    }
     struct console_fd_guard guard={.process=process_current(),.fd=fd};
     guard.generation=process_fd_generation(guard.process,fd);uint64_t written=0;
     while(written<length) {
@@ -806,6 +812,16 @@ bool syscall_reserved_append_dispatch(struct isr_frame *frame) {
     process_capture_write_record(CAP_WRITE_HANDLER,handler_at);return false;
 }
 
+bool console_flush_signals(void) {
+    return !(console_termios.lflag&SRV_TTY_LFLAG_NOFLSH);
+}
+unsigned console_input_signal(unsigned char c) {
+    if(!c || !console_input_signals_enabled())return 0;
+    if(c==console_termios.cc[SRV_TTY_VINTR])return SRV_SIGNAL_INT;
+    if(c==console_termios.cc[SRV_TTY_VQUIT])return SRV_SIGNAL_QUIT;
+    if(c==console_termios.cc[SRV_TTY_VSUSP])return SRV_SIGNAL_TSTP;
+    return 0;
+}
 bool console_input_signals_enabled(void) {
     return (console_termios.lflag & SRV_TTY_LFLAG_ISIG)!=0;
 }
@@ -865,6 +881,8 @@ static void tty_read_commit(void *opaque,char input) {
 static int64_t tty_read_console_sink(uint64_t fd,char *buffer,uint64_t length,bool owned,
     const struct srv_iovec *iov,uint64_t iov_count) {
     if(!length)return 0;
+    int64_t access=process_tty_access(process_current(),fd,SRV_SIGNAL_TTIN);
+    if(access<0)return access;
     struct tty_checked_read r={.guard={.process=process_current(),.fd=fd},.buffer=buffer,.length=length,
         .owned=owned,.canonical=(console_termios.lflag&SRV_TTY_LFLAG_ICANON)!=0,.iov=iov,.iov_count=iov_count};
     r.guard.generation=process_fd_generation(r.guard.process,fd);
@@ -1126,6 +1144,8 @@ static int64_t syscall_tty_setattr(uint64_t fd, uint64_t actions, const struct s
     if(!copy_from_user(&copy,termios,sizeof(copy))) return SRV_ERR_FAULT;
     uint64_t terminal=process_tty_handle(process_current(),fd);
     if(terminal) return process_file_pty_setattr(process_current(),fd,&copy,(unsigned)actions);
+    int64_t access=process_tty_access(process_current(),fd,SRV_SIGNAL_TTOU);
+    if(access<0)return access;
     console_termios = copy;
     return 0;
 }
@@ -1162,9 +1182,9 @@ static int64_t syscall_ioctl(uint64_t fd, uint64_t request, void *argument) {
         irq_restore(irq);
         return result;
     }
-    if (!syscall_tty_fd_ok(fd)) {
-        return -1;
-    }
+    if (!syscall_tty_fd_ok(fd))return SRV_ERR_NOTTY;
+    if((request==SRV_TIOCGPGRP || request==SRV_TIOCSPGRP) &&
+       !process_tty_controls(process_current(),fd))return SRV_ERR_NOTTY;
 
     struct pty_model *terminal=process_tty_model(process_current(),fd);
     if(request==SRV_TIOCGPGRP) {
@@ -1173,9 +1193,11 @@ static int64_t syscall_ioctl(uint64_t fd, uint64_t request, void *argument) {
     }
     if(request==SRV_TIOCSPGRP) {
         int32_t group;
-        if(!copy_from_user(&group,argument,sizeof(group)) || group<=0) return -1;
-        if(terminal) return process_tty_set_group(process_current(),fd,(uint64_t)group)?0:-1;
-        process_set_foreground_group((uint64_t)group);return 0;
+        if(!copy_from_user(&group,argument,sizeof(group)))return SRV_ERR_FAULT;
+        if(group<=0)return SRV_ERR_INVAL;
+        int64_t access=process_tty_access(process_current(),fd,SRV_SIGNAL_TTOU);
+        if(access<0)return access;
+        return process_tty_set_group(process_current(),fd,(uint64_t)group)?0:SRV_ERR_PERM;
     }
     if (request == SRV_TIOCGWINSZ) {
         struct srv_winsize winsize = terminal?terminal->size:tty_current_winsize();
@@ -1595,7 +1617,7 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     if(isolated) {
         const uint64_t terminal_flags=SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES|
             SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK;
-        if(request.flags==SRV_EXEC_REPLACE) {
+        if((request.flags&~SRV_EXEC_SET_SIGNAL_DEFAULT)==SRV_EXEC_REPLACE) {
             if(process_scope_display_allowed(caller) || request.stdin_fd!=-1 ||
                request.stdout_fd!=-1 || request.stderr_fd!=-1 || request.process_group ||
                request.foreground || request.file_action_count) return SRV_ERR_PERM;
@@ -3506,7 +3528,8 @@ static int64_t syscall_signal_consume(uint64_t mask, uint64_t *signal_out) {
 static int64_t syscall_proc_group(uint64_t pid, uint64_t group, uint64_t foreground) {
     struct process *caller=process_current();
     if(process_get_credentials(caller).uid) {
-        if(foreground!=1 || (pid && (pid!=group || process_group(pid)!=group)))return SRV_ERR_PERM;
+        if(!process_tty_handle(caller,0) || !process_tty_controls(caller,0) ||
+           foreground!=1 || (pid && (pid!=group || process_group(pid)!=group)))return SRV_ERR_PERM;
         if(!group)group=process_group(0);
         return process_tty_set_group(caller,0,group)?0:SRV_ERR_PERM;
     }
@@ -3566,8 +3589,8 @@ static bool syscall_wait_copy(void *context,uint64_t status) {
     return true;
 }
 static int64_t syscall_wait(uint64_t pid,uint64_t *status_out,uint64_t flags) {
-    if((flags&SRV_WAIT_UNTRACED) && !(flags&SRV_WAIT_POSIX))return SRV_ERR_INVAL;
-    if(flags&~(SRV_WAIT_NOHANG|SRV_WAIT_POSIX|SRV_WAIT_UNTRACED))return SRV_ERR_INVAL;
+    if((flags&(SRV_WAIT_UNTRACED|SRV_WAIT_CONTINUED)) && !(flags&SRV_WAIT_POSIX))return SRV_ERR_INVAL;
+    if(flags&~(SRV_WAIT_NOHANG|SRV_WAIT_POSIX|SRV_WAIT_UNTRACED|SRV_WAIT_CONTINUED))return SRV_ERR_INVAL;
     if(status_out && !user_buffer_ok(status_out,sizeof(*status_out),true))return SRV_ERR_FAULT;
     int64_t result=0;
     if(!(flags&SRV_WAIT_POSIX) && process_try_wait_retired_checked(pid,syscall_wait_copy,status_out,&result))return result;
