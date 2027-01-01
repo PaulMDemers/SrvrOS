@@ -2224,6 +2224,16 @@ usage must return to the pre-desktop baseline. Look under
 Use `--memory-mib N` to repeat at another RAM size if the staged image
 changes. A successful first Qt launch does not exercise the refusal path.
 
+For running applications use `tools/host-env.sh make test-runtime-memory-pressure`.
+This adds a probe to a temporary copy of the disk. The 384 MiB guest
+starts Text and a background process that touches anonymous memory in
+128 KiB increments until at most 12 MiB is eligible, with a 128 MiB cap.
+The process must recover at least 1 MiB of its private pages by freeing
+medium allocations and preserve both adjacent blocks. Check for one
+transition into pressure, launcher input while pressure is active and
+one recovery after unmapping. The probe and its writable fixture are
+excluded from the standard desktop image.
+
 For ordinary saves, run `tools/desktop_toolkit_smoke.py` once with
 `--save-conflict gtk` and once with `--save-conflict qt`. Keep the
 standard 512 MiB Q35 setting with both editors and Files open. Repeat

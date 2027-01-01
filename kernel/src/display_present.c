@@ -179,7 +179,7 @@ static void install_staging(const struct limine_framebuffer *next,
     if (!inherited_exclusion.epoch) console_set_graphics_framebuffer(staging);
 }
 enum present_operation {
-    PRESENT_BEGIN, PRESENT_FRAME, PRESENT_END, PRESENT_IDLE, PRESENT_DIM, PRESENT_RESTORE, PRESENT_BRIGHTNESS,
+    PRESENT_BEGIN, PRESENT_FRAME, PRESENT_END, PRESENT_IDLE, PRESENT_MINIMUM, PRESENT_DIM, PRESENT_RESTORE, PRESENT_BRIGHTNESS,
     PRESENT_BLANK, PRESENT_UNBLANK
 };
 
@@ -231,6 +231,9 @@ static bool operation_inner(uint64_t pid, enum present_operation op, bool termin
             *level = backend->brightness((unsigned)*level);
             ok = *level >= 5 && *level <= 100;
         }
+    } else if (op == PRESENT_MINIMUM) {
+        ok = backend->idle_minimum && backend->idle_dim && backend->active() &&
+             backend_scope_live() && backend->idle_minimum();
     } else if (op == PRESENT_BLANK || op == PRESENT_UNBLANK) {
         ok = backend->blank && backend->active() && backend_scope_live() &&
              backend->blank(op == PRESENT_BLANK);
@@ -329,6 +332,7 @@ bool display_present_blank(uint64_t pid, bool blank) {
     return operation(pid, blank ? PRESENT_BLANK : PRESENT_UNBLANK, NULL);
 }
 bool display_present_idle_begin(uint64_t pid) { return operation(pid, PRESENT_IDLE, NULL); }
+bool display_present_idle_minimum(uint64_t pid) { return operation(pid, PRESENT_MINIMUM, NULL); }
 bool display_present_idle_dim(uint64_t pid, bool dim) { return operation(pid, dim ? PRESENT_DIM : PRESENT_RESTORE, NULL); }
 int display_present_brightness(uint64_t pid, unsigned percent) {
     if (percent && (percent < 5 || percent > 100)) return -1;

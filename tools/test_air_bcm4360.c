@@ -1221,7 +1221,12 @@ static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
 static struct home_wifi_check client;
 static bool model_exit;
 
+#ifdef TEST_PRO112_WIFI
+static bool battery_idle;
+bool air_bcm4360_adaptive(void) { return battery_idle; }
+#else
 bool air_bcm4360_adaptive(void) { return !air61_rx; }
+#endif
 
 bool air_bcm4360_connected_turn(uint64_t token,uint64_t polls,uint64_t packets,uint64_t beacons) {
     assert(token==epoch && polls==lease.polls && packets==lease.delivered && beacons==link_result.peer_beacons);
@@ -1477,6 +1482,25 @@ bool air_bcm4360_home_turn(void) {
                 }
 #endif
                 if(cold_join) {
+#ifdef TEST_PRO112_WIFI
+                    /* Exercise the actual resident worker behind a saved join.
+                     * A silent link alone cannot slow polling on AC. */
+                    for(unsigned j=0;j<65;j++) {
+                        simulated_us+=10000;
+                        net_timer_tick();
+                        run_service(1);
+                    }
+                    assert(!idle_waits && !lease_quiet());
+                    battery_idle=true;
+                    run_service(1);
+                    assert(idle_waits==1 && lease_quiet());
+                    battery_idle=false;
+                    simulated_us+=30000;
+                    net_timer_tick();
+                    run_service(1);
+                    assert(idle_waits==1 && !lease_quiet() && !link_result.data_fault);
+                    assert(epoch==1 && profiles.autojoin==1 && !profiles.commits && !profiles.rescans);
+#else
                     if(connected_sleep && epoch<=sleep_cycles) {
                         static unsigned turns;
                         if(!air_bcm4360_sleep_request(false)) {
@@ -1492,6 +1516,7 @@ bool air_bcm4360_home_turn(void) {
                     assert(!air_bcm4360_sleep_request(true));
                     assert(epoch==sleep_cycles+1 && profiles.autojoin==epoch &&
                            !profiles.commits && profiles.rescans==sleep_cycles);
+#endif
                     assert(!profiles.losses && !profiles.error && !home.rejections);
                     model_exit=true;
                     return false;

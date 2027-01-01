@@ -26,6 +26,9 @@ static bool pwm112_idle_ready(void) {
     return unified112 && pwm112_bound && live112_pending() && live112_pinned() && !broker112.fault;
 }
 #ifdef SRVROS_PRO112_WIFI
+static bool pwm112_idle_minimum(void) {
+    return pwm112_idle_ready() && backlight_pro112_minimum(&broker112.token);
+}
 /* Start the same idle interval without touching the PWM registers.
  * The later panel dim is idempotent for both the GT and CPU policy. */
 static bool pwm112_idle_begin(void) {

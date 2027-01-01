@@ -190,10 +190,11 @@
 #define SYS_INOTIFY_INIT 188
 #define SYS_INOTIFY_ADD 189
 #define SYS_INOTIFY_REMOVE 190
-#define SYS_PROCESS_PRIORITY 191
+#define SYS_USER_MEMORY_AVAILABLE 191 /* User-eligible bytes, no arguments or reservation. */
 #define SYS_CPU_STATS 192
 #define SYS_NET_IPV6 193
 #define SYS_NET_ROUTE 194
+#define SYS_PROCESS_PRIORITY 195
 
 /* One record per online CPU. Global load is in millionths of a runnable
  * thread. Interrupt time is currently charged to the interrupted context. */

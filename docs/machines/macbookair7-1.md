@@ -3,6 +3,48 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Desktop host test integration
+
+2026-12-31. On `device/macbookair7-1/desktop-radio-fixture` at OS
+`c785fa46e`, the combined runtime pressure and Pro11,2 idle changes
+exposed missing link dependencies in the desktop host fixture. Exercise
+ordinary desktop sessions with radio changes forbidden and the attended
+radio state machine separately. No changes to device behavior or pins.
+
+The desktop session, Pro11,2 radio, memory pressure, process fault,
+service and mapping storage host tests passed together. Before the
+Pro11,2 idle merge, runtime commit `43bf0894a` on `e50f4cf7f` also
+passed the rebuilt ISO checks at 384 MiB for pressure and refusal
+and both 416 MiB editor save orders. No physical boot.
+
+## Runtime memory pressure
+
+2026-12-31. OS `73d057eea`, ports `718555fd0ce`, Apps `cfd3576dd00`
+and UI `85cc018b3` on `device/macbookair7-1/runtime-memory-pressure`.
+Expose user-eligible memory to running programs without changing the
+existing meminfo layout. Let the SDK allocator return smaller idle spans
+and the desktop shed idle buffers under pressure. Preserve front buffers,
+outstanding work and normal behavior on older kernels. Check the syscall,
+heap and desktop with host fixtures and the rebuilt Q35 desktop.
+
+The host pressure target, fault, service and mapping checks passed. The
+desktop test covered retaining the current frame and a pending worker
+allocation, delayed accounting and renewed cache reuse. Rebuilt the SDK
+and ISO. Relinked the existing Qt editor and viewer objects with the
+new SDK using the configured Ninja link commands. Repacked the bundles
+and checked the syscall in all three staged toolkit clients.
+
+On a disposable 384 MiB Q35 disk, the active probe freed 2,031,616
+bytes of private mappings. The launcher responded while the probe held
+memory. The desktop entered low mode once at 13,131,776 eligible bytes
+and recovered once at 67,084,288. Fixed the serial test to collect the
+complete recovery line before parsing. The separate 384 MiB refusal,
+save and retry check also passed and returned to 1,065 user frames.
+Both 416 MiB editor orders passed the save conflict smoke. The 512 MiB
+Image Viewer smoke passed, including the stopped disk check of the PNG.
+These checks used the base above, before the Air7,2 sleep merge. No
+physical boot.
+
 ## System memory pressure
 
 2026-12-31. OS `3410cd6ae`, ports `718555fd0ce`, Apps `cfd3576dd00`

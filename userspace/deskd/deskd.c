@@ -39,6 +39,7 @@
 #include <srvros/mouse.h>
 #include <srvros/mouse_position.h>
 #include <srvros/sys.h>
+#include <srvros/memory_pressure.h>
 #include <srvros/process_credentials.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -268,11 +269,13 @@ struct wallpaper_removal {
 struct wallpaper_target { unsigned image;struct desk_daylight_mix daylight; };
 enum wallpaper_daylight_fallback { DAYLIGHT_RENDER,DAYLIGHT_STATIC_FALLBACK,DAYLIGHT_GRADIENT_FALLBACK };
 #include "wifi_reconnect.h"
+#include "radio_check.h"
 struct session {
     int side_by_side;
     struct desktop_layout layout;
     int gap_x,gap_y;
     struct wifi_reconnect reconnect;
+    struct radio_check radio;
     const char *home,*profile_transfer_stop;
     struct srv_profile_session profile;
     struct lifecycle_worker *worker;
@@ -381,6 +384,8 @@ struct session {
     struct pixel_cache retained_cache[2];
     uint64_t cache_reuses;
     uint64_t cache_bytes,cache_peak,memory_notice_at,memory_notice_serial;
+    uint64_t pressure_next_us;
+    int memory_low;
 };
 
 static unsigned session_scale(const struct session *s) {return s->scale?s->scale:1;}
@@ -588,7 +593,7 @@ static void cache_retire(struct session *s,int i) {
 static void cache_forget(struct session *s,int i) {
     for(int j=0;j<2;j++) {
         struct pixel_cache *c=&session_cache(s,i)[j];
-        if(s->worker && !s->exiting && c->job && c->pixels &&
+        if(s->worker && !s->exiting && !s->memory_low && c->job && c->pixels &&
            life_state(&c->job->state)==LIFE_DONE && c->pixels==c->job->pixels && !life_state(&c->job->discard)) {
             for(unsigned n=0;n<2;n++)if(!s->retained_cache[n].job) {
                 s->retained_cache[n]=*c;*c=(struct pixel_cache){0};break;
@@ -606,6 +611,32 @@ static void cache_reclaim(struct session *s,int keep) {
     for(unsigned n=0;n<2;n++)cache_release(s,&s->retained_cache[n]);
     for(int i=0;i<session_capacity(s);i++)if(i!=keep && !session_client(s,i)->awaiting)for(int j=0;j<2;j++)
         if(session_cache(s,i)[j].pixels!=desktop_window_at(&s->scene,i)->pixels)cache_drop(s,i,j);
+}
+/* Poll on the existing maintenance loop. Keep fronts and pending jobs.
+ * Released worker mappings remain charged until lifecycle_poll sees unmap. */
+static void cache_pressure_poll(struct session *s,uint64_t now_us) {
+    if(s->exiting || now_us<s->pressure_next_us)return;
+    s->pressure_next_us=now_us+500000;
+    long available=srv_user_memory_available();
+    int low=srv_memory_pressure_update(s->memory_low,available);
+    if(low!=s->memory_low) {
+        s->memory_low=low;
+        desk_log("deskd: memory-pressure low=%d available=%ld\n",low,available);
+    }
+    if(!low)return;
+    for(unsigned n=0;n<2;n++)cache_release(s,&s->retained_cache[n]);
+    uint64_t tick=srv_ticks();
+    for(int i=0;i<session_capacity(s);i++) {
+        const struct client *c=session_client(s,i);
+        if(c->configure || c->awaiting || c->release.type || tick-c->progress<50)continue;
+        const uint32_t *front=desktop_window_at(&s->scene,i)->pixels;
+        for(int j=0;j<2;j++) {
+            struct pixel_cache *spare=&session_cache(s,i)[j];
+            if(!spare->pixels || spare->pixels==front)continue;
+            if(spare->job && life_state(&spare->job->state)!=LIFE_DONE)continue;
+            cache_drop(s,i,j);
+        }
+    }
 }
 static uint32_t *cache_prepare(struct session *s,int i,unsigned width,unsigned height) {
     s->cache_pending=0;
@@ -1417,6 +1448,22 @@ static void wifi_update(struct session *s) {
             desk_log("air61-gateway: exited=1 status=%llu\n",(unsigned long long)status);
         }
     }
+    if(s->radio.phase && s->radio.phase<RADIO_DONE && s->retina_wifi && !s->exiting) {
+        unsigned previous=s->radio.phase;
+        int ac=!s->battery_result && desk_battery_view(&s->battery_status).fresh?
+            (int)s->battery_latest_ac:-1;
+        uint64_t now=srv_monotonic_us();
+        radio_check_step(&s->radio,available?&v:NULL,s->gateway_passed,ac,now);
+        if(previous!=s->radio.phase) {
+            desk_log("pro112-radio: phase=%u ac=%d at_us=%llu\n",
+                (unsigned)s->radio.phase,ac,(unsigned long long)now);
+            if(s->radio.phase==RADIO_LEAVING)s->gateway_notice_until=0;
+            if(s->radio.phase==RADIO_DONE) {
+                s->gateway_started=s->gateway_passed=false;
+                gateway_start(s,true);
+            }
+        }
+    }
     /* Wait for Text and a fresh status sample. Latch once so a later
      * disconnect for sleep cannot suppress detection of an early reopen. */
     if(s->pro112_home && s->retina_wifi && !s->exiting && !busy && !s->gateway_pid) {
@@ -1441,6 +1488,11 @@ static uint64_t home_panel_clock(void) { return (uint64_t)srv_monotonic_us(); }
 
 static bool home_idle_begin(void) {
     return gui_brightness(SRV_LIGHT_IDLE_BEGIN)==0;
+}
+
+static void home_idle_minimum(void) {
+    bool ok=gui_brightness(SRV_LIGHT_IDLE_MINIMUM)==0;
+    desk_log("pro112-minimum: ok=%u at_us=%llu\n",(unsigned)ok,(unsigned long long)srv_monotonic_us());
 }
 
 static bool home_idle_dim(bool dim) {
@@ -4402,6 +4454,7 @@ int main(int argc,char **argv) {
         bar_audio.codec_vendor,bar_audio.codec_subsystem);
     bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
     s.pro112_home=pro112_keys;
+    if(pro112_keys && !access("/Home-radio-check",R_OK))s.radio.phase=RADIO_WAIT;
     if(pro112_keys)ordinary_lid_poll=true;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
     s.air71_range=light_mode==SRV_LIGHT_AIR71_RANGE;
@@ -5071,6 +5124,7 @@ int main(int argc,char **argv) {
         struct srv_sched_trace lifecycle_trace={0};
         int lifecycle_traced=audio_io && !srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&lifecycle_trace);
         lifecycle_poll(&s);
+        cache_pressure_poll(&s,loop_now);
         lifecycle_deliver(&s);
         if(lifecycle_traced && !srv_sched_trace(SRV_SCHED_TRACE_END,&lifecycle_trace) &&
            lifecycle_trace.end_us-lifecycle_trace.start_us>100000) {
@@ -5922,7 +5976,8 @@ int main(int argc,char **argv) {
             else {
                 bool was_dim=dim_timer.dimmed,was_early=dim_timer.early;
                 desk_idle_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim,
-                               pro112_keys && s.pro112_ready ? home_idle_begin : NULL);
+                               pro112_keys && s.pro112_ready ? home_idle_begin : NULL,
+                               pro112_keys && s.pro112_ready ? home_idle_minimum : NULL);
                 if(was_early!=dim_timer.early) {
                     if(dim_timer.early)cursor_damage(&s);
                     desk_log("pro112-early: active=%u at_us=%llu input_us=%llu\n",

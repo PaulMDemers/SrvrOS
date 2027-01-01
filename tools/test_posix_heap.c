@@ -32,7 +32,9 @@ static void *test_sbrk(intptr_t n) {
     used+=n;
     return arena+used-n;
 }
-static unsigned discards, refuse_discard;
+static unsigned discards, refuse_discard, queries;
+static long eligible=-1;
+static long srv_user_memory_available(void) { ++queries;return eligible; }
 static int srv_discard_pages(void *p,size_t n) {
     assert(!((uintptr_t)p%4096) && !(n%4096));
     uintptr_t base=(uintptr_t)p;
@@ -70,6 +72,30 @@ int main(void) {
     test_free(buffer);
     assert(!mapped && !heap_tail);
     used=0;
+
+    assert(!srv_memory_pressure_update(0,-1) && !srv_memory_pressure_update(1,-1));
+    assert(!srv_memory_pressure_update(0,16L<<20));
+    assert(srv_memory_pressure_update(0,(16L<<20)-1));
+    assert(srv_memory_pressure_update(1,24L<<20) && !srv_memory_pressure_update(1,32L<<20));
+    unsigned char *guard1=test_malloc(5000), *medium=test_malloc(65536), *guard2=test_malloc(5000);
+    assert(guard1 && medium && guard2);
+    memset(guard1,0x37,5000);memset(guard2,0x42,5000);
+    test_free(medium);
+    assert(queries==1 && !discards);
+    eligible=10L<<20;
+    for(unsigned i=0;i<8;i++) {
+        medium=test_malloc(65536);assert(medium);
+        memset(medium,0x92,65536);
+        test_free(medium);
+    }
+    assert(queries==3 && discards==5 && guard1[4999]==0x37 && guard2[0]==0x42);
+    eligible=40L<<20;
+    for(unsigned i=0;i<4;i++)test_free(test_malloc(65536));
+    unsigned recovered=discards;
+    for(unsigned i=0;i<8;i++)test_free(test_malloc(65536));
+    assert(recovered==discards);
+    test_free(guard1);test_free(guard2);
+    puts("posix heap: PASS pressure sampling, medium free discard, neighbours and recovery");
     unsigned char *p[2048]={0};
     size_t size[2048]={0};
     for (unsigned i=0;i<100000;i++) {

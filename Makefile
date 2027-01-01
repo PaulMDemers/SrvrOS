@@ -3075,7 +3075,15 @@ build/tests/desktop-scene-host$(HOST_EXE): tools/test_desktop_scene.c shared/inc
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I $(DESK_WIDGETS_INCLUDE) -idirafter userspace/lib/include tools/test_desktop_scene.c userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/menus.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 
-test-desktop: build/tests/desktop-session-host$(HOST_EXE)
+.PHONY: test-pro112-radio
+test-pro112-radio: build/tests/pro112-radio-host$(HOST_EXE)
+	$<
+build/tests/pro112-radio-host$(HOST_EXE): tools/test_pro112_radio.c userspace/deskd/radio_check.h shared/include/srvros/wifi_abi.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
+
+test-desktop: test-pro112-radio build/tests/desktop-session-host$(HOST_EXE)
+build/tests/desktop-session-host$(HOST_EXE): userspace/deskd/radio_check.h
 build/tests/desktop-session-host$(HOST_EXE): userspace/deskd/operation_trace.h userspace/deskd/scene.c tools/test_desktop_session.c $(DESKD_NOTICE_SRC) userspace/deskd/notifications.h userspace/deskd/notification_view.h userspace/deskd/preferences.c userspace/deskd/preferences.h userspace/lib/src/desk_preferences.c userspace/deskd/deskd.c userspace/deskd/display_settings.h userspace/deskd/presentation.h userspace/deskd/loop_timing.h userspace/deskd/render_timing.h userspace/deskd/registry.h userspace/deskd/lifecycle_worker.h userspace/deskd/app_launch.h $(APP_BUNDLE_SRC) $(APP_BUNDLE_HEADER) $(APP_STORE_SRC) $(APP_STORE_HEADER) userspace/lib/include/srvros/desk_capture_job.h userspace/playwav/io_stress_volume.h userspace/deskd/battery_trial.h userspace/deskd/io_trial.h shared/include/srvros/perf_sample.h shared/include/srvros/desktop_trial.h userspace/deskd/scene.h shared/include/srvros/desktop_protocol.h userspace/widgets/render/desk_render.c userspace/lib/include/srvros/desk_log.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/deskd/menus.c
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I $(DESK_WIDGETS_INCLUDE) -idirafter userspace/lib/include -D_XOPEN_SOURCE=700 tools/test_desktop_session.c $(APP_BUNDLE_SRC) $(APP_STORE_SRC) userspace/deskd/preferences.c userspace/lib/src/desk_preferences.c userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/menus.c $(HOST_DESK_WIDGETS_A) userspace/deskd/clipboard.c userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -Wl,--gc-sections -o $@
@@ -4161,11 +4169,21 @@ test-process-mapping-storage: build/tests/process-mapping-storage-host$(HOST_EXE
 build/tests/process-mapping-storage-host$(HOST_EXE): tools/test_process_mapping_storage.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+# Test-only client, copied into a disposable guest disk by the smoke test.
+build/tests/runtime-pressure.elf: tools/runtime_pressure_guest.c $(USER_CRT0_OBJ) $(USER_LIB_A) $(USER_SYSROOT_HEADERS) userspace/app.ld
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -c $< -o $@.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $@.o $(USER_LIB_A) -o $@
+
+.PHONY: test-runtime-memory-pressure
+test-runtime-memory-pressure: all build/tests/runtime-pressure.elf
+	$(PYTHON) tools/desktop_toolkit_smoke.py --runtime-pressure
+
 .PHONY: test-memory-pressure
-test-memory-pressure: test-pmm test-heap test-vmm-file-pages test-process-loader test-process-output test-process-private-spawn test-process-spawn-failure build/tests/desktop-session-host$(HOST_EXE)
+test-memory-pressure: test-posix-heap test-syscall-io test-pmm test-heap test-vmm-file-pages test-process-loader test-process-output test-process-private-spawn test-process-spawn-failure build/tests/desktop-session-host$(HOST_EXE)
 	build/tests/desktop-session-host$(HOST_EXE)
 
-build/tests/desktop-session-host$(HOST_EXE): userspace/wayland/startup.h
+build/tests/desktop-session-host$(HOST_EXE): userspace/wayland/startup.h userspace/lib/include/srvros/memory_pressure.h
 build/tests/pmm-host$(HOST_EXE) build/tests/heap-host$(HOST_EXE) build/tests/vmm-file-pages-host$(HOST_EXE): kernel/src/memory/pressure.h
 build/tests/process-loader-host$(HOST_EXE) build/tests/process-output-host$(HOST_EXE) build/tests/file-stream-process-host$(HOST_EXE): kernel/src/memory/pressure.h kernel/src/process_pressure.inc kernel/src/process_cache.inc kernel/src/process_executable.inc
 
@@ -13103,7 +13121,7 @@ test-air62-present: $(LIMINE_PROTOCOL_DIR)/.ready build/tests/air62-ring$(HOST_E
 # Keep the private STA and profile key out of the generic image and Git.
 PRO112_WIFI_OBJ := $(addprefix build/pro112-wifi/,air_bcm4360.o air62_wifi.o bcm4360_sta.o)
 build/pro112-interactive-wifi/main.o: private CFLAGS += -DSRVROS_PRO112_POINTER -DSRVROS_PRO112_WIFI
-build/pro112-wifi/scheduler.o: kernel/src/scheduler.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro112-wifi/scheduler.o: kernel/src/scheduler.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_package.inc kernel/diagnostics/pro112_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_CPU -c $< -o $@
 -include build/pro112-wifi/scheduler.d
@@ -13111,9 +13129,10 @@ build/pro112-wifi/scheduler.o: kernel/src/scheduler.c kernel/diagnostics/pro112_
 test-pro112-cpu: build/tests/pro112-cpu$(HOST_EXE)
 	$<
 	$(PYTHON) -B -m unittest discover -s tools -p 'test_pro112_cpu.py'
-build/tests/pro112-cpu$(HOST_EXE): tools/test_pro112_cpu.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_cpu.h kernel/include/srvros/idle_audit.h
+	$(PYTHON) -B -m unittest discover -s tools -p 'test_pro112_package.py'
+build/tests/pro112-cpu$(HOST_EXE): tools/test_pro112_cpu.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_package.inc kernel/diagnostics/pro112_cpu.h kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/package_audit_core.c -o $@
 
 build/pro112-wifi/process.o: kernel/src/process.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -13214,9 +13233,9 @@ test-core: test-posix-heap
 test-posix-heap: build/tests/posix-heap-host$(HOST_EXE)
 	$<
 
-build/tests/posix-heap-host$(HOST_EXE): tools/test_posix_heap.c userspace/lib/src/posix_alloc.c
+build/tests/posix-heap-host$(HOST_EXE): tools/test_posix_heap.c userspace/lib/src/posix_alloc.c userspace/lib/include/srvros/memory_pressure.h
 	mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include $< -o $@
 include ports/srvros/tinycc/build.mk
 
 # Ship a source-only project next to the developer SDK's Hello example.

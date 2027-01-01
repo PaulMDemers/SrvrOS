@@ -157,11 +157,13 @@ static void test_pinned_staging(struct limine_framebuffer *fb) {
     struct display_present_backend retina=fixed_backend;
     retina.pro112_desktop=true;
     retina.idle_begin=fixed_idle;
+    retina.idle_minimum=fixed_idle;
     assert(!display_present_pro112_desktop());
     assert(display_present_prepare_owned(fb,&retina,&token));
     assert(display_present_pro112_desktop());
     assert(display_present_available() && !display_present_handoff_idle());
     assert(!display_present_can_write(7) && display_present_can_mute(7));
+    assert(!display_present_idle_minimum(7) && !early_calls);
     assert(!display_present_idle_begin(7) && !early_calls);
     assert(!display_present_idle_dim(7,true));
     assert(display_present_begin(7) && !graphics && !display_access_allowed());
@@ -174,6 +176,8 @@ static void test_pinned_staging(struct limine_framebuffer *fb) {
     assert(display_present_blank(7,true) && display_present_blank(7,false) && dim_calls==2 && cr3==23 && interrupts);
     dim_calls=0;
     assert(display_present_idle_dim(7,true) && cr3==23 && interrupts);
+    assert(!display_present_idle_minimum(8) && early_calls==1);
+    assert(display_present_idle_minimum(7) && early_calls==2 && cr3==23 && interrupts);
     assert(display_present_idle_dim(7,false) && dim_calls==2 && cr3==23 && interrupts);
     assert(!display_present_can_mute(8));
     assert(!display_present_owned_staging(0) && !display_present_owned_staging(8));

@@ -196,12 +196,18 @@ int main(void) {
     assert(backlight_pro112_percent(&token112,55)==55);
     uint32_t selected112=regs[2];
     unsigned before112=writes;
+    assert(!backlight_pro112_minimum(&token112) && writes==before112);
     assert(backlight_pro112_idle(&token112,true) && writes==before112+1);
     assert((regs[2]&65535)==(selected112&65535)/2);
     assert(backlight_pro112_idle(&token112,true) && writes==before112+1);
     assert(backlight_pro112_percent(&token112,0)==55 && writes==before112+1);
+    assert(!backlight_pro112_minimum(NULL));
+    assert(backlight_pro112_minimum(&token112) && (regs[2]&65535)==98);
+    assert(backlight_pro112_minimum(&token112) && writes==before112+2);
+    assert(backlight_pro112_percent(&token112,0)==55);
     assert(backlight_pro112_idle(&token112,false) && regs[2]==selected112);
     assert(backlight_pro112_idle(&token112,true)); /* close while dimmed */
+    assert(backlight_pro112_minimum(&token112));
     for(unsigned n=0;n<2;n++) {
         assert(!backlight_pro112_sleep(NULL,true) && !backlight_pro112_sleep(&token112,false));
         assert(backlight_pro112_sleep(&token112,true) && regs[2]==(1953u<<16));
@@ -217,6 +223,7 @@ int main(void) {
     ready();
     assert(display_access_acquire(0x112,&token112) && display_access_pin(&token112));
     assert(backlight_pro112_idle(&token112,true));
+    assert(backlight_pro112_minimum(&token112));
     assert(backlight_pro112_percent(&token112,60)==60);
     selected112=regs[2];
     assert(backlight_pro112_idle(&token112,false) && regs[2]==selected112);
@@ -224,6 +231,7 @@ int main(void) {
     assert(backlight_pro112_percent(&token112,6)==6 && backlight_pro112_idle(&token112,true));
     assert((regs[2]&65535)==98);
     regs[2]++;before112=writes;
+    assert(!backlight_pro112_minimum(&token112) && writes==before112);
     assert(!backlight_pro112_idle(&token112,false) && writes==before112);
     assert(display_access_unpin(&token112) && display_access_release(&token112,true));
     regs[1]=0;

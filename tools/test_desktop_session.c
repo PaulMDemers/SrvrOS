@@ -127,6 +127,18 @@ long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *out) {
     *out=wifi_mock;
     return 0;
 }
+/* Only the dedicated radio trial may request a connection change.
+ * Ordinary session and startup tests must never send either command. */
+long srv_wifi_connect(const struct srv_wifi_select *request) {
+    (void)request;
+    assert(!"unexpected Wi-Fi connect");
+    return SRV_WIFI_INVALID;
+}
+long srv_wifi_disconnect(const struct srv_wifi_select *request) {
+    (void)request;
+    assert(!"unexpected Wi-Fi disconnect");
+    return SRV_WIFI_INVALID;
+}
 static struct srv_battery_status battery_mock;
 static int battery_mock_error;
 long srv_battery_status(struct srv_battery_status *out) { *out=battery_mock;return battery_mock_error; }
@@ -277,6 +289,9 @@ long srv_exec(const struct srv_exec_request *request) {
     snprintf(executed_role,sizeof(executed_role),"%s",request->argv[1]);
     snprintf(executed_argument,sizeof(executed_argument),"%s",request->argv[2]);return execute_result;
 }
+static long eligible_bytes=-1;
+static unsigned pressure_queries;
+long srv_user_memory_available(void) { ++pressure_queries;return eligible_bytes; }
 long srv_ticks(void) { return (long)now; }
 long srv_monotonic_us(void) { return (long)(now*10000); }
 long srv_getpid(void) { return 4; }
@@ -484,6 +499,56 @@ static void asynchronous_lifecycle(void) {
     life_work(&worker);assert(cache_prepare(&s,0,1280,768));
     cache_free(&s);life_work(&worker);lifecycle_poll(&s);assert(!s.cache_bytes);
     memset(&s,0,sizeof(s));assert(srv_profile_session_init(&s.profile,DESK_RAM_HOME,NULL));memset(&worker,0,sizeof(worker));execute_result=-1;sends=0;
+}
+static void runtime_pressure(void) {
+    static struct session s;
+    static struct lifecycle_worker worker;
+    uint64_t original=now;
+    now=200;
+    s.worker=&worker;
+    cache_seed(&s,&worker);
+    const uint64_t one=760ull*500*4;
+    uint32_t *front=cache_prepare(&s,0,720,480);
+    assert(front);
+    s.scene.windows[0].pixels=front;
+    *front=123;
+    uint32_t *spare=cache_prepare(&s,0,720,480);
+    assert(spare && spare!=front);
+    assert(!cache_prepare(&s,1,400,300) && s.cache_pending);
+    uint64_t total=s.cache_bytes;
+    cache_pressure_poll(&s,0);
+    assert(!s.memory_low && pressure_queries==1);
+    eligible_bytes=8L<<20;
+    cache_pressure_poll(&s,499999);
+    assert(!s.memory_low && pressure_queries==1);
+    s.clients[0].awaiting=1;
+    cache_pressure_poll(&s,500000);
+    assert(s.memory_low && pressure_queries==2 && cache_prepare(&s,0,720,480)==spare);
+    s.clients[0].awaiting=0;
+    s.clients[0].progress=now;
+    eligible_bytes=24L<<20;
+    cache_pressure_poll(&s,1000000);
+    assert(s.memory_low && cache_prepare(&s,0,720,480)==spare);
+    now+=50;
+    cache_pressure_poll(&s,1500000);
+    assert(s.cache_bytes==total && *front==123);
+    life_work(&worker);lifecycle_poll(&s);
+    assert(s.cache_bytes==total-one && *front==123 && cache_prepare(&s,1,400,300));
+    cache_forget(&s,1);
+    assert(!s.retained_cache[0].job && !s.retained_cache[1].job);
+    eligible_bytes=32L<<20;
+    cache_pressure_poll(&s,2000000);
+    assert(!s.memory_low && *front==123);
+    cache_forget(&s,0);
+    assert(s.retained_cache[0].pixels==front);
+    s.scene.windows[0].pixels=NULL;
+    eligible_bytes=0;
+    cache_pressure_poll(&s,2500000);
+    assert(!s.retained_cache[0].job);
+    life_work(&worker);lifecycle_poll(&s);
+    assert(!s.cache_bytes);
+    eligible_bytes=-1;now=original;
+    puts("desktop-pressure: PASS idle spares, front and pending job preservation, deferred accounting and recovery");
 }
 static void seeded_cache_reuse(void) {
     static struct session s;static struct lifecycle_worker worker;
@@ -2059,6 +2124,7 @@ int main(int argc,char **argv) {
     display_transaction_tests();
     deferred_ui_diagnostics();
     seeded_cache_system_after_smaller_windows();
+    runtime_pressure();
     seeded_cache_reuse();
     retained_operations();retained_capture_history();window_navigation();
     persistent_render_timing();persistent_loop_timing();asynchronous_loop_report();
