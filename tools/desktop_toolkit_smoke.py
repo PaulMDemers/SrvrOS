@@ -511,7 +511,7 @@ def exercise(serial, qmp, output, mode, transfer, out):
             (out / 'serial.log').write_bytes(output)
             if (output.count(b'launch-failed') > int(mode == 'pressure') or
                     any(msg in output for msg in (b'kernel panic', b'bridge failed', b'private runtime unavailable',
-                                                  b'CRITICAL', b'child reaped status=11'))):
+                                                  b'CRITICAL', b'child reaped status=11', b'pressure-probe: failed'))):
                 raise RuntimeError(f'Guest failure, see {out}')
 
     def shortcut(keys):
@@ -539,6 +539,7 @@ def exercise(serial, qmp, output, mode, transfer, out):
             raise RuntimeError(f'Unexpected live metadata reservation: {prepared} pages')
         print(f'Live metadata backing: {prepared} pages ({prepared * 4} KiB)', flush=True)
     wait({'diskless': b'storage: writable RAM system volume',
+          'runtime-pressure': b'exfat: mounted /fat from ahci0 ',
           'pressure': b'exfat: mounted /fat from ahci0 ',
           'viewer': b'exfat: mounted /fat from ahci0 ',
           'save-conflict': b'exfat: mounted /fat from ahci0 ',
@@ -553,6 +554,13 @@ def exercise(serial, qmp, output, mode, transfer, out):
     if mode == 'diskless':
         wait(rb'block: live-ram blocks=524288 block_size=512 size=268435456 fs=EXFAT +write=yes')
     wait(b'srv> ')
+    if mode == 'runtime-pressure':
+        serial.sendall(b'run /fat/bin/chmod 755 /fat/probe/pressure\n')
+        wait(b'exited status=0')
+        wait(b'srv> ')
+        serial.sendall(b'bg /fat/probe/pressure\n')
+        probe = wait(rb'bg: started pid=(\d+) /fat/probe/pressure')[1]
+        wait(b'srv> ')
     if mode == 'pressure':
         serial.sendall(b'memstat\n')
         baseline = int(wait(rb'pmm: user=(\d+)')[1])
@@ -568,6 +576,29 @@ def exercise(serial, qmp, output, mode, transfer, out):
         serial.sendall(b'run /fat/bin/deskd --apps-trace\n')
     wait(b'desktools: starting role=text')
     wait(b'deskd: commit')
+
+    if mode == 'runtime-pressure':
+        held = wait(rb'pressure-probe: released=(\d+) low=(\d+)\r?\n', 90)
+        shortcut('meta_l-spc')
+        wait(b'launcher opened')
+        shot('under-pressure')
+        qmp.key('esc')
+        wait(b'launcher closed')
+        wait(rb'bg: pid=' + probe + rb' exited status=0')
+        recovered = rb'deskd: memory-pressure low=0 available=\d+\r?\n'
+        if not re.search(recovered, output):
+            wait(recovered)
+        states = re.findall(rb'deskd: memory-pressure low=(\d) available=(\d+)\r?\n', output)
+        if ([state for state, _ in states] != [b'1', b'0'] or
+                int(states[0][1]) >= 16 << 20 or int(states[1][1]) < 32 << 20):
+            raise RuntimeError(f'Pressure transitions missing or unstable: {states}')
+        if output.index(b'launcher closed') > output.index(b'pressure-probe: recovered='):
+            raise RuntimeError('Launcher response came after pressure ended')
+        shortcut('ctrl-alt-esc')
+        wait(b'deskd: exited')
+        wait(b'run: pid=[0-9]+ exited status=0')
+        print(f'Freed {int(held[1])} bytes while active. Desktop pressure transitions {states}')
+        return
 
     def editor(name):
         wait(re.escape(f'desktop-bundle: launched id=srvros.{name.lower()} root=/fat/apps/{name}.app'.encode()))
@@ -659,7 +690,9 @@ def main():
                        help='boot an interrupted managed AHCI disk and verify automatic exFAT rollback')
     modes.add_argument('--attached', dest='mode', action='store_const', const='attached',
                        help='attach a private copy of the standard AHCI disk')
-    parser.add_argument('--memory-mib', type=int, help='guest RAM for live image tests (default 512 MiB, 384 for --memory-pressure)')
+    parser.add_argument('--memory-mib', type=int, help='guest RAM for live image tests (default 512 MiB, 384 for pressure tests)')
+    modes.add_argument('--runtime-pressure', dest='mode', action='store_const', const='runtime-pressure',
+                       help='exercise allocator discard and desktop input while a disposable client holds memory')
     modes.add_argument('--memory-pressure', dest='mode', action='store_const', const='pressure',
                        help='refuse Qt under pressure, save in GTK, then retry Qt after closing GTK')
     modes.add_argument('--save-conflict', choices=('gtk', 'qt'),
@@ -687,6 +720,8 @@ def main():
         args.mode = 'save-conflict'
         args.text_transfer = 'gtk-to-qt' if args.save_conflict == 'gtk' else 'qt-to-gtk'
         out = OUT / args.mode / args.save_conflict
+    if args.mode == 'runtime-pressure':
+        out = OUT / args.mode
     if args.mode == 'pressure':
         args.text_transfer = 'gtk-to-qt'
         out = OUT / args.mode
@@ -695,7 +730,7 @@ def main():
             parser.error('--memory-mib requires a positive RAM size and a live image')
         out = out / f'{args.memory_mib}MiB'
     else:
-        args.memory_mib = 384 if args.mode == 'pressure' else 512
+        args.memory_mib = 384 if args.mode in ('pressure', 'runtime-pressure') else 512
     out.mkdir(parents=True, exist_ok=True)
     output = bytearray()
     port = choose_port(30001, 38000)
@@ -724,12 +759,17 @@ def main():
         else:
             cmd.extend(['-M', 'q35', '-m', f'{args.memory_mib}M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
                         '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0'])
-            if args.mode in ('attached', 'replay', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict', 'pressure'):
+            if args.mode in ('runtime-pressure', 'attached', 'replay', 'viewer', 'documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict', 'pressure'):
                 disk = Path(work) / 'desktop.exfat'
                 if args.mode == 'replay':
                     original = prepare_interrupted_disk(disk)
                 else:
                     shutil.copyfile(ROOT / 'build/srvros.exfat', disk)
+                if args.mode == 'runtime-pressure':
+                    image = ExfatFixture(disk.read_bytes())
+                    image.add_directory_files('probe', {'pressure': (ROOT / 'build/tests/runtime-pressure.elf').read_bytes()})
+                    disk.write_bytes(image.data)
+                    del image
                 if args.mode == 'viewer':
                     original_picture = prepare_picture(disk)
                 elif args.mode in ('documents', 'live-documents', 'drops', 'drag-data', 'text-transfer', 'save-conflict', 'pressure'):

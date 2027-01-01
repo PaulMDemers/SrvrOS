@@ -190,6 +190,7 @@
 #define SYS_INOTIFY_INIT 188
 #define SYS_INOTIFY_ADD 189
 #define SYS_INOTIFY_REMOVE 190
+#define SYS_USER_MEMORY_AVAILABLE 191 /* User-eligible bytes, no arguments or reservation. */
 
 #define SRV_WATCH_RECURSIVE 1u
 #define SRV_WATCH_READY_FD (-3)

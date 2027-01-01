@@ -39,6 +39,7 @@
 #include <srvros/mouse.h>
 #include <srvros/mouse_position.h>
 #include <srvros/sys.h>
+#include <srvros/memory_pressure.h>
 #include <srvros/process_credentials.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -381,6 +382,8 @@ struct session {
     struct pixel_cache retained_cache[2];
     uint64_t cache_reuses;
     uint64_t cache_bytes,cache_peak,memory_notice_at,memory_notice_serial;
+    uint64_t pressure_next_us;
+    int memory_low;
 };
 
 static unsigned session_scale(const struct session *s) {return s->scale?s->scale:1;}
@@ -588,7 +591,7 @@ static void cache_retire(struct session *s,int i) {
 static void cache_forget(struct session *s,int i) {
     for(int j=0;j<2;j++) {
         struct pixel_cache *c=&session_cache(s,i)[j];
-        if(s->worker && !s->exiting && c->job && c->pixels &&
+        if(s->worker && !s->exiting && !s->memory_low && c->job && c->pixels &&
            life_state(&c->job->state)==LIFE_DONE && c->pixels==c->job->pixels && !life_state(&c->job->discard)) {
             for(unsigned n=0;n<2;n++)if(!s->retained_cache[n].job) {
                 s->retained_cache[n]=*c;*c=(struct pixel_cache){0};break;
@@ -606,6 +609,32 @@ static void cache_reclaim(struct session *s,int keep) {
     for(unsigned n=0;n<2;n++)cache_release(s,&s->retained_cache[n]);
     for(int i=0;i<session_capacity(s);i++)if(i!=keep && !session_client(s,i)->awaiting)for(int j=0;j<2;j++)
         if(session_cache(s,i)[j].pixels!=desktop_window_at(&s->scene,i)->pixels)cache_drop(s,i,j);
+}
+/* Poll on the existing maintenance loop. Keep fronts and pending jobs.
+ * Released worker mappings remain charged until lifecycle_poll sees unmap. */
+static void cache_pressure_poll(struct session *s,uint64_t now_us) {
+    if(s->exiting || now_us<s->pressure_next_us)return;
+    s->pressure_next_us=now_us+500000;
+    long available=srv_user_memory_available();
+    int low=srv_memory_pressure_update(s->memory_low,available);
+    if(low!=s->memory_low) {
+        s->memory_low=low;
+        desk_log("deskd: memory-pressure low=%d available=%ld\n",low,available);
+    }
+    if(!low)return;
+    for(unsigned n=0;n<2;n++)cache_release(s,&s->retained_cache[n]);
+    uint64_t tick=srv_ticks();
+    for(int i=0;i<session_capacity(s);i++) {
+        const struct client *c=session_client(s,i);
+        if(c->configure || c->awaiting || c->release.type || tick-c->progress<50)continue;
+        const uint32_t *front=desktop_window_at(&s->scene,i)->pixels;
+        for(int j=0;j<2;j++) {
+            struct pixel_cache *spare=&session_cache(s,i)[j];
+            if(!spare->pixels || spare->pixels==front)continue;
+            if(spare->job && life_state(&spare->job->state)!=LIFE_DONE)continue;
+            cache_drop(s,i,j);
+        }
+    }
 }
 static uint32_t *cache_prepare(struct session *s,int i,unsigned width,unsigned height) {
     s->cache_pending=0;
@@ -5071,6 +5100,7 @@ int main(int argc,char **argv) {
         struct srv_sched_trace lifecycle_trace={0};
         int lifecycle_traced=audio_io && !srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&lifecycle_trace);
         lifecycle_poll(&s);
+        cache_pressure_poll(&s,loop_now);
         lifecycle_deliver(&s);
         if(lifecycle_traced && !srv_sched_trace(SRV_SCHED_TRACE_END,&lifecycle_trace) &&
            lifecycle_trace.end_us-lifecycle_trace.start_us>100000) {
