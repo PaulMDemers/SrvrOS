@@ -2861,7 +2861,7 @@ $(USER_DESKSTUDY): $(ZIG) $(USER_CRT0_OBJ) $(DESKSTUDY_OBJ) $(USER_LIB_OBJ) user
 
 .PHONY: test-desktop
 test-desktop: test-display-profile
-.PHONY: test-display-profile test-machine-profile machine-inventory machine-profile-image smoke-machine-profile
+.PHONY: test-display-profile test-machine-profile machine-inventory machine-input-inventory machine-profile-image smoke-machine-profile
 MACHINE_PROFILE := kernel/src/machine_profile.c kernel/src/machine_smbios.h kernel/include/srvros/machine_profile.h
 MACHINE_BOOT := $(MACHINE_PROFILE) kernel/src/machine_smbios.c kernel/src/display_profile.c kernel/include/srvros/display_profile.h kernel/src/machine_boot.h
 test-core: test-machine-profile
@@ -2872,9 +2872,12 @@ ifeq ($(shell uname -s),Linux)
 test-machine-profile: test-machine-inventory
 test-machine-inventory: build/tools/machine-inventory$(HOST_EXE)
 	MACHINE_INVENTORY=$< $(PYTHON) -B tools/test_machine_inventory.py
+	MACHINE_INVENTORY=$< $(PYTHON) -B tools/test_machine_input_inventory.py
 endif
 machine-inventory: build/tools/machine-inventory$(HOST_EXE)
 	$<
+machine-input-inventory: build/tools/machine-inventory$(HOST_EXE)
+	MACHINE_INVENTORY=$< $(PYTHON) -B tools/machine_input_inventory.py
 build/tools/machine-inventory$(HOST_EXE): tools/machine_inventory.c $(MACHINE_PROFILE)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
