@@ -127,6 +127,18 @@ long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *out) {
     *out=wifi_mock;
     return 0;
 }
+/* Only the dedicated radio trial may request a connection change.
+ * Ordinary session and startup tests must never send either command. */
+long srv_wifi_connect(const struct srv_wifi_select *request) {
+    (void)request;
+    assert(!"unexpected Wi-Fi connect");
+    return SRV_WIFI_INVALID;
+}
+long srv_wifi_disconnect(const struct srv_wifi_select *request) {
+    (void)request;
+    assert(!"unexpected Wi-Fi disconnect");
+    return SRV_WIFI_INVALID;
+}
 static struct srv_battery_status battery_mock;
 static int battery_mock_error;
 long srv_battery_status(struct srv_battery_status *out) { *out=battery_mock;return battery_mock_error; }

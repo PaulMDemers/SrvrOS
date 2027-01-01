@@ -3,6 +3,20 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Desktop host test integration
+
+2026-12-31. On `device/macbookair7-1/desktop-radio-fixture` at OS
+`c785fa46e`, the combined runtime pressure and Pro11,2 idle changes
+exposed missing link dependencies in the desktop host fixture. Exercise
+ordinary desktop sessions with radio changes forbidden and the attended
+radio state machine separately. No changes to device behavior or pins.
+
+The desktop session, Pro11,2 radio, memory pressure, process fault,
+service and mapping storage host tests passed together. Before the
+Pro11,2 idle merge, runtime commit `43bf0894a` on `e50f4cf7f` also
+passed the rebuilt ISO checks at 384 MiB for pressure and refusal
+and both 416 MiB editor save orders. No physical boot.
+
 ## Runtime memory pressure
 
 2026-12-31. OS `73d057eea`, ports `718555fd0ce`, Apps `cfd3576dd00`
