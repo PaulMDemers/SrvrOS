@@ -29,6 +29,16 @@ int main(void) {
     assert(write_text(true,"\004")==1 && read_bytes(false,20)==0 && read_bytes(false,20)==SRV_ERR_AGAIN);drain();
     assert(write_text(true,"drop\003")==5 && p.signals==(1ull<<SRV_SIGNAL_INT) && !p.line_size && !p.input.size);
     p.signals=0;drain();
+    assert(write_text(true,"stop\032")==5 && p.signals==(1ull<<SRV_SIGNAL_TSTP) && !p.line_size && !p.input.size);
+    p.signals=0;drain();
+    assert(write_text(true,"drop\034")==5 && p.signals==(1ull<<SRV_SIGNAL_QUIT));
+    assert(!p.line_size && p.output.size==4);p.signals=0;drain();
+    p.attributes.lflag|=SRV_TTY_LFLAG_NOFLSH;
+    p.attributes.cc[SRV_TTY_VQUIT]=17;
+    assert(write_text(true,"keep\021")==5 && p.signals==(1ull<<SRV_SIGNAL_QUIT));
+    p.signals=0;assert(write_text(true,"\n")==1);
+    assert(read_bytes(false,20)==5 && !memcmp(bytes,"keep\n",5));
+    p.signals=0;drain();
     struct srv_termios raw=p.attributes;raw.lflag=0;raw.iflag=0;raw.oflag=0;
     assert(!pty_model_attributes(&p,&raw,SRV_TCSANOW));
     uint8_t binary[]={0,3,4,127,255};assert(pty_model_write(&p,true,binary,5)==5);

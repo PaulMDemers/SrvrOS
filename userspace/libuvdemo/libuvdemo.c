@@ -196,7 +196,9 @@ static int platform_test(void) {
     }
     if (uv_cpu_info(&cpu_infos, &cpu_count) != 0 ||
         cpu_count <= 0 ||
-        cpu_infos[0].model == 0) {
+        (unsigned)cpu_count != uv_available_parallelism() ||
+        !cpu_infos[0].model || !cpu_infos[0].model[0] ||
+        !cpu_infos[0].cpu_times.sys) {
         puts("libuvdemo: platform cpu failed");
         return 1;
     }

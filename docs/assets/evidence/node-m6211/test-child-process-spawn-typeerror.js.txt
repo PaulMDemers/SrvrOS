@@ -1,0 +1,26 @@
+run: entering pid=2607 /fat/bin/as-user entry=0x0000000000500000 stack=0x0000000000ffff70
+exec: entering pid=2607 /fat/bin/node entry=0x0000000005edaf18 stack=0x000000000fffeef0
+node:events:487
+      throw er; // Unhandled 'error' event
+      ^
+
+Error: spawn ls ENFILE
+    at ChildProcess._handle.onexit (node:internal/child_process:287:19)
+    at onErrorNT (node:internal/child_process:508:16)
+    at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+Emitted 'error' event on ChildProcess instance at:
+    at ChildProcess._handle.onexit (node:internal/child_process:293:12)
+    at onErrorNT (node:internal/child_process:508:16)
+    at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+  errno: -23,
+  code: 'ENFILE',
+  syscall: 'spawn ls',
+  path: 'ls',
+  spawnargs: []
+}
+
+Node.js v24.16.0
+
+process: exited status=1
+run: pid=2607 exited status=1
+srv>

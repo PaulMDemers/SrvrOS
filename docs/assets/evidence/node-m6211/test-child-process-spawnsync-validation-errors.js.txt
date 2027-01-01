@@ -1,0 +1,35 @@
+run: entering pid=2679 /fat/bin/as-user entry=0x0000000000500000 stack=0x0000000000ffff70
+exec: entering pid=2679 /fat/bin/node entry=0x0000000005edaf18 stack=0x000000000fffeee0
+node:assert:152
+  throw new AssertionError(obj);
+  ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
++ actual - expected
+
++ 'ENOTSUP'
+- 'ENOENT'
+      ^
+
+    at pass (/fat/apps/audit.app/parallel/test-child-process-spawnsync-validation-errors.js:17:10)
+    at Object.<anonymous> (/fat/apps/audit.app/parallel/test-child-process-spawnsync-validation-errors.js:44:3)
+    at Module._compile (node:internal/modules/cjs/loader:1854:14)
+    at Module._extensions..js (node:internal/modules/cjs/loader:1985:10)
+    at Module.load (node:internal/modules/cjs/loader:1577:32)
+    at Module._load (node:internal/modules/cjs/loader:1379:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 'ENOTSUP',
+  expected: 'ENOENT',
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v24.16.0
+
+process: exited status=1
+run: pid=2679 exited status=1
+srv>

@@ -108,7 +108,7 @@ def serving(server):
 
 @contextmanager
 def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=False, workspace=None,
-          network=True):
+          network=True, link=None, second_link=None):
     monitor = disk.with_suffix(".qmp")
     serial, console = socket.socketpair()
     with serial, console:
@@ -118,7 +118,12 @@ def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=F
                "-serial", "chardev:console",
                "-qmp", f"unix:{monitor},server=on,wait=off",
                "-drive", f"if=none,id=apps,file={disk},format=raw"]
-        if network:
+        if link is not None:
+            cmd += ["-netdev", f"socket,id=lan,fd={link.fileno()}", "-device", "e1000,netdev=lan,mac=52:54:00:12:34:56"]
+            if second_link is not None:
+                cmd += ["-netdev", f"socket,id=lan2,fd={second_link.fileno()}",
+                        "-device", "virtio-net-pci,disable-legacy=on,netdev=lan2,mac=52:54:00:12:34:57"]
+        elif network:
             cmd += ["-netdev", "user,id=lan", "-device", "e1000,netdev=lan"]
         else:
             cmd += ["-nic", "none"]
@@ -129,6 +134,7 @@ def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=F
         if workspace is not None:
             cmd += ["-drive", f"if=none,id=work,file={workspace},format=raw",
                     "-device", "virtio-blk-pci,drive=work,disable-legacy=on"]
+        cmd += getattr(args, "credential_devices", [])
         if args.kvm:
             cmd += ["-accel", "kvm", "-cpu", "host,-rdrand"]
         else:
@@ -136,7 +142,10 @@ def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=F
         if entropy:
             cmd += ["-object", "rng-random,id=rng0,filename=/dev/urandom",
                     "-device", "virtio-rng-pci,rng=rng0,disable-legacy=on"]
-        with subprocess.Popen(cmd, pass_fds=[console.fileno()]) as vm:
+        fds = [console.fileno()] if link is None else [console.fileno(), link.fileno()]
+        if second_link is not None:
+            fds.append(second_link.fileno())
+        with subprocess.Popen(cmd, pass_fds=fds) as vm:
             console.close()
             try:
                 serial.settimeout(0.2)

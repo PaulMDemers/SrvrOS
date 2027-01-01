@@ -26,7 +26,7 @@ REACT = 'react-app/src/App.tsx'
 COUNTER = 'typed/src/counter.ts'
 
 
-def stage(args, tmp, volume, image):
+def stage(args, tmp, volume, image, remote=None):
     if args.from_workspace:
         if volume.exists():
             raise FileExistsError(volume)
@@ -43,25 +43,46 @@ def stage(args, tmp, volume, image):
     verify_templates(volume)
     # Never replace files on the supplied disk. Stage into a private copy.
     files = {'pty': args.build / 'code-pty', 'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
-    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs']:
+    if remote:
+        files['git-ca.pem'] = remote.ca
+    else:
+        # Use the same public roots as the pinned Node runtime.
+        roots = Path('ports/upstream/node/src/node_root_certs.h').read_text()
+        pem = ''.join(json.loads(line.rstrip(',')) + ('\n' if 'END CERTIFICATE' in line else '')
+                      for line in roots.splitlines() if line.startswith('"'))
+        bundle = tmp / 'roots.pem'
+        bundle.write_text(pem)
+        files['git-ca.pem'] = bundle
+    files['sequence'] = args.build / 'code-sequence'
+    files['git'] = args.build / 'code-git'
+    files['git.licenses'] = args.build / 'code-git.licenses'
+    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs', 'node-session.mjs', 'external.mjs', 'merge.mjs', 'git.mjs']:
         files[name] = Path('userspace/code') / name
     from node_code_web import bundle, vue_project, TABS
     files.update(bundle(args.build))
+    tabs = [MAIN, REACT] + (TABS if args.web else [])
+    commands = ['mkdir /code']
+    if args.git:
+        from node_code_history import stage as stage_git
+        tabs = stage_git(tmp, commands, remote)
+    if args.node_debug:
+        from node_code_server import stage_server
+        tabs = stage_server(tmp, commands)
     if args.silver:
         config = tmp / 'project.json'
-        config.write_text(json.dumps({'files': [MAIN, REACT] + (TABS if args.web else []),
+        config.write_text(json.dumps({'files': tabs,
                                       'trace': True, 'compact': args.compact}))
         files['workspace.json'] = config
-    commands = ['mkdir /code']
     if args.web:
         vue_project(volume, tmp, args.build, commands)
-    if args.debug:
-        from node_code_debug import stage_client
-        stage_client(args, tmp, commands, files)
+    from node_code_debug import stage_client
+    stage_client(args, tmp, commands, files)
     for name, source in files.items():
         shutil.copyfile(source, tmp / name)
         commands.append(f'write {name} /code/{name}')
     commands.append('set_inode_field /code/pty mode 0100755')
+    commands.append('set_inode_field /code/sequence mode 0100755')
+    commands.append('set_inode_field /code/git mode 0100755')
     commands.append('set_inode_field /code/screen mode 0100755')
     subprocess.run(['debugfs', '-w', '-f', '-', volume.resolve()], cwd=tmp,
                    text=True, input='\n'.join(commands) + '\n', check=True)
@@ -296,7 +317,9 @@ def test(args):
     image = args.build / ('silver.exfat' if args.silver else 'frontend-registry.exfat')
     captures = args.build / ('silver-captures' if args.silver else 'code-captures')
     captures.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=args.build) as tmp:
+    from devkit.git_fixture import fixture
+    origin = fixture() if args.git and not args.interactive else nullcontext()
+    with tempfile.TemporaryDirectory(dir=args.build) as tmp, origin as remote:
         tmp = Path(tmp)
         volume = args.workspace or tmp / 'code.ext2'
         if args.reopen:
@@ -308,7 +331,7 @@ def test(args):
                     read(volume, '/code/debug.mjs')
                     read(volume, '/code/ws/index.js')
         else:
-            stage(args, tmp, volume, image)
+            stage(args, tmp, volume, image, remote)
         original = {name: read(volume, '/' + name) for name in (MAIN, REACT, COUNTER)}
         if args.web and not args.interactive:
             from node_code_web import TABS, COMPONENT
@@ -316,6 +339,12 @@ def test(args):
             if args.chromium:
                 original[COMPONENT] = original[COMPONENT].replace(b'Get started', b'SrvrOS Get started', 1)
         args.display = 'gtk' if args.interactive else 'none'
+        if args.git:
+            from node_code_history import run
+            return run(args, tmp, volume, image, captures, finish_editor, remote)
+        if args.node_debug:
+            from node_code_server import run
+            return run(args, tmp, volume, image, captures, finish_editor)
         if args.debug:
             from node_code_debug import run
             return run(args, tmp, volume, image, captures, finish_editor)
@@ -325,7 +354,9 @@ def test(args):
             if config.get('compact'):
                 raise RuntimeError('shared executable test requires both language servers')
             print('Full Silver workspace, TypeScript and Oxlint, separate Vite process,', memory, flush=True)
-        with mounted(args, tmp, image, volume, memory=memory) as (serial, qmp):
+        from node_code_server import attachment
+        attach = attachment(args, tmp, volume) if args.node_inspector else nullcontext()
+        with attach, mounted(args, tmp, image, volume, memory=memory) as (serial, qmp):
             # The QEMU trace mode enables guest networking for the local
             # forward. A direct guest invocation defaults to loopback.
             app = (App(serial, '--bundle /fat/apps/Code.app', program='deskd') if args.silver else
@@ -373,6 +404,15 @@ if __name__ == '__main__':
                         help='verify full web tooling and executable sharing in 1152 MiB')
     parser.add_argument('--compact', action='store_true', help='stage Silver without the separate Oxlint process')
     parser.add_argument('--web', action='store_true', help='include Vue and exercise web language support')
+    parser.add_argument('--node-inspector', help='explicit WebSocket URL for interactive Ctrl H attach')
+    parser.add_argument('--remote-map-base', help='trusted HTTP(S) base mirroring sourcemaps under remote-root')
+    parser.add_argument('--remote-root', help='absolute package directory on the remote Node host')
+    parser.add_argument('--git-credential', type=Path, help='private exact-origin credential record for an interactive Git session')
+    parser.add_argument('--git', action='store_true', help='exercise Git staging and merge commits in Silver')
+    parser.add_argument('--debug-console', action='store_true', help='exercise paused console history and completion in Silver')
+    parser.add_argument('--debug-objects', action='store_true', help='exercise nested property and expression editing in Silver')
+    parser.add_argument('--debug-edit', action='store_true', help='test paused variable and stack workflows in Silver')
+    parser.add_argument('--node-debug', action='store_true', help='debug Node services, workers and a remote report in Silver')
     parser.add_argument('--debug', action='store_true', help='debug a private Chromium page in Silver')
     parser.add_argument('--silver', action='store_true')
     parser.add_argument('--interactive', action='store_true', help='drive the editor in a QEMU GTK window')
@@ -388,6 +428,25 @@ if __name__ == '__main__':
         parser.error('--compact needs a new Silver --web or --interactive disk')
     if options.web and (not options.silver or (options.debug and not options.interactive)):
         parser.error('--web requires --silver and runs separately from the automated debugger test')
+    if (options.node_inspector or options.remote_root or options.remote_map_base) and not (
+            options.interactive and options.node_inspector and options.remote_root and options.silver):
+        parser.error('use --node-inspector and --remote-root together with --interactive --silver')
+    if options.node_inspector and options.debug:
+        parser.error('choose either Node or browser attachment for this session')
+    if options.debug_console:
+        options.debug_objects = True
+    if options.debug_objects:
+        options.debug_edit = True
+    if options.debug_edit:
+        if options.interactive:
+            parser.error('use --node-debug for interactive debugging')
+        options.node_debug = True
+    if options.git_credential and not (options.git and options.interactive):
+        parser.error('--git-credential requires --git --interactive')
+    if options.git and (not options.silver or options.node_debug or options.debug or options.web or options.compact):
+        parser.error('--git requires full --silver and runs separately from other suites')
+    if options.node_debug and (not options.silver or options.debug or options.web or options.compact):
+        parser.error('--node-debug requires full --silver and runs separately from --debug or --web')
     if options.debug and (not options.silver or not options.chromium):
         parser.error('--debug requires --silver and --chromium')
     if options.interactive and not options.workspace:

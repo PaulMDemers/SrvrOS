@@ -166,6 +166,20 @@ int64_t net_hold(uint64_t handle) {
 int64_t net_close(uint64_t handle) {
     assert(refuse_net_hold && handle==123);net_closes++;return 0;
 }
+static unsigned live_rings;
+static int ring_budget=-1;
+uint64_t pmm_alloc_frames(uint64_t n) {
+    assert(n==PIPE_FRAMES);
+    if(!ring_budget)return 0;
+    if(ring_budget>0)ring_budget--;
+    live_rings++;
+    return (uintptr_t)malloc(n*PAGE_SIZE);
+}
+void *pmm_phys_to_virt(uint64_t p) { return (void *)(uintptr_t)p; }
+void pmm_free_frame_range(uint64_t p,uint64_t n) {
+    assert(p && live_rings && n==PIPE_FRAMES);
+    free((void *)(uintptr_t)p);live_rings--;
+}
 void *kmalloc(size_t size) { return fail_alloc ? NULL : malloc(size); }
 void kfree(void *ptr) { free(ptr); }
 bool fs_write_file(const char *path, const uint8_t *data, uint64_t size) {
@@ -248,8 +262,32 @@ static void setup(unsigned refs) {
     subject.files[3]=(struct process_file){.used=true,.type=PROCESS_FILE_VFS_WRITE,.handle=1};
     assert(process_file_dup2(&subject,3,1)==1);
 }
+static void reset_pipes(void) {
+    for(unsigned i=0;i<PROCESS_MAX_PIPES;i++)
+        if(pipes[i].physical)pmm_free_frame_range(pipes[i].physical,PIPE_FRAMES);
+    memset(pipes,0,sizeof(pipes));first_pipe=0;
+}
+
+static void pipe_scale(void) {
+    clear_process(&subject);reset_pipes();
+    uint64_t pair[2];
+    ring_budget=1;
+    assert(process_file_pipe_pair(&subject,pair)==SRV_ERR_NFILE && !live_rings);
+    ring_budget=-1;
+    unsigned count=(PROCESS_MAX_OPEN_FILES-3)/2;
+    for(unsigned i=0;i<count;i++) {
+        assert(!process_file_pipe_pair(&subject,pair));
+        assert(pair[0]==3+2*i && pair[1]==4+2*i);
+    }
+    assert(live_rings==count*2 && pair[1]>128);
+    assert(process_file_pipe_pair(&subject,pair)==SRV_ERR_MFILE);
+    for(unsigned fd=3;fd<3+count*2;fd++)assert(!process_file_close(&subject,fd));
+    assert(!live_rings);
+    puts("pipe-scale: PASS allocation rollback, high descriptors and ring reclamation");
+}
+
 static void pipe_close_admission(void) {
-    clear_process(&subject);memset(pipes,0,sizeof(pipes));uint64_t fds[2];
+    clear_process(&subject);reset_pipes();uint64_t fds[2];
     assert(!process_file_pipe(&subject,fds));int64_t result=123;
     assert(!process_file_try_close_pipe(NULL,3,&result) && result==123);
     assert(!process_file_try_close_pipe(&subject,99,&result) && result==123);
@@ -289,7 +327,7 @@ static void pipe_close_admission(void) {
     puts("pipe-close: PASS types/rights/reference refusal without mutation, aliases, generation, buffered EOF and final release");
 }
 static void pipe_regression(void) {
-    clear_process(&subject);memset(pipes,0,sizeof(pipes));uint64_t fds[2];
+    clear_process(&subject);reset_pipes();uint64_t fds[2];
     assert(!process_file_pipe(&subject,fds) && fds[0]==3 && fds[1]==4);
     assert(!process_file_set_flags(&subject,3,SRV_FD_NONBLOCK));assert(!process_file_set_flags(&subject,4,SRV_FD_NONBLOCK));
     assert(process_file_pipe_io_safe(&subject,3,SRV_PIPE_BUF,false));
@@ -374,7 +412,7 @@ static bool mapping_copyin_prefix(void *context, uint64_t offset, uint8_t *first
     memset(first, 'x', first_len); memset(second, 'x', second_len); return true;
 }
 static void pipe_mapping_commit_regression(void) {
-    clear_process(&subject); memset(pipes, 0, sizeof(pipes));
+    clear_process(&subject); reset_pipes();
     uint64_t carrier[2], payload[2];
     assert(process_file_pipe_pair(&subject, carrier) == 0);
     assert(process_file_pipe(&subject, payload) == 0);
@@ -540,7 +578,8 @@ static void targeted_signal_regression(void) {
     assert(process_thread_signal(10,0)==0 && process_thread_signal(10,9)==0 && !subject.killed);
     subject.user_threads[0].used=false;assert(process_thread_signal(10,0)==SRV_ERR_SRCH);
     assert(process_thread_signal(11,64)==SRV_ERR_INVAL);
-    assert(process_thread_signal(11,19)==SRV_ERR_INVAL); /* Stop/resume not implemented. */
+    assert(!process_thread_signal(11,SRV_SIGNAL_STOP) && subject.job_stop==SRV_SIGNAL_STOP);
+    assert(!process_thread_signal(11,SRV_SIGNAL_CONT) && !subject.job_stop && subject.continued_pending);
     assert(process_signal_config_current(SRV_SIGNAL_USR1,SRV_SIGNAL_DEFAULT));
     subject.main_signal_mask=bit;subject.user_threads[1].signal_mask=0;
     assert(process_queue_signal(&subject,SRV_SIGNAL_USR1) && subject.killed);
@@ -576,12 +615,23 @@ static void open_flags_regression(void) {
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_ACCES);
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE|SRV_OPEN_TRUNC)==SRV_ERR_ACCES && !saves);
     fixture_node.immutable=false;
-    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++) write_files[i].used=true;
+    for(unsigned i=0;i<FILE_RESERVE;i++)assert(write_file_alloc()==i+1);
+    fail_alloc=true;
+    assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_NOMEM);
+    fail_alloc=false;
+    for(unsigned i=FILE_RESERVE;i<PROCESS_MAX_WRITE_FILES;i++)assert(write_file_alloc()==i+1);
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_NFILE);
-    memset(write_files,0,sizeof(write_files));
-    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) read_files[i].used=true;
+    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++)write_file_free(i+1);
+    for(unsigned i=0;i<FILE_RESERVE;i++) read_files[i].used=true;
+    fail_alloc=true;
+    assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_NOMEM);
+    fail_alloc=false;
+    for(unsigned i=FILE_RESERVE;i<PROCESS_MAX_READ_FILES;i++) {
+        extra_reads[i-FILE_RESERVE]=calloc(1,sizeof(*read_slot(i)));
+        read_slot(i)->used=true;
+    }
     assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_NFILE);
-    memset(read_files,0,sizeof(read_files));
+    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++)read_free_slot(i);
     for(unsigned i=0;i<PROCESS_MAX_OPEN_FILES;i++) subject.files[i].used=true;
     assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_MFILE);
     clear_process(&subject);
@@ -741,7 +791,7 @@ static void null_device_regression(void) {
     assert(!process_file_stat(&child,2,NULL,&metadata,&size,&type));
     assert(!size && metadata.inode==9 && metadata.mode==(VFS_MODE_IFCHR|0666) && type==VFS_NODE_NULL);
     assert(!content_find("/dev/null") && !finish_process_files(&child,0) && !saves);
-    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) assert(!read_files[i].used);
+    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) assert(!read_slot(i) || !read_slot(i)->used);
     path_fixture=false;
     puts("process-null: PASS EOF, redirects, access, dup2, inheritance, CLOEXEC, stat and no storage");
 }
@@ -1094,7 +1144,7 @@ static void rename_failure_regression(void) {
     puts("process-rename: PASS OOM preserves names and post-publication EIO reconciles open identities");
 }
 static void descriptor_regression(void) {
-    clear_process(&subject);memset(pipes,0,sizeof(pipes));
+    clear_process(&subject);reset_pipes();
     uint64_t a[2],b[2];uint8_t byte;
     assert(!process_file_pipe(&subject,a) && a[0]==3 && a[1]==4);
     assert(process_file_dup2(&subject,4,1)==1 && !process_file_close(&subject,4));
@@ -1183,7 +1233,7 @@ static bool reject_message_copyout(void *context, const void *data, uint64_t len
 
 static void message_rights_regression(void) {
     clear_process(&subject);
-    memset(pipes, 0, sizeof(pipes));
+    reset_pipes();
     uint64_t pair[2];
     assert(process_file_pipe_pair(&subject, pair) == 0);
     uint64_t send_fd = pair[0], recv_fd = pair[1];
@@ -1387,7 +1437,7 @@ static void legacy_retirement_writeback_regression(void) {
  * and pipe/listener liveness are checked immediately at the close boundary. */
 static void cycle_fixture_reset(void) {
     clear_process(&subject);
-    memset(pipes, 0, sizeof(pipes));
+    reset_pipes();
     memset(unix_listeners, 0, sizeof(unix_listeners));
 }
 
@@ -1540,7 +1590,7 @@ static void cycle_receive_discard(void) {
 
 static void cycle_final_file(void) {
     setup(1);
-    memset(pipes, 0, sizeof(pipes));
+    reset_pipes();
     assert(process_file_write(&subject, 3, (const uint8_t *)"z", 1) == 1);
     uint64_t pair[2];
     assert(process_file_pipe_pair(&subject, pair) == 0);
@@ -1559,7 +1609,7 @@ static void cycle_final_file(void) {
  * inside that callback; its collection must not be dropped or double-run. */
 static void cycle_reentrant_writeback(bool retire) {
     setup(1);
-    memset(pipes, 0, sizeof(pipes));
+    reset_pipes();
     assert(process_file_write(&subject, 3, (const uint8_t *)"z", 1) == 1);
     uint64_t carrier[2], live[2], nested[2];
     assert(process_file_pipe_pair(&subject, carrier) == 0);
@@ -1829,12 +1879,22 @@ static void capture_write_identity_regression(void) {
 }
 int main(int argc, char **argv) {
     if(argc==2 && !strcmp(argv[1],"teardown")) { teardown_regression();return 0; }
+    pipe_scale();
     pipe_mapping_commit_regression();
     if (argc > 1) {
         if (argc == 2 && cycle_regression(argv[1])) return 0;
         fprintf(stderr, "unknown process-output cycle case\n");
         return 2;
     }
+    clear_process(&subject);current_subject=&subject;subject.pid=7001;
+    assert(process_priority(0,0,0)==20);
+    assert(process_priority(7001,1,-1)==19 && process_niceness(&subject)==-1);
+    assert(process_priority(-1,0,0)==SRV_ERR_SRCH);
+    assert(process_priority(0,1,20)==SRV_ERR_INVAL);
+    subject.credentials.uid=1000;
+    assert(process_priority(0,1,19)==39);
+    assert(process_priority(0,1,18)==SRV_ERR_ACCES && process_priority(0,0,0)==39);
+    clear_process(&subject);current_subject=NULL;
     capture_write_identity_regression();
     null_device_regression();
     watch_regression();
@@ -1897,7 +1957,7 @@ int main(int argc, char **argv) {
     assert(process_file_dup2(&subject,3,1)==1);
     assert(process_fd_is_console(&subject,1,false));
     assert(process_output_write(&subject,1,(const uint8_t *)"tty",3)==-2);
-    pipes[0]=(struct process_pipe){.used=true,.refs=2,.read_refs=1,.write_refs=1};
+    reset_pipes();assert(pipe_alloc()==1);
     subject.files[3]=(struct process_file){.used=true,.type=PROCESS_FILE_PIPE_WRITE,.handle=1};
     assert(process_file_dup2(&subject,3,1)==1);
     assert(!process_fd_is_console(&subject,1,false) && !process_fd_is_console(&subject,3,false));
@@ -1936,6 +1996,24 @@ int main(int argc, char **argv) {
     assert(process_file_close(&subject,4)==0 && !pty_state(handle));
     assert(process_file_pty_pair(&subject,fds)==0 && process_tty_handle(&subject,fds[0])!=handle);
     assert(process_file_close(&subject,fds[0])==0 && process_file_close(&subject,fds[1])==0);
+    memset(processes,0,sizeof(processes));
+    /* An orphaned stopped group gets HUP then CONT. Stop signals
+     * cannot strand it afterwards, even when the last parent left. */
+    struct process *leader=&processes[0],*member=&processes[1];
+    *leader=(struct process){.allocated=true,.active=true,.pid=301,.session_id=301,.process_group=301};
+    *member=(struct process){.allocated=true,.active=true,.pid=302,.session_id=301,.parent_pid=301,
+        .process_group=302,.signal_catch_mask=1ull<<SRV_SIGNAL_HUP};
+    assert(process_queue_signal(member,SRV_SIGNAL_TSTP) && member->stop_pending);
+    job_leave_session(leader);
+    assert(!member->job_stop && member->continued_pending && !member->stop_pending);
+    assert(member->pending_signals==(1ull<<SRV_SIGNAL_HUP));
+    leader->active=false;
+    assert(process_queue_signal(member,SRV_SIGNAL_TTIN) && !member->job_stop);
+    assert(process_queue_signal(member,SRV_SIGNAL_STOP) && member->job_stop==SRV_SIGNAL_STOP);
+    member->main_signal_mask=1ull<<SRV_SIGNAL_CONT;
+    assert(process_queue_signal(member,SRV_SIGNAL_CONT) && !member->job_stop);
+    assert(member->pending_signals&(1ull<<SRV_SIGNAL_CONT));
+    assert(process_queue_signal(member,SRV_SIGNAL_TTOU) && !(member->pending_signals&(1ull<<SRV_SIGNAL_CONT)));
     memset(processes,0,sizeof(processes));
     current_subject=&subject;subject.main_signal_mask=1ull<<SRV_SIGNAL_WINCH;
     subject.pending_signals=1ull<<SRV_SIGNAL_WINCH;subject.killed=false;

@@ -105,6 +105,7 @@
 #ifndef in6addr_loopback
 #define in6addr_loopback audit_in6addr_loopback
 #endif
+int inet_pton(int af, const char *src, void *dst);
 uint16_t htons(uint16_t value);
 uint16_t ntohs(uint16_t value);
 uint32_t htonl(uint32_t value);
@@ -113,6 +114,13 @@ ssize_t sendmsg(int fd, const struct msghdr *message, int flags);
 ssize_t recvmsg(int fd, struct msghdr *message, int flags);
 
 /* These host fixtures model the legacy transport syscall set. */
+#ifndef srv_syscall3
+static inline long audit_unsupported_socket_syscall3(long number, long a, long b, long c) {
+    (void)number; (void)a; (void)b; (void)c;
+    return -1;
+}
+#define srv_syscall3 audit_unsupported_socket_syscall3
+#endif
 #ifndef srv_syscall5
 static inline long audit_unsupported_socket_syscall5(long number, long a, long b, long c, long d, long e) {
     (void)number;

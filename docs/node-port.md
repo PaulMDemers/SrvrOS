@@ -229,8 +229,8 @@ can change between runs. The earlier KVM run used a fixed guest port.
 The matched host checks include `test-net-lifetime`, `test-socket-calls`,
 `test-socket-try-io`, `test-net-query`, `test-dns-response`,
 `test-net-transfer` and `test-socket-aliases`. The port is still limited
-to IPv4 and plain HTTP in these checks. Resolving localhost does not
-enable local TCP loopback. File notifications can be coalesced or repeated.
+to IPv4 and plain HTTP in these checks. M43 later added TCP loopback for
+`127.0.0.1`. File notifications can be coalesced or repeated.
 
 ### Running the journal manually
 
@@ -3225,8 +3225,8 @@ python3 tools/node_code.py --silver --kvm --interactive --reopen \
 The [debugger](../userspace/code/debug.mjs) in the SrvrOS guest speaks the
 Chrome DevTools Protocol to the Vite application running in a dedicated
 Linux Chromium window. The editor, language servers, terminal, npm and
-Vite run in QEMU. This mode debugs client-side code. The SrvrOS Node
-binary still builds without the Node inspector.
+Vite run in QEMU. This mode debugs client-side code. M43 adds a separate
+[Node launch mode](#server-debugging-in-srvr-code-m43).
 
 Use a trusted project, a Linux Chromium binary and a matching chromedriver.
 The [runner](../tools/node_code_debug.py) starts a separate temporary
@@ -3253,7 +3253,7 @@ The standard Silver tests still run without `--debug`.
 4. Trigger the code in the browser. The paused line is highlighted.
    Use the left and right arrows to select a project stack frame.
    Use up and down to select a variable. Enter expands or collapses
-   an object's own data properties one level. Clicking also works.
+   an object's own data properties. Repeat on a child to go deeper. Clicking also works.
 5. Ctrl J steps over, F11 steps into and Ctrl U steps out. Ctrl R
    continues a paused page or requests a pause while running.
 6. Press F12 to detach. F5 stops Vite. Stop the current server before
@@ -3467,6 +3467,861 @@ last byte of one page while a previous image is live, injects mapping
 failure, forks, retires the original process first and checks final
 frame reclamation. It verifies writable, partial and BSS pages stay
 private and that ownership flags never reach the page tables.
+
+## Server debugging in Srvr Code (M43)
+
+The full Node runtime now includes the native V8 inspector, Node protocol
+handlers and `node:inspector`. The [launcher](../userspace/code/node-session.mjs)
+starts the saved entry file in its package directory with
+`--inspect-brk=127.0.0.1:0`. It reads the assigned WebSocket URL from
+the new child's stderr. The [debugger](../userspace/code/debug.mjs)
+runs inside SrvrOS. No browser, host debugger or inspector port forward
+is required. Use trusted projects and guest processes. An inspector
+client can control the debuggee.
+
+On a newly staged disk, open a saved JS or TS server file. Set a breakpoint
+with F9 or the gutter and launch with Ctrl G. A hollow breakpoint fills when
+V8 binds a matching executable location. Node pauses on entry. The debugger
+steps over up to four unmapped TypeScript prologue statements on entry. Use Ctrl R to
+continue to the first breakpoint, or to pause running code.
+
+- Ctrl J steps over, F11 steps into and Ctrl U steps out.
+- Left and Right select mapped stack frames. Up and Down select variables.
+  Enter expands own data properties without calling getters. Repeat on nested objects.
+- Ctrl D toggles output while running or after exit. Esc hides the output
+  panel. F12 detaches and Ctrl G stops a running child, including a detached one.
+  The debugger disconnects when Node reports it is waiting to exit.
+- Vite browser debugging and Node debugging share one session slot.
+
+The launcher runs JavaScript directly. For `.ts`, `.cts` and `.mts`, it uses
+the project or workspace TypeScript compiler with NodeNext modules, ES2022
+and inline source maps. This is a standalone emit with `--ignoreConfig`
+and `--noCheck`. It does not apply project-specific path aliases, copy
+assets or run a bundler. The language server handles diagnostics separately.
+Emitted files live in a temporary directory under the package and are
+removed on session exit. Breakpoints and stack frames use the original
+source lines. Scope is the launched process and mapped package files.
+See [M44](#worker-debugging-remote-attachment-and-typescript-projects-m44) for workers, remote attachment and project builds.
+
+Run the [HTTP exercises](../tools/node_code_server.py) with
+`make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+Add `--from-workspace build/node-linux/m36/suite.ext2` to reuse a clean
+M36 seed. For manual use add `--interactive --workspace PATH` with a
+new disk path. The runner prints the two loopback HTTP URLs. Each example
+serves one request. Only the automated fixture session enables variable
+and child output tracing. Rebuild older editor disks from their seed to
+install the new debugger modules.
+
+### M43 verification
+
+The Linux cross-build used the pinned Node 24.16.0 source, the native
+inspector generators, the updated [resolver](../userspace/lib/include/netdb.h)
+and libc++ `bind.cpp`. Rebuild the SDK and kernel together for
+[TCP loopback](posix-supported-profile.md). The kernel host test in
+`make test-net-lifetime` connects two processes, checks listener scope,
+transfers data and checks that no frames reach the Ethernet sink.
+
+In KVM with 1,152 MiB and a copy of the M36 workspace, Silver launched
+Code with TypeScript and Oxlint. Both entries paused at line 1. Requests
+used `/?qty=6` and the inspector port stayed inside the guest.
+
+| Entry | Breakpoint and expanded object | Step over | Step out and HTTP 200 |
+| --- | --- | --- | --- |
+| `service.js` | Line 5, quantity 6 and price 75 | Line 6, subtotal 450 | Line 13, total 495 |
+| `checkout.ts` | Line 10, units 6 and price 80 | Line 11, amount 480 | Line 18, total 360 |
+
+Both children exited zero. The editor and desktop closed cleanly.
+The source files were unchanged, the emit directory was gone and the
+workspace passed e2fsck. Captures are in `build/node-linux/silver-captures`.
+
+## Worker debugging, remote attachment and TypeScript projects (M44)
+
+Use a newly staged editor disk with M43's Node runtime and kernel.
+The [debugger](../userspace/code/debug.mjs) enables NodeWorker before
+releasing a launched process. New workers pause on entry. Ctrl L cycles
+through Main and attached workers, including workers that are still
+running. The header and call stack identify the selected thread. Each
+thread keeps its own protocol requests, script IDs, pause state, frames
+and variables. F9 shares source breakpoints across threads. Ctrl R,
+Ctrl J, F11 and Ctrl U control the selected thread. A worker can pause
+while the main thread continues. Exiting the selected worker returns
+focus to Main. F12 detaches the whole session.
+
+### Attach to a running Node process
+
+Use an inspector you control and a trusted connection. The inspector
+can control the remote process. Keep the listener private and avoid
+publishing the WebSocket URL in source control or logs.
+
+Open the matching local package and press Ctrl H (Debug → Attach Node).
+The editor reads `/vol/code/attach.json` on each attach. Its `endpoint`
+is the explicit inspector WebSocket URL reachable from the guest.
+Set `remoteRoot` to the absolute POSIX path of the matching package on
+the remote host, without a trailing slash. The debugger maps file URLs
+under that directory to the active package and skips dependencies.
+[M45](#open-sources-from-a-remote-inspector) can also load missing or
+different scripts from the attached inspector. Use F12 to detach.
+The editor never owns or terminates an attached process.
+
+For interactive QEMU runs, supply `--node-inspector "$INSPECTOR_URL"`
+and `--remote-root "$REMOTE_PACKAGE"` alongside `--interactive --silver`
+and `--workspace PATH` to [node_code.py](../tools/node_code.py).
+The runner stages the attachment for that session and removes the file
+after unmount. QEMU user networking uses `10.0.2.2` for the Linux host.
+The test uses a dedicated host process listening on host loopback.
+Use a separate session for browser debugging.
+
+### Select a TypeScript project
+
+Set the following field in the entry package's `package.json` and use
+Ctrl G on a saved TypeScript file.
+
+```json
+{
+  "srvrCode": {
+    "tsconfig": "tsconfig.debug.json"
+  }
+}
+```
+
+The [launcher](../userspace/code/node-session.mjs) runs the installed
+TypeScript compiler with `--project`. The config must resolve inside the
+package. TypeScript handles inheritance, file selection, module format,
+target and type checking. The launcher forces JavaScript and declaration
+emit, incremental metadata and inline maps with source content, redirects
+outputs into the session directory, and identifies the entry by its map.
+It stops on a compiler error or excluded entry. Without the field, Ctrl G
+uses the M43 standalone emit. This is a single project compilation.
+For project references, see [M45](#build-and-debug-an-npm-workspace).
+Runtime alias resolution and asset copying remain outside this workflow.
+
+### Verification
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`
+or add `--from-workspace build/node-linux/m36/suite.ext2` for a clean
+seed. The [Silver test](../tools/node_code_server.py) uses 1,152 MiB,
+both language servers, four [example files](../tools/fixtures/node-debug)
+and a Linux Node executable on PATH. The JavaScript HTTP total is 495.
+The checkout uses [an inherited configuration](../tools/fixtures/node-debug/tsconfig.debug.json)
+and returns 360 after stepping through its TypeScript source. The
+worker invoice shows a count of 7, rate of 12, credit of 4, gross of 84
+and result of 80. The remote report uses three records totaling 180.
+The attached Linux process finishes after detach and reports an average
+of 60. The test checks source preservation and temporary output cleanup.
+
+## Project references, workspaces and remote sources (M45)
+
+### Build and debug an npm workspace
+
+Open a member of a trusted npm workspace. The [launcher](../userspace/code/node-session.mjs)
+walks up from the active package and checks its relative path against
+the ancestor manifest's `workspaces` patterns. The nearest matching root
+defines the debugger's source scope. The entry package remains the
+working directory. Save edits across the workspace before Ctrl G.
+The compiler can be installed in the package, workspace or editor root.
+
+For a reference build, put a solution path in the entry package's
+`package.json`. This path is relative to that package and must resolve
+within the workspace. Use either `build` or the M44 `tsconfig` field.
+
+```json
+{
+  "srvrCode": {
+    "build": "../../tsconfig.json"
+  }
+}
+```
+
+Install workspace dependencies first. Configure each referenced package
+for composite emit, with package entry points resolving to its JavaScript
+output. See the [orders and pricing example](../tools/fixtures/node-workspace).
+Selecting Ctrl G on a TypeScript entry runs native `tsc --build` with
+inline source maps. TypeScript determines project order.
+[M46](#run-or-watch-a-workspace) reuses existing build outputs. **This mode writes to the configured build directories.**
+JavaScript, declarations and build metadata remain there after debugging.
+The standalone and single-project modes still clean up temporary files.
+
+Set F9 breakpoints in other packages before launch. Srvr Code registers
+script URLs with V8 before releasing the entry, including the generated
+locations of TypeScript breakpoints. This covers synchronous imports.
+Step over with Ctrl J, step out with Ctrl U and use Left or Right to
+move between stack frames. The editor opens the corresponding source tab.
+Plain JavaScript entries skip compilation and use normal Node resolution.
+
+### Open sources from a remote inspector
+
+Attach with Ctrl H as described in [M44](#attach-to-a-running-node-process).
+The editor requests JavaScript via `Debugger.getScriptSource` for scripts
+under the configured remote root. Identical local files use their existing
+tabs. Missing or different files open as read-only, in-memory documents
+when their frame is selected. While running, Ctrl O opens Remote Sources.
+Select a script with the arrows and press Enter, then F9 to set a breakpoint.
+F12 detaches and closes the remote tabs. The editor does not save remote
+text to disk or submit it to the language servers.
+
+The remote view displays the JavaScript running in Node. It skips
+`node_modules`, Node internals, non-file URLs and scripts outside
+`remoteRoot`. The limits are 2 MiB per script and 16 MiB of retained
+remote text per session. See [M46](#debug-mapped-remote-sources) for
+original sources and external maps.
+
+### Verification
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+For an existing seed, add `--from-workspace build/node-linux/m36/suite.ext2`
+to the flags. The [QEMU driver](../tools/node_code_server.py) runs
+`npm install --offline` in the guest for the local workspace. It verifies
+cross-package breakpoints and stepping, checks the two sets of build
+outputs and compares the staged sources after unmount. The report script
+exists only on Linux. The test opens it in Silver, checks save protection,
+steps through the calculation and verifies that the process finishes after
+detach. Captures are under `build/node-linux/silver-captures`.
+
+## Incremental builds, watch debugging and remote maps (M46)
+
+### Run or watch a workspace
+
+Use [the solution configuration](#build-and-debug-an-npm-workspace)
+and open the entry file. Ctrl G starts one debug run. Ctrl K (Debug →
+Watch or Stop Node) keeps the entry selected for restarts even when the
+active tab changes. F6 selects the next tab and Shift F6 the previous
+one. Use Ctrl R to continue from the entry pause. Esc hides output while
+the program runs. Save a change in an imported package with Ctrl S.
+After a short debounce the [launcher](../userspace/code/node-session.mjs)
+replaces its child, reconnects the inspector, restores breakpoints and
+pauses at entry again. Ctrl K or Ctrl G stops the session.
+
+The editor uses native directory watches across the workspace. It
+skips symlink traversal, hidden folders, dependencies, conventional
+output directories (`dist`, `build`, `coverage`) and known compiler
+outputs. It watches JS, TS, JSX, TSX and JSON files. Edits arriving
+during compilation schedule another pass. A failed compile leaves the
+watcher active so a later save can recover. Short-lived programs may
+exit between edits. A running child is terminated on restart, so keep
+state outside the process if it must survive reloads. Watch mode owns
+local children only.
+
+TypeScript's solution builder uses its own build metadata to decide
+which references to rebuild. The first debug build creates a complete
+output index named `.srvr-code-<solution filename>.outputs` beside the
+solution. It contains local paths and should stay out of version control.
+Subsequent runs merge the compiler's changed output list with the index.
+An absent or invalid index, or missing indexed output, triggers a full
+build. Clean the configured output directories and index together when
+changing build layouts. Standalone and single-project TypeScript launches
+still use temporary directories.
+
+### Debug mapped remote sources
+
+The [inspector client](../userspace/code/debug.mjs) reads inline base64
+JSON maps and supports external version 3 maps with embedded
+`sourcesContent`. To use a separate map server, supply an explicit
+`--remote-map-base` alongside the [attachment options](#attach-to-a-running-node-process)
+or set `mapBase` in `/vol/code/attach.json`. For example, a script at
+`/srv/shop/dist/report.js` with a relative `report.js.map` and the
+following settings uses `https://maps.example.test/shop/dist/report.js.map`.
+
+```json
+{
+  "endpoint": "ws://10.0.2.2:9229/REPLACE-WITH-SESSION-ID",
+  "remoteRoot": "/srv/shop",
+  "mapBase": "https://maps.example.test/shop/"
+}
+```
+
+Use a trusted server that mirrors the remote package layout. The
+debugger accepts package-relative sidecars and file paths under the
+configured root. It does not follow redirects or use a map server
+chosen by the remote script. There is no external request without a
+configured base. Source paths must resolve inside the remote root.
+The client limits maps to 2 MiB and 64 sources. Missing or unsupported
+maps fall back to generated JavaScript. Ctrl O lists read-only remote
+sources. Set F9 breakpoints and inspect stack frames in original source
+coordinates. F12 detaches and closes the remote tabs.
+
+### Verification
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`
+with Linux Node 24 and the M43 runtime. The optional M36 workspace seed
+also works. The [QEMU test](../tools/node_code_server.py) uses a disposable
+workspace. TypeScript emits two JS files initially, none on an unchanged
+run and only `price.js` after a rebate edit. The order total changes
+from 240 to 225. The running dispatch server restarts on port 3182 after
+a JavaScript shipping edit. HTTP requests return 200 with costs of 17
+before the edit and 23 afterwards. The harness checks both edits after
+unmount, validates the other source files and verifies build artifacts.
+The Linux report
+process runs transformed JavaScript. Silver retrieves its map from a
+dedicated loopback server and pauses at `remote.ts` lines 9 and 10
+with a count of 3 and total of 180. The process reports an average of
+60 after detach.
+
+## Conditional breakpoints, logpoints and evaluation (M47)
+
+Open a JavaScript or TypeScript source and move to an executable line.
+Use **Debug → Condition or Logpoint** (Ctrl T). Tab switches between
+the two modes. Enter applies the expression, Backspace deletes the last
+character, Ctrl U clears the input and Esc cancels. Ctrl T reopens the
+existing expression. F9 removes any point on the line or adds a regular
+breakpoint. Local points survive watch restarts and editor relaunches (M48).
+Remote-only points disappear on detach.
+
+| Gutter | Action at the line | Example in the pricing package |
+| --- | --- | --- |
+| Red | Pause every time | F9 on the gross calculation |
+| Gold | Pause when the expression is truthy | `quantity >= 10` |
+| Teal | Print the value and continue | `units * rate` |
+
+The [debugger](../userspace/code/debug.mjs) sends the condition to V8,
+including for imports registered before their first execution. Logpoints
+write a source label and the value to the target's console. Ctrl D opens
+local Node output while running or after exit. Attached applications
+write to their own console. Use trusted expressions only. Both kinds of
+point run JavaScript in the target and can have side effects. Avoid
+logpoints on processes whose stdout carries a machine-readable protocol.
+
+While paused, select a frame with Left or Right, then use **Debug →
+Evaluate Expression** (Ctrl E). Enter a JavaScript expression using the
+runtime names in that frame. The result appears at the top of Variables.
+Enter expands an object. A new evaluation replaces the previous result.
+Changing frames or resuming clears it. V8 gets a one-second evaluation
+timeout and a request to reject potential side effects. Calls or getters
+may therefore fail. Source maps translate locations only. TypeScript type
+syntax and renamed or optimized-away bindings are unavailable.
+
+### Verification
+
+Run the [M46 guest test](#incremental-builds-watch-debugging-and-remote-maps-m46)
+and `node --test tools/test_node_code*.mjs`. The guest enters expressions
+through Silver in the linked orders and pricing packages. Each function
+receives a sample and a real order. Both calls log values and only the
+second stops. The test evaluates the gross price and shipping weight,
+edits both packages under watch, and checks the restarted applications.
+It also evaluates a worker's nested order data and a mapped remote report.
+
+## Persistent breakpoints, watches and exception stops (M48)
+
+The Silver editor keeps debugger preferences on the workspace disk in
+`/vol/code/debug-state.json`. Use the same disk with `--workspace` and
+`--reopen --interactive` to keep them between QEMU sessions. A newly
+staged disk starts with no points or watches and exception stops off.
+The file contains expressions in plain text. Keep the disk trusted
+because conditions and logpoints run in the target when hit.
+
+- **F9** and **Ctrl T** save local breakpoints, conditions and logpoints
+  as workspace-relative files and line numbers. They are restored before
+  launching Node, including for referenced TypeScript packages. Recheck
+  line numbers after external edits. Missing files, symbolic links, paths
+  outside the open roots and remote-only sources are skipped.
+- **Ctrl Shift E** opens the watch prompt. **Ctrl E** also opens it when
+  running. When paused, Ctrl E starts a one-time evaluation and Tab
+  switches to Watch. Enter saves, Up and Down browse saved expressions,
+  Delete removes the selected watch and Esc cancels. The list holds up
+  to 16 expressions. Gold rows in Variables show watches for the current
+  frame. A watch outside its scope shows an error alongside the other
+  results. Changing frames, stepping or stopping again refreshes them
+  using the same V8 side-effect checks as Ctrl E.
+- **Ctrl X** cycles exception stops through `none`, `uncaught` and `all`.
+  The sidebar shows the mode. The inspector applies the filter to the
+  main thread and workers. The pause footer shows the exception or
+  promise rejection. Ctrl R continues execution, including normal catch
+  handling or process termination for an unhandled error.
+
+### Verification
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`
+and `node --test tools/test_node_code*.mjs`. The
+[Silver test](../tools/node_code_server.py) closes the editor and starts
+a second process on the same disk. It checks a restored logpoint,
+conditional stop, regular breakpoint, watch and exception setting.
+The TypeScript order crosses a credit limit and catches the error.
+The JavaScript shipping check exceeds its budget, pauses on the
+uncaught error and exits with status 1 after continuing. The harness
+also checks the saved settings after unmount.
+
+## Breakpoint management, hit counts and relocation (M49)
+
+Open **Debug → Manage Breakpoints** (Ctrl M) before launch, while
+running or at a pause. The list includes all open workspace roots
+and any remote-only points. It starts at the cursor's breakpoint
+when present. F9 still adds or removes a point in the editor.
+
+| Key in the manager | Action |
+| --- | --- |
+| Up / Down | Select a breakpoint, condition or logpoint |
+| Enter | Open its file and go to its line |
+| Space | Disable or re-enable the point |
+| Delete | Remove the point |
+| H, number, Enter | Start stopping on the specified matching hit |
+| R | Reset the selected hit count |
+| Esc or Ctrl M | Close the manager |
+
+For example, set a breakpoint on the shipping calculation, press Ctrl M
+and type H, 2, Enter. Continue past the sample shipment. The editor
+stops on the second qualifying shipment and every subsequent one.
+Set the threshold to 1 to stop on every match. The inspector checks
+the source condition first. Logpoints print without pausing and
+count visits separately (M50). Counts combine main and worker hits in one debug
+run. A new launch, watch restart or point replacement starts a fresh
+count. Disabled state and thresholds survive relaunch. Counts do not.
+
+Srvr Code moves markers during editing, including undo and redo.
+Splitting a line before its first token moves the marker with the
+statement. Deleting a complete marked line removes its point. If
+two marked lines merge, the earlier point takes precedence. Saved
+coordinates change when you save the file. Restart the target to use
+the changed code, or use Ctrl K for automatic rebuild and restart.
+Recheck positions after edits made outside Srvr Code.
+
+### Verification
+
+Run `node --test tools/test_node_code*.mjs` and
+`make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+The [Silver workflow](../tools/node_code_server.py) manages TypeScript
+points across a relaunch, stops on the second JavaScript shipment and
+inserts a blank line above both packages' computations. The test checks
+the new logpoint and pause locations in the restarted targets and the
+saved lines and threshold on the unmounted workspace disk.
+
+## External edits and logpoint counts (M50)
+
+Srvr Code uses [native directory notifications](../userspace/code/external.mjs)
+for local tabs and files with saved breakpoints. Changes from an editor,
+formatter or generator can arrive as writes or as atomic replacements.
+After a short debounce, clean tabs reload, clear their old undo history
+and notify the language servers. An unchanged disk image, including a
+notification from Ctrl S, leaves the document alone.
+
+An exclamation mark on a tab indicates a conflict or unavailable file.
+The editor keeps unsaved edits and refuses to overwrite a conflicting
+disk version. Use [Ctrl N to merge](#side-by-side-comparison-and-three-way-merge-m51)
+or copy any work you want to keep before choosing **Ctrl
+Shift R** twice to discard the buffer and reload. For a missing file,
+restore it on disk and retry with Ctrl Shift R. If a watch restart was
+skipped because the workspace had unsaved changes, resolve them and
+stop and restart watch debugging with Ctrl K.
+
+The debugger records fingerprints of marked lines and their neighbors
+in the workspace settings. It looks for the statement after an external
+edit, including when reopening the workspace. Neighboring lines help
+identify repeated statements and edits to the statement itself. Review
+disabled points in Ctrl M after ambiguous changes. A point may disappear
+if two map to the same line. Existing processes still execute the code
+they loaded. Ctrl K restarts with the new locations automatically.
+
+**Ctrl M** shows the number of visits to each logpoint alongside
+breakpoint counts. **R** resets the selected counter. The inspector
+installs a randomly named runtime binding in targets with logpoints.
+Each visit reports a point identifier independently of console output,
+including when evaluating the expression throws. Counts combine workers
+and the main thread, reset at launch and stay out of saved settings.
+Logpoints remain non-stopping and have no first-stop threshold.
+
+### Verification
+
+Run `node --test tools/test_node_code*.mjs` and
+`make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+The [guest terminal helper](../tools/fixtures/node-debug/change.cjs)
+atomically replaces TypeScript pricing code and rewrites JavaScript
+shipping code in place. The [Silver workflow](../tools/node_code_server.py)
+checks both logpoint counts, relocated stops, order totals, HTTP
+responses, a conflicting unsaved edit and the final disk contents.
+
+## Side-by-side comparison and three-way merge (M51)
+
+Press **Ctrl N** in a local tab to compare your editor buffer on the
+left with the current disk file on the right. An exclamation mark on a
+dirty tab means the file also changed outside the editor. Press **B** to
+swap the left pane between your edits and the last saved version, which
+is the common base. Line numbers belong to each pane. Arrows scroll
+both panes together. Page Up, Page Down, Home and End move vertically.
+
+The [merge engine](../userspace/code/merge.mjs) combines independent
+line edits and takes identical edits once. It highlights overlapping
+changes that need a decision. Use Tab to cycle through those conflicts.
+Choose an action for the selected block, then press Tab to review the
+next one. You can revise a decision before applying.
+
+| Key | Keep |
+| --- | --- |
+| 1 | Your local block |
+| 2 | The disk block |
+| 3 | Both blocks in local then disk order |
+| 4 | The original block from the saved base |
+
+**Esc** cancels review. **Enter** requires a decision on every conflict
+and checks that the disk snapshot is still current. It applies the result
+to the buffer as one undoable change. Review or edit it, then **Ctrl S**
+to save. An ordinary comparison with no incoming edits closes without
+changing the buffer. If the file changes again, reopen Ctrl N to review
+the new version. Ctrl Shift R still discards local edits after confirmation.
+
+Breakpoint relocation also uses the alignment between the old and new
+versions and fingerprints of nearby lines. A unique named declaration
+can retain a point when both its initializer and neighboring lines
+change. Old three-line anchors remain readable. Inspect ambiguous moves
+in Ctrl M. This is line-based comparison. It does not understand semantic
+conflicts or Git index stages. Large rewrites without common lines may
+appear as one block to bound memory use.
+
+### Verification
+
+Run `node --test tools/test_node_code*.mjs` and
+`make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+The [Silver test](../tools/node_code_server.py) compares local edits
+with a guest terminal writer, combines independent TypeScript changes,
+checks that an unresolved JavaScript conflict blocks application, then
+selects the disk calculation while retaining another local change. It
+undoes and redoes the merge, saves, and checks the restarted applications,
+relocated breakpoints and logpoints, and the unmounted workspace contents.
+
+## Git staging, commits and merge resolution (M52)
+
+Open a file in a trusted local repository and press **Ctrl Shift G**.
+Srvr Code finds the nearest repository under the workspace and runs the
+bundled SrvrOS Git 2.56.1 client. For a new project use
+`/vol/code/git init` from its directory in the terminal. Set the repository's
+`user.name` and `user.email` with `/vol/code/git config` before committing.
+
+| Key | Source Control |
+| --- | --- |
+| Up, Down, R | Select a path or refresh branch, index and working tree |
+| Enter | Open the file or review its unmerged index stages |
+| D, I | Compare index to disk or HEAD to index. Esc returns to the list |
+| S, U | Stage a saved file or unstage it while preserving the working copy |
+| C, Enter | Type a one-line message and commit the entire index |
+| Esc | Cancel the message or close Source Control |
+
+During a merge, Enter reads Git stages 1, 2 and 3 (base, ours and theirs).
+B toggles the base view. Use Tab to visit each overlap and 1, 2, 3 or 4 to
+keep ours, theirs, both or the base. Enter applies the combined result to
+the buffer after checking the index stages and disk again. Ctrl S saves.
+Return to Source Control and stage the resolution explicitly. Git writes
+the merge parents when you commit. Changing staged content while typing a
+message requires a fresh review.
+
+M52 works at file granularity. Renames appear as deletion and addition.
+Review supports regular UTF-8 text with both sides present, including add/add,
+within the 2 MiB editor and command output limits. Resolve delete/modify,
+binary and custom merge cases separately. Use a standard repository with a
+`.git` directory. Panel commits disable hooks and signing. See M53–M58 for remotes,
+branch operations and additional history controls.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --git"` on Linux with
+Git installed. Optionally add `--from-workspace PATH` for a private copy of
+a fresh M34/M36 disk. For manual use add `--interactive --workspace NEW.ext2`
+and use `--reopen` in place of `--from-workspace PATH` on subsequent launches.
+The automated suite creates a divergent two-branch npm workspace with
+Linux Git, resolves it in Silver and commits a separate JavaScript edit.
+It checks the TypeScript order total and JavaScript HTTP response in the
+guest, then extracts the repository for Linux Git fsck, history, tree and
+index checks. Captures are under `build/node-linux/silver-captures/git-*.png`.
+
+## Git branches, remotes and partial staging (M53)
+
+Open Source Control with **Ctrl Shift G** in a trusted workspace.
+
+| Key | Action |
+| --- | --- |
+| B | List local branches. The current branch has an asterisk |
+| N in branches | Type a name and press Enter to create and switch |
+| Up, Down, Enter in branches | Choose and switch to a local branch |
+| M in branches | Fast-forward the current branch to the selected local branch |
+| Delete in branches | Confirm deletion of a merged branch with Enter |
+| H or J | Review working hunks to stage or reverse staged hunks to unstage |
+| Up, Down in hunks | Choose a hunk. Page Up/Down and Left/Right scroll within it |
+| Enter in hunks | Apply only the selected change to the index. The working file stays intact |
+| F, L, P | Review fetch, fast-forward pull or push for the current branch on origin |
+| Esc | Back out without applying the operation |
+
+The hunk view shows the patch to apply, including reversed additions and
+deletions for J. Only modified regular text files with unchanged mode and
+a diff within the 2 MiB command limit qualify. A fresh diff must match the
+preview. Use S or U for whole files, including additions and deletions.
+Save or reconcile open edits before switching branches, merging or pulling.
+
+Configure the remote in the project terminal with
+`/vol/code/git config remote.origin.url https://host/path.git`. Review the
+URL, branch and local commit before pressing Enter. The panel rechecks all
+three and uses the SrvrPorts native Smart HTTPS client. It supports anonymous
+HTTPS access and the same branch name on both sides. Push requires an existing
+remote branch with a compatible history and a server allowing writes.
+M58 adds optional authentication and branch publication. The panel never
+forces updates or retries pushes.
+Interactive disks use the pinned Node public roots in `/vol/code/git-ca.pem`.
+For a private CA, install the appropriate trusted PEM bundle there.
+
+Run the expanded M52 command with `--git`. The automatic test uses OpenSSL,
+a temporary CA and a loopback-only Linux Git HTTP backend. It creates a topic
+branch, reverses a staged hunk, commits two edits to shipping.js independently,
+switches, fast-forwards and removes the merged branch. After a push the server
+changes the shipping rate. Silver fetches and pulls, then runs the TypeScript
+order and JavaScript HTTP applications. Linux checks both object stores, refs,
+the exact intermediate blobs and the final working tree. No external repository
+is involved. Interactive runs leave origin configuration to the user.
+
+## Divergent branch merges and abort (M54)
+
+From **Ctrl Shift G**, press **B**, select another local branch and press
+**G**. Check the current and incoming commits and confirm with Enter.
+This requests a two-parent merge with `--no-ff --no-commit`. Use **M**
+instead for a fast-forward. A clean merge pauses for index review and a
+commit message. An already integrated branch needs no commit. If conflicts
+occur, Source Control selects the first unmerged path. Use Enter for the
+M52 conflict editor, save and stage the resolution, then commit with **C**.
+
+During a merge, press **A** in Source Control to review an abort. Esc cancels.
+Enter runs `git merge --abort`, which can discard resolutions and other
+changes staged since the merge began. Save or reconcile affected buffers
+first. Srvr Code checks the current branch, both commit IDs and index entries
+again before acting. Starting a merge requires an index matching HEAD. Git can
+refuse a merge if local edits overlap incoming changes.
+
+The editor builds the pinned Git client with the additional upstream stash
+builtin. Git invokes it internally to preserve local edits during merge
+strategy selection. The editor puts its own client directory first on the
+Git child process search path. No SrvrPorts pin change is required.
+
+The automated `--git` suite now starts with divergent branches on disk.
+Silver creates the TypeScript conflict, aborts, checks the unrelated
+JavaScript edit remains, repeats the merge and resolves it before continuing
+the M53 workflow. Host tests also cover clean merges, moving branch tips and
+a changed index during abort confirmation.
+
+## Stashes, commit history and file history (M55)
+
+From **Ctrl Shift G** press **T** for stashes, **V** for commits reachable
+from HEAD or **Y** for the active editor file's history. Up and Down select
+an entry. Page Up and Page Down browse 50 entries at a time. Enter opens a
+read-only patch. Scroll with the arrows or page keys, use Home and End to
+jump and Esc to return. No checkout is needed. Commit lists keep the tip
+from when the list opened. Reopen to refresh. File history uses Git's
+single-file rename detection and shows the paths from that revision.
+Merge patches compare against the first parent.
+
+In the stash list, use **N** to save tracked edits with an optional message,
+**A** to apply and keep a stash, **P** to pop or **Delete** to drop. Enter
+confirms and Esc cancels. Save editor buffers first. New untracked files
+stay on disk. Applying or popping requests restoration of the saved index
+so partially staged changes can be recovered. Git can refuse if the index
+cannot be restored. If a pop conflicts, Git retains the stash. Resolve the
+unmerged files in Source Control before continuing. Drop permanently removes
+the selected stash from the list. Srvr Code checks its object ID before acting.
+
+History and patches share the 2 MiB UTF-8 command output limit. Deep file
+history walks from the pinned tip to follow renames. The Silver `--git`
+test previews a TypeScript revision and a named stash, applies and drops it,
+then saves and pops a partially staged JavaScript edit. It verifies separate
+commits for both hunks and an empty stash list after the application checks.
+
+## Branch graph and commit editing (M56)
+
+Press **Ctrl Shift G**, then **G** for the graph of local and remote-tracking
+branches. The graph shows up to 200 commits in topological order, draws up to
+ten lanes and labels branch tips and HEAD. Up and Down select a commit.
+Enter opens its read-only patch. Esc returns to the previous view.
+
+| Key in graph | Operation |
+| --- | --- |
+| C | Cherry-pick a non-merge commit onto the current branch |
+| R | Revert a non-merge commit with a new commit |
+| A | Amend HEAD with the current index. Leave the message blank to keep it |
+| I | Plan an interactive rebase onto the selected commit |
+
+Confirm with Enter. Git preserves unstaged edits during amend. Save editor
+buffers first. Cherry-pick, revert and rebase require clean tracked files.
+Srvr Code rechecks HEAD, branch and staged entries before applying the review.
+Amending or rebasing rewrites history. Use a private branch for these actions.
+
+## Interactive rebase and conflict recovery (M57)
+
+Select the target in the graph and press **I**. To rewrite recent history
+on the same branch, select the parent of the oldest commit to change.
+The plan starts at the merge base and lists commits oldest first. It supports
+one to 50 linear commits. Choose a shorter range if it spans a merge.
+
+- Up and Down select a row. K and J move it earlier or later.
+- P picks, S squashes into the previous retained commit and D drops.
+  The first retained commit must be a pick. Squashes combine messages.
+- Enter reviews the plan and Enter again runs the native interactive rebase.
+  Esc backs out. The compiled sequence editor supplies only the reviewed
+  action names and full commit IDs to Git.
+
+When a replay stops, open each conflicted path, review the Git stages,
+save and stage the resolution. During rebase, ours is the destination
+with already replayed changes and theirs is the commit being replayed.
+In Source Control press **X** to continue, **Z** to skip the current commit
+or **A** to abort. Confirm the action with Enter. Skip and abort can discard
+conflict resolutions. Git keeps operation state in the repository.
+
+## Authenticated HTTPS and branch publication (M58)
+
+**K** in Source Control confirms or disables use of the mounted credential
+for the displayed HTTPS origin. Closing Source Control also disables it.
+**O** publishes the current branch under the same name. Publication sends
+the reachable history and requires a missing remote branch. The server
+must accept creation with a zero old object ID. An existing branch is
+refused, including a concurrent creation. Use **P** for a subsequent
+fast-forward push. The client updates the remote-tracking ref. The transport
+uses SHA-1 repositories and retains the native 16 MiB push request limit.
+There is no force push, automatic retry or automatic upstream configuration.
+
+Use a trusted guest and workspace. For an interactive Linux launch add
+`--git-credential PATH` to `--silver --git --interactive --workspace PATH`
+using separate paths for the credential and disk. The private host file
+uses the [Git HTTPS record](git-https.md) with the exact origin URL,
+username and token on separate newline-terminated lines. Keep it outside
+the project. Supply only its path to the launcher. The launcher mounts a
+read-only memory-backed volume at `/auth` for the VM lifetime. Other guest
+processes can read that mount. The panel toggle controls Git's use of the
+record and does not unmount it. The native client checks the exact URL
+before authenticating. No token is stored in project configuration.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --git"` with the updated
+kernel. The app, project and optional credential use three VirtIO disks.
+The suite uses a private loopback Git server, a disposable CA and a generated
+credential. It squashes two shipping commits on release, resolves a conflicting
+cherry-pick, reverts and amends, then publishes release. Linux Git verifies
+the remote trees and parent chains. The order and dispatch applications run
+on main after returning from release. Screenshots are in
+`build/node-linux/silver-captures/git-*.png`.
+
+## Editing paused programs in Srvr Code (M59)
+
+Launch a Node entry with Ctrl G. At a pause, the following controls act on
+the selected thread and frame.
+
+- Up and Down select variables. Press V on a marked local, closure or catch
+  binding, enter a JSON value and press Enter. Quote strings. The editor
+  also accepts `undefined`, `NaN`, `Infinity`, `-Infinity`, `-0` and decimal
+  BigInt literals. Esc cancels. V8 writes the binding in the paused program
+  and the editor reads it back and refreshes watches. This can change
+  application behavior beyond the pause. It leaves source files alone.
+  Watch expressions and block and module bindings are read-only. See M60 for property edits.
+  The inspector can reject optimized or unavailable bindings.
+- S opens the project stack. Tab includes runtime frames. Select a mapped
+  frame and press Enter to open its source and load its variables. Unmapped
+  frames show their script locations for context. Left and Right scroll
+  long paths in the list. Outside the list they switch project frames.
+- Ctrl X cycles exception stops through none, uncaught and all. At an
+  exception or promise rejection, X opens the message, caught status when
+  available, own data properties and project and runtime locations. The
+  inspector skips accessors. Use arrows, Page Up/Down and Home/End to
+  navigate either view. Esc returns to the pause.
+
+Ctrl M opens breakpoint management. F switches between the current file
+and all files. I edits the selected condition or logpoint. D and E disable
+and enable the listed points, T resets their hit counts and C followed by
+Enter clears them. Esc cancels. These operations include worker bindings.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --debug-edit"` for the
+focused QEMU test. Use `--node-debug --interactive --workspace <new-disk>`
+instead of `--debug-edit` for a manual session. The automated test runs the
+orders and pricing npm workspaces, changes a TypeScript argument, inspects
+a caught credit limit error, then replaces the JavaScript shipping items
+and checks the HTTP response. After shutdown it compares the fixture files
+and checks the saved breakpoint and exception settings.
+
+## Nested objects and expression edits (M60)
+
+While paused, select an object or array with Up and Down. Enter or click
+to expand it, then repeat on a child. Closing a branch hides all its
+descendants. The viewer shows up to 40 own data fields per expansion
+and eight levels per path, including cyclic objects. Accessors and
+functions are omitted from the property list. Proxies cannot be expanded.
+
+Select a writable field marked `field V` and press V. The prompt starts in
+literal mode. Tab switches between literal and expression input for both
+fields and bindings. Enter applies the edit. Esc cancels. Expressions run
+in the selected JavaScript frame with V8 side-effect checks and a one-second
+timeout. Use runtime names even in mapped TypeScript. Passing an existing
+object by expression preserves its identity, so changes can affect other
+references to it. A watch or evaluation may create a temporary object whose
+changes disappear on reevaluation.
+
+The debugger checks the own property descriptor before writing, refreshes
+variables and watches, and reopens the edited path if available. Symbol keys
+and read-only properties cannot be edited. No new keys are created.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --debug-objects"`.
+The test changes the TypeScript pricing argument with `units + 3` and
+checks an order total of 300. In the JavaScript shipping service it opens
+`items`, then index 0, and sets `kg` first to 3 and then to `items[1].kg * 2`. The expected
+weights are 8 and 4, so the HTTP response must report a cost of 29.
+The test also checks the original sources after the guest exits.
+
+## Interactive debug console (M61)
+
+At a mapped pause, press C to open the console in the selected thread
+and frame. Enter evaluates a single JavaScript expression with V8's
+side-effect check and a one-second timeout. Each result or error includes
+the source file and line. Use runtime names in compiled TypeScript.
+Use V in the variable view for explicit changes to the program.
+
+- Tab completes displayed scope names or own data fields on paths such
+  as `items[0].k`. Tab and Shift Tab cycle through up to 100 matches.
+  Completion walks up to eight identifiers and numeric indexes. It does
+  not evaluate the input, call getters or search prototypes.
+- Up and Down recall expressions and restore the draft at the end of the
+  list. Enter runs a recalled expression against the current frame.
+  Left, Right, Home, End, Backspace and Delete edit the input. Ctrl U
+  clears the input. The input limit is 512 characters.
+- Page Up and Page Down scroll results. Ctrl L clears the output while
+  preserving recall. Esc closes the console and returns to the debugger.
+  History and output keep up to 100 entries each in memory per thread.
+  They survive stepping and frame changes and clear on disconnect.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --debug-console"`.
+The test completes `units * rate` in the TypeScript pricing package,
+displays a reference error, then recalls the calculation after changing
+the argument and stepping. The result changes from 300 to 375. The
+JavaScript service test completes `items[0].kg`, recalls it after a
+property edit and checks both the updated weight and the HTTP response.
+
+## Runtime compatibility audit (M62)
+
+The [M62 report](node-audit.md) records the matched runtime, upstream
+test sample, guest measurements, application checks and remaining SDK,
+kernel and package workarounds. The [roadmap](node-roadmap.md) tracks
+longer-term qualification goals.
+
+The [M62.1 follow-up](node-scheduling.md) covers scheduling, CPU and load
+accounting, simultaneous TCP listeners and the upstream replay.
+The [M62.2 platform audit](node-platform.md) expands the sample to 104
+upstream files and covers symlink timestamps and IPv4 bind semantics.
+
+The [M62.3 audit](node-ipv6.md) adds six IPv6 cases, a private Ethernet
+peer and a launcher that runs Node as UID and GID 1001.
+
+The [M62.4 network audit](node-routing.md) covers router advertisements,
+AAAA resolution, UDP multicast and non-root client and server sockets.
+
+The [M62.5 audit](node-multicast.md) covers router solicitation,
+duplicate address detection, IGMP and MLD reports and source filtering.
+
+The [M62.6 audit](node-interfaces.md) covers dual-interface IPv6,
+scoped multicast sockets and opt-in forwarding between QEMU links.
+
+The [M62.7 audit](node-mroute.md) covers two IPv4 links, per-interface
+DNS and multicast forwarding based on IGMP and MLD reports.
+
+The [M62.8 audit](node-routing-control.md) covers DHCP on both links,
+prefix and metric selection, PIM-SSM and IGMP/MLD querier election.
+
+The [M62.9 audit](node-sparse-routing.md) covers DHCPv6, runtime route
+changes and static-RP PIM sparse mode for IPv4 and IPv6.
+
+The [M62.10 audit](node-discovery.md) covers DHCPv6 prefix delegation,
+PIM bootstrap and shared HTTP listeners in non-root Node clusters.
+
+The [M62.11 audit](node-subnets.md) adds multiple delegated /64s, PIM
+address lists, PruneEcho and unprivileged process and shell tests.
+
+The [M62.12 audit](node-jobs.md) covers pipe and descriptor allocation,
+detached Node children, process group waits and interactive shell job control.
+
+The [M62.13 audit](node-terminal.md) covers regular-file allocation,
+continued waits, background terminal I/O and Node file handles.
 
 ## Historical runtime notes
 

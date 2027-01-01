@@ -72,6 +72,7 @@ static void restored_dispatch(void) {
 static void setup(void) {
     memset(&caller,0,sizeof(caller));memset(file_contents,0,sizeof(file_contents));
     memset(write_files,0,sizeof(write_files));memset(read_files,0,sizeof(read_files));
+    first_write=first_read=first_content=0;
     caller.allocated=caller.active=true;caller.image_generation=1;caller.pid=1;
     caller.files[3]=(struct process_file){.used=true,.type=PROCESS_FILE_VFS_WRITE,.handle=1};
     uint8_t *data=malloc(4);assert(data);memcpy(data,"ABCD",4);
@@ -100,6 +101,8 @@ int main(void) {
      * must still see refs1; queued allocation may reuse this exact slot only
      * after old data was freed and every old field was cleared. */
     memset(caller.files,0,sizeof(caller.files));memset(write_files,0,sizeof(write_files));
+    caller.lowest_free=0;
+    first_write=first_read=first_content=0;
     reuse_freed_expected=freed+1;dispatch_reuse=true;
     assert(content_release(&file_contents[0])==0 && irq_flags==0x200 && reuse_turns==1 &&
         freed==reuse_freed_expected && file_contents[0].refs==1 && file_contents[0].data==reused_data &&
@@ -116,3 +119,7 @@ int main(void) {
 }
 
 #include "test_process_file_pages.inc"
+
+void pmm_free_frame_range(uint64_t start,uint64_t count) {
+    (void)start;(void)count;assert(0);
+}

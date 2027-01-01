@@ -315,8 +315,9 @@ milestone by itself; the later combined gate is recorded in the supported profil
 `abort()` now raises SIGABRT, including when the signal was ignored or a handler
 returns; wait status identifies signal termination. Explicit SIGSEGV/SIGPROF
 signals have catchable dispositions, but this does not add hardware exception
-recovery or a profiling timer. Unsupported stop/continue requests fail instead
-of accidentally terminating the target. Stop/resume job control remains open.
+recovery or a profiling timer. The [job control tests](node-terminal.md) cover SIGSTOP,
+SIGTSTP, SIGCONT, SIGTTIN, SIGTTOU, SIGQUIT and waits using WUNTRACED
+and WCONTINUED.
 Thread-specific storage supports 128 keys, with exhaustion and repeated-use tests.
 The `_POSIX_*` minimum constants no longer alias local limits. Filesystem/process
 paths now use a shared 1,024-byte capacity (including NUL), and components and
@@ -338,10 +339,9 @@ negative statuses wrap to eight bits and invalid numeric operands fail.
 Resource limit changes are process-wide, including all workers. The current
 root-only profile may raise a previously lowered hard file-size limit. Unsupported
 finite policies return `EOPNOTSUPP` instead of changing an unenforced libc array.
-Priority queries validate process identity and report the supported zero priority;
-nonzero changes and group/user priority operations are explicitly unsupported.
-The `nice` utility and libuv adapter propagate those errors instead of claiming
-an adjustment happened. This is a restricted scheduler, not a nice-aware one.
+The [current process priority profile](posix-supported-profile.md#process-priorities-and-cpu-accounting)
+supports inherited process nice values and bounded time slices. Group and
+user priority operations remain unsupported.
 
 `sigaction` refuses unsupported delivery flags rather than accepting them as
 working. Pending thread signals are private to their target; process-directed
@@ -389,7 +389,7 @@ silent semantic substitutions are a different problem.
 | Threads and synchronization | `posix_pthread.c`: real thread creation/join, atomics/futex mutexes, conditions, once, rwlocks, key storage | Bounded slots; shared errno, thread-directed signal gap and compatibility placeholders below; not all pthread semantics implemented |
 | Signals | `posix_signal.c`, kernel pending signals and **per-thread masks** | Handler dispatch occurs at libc checkpoints; accepted flags exceed implemented delivery semantics; no general asynchronous userspace signal frame |
 | Poll/readiness | `posix_poll.c`, kernel poll and wait queues | Real readiness; select, interruption and descriptor namespace gaps below; no `pselect`/`ppoll` implementation found |
-| Network / local sockets | `posix_socket.c`: IPv4 TCP/UDP, AF_UNIX stream/socketpair and bounded FD passing | No IPv6; pseudo-descriptor table and partial options/ancillary semantics; not a complete BSD socket implementation |
+| Network / local sockets | `posix_socket.c`: [two-link IPv4 and DNS](node-mroute.md), [IPv6](node-interfaces.md) and [UDP source filtering](node-multicast.md), AF_UNIX stream/socketpair and bounded FD passing | One primary IPv6 address and default router per link. [Delegated LANs](node-subnets.md) support up to eight /64s. [DHCPv4](node-routing-control.md), [DHCPv6 and live routes](node-sparse-routing.md) support distinct subnets. [Delegation and PIM bootstrap](node-discovery.md) use two Ethernet links. Pseudo-descriptor table and partial options/ancillary semantics; not a complete BSD socket implementation |
 | Memory mapping | `posix_mman.c`: private anonymous and file snapshots, [shared regular files](posix-supported-profile.md#shared-regular-file-mappings), protection, unmap and sync | Map existing ranges and add views after growth. Eligible exFAT shared views use demand paging. No anonymous shared views |
 | Clocks and sleeping | `posix_time.c`: realtime and monotonic clock queries, tick-based sleeps | CPU-time accounting substituted with uptime in some APIs; interrupted-sleep remainder missing; absolute clock_nanosleep rejected |
 | Identity and resource controls | Root-only passwd/group/UID/GID adapters; `posix_resource.c` | No multi-user protection model; reported limits/accounting partly library placeholders |

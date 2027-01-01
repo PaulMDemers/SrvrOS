@@ -1,0 +1,24 @@
+run: entering pid=8 /fat/bin/job-probe entry=0x0000000000500000 stack=0x0000000000ffffb0
+srvsh ready. Type 'help' or 'help -l'.
+ready> job-probe ttyworker
+worker foreground
+^Z
+[stopped] pid 10
+ready> jobs -l
+[1] stopped group 10 job-probe ttyworker
+  pid 10
+PID STATE      NAME
+1   background /init
+3   background /svscan
+9   background /fat/bin/sh
+10   stopped /fat/bin/job-probe
+ready> fg %1
+[fg] pid 10 job-probe ttyworker
+^C
+[done] pid 10 status 130
+ready>
+AUDIT {"ctrl_z":true,"foreground":true,"ctrl_c":true}
+
+process: exited status=0
+run: pid=8 exited status=0
+srv>

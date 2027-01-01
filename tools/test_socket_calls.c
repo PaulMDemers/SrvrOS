@@ -434,8 +434,18 @@ int main(int argc,char **argv) {
         dns_mode = "dns-error";
         struct addrinfo hints = {.ai_family = AF_INET6, .ai_flags = AI_NUMERICHOST};
         struct addrinfo *info = &hints;
-        assert(getaddrinfo("outer.test", NULL, &hints, &info) == EAI_FAMILY && !info);
-        assert(getaddrinfo("192.0.2.1", NULL, &hints, &info) == EAI_FAMILY && !info);
+        assert(getaddrinfo("outer.test", NULL, &hints, &info) == EAI_NONAME && !info);
+        assert(getaddrinfo("192.0.2.1", NULL, &hints, &info) == EAI_NONAME && !info);
+        struct in6_addr v6;
+        char text[INET6_ADDRSTRLEN];
+        const char *valid[]={"::","::1","fe80::abcd","::ffff:192.0.2.3","2001:db8:3::1","1:2:3:4:5:6:7:8"};
+        for(unsigned i=0;i<sizeof(valid)/sizeof(valid[0]);i++) {
+            assert(inet_pton(AF_INET6,valid[i],&v6)==1);
+            assert(inet_ntop(AF_INET6,&v6,text,sizeof(text)) && !strcmp(valid[i],text));
+            assert(!inet_ntop(AF_INET6,&v6,text,2) && errno==ENOSPC);
+        }
+        const char *bad[]={"","1:","::1::","1:2:3:4:5:6:7:8::","12345::","1:2:3",":::","::ffff:300.0.0.1"};
+        for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++) assert(!inet_pton(AF_INET6,bad[i],&v6));
         hints.ai_family = AF_INET;
         assert(getaddrinfo("outer.test", NULL, &hints, &info) == EAI_NONAME && !info);
         assert(getaddrinfo("", NULL, &hints, &info) == EAI_NONAME && !info);
@@ -448,7 +458,11 @@ int main(int argc,char **argv) {
         assert(getaddrinfo("localhost", NULL, &hints, &info) == EAI_NONAME && !info);
         hints.ai_flags = 0;
         hints.ai_family = AF_INET6;
-        assert(getaddrinfo("localhost", NULL, &hints, &info) == EAI_FAMILY && !info);
+        assert(!getaddrinfo("localhost", "8080", &hints, &info) && info);
+        struct sockaddr_in6 *addr6=(struct sockaddr_in6 *)info->ai_addr;
+        assert(addr6->sin6_family==AF_INET6 && IN6_IS_ADDR_LOOPBACK(&addr6->sin6_addr));
+        assert(ntohs(addr6->sin6_port)==8080);
+        freeaddrinfo(info);
         hints.ai_family = AF_UNSPEC;
         assert(getaddrinfo("LocalHost.", "80", &hints, &info) == 0 && info);
         addr = (struct sockaddr_in *)info->ai_addr;

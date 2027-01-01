@@ -1,0 +1,9 @@
+Running /fat/bin/node /fat/bin/wire.cjs
+run: entering pid=3 /fat/bin/node entry=0x0000000005ed9f18 stack=0x000000000fffefb0
+wire ready
+wire passed
+
+process: exited status=0
+run: pid=3 exited status=0
+qemu-system-x86_64: terminating on signal 15 from pid 151872 (python3)
+IPv6 HTTP loopback, Ethernet ICMPv6, NDP and UDP passed

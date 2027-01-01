@@ -6,7 +6,6 @@ uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t floor,enum pmm_fr
     (void)count;(void)floor;(void)tag;
     abort();
 }
-void *pmm_phys_to_virt(uint64_t physical) { (void)physical;abort(); }
 void console_printf(const char *fmt,...) { (void)fmt;abort(); }
 
 static bool teardown_running, teardown_irq=true, teardown_safe, teardown_foreign;

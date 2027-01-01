@@ -38,6 +38,7 @@ static unsigned char creator_token,child_token;
 static struct process *creator(void) { return (struct process *)&creator_token; }
 static struct process *child(void) { return (struct process *)&child_token; }
 uint64_t timer_ticks(void) { return ticks; }
+uint64_t timer_monotonic_us(void) { return ticks*10000; }
 void scheduler_wake_all(struct scheduler_wait_queue *q) {
     if(q==&read_wait_queue) {
         if(observe_rx) assert(!irq_flags); /* A newly ready reader cannot preempt here. */
@@ -64,8 +65,10 @@ bool net_device_send(const uint8_t *frame,uint16_t length) {
     return !fail_send;
 }
 static void reset(void) {
+    local_ip=read_be32(local_ip_bytes); /* Match net_init_mode before checking wire checksums. */
     for(unsigned i=0;i<TCP_MAX_CONNECTIONS;i++) if(tcp_connections[i].state) close_connection(&tcp_connections[i]);
     memset(tcp_connections,0,sizeof(tcp_connections));memset(listeners,0,sizeof(listeners));
+    memset(listener_by_port,0,sizeof(listener_by_port));
     memset(pending_requests,0,sizeof(pending_requests));memset(udp_sockets,0,sizeof(udp_sockets));
     static const uint8_t mac[6]={2,0,0,0,0,1};local_mac=mac;
     initialized=worker_started=true;caller=creator();ticks=100;
@@ -783,13 +786,302 @@ static void ephemeral_listeners(void) {
     assert(!net_close(first) && !net_close(second));
     next_client_port = port;
     assert(allocate_tcp_port() == port);
+    uint64_t handles[NET_LISTENERS];
+    for(unsigned i=0;i<NET_LISTENERS;i++) {
+        handles[i]=net_listen(0);
+        assert((int64_t)handles[i]>0 && !net_sockname(handles[i],&ip,&port));
+        assert(find_listener_for_port(port)==find_listener(handles[i]));
+    }
+    assert(net_listen(0)==SRV_ERR_NFILE);
+    assert(!net_close(handles[NET_LISTENERS-1]) && !find_listener_for_port(port));
+    assert(net_listen(port)>0 && !find_listener(handles[NET_LISTENERS-1]));
+}
+
+static void ipv6_ethernet(void) {
+    reset();
+    uint8_t peer[16]={0xfe,0x80,[15]=2},frame[128]={0};
+    interfaces[0].ip6_link[0]=0xfe;interfaces[0].ip6_link[1]=0x80;interfaces[0].ip6_link[15]=1;
+    uint8_t *ip=frame+14,*msg=ip+40;
+    memcpy(frame,local_mac,6);frame[6]=2;frame[11]=2;write_be16(frame+12,0x86dd);
+    ip6_header(ip,peer,interfaces[0].ip6_link,58,8,64);
+    msg[0]=128;write_be16(msg+2,ip6_sum(ip,58,msg,8));
+    ip6_receive(interfaces,frame,62,false);
+    assert(frames==1 && last_length==62 && last_frame[54]==129);
+    assert(ip6_equal(last_frame+38,peer) && ip6_sum(last_frame+14,58,last_frame+54,8)==0);
+    msg[5]^=1;ip6_receive(interfaces,frame,62,false);
+    assert(frames==1);
+    memset(msg,0,32);
+    ip6_header(ip,peer,interfaces[0].ip6_link,58,24,255);
+    msg[0]=135;memcpy(msg+8,interfaces[0].ip6_link,16);write_be16(msg+2,ip6_sum(ip,58,msg,24));
+    ip6_receive(interfaces,frame,78,false);
+    assert(frames==2 && last_frame[54]==136 && !memcmp(last_frame+80,local_mac,6));
+    ip[7]=254;ip6_receive(interfaces,frame,78,false);
+    assert(frames==2);
+    ip6_header(ip,ip6_loop,interfaces[0].ip6_link,58,8,64);
+    msg[0]=128;write_be16(msg+2,0);write_be16(msg+2,ip6_sum(ip,58,msg,8));
+    ip6_receive(interfaces,frame,62,false);
+    assert(frames==2);
+}
+
+static void ipv6_router(void) {
+    reset();
+    uint8_t src[16]={0xfe,0x80,[15]=2},mac[6]={2,3,4,5,6,7};
+    uint8_t remote[16]={0x20,1,0xd,0xb8,0,2,[15]=9},out[16]={0};
+    uint8_t ra[72]={134,[7]=2,[16]=3,4,64,192,[23]=3,[27]=2,
+                    [32]=0x20,1,0xd,0xb8,0,1,[48]=25,3,[55]=1};
+    memcpy(ra+56,src,16);
+    uint32_t id=ip6_intern(interfaces,remote,true);
+    assert(id && ip6_route(id,out,true)<0);
+    ip6_advert(interfaces,src,mac,ra,sizeof(ra)-1);
+    assert(ip6_route(id,out,true)<0);
+    ip6_advert(interfaces,src,mac,ra,sizeof(ra));
+    assert(ip6_route(id,out,true)<0);
+    assert(net_ipv6_address(false,SRV_IP6_PREFIX_ADDR,out)<0);
+    discovery_poll(interfaces,true);
+    assert(interfaces[0].prefix_probe.state==DAD_WAIT);
+    ticks+=100;
+    discovery_poll(interfaces,true);
+    assert(!ip6_route(id,out,true) && !memcmp(out,mac,6));
+    assert(interfaces[0].prefix_probe.state==DAD_READY);
+    assert(net_ipv6_address(false,SRV_IP6_RESOLVER,out)<0);
+    assert(!ip6_route(id,out,true));
+    ticks+=100;
+    assert(ip6_route(id,out,true)<0);
+    assert(!net_ipv6_address(false,SRV_IP6_PREFIX_ADDR,out));
+    ticks+=100;
+    assert(net_ipv6_address(false,SRV_IP6_PREFIX_ADDR,out)<0);
+}
+
+static void ipv6_duplicate(void) {
+    reset();
+    interfaces[0].link_probe.state=DAD_PENDING;
+    uint8_t out[16],ns[24]={135},ip[40]={0};
+    discovery_poll(interfaces,true);
+    assert(interfaces[0].link_probe.state==DAD_WAIT && net_ipv6_address(false,SRV_IP6_LINK,out)<0);
+    memcpy(ns+8,interfaces[0].ip6_link,16);
+    solicited_node(ip+24,interfaces[0].ip6_link);
+    ip[7]=254;
+    assert(!dad_input(interfaces,ip,ns,24) && interfaces[0].link_probe.state==DAD_WAIT);
+    ip[7]=255;
+    assert(dad_input(interfaces,ip,ns,24));
+    ticks+=101;
+    discovery_poll(interfaces,true);
+    assert(interfaces[0].link_probe.state==DAD_DUPLICATE && net_ipv6_address(false,SRV_IP6_LINK,out)<0);
+    interfaces[0].link_probe.state=DAD_READY;
+}
+static void multicast_sources(void) {
+    reset();
+    uint64_t first=net_udp_open(),second=net_udp_open();
+    uint32_t group=0xe8010203,src=0x0a000202;
+    struct udp_socket *s=find_udp_socket(first);
+    assert(s && find_udp_socket(second));
+    assert(!net_group_option(first,SRV_GROUP_ADD_SOURCE,group,src));
+    assert(!net_group_option(first,SRV_GROUP_ADD_SOURCE,group,src+1));
+    assert(udp_member(s,group,src) && !udp_member(s,group,src+2));
+    assert(net_group_option(first,SRV_GROUP_JOIN,group,0)<0);
+    assert(net_group_option(first,SRV_GROUP_ADD_SOURCE,group,src)==SRV_ERR_ADDRINUSE);
+    assert(!net_group_option(second,SRV_GROUP_JOIN,group,0));
+    struct membership m;
+    group_state(group,&m);assert(m.any);
+    assert(!net_group_option(second,SRV_GROUP_LEAVE,group,0));
+    group_state(group,&m);assert(!m.any && m.count==2);
+    assert(response_time(127,8)==127 && response_time(128,8)==128);
+    assert(response_time(255,8)==31744 && response_time(0xffff,16)==8387584);
+    clear_bytes((uint8_t *)reports,sizeof(reports));
+    uint8_t sources[12];
+    write_be32(sources,src+2);write_be32(sources+4,src+1);write_be32(sources+8,src);
+    group_query(0,group,10,sources,1);
+    assert(!report_pending());
+    group_query(0,group,10,sources,2);
+    assert(reports[0].queried==1 && reports[0].due<ticks+10);
+    group_query(0,group,1,sources,3);
+    assert(reports[0].queried==2 && reports[0].due==ticks && !reports[1].remaining);
+    group_query(0,group,20,NULL,0);
+    assert(!reports[0].queried && reports[0].list.count==2 && reports[0].due==ticks);
+    assert(!net_group_option(first,SRV_GROUP_DROP_SOURCE,group,src));
+    assert(!udp_member(s,group,src) && udp_member(s,group,src+1));
+}
+
+static void dual_stack_routes(void) {
+    reset();
+    assert(boot_ipv4("x srvros.eth1=10.42.7.15 y","srvros.eth1=",0)==0x0a2a070f);
+    assert(!boot_ipv4("srvros.eth1=10.0.7.256","srvros.eth1=",1));
+    assert(!boot_ipv4("srvros.eth1=10.0.7.15x","srvros.eth1=",1));
+    static const uint8_t mac[6]={2,0,0,0,0,2};
+    local_ip=0x0a00020f;
+    net_configure_links("srvros.eth1=10.42.7.15 srvros.dns1=10.42.7.53",true);
+    second_mac=interfaces[1].mac=mac;
+    multicast_router_reset();
+    assert(second_online() && second_dns==0x0a2a0735 && route_next_hop(second_dns)==second_dns);
+    assert(route_next_hop(0x08080808)==0x0a000202);
+    uint8_t host[]={10,0,2,42},dst[]={224,0,0,22},source[]={10,42,7,53},other[]={10,42,7,99};
+    uint8_t msg[20]={0x22,0,0,0,0,0,0,1,2,0,0,1,232,1,2,3,10,42,7,53};
+    uint8_t *group=msg+12;
+    /* A truncated second record cannot publish the first. */
+    msg[7]=2;
+    route_report(false,false,host,dst,msg,sizeof(msg));
+    assert(!route_wanted(false,false,group,other));
+    msg[7]=1;
+    route_report(false,false,host,dst,msg,sizeof(msg));
+    assert(!route_wanted(false,false,group,source) && route_wanted(false,false,group,other));
+    assert(!route_wanted(false,true,group,other));
+    ticks+=25999;
+    assert(route_wanted(false,false,group,other));
+    ticks++;
+    assert(!route_wanted(false,false,group,other));
+    uint64_t listener=net_listen6(9000,0,SRV_LISTEN_V4_SECOND);
+    assert((int64_t)listener>=0 && !alloc_connection(9000,0x0a000202,4567,mac));
+    assert(alloc_connection(9000,second_dns,4567,mac));
+    reset();
+    second_mac=interfaces[1].mac=NULL;
+    dynamic_multicast=false;
+}
+
+static void routing_control(void) {
+    reset();
+    static const uint8_t mac[6]={2,0,0,0,0,2};
+    second_mac=interfaces[1].mac=mac;
+    net_configure_links("srvros.eth1=10.42.7.15 srvros.pim=ssm "
+        "srvros.route4=198.51.0.0/16,10.0.2.2,10 srvros.route4=198.51.0.0/16,10.42.7.2,20 "
+        "srvros.route4=198.51.100.0/24,10.42.7.2,50 srvros.route4=192.0.2.0/33,10.42.7.2,1 "
+        "srvros.route6=2001:db8:7::/48,eth1,4 srvros.route6=2001::db8::/32,eth1,1",false);
+    multicast_router_reset();
+    assert(count4==3 && count6==1 && routes6[0].prefix[5]==7 && routes6[0].link==1);
+    assert(next_hop4(0xc633642c)==0x0a2a0702 && next_hop4(0xc633652c)==0x0a000202);
+    struct srv_route row={0};
+    assert(!net_route_control(SRV_ROUTE_GET,2,&row) && row.bits==24 && row.metric==50);
+    assert(net_route_control(SRV_ROUTE_ADD,0,&row)==SRV_ERR_EXIST);
+    assert(!net_route_control(SRV_ROUTE_DELETE,0,&row) && next_hop4(0xc633642c)==0x0a000202);
+    assert(net_route_control(SRV_ROUTE_DELETE,0,&row)==SRV_ERR_NOENT);
+    row.prefix[3]=1;
+    assert(net_route_control(SRV_ROUTE_ADD,0,&row)==SRV_ERR_INVAL);
+    row.prefix[3]=0;
+    assert(!net_route_control(SRV_ROUTE_ADD,0,&row) && next_hop4(0xc633642c)==0x0a2a0702);
+    assert(!net_route_control(SRV_ROUTE_GET,3,&row) && row.family==6);
+    row.metric=17;
+    assert(!net_route_control(SRV_ROUTE_REPLACE,0,&row) && routes6[0].metric==17);
+    assert(net_route_control(SRV_ROUTE_GET,UINT64_MAX,&row)==SRV_ERR_NOENT);
+    uint8_t low[]={10,0,2,1},high[]={10,0,2,20};
+    election(false,false,high,2,125,1000);
+    assert(!other_querier[0][0]);
+    election(false,false,low,2,125,1000);
+    assert(other_querier[0][0]==ticks+25500 && !other_querier[1][0] && !other_querier[0][1]);
+    election(false,false,high,1,1,10);
+    assert(other_querier[0][0]==ticks+25500);
+    uint8_t hello[]={0x20,0,0,0,0,1,0,2,0,30};
+    pim_receive(false,false,low,hello,sizeof(hello)-1,mac);
+    assert(!neighbors[0][0][0].until);
+    pim_receive(false,false,low,hello,sizeof(hello),mac);
+    assert(neighbors[0][0][0].until==ticks+3000);
+    uint8_t join[34]={0x23,0,0,0,1,0,10,0,2,15,0,1,0,15,
+                        1,0,0,32,232,1,2,3,0,1,0,0,1,0,4,32,10,42,7,42};
+    pim_receive(false,false,low,join,sizeof(join)-1,mac);
+    assert(!pim_downstream(false,false,join+18,join+30));
+    pim_receive(false,false,low,join,sizeof(join),mac);
+    assert(pim_downstream(false,false,join+18,join+30));
+    ticks+=1500;
+    assert(!pim_downstream(false,false,join+18,join+30));
+    pim_receive(false,false,low,join,sizeof(join),mac);
+    hello[9]=0;
+    pim_receive(false,false,low,hello,sizeof(hello),mac);
+    assert(!pim_downstream(false,false,join+18,join+30));
+    uint8_t options[250]={[240]=53,1,5,54,4,10,42,7,2,255};
+    struct lease_options o={0};
+    assert(!lease_options(options,248,&o) && lease_options(options,250,&o));
+    clients[1]=(struct link_client){.enabled=true,.phase=LINK_BOUND,.end=ticks};
+    lease_restart(true,ticks);
+    assert(!second_online() && !second_dns && next_hop4(0xc633642c)==0x0a000202);
+    clients[1].enabled=false;
+    boot_routes("srvros.dhcp6=eth1 srvros.pim=sm srvros.rp4=198.51.100.44 srvros.rp6=2001:db8:7::44");
+    assert(!auto6[0] && auto6[1] && pim_sm && read_be32(rp[0])==0xc633642c && rp[1][15]==68);
+    uint8_t bad[]={0,3,0,1,0,0,1,0,1};
+    assert(!dh6_options_ok(bad,sizeof(bad)));
+    uint8_t deny[]={0,13,0,2,0,2};
+    assert(!dh6_options_ok(deny,sizeof(deny)));
+    hello[9]=30;
+    pim_receive(false,false,low,hello,sizeof(hello),mac);
+    assert(pim_dr(false,false));
+    pim_receive(false,false,high,hello,sizeof(hello),mac);
+    assert(!pim_dr(false,false));
+    assert(pim_delay(false,false)==300);
+    uint8_t lan_hello[]={0x20,0,0,0,0,1,0,2,0,30,0,2,0,4,3,232,11,184};
+    pim_receive(false,false,high,lan_hello,sizeof(lan_hello),mac);
+    pim_receive(false,false,low,lan_hello,sizeof(lan_hello),mac);
+    assert(pim_delay(false,false)==400);
+    hello[9]=0;
+    pim_receive(false,false,high,hello,sizeof(hello),mac);
+    assert(pim_dr(false,false));
+    join[18]=225;join[28]=7;memcpy(join+30,rp[0],4);
+    pim_receive(false,false,low,join,sizeof(join),mac);
+    uint8_t source[]={198,51,100,45};
+    assert(pim_downstream(false,false,join+18,source));
+    join[23]=0;join[25]=1;join[28]=5;memcpy(join+30,source,4);
+    pim_receive(false,false,low,join,sizeof(join),mac);
+    assert(!pim_downstream(false,false,join+18,source));
+    assert(pim_downstream(false,false,join+18,rp[0]));
+    struct pim_tree *tree=pim_find(false,false,join+18,source,false,false);
+    uint8_t metric[8]={0};
+    pim_assert(tree,high,metric);
+    assert(tree->loser && tree->assert_until>ticks);
+    boot_routes("srvros.pd=eth0 srvros.dhcp6=eth1 srvros.pim=sm srvros.bsr=eth1");
+    assert(pd_up==0 && bsr_link==1 && !auto6[1] && pd_lan(interfaces+1));
+    uint8_t network[16]={0x20,1,0xd,0xb8,0x32};
+    assert(pd_network(network,56) && !pd_network(network,65) && !pd_network(network,0));
+    network[15]=1;assert(!pd_network(network,56));
+    uint8_t group[]={1,0,0,4,224,0,0,0},specific[]={1,0,0,8,225,0,0,0};
+    bootstrap_reset();
+    assert(!pim_rp(false,join+18)[0]);
+    assert(bsr_store(bootstrap[0].live,false,group,low,1,ticks+100));
+    assert(bsr_store(bootstrap[0].live,false,specific,high,10,ticks+50));
+    assert(route_equal(false,pim_rp(false,join+18),high));
+    ticks+=50;
+    assert(route_equal(false,pim_rp(false,join+18),low));
+    ticks+=50;
+    assert(!pim_rp(false,join+18)[0]);
+    multicast_router_reset();
+    second_mac=interfaces[1].mac=NULL;
+    boot_routes(NULL);
+    dynamic_multicast=false;
+}
+
+static void loopback_listener(void) {
+    reset();
+    local_ip = 0x0a00020f;
+    uint64_t listener = net_listen_scoped(0, 0, true);
+    uint32_t ip;
+    uint16_t port;
+    assert((int64_t)listener > 0 && !net_sockname(listener, &ip, &port));
+    assert(ip == TCP_LOOPBACK && port && net_listen(port) < 0);
+    assert(net_listen_new(port, 0, true) < 0);
+    assert(net_listen_scoped(port, 0, true) == (int64_t)listener);
+    assert(!net_close(listener) && find_listener(listener));
+    assert(!alloc_connection(port, 0x0a000202, 50001, local_mac));
+    caller = child();
+    uint64_t client = net_connect_try(TCP_LOOPBACK, port);
+    assert((int64_t)client > 0);
+    drain_local_tcp();
+    caller = creator();
+    uint64_t peer = net_accept(listener, NULL, 0, NULL, true);
+    assert((int64_t)peer > 0 && !net_sockname(peer, &ip, &port) && ip == TCP_LOOPBACK);
+    assert(net_respond(peer, "local", 5, true) == 5);
+    drain_local_tcp();
+    caller = child();
+    char data[5];
+    assert(net_read(client, data, 5, true) == 5 && !memcmp(data, "local", 5));
+    assert(!net_close(client));
+    drain_local_tcp();
+    caller = creator();
+    assert(net_read(peer, data, 1, true) == 0);
+    assert(!net_close(peer) && !net_close(listener));
+    drain_local_tcp();
+    assert(!frames && !local_count);
 }
 
 int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"close")) final_close(false);
     else if(!strcmp(argv[1],"pending")) final_close(true);
-    else if(!strcmp(argv[1],"ephemeral")) ephemeral_listeners();
+    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); ipv6_ethernet(); ipv6_router(); ipv6_duplicate(); multicast_sources(); dual_stack_routes(); routing_control(); }
     else if(!strcmp(argv[1],"inherited")) inherited_connection();
     else if(!strcmp(argv[1],"backlog")) inherited_backlog();
     else if(!strcmp(argv[1],"abort")) abort_controls();

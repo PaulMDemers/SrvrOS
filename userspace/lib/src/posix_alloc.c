@@ -312,7 +312,10 @@ void *malloc(size_t size) {
     } else {
         /* The break ends below the initial stack. Give large allocations
          * their own demand-zero region in the much larger mmap window. */
-        if (size >= DIRECT_MAP_THRESHOLD) {
+        if (size < DIRECT_MAP_THRESHOLD) block = extend_heap(size);
+        /* A fixed-stack executable can leave very little break space.
+         * Use the same releasable mappings when that space runs out. */
+        if (!block) {
             void *p = mmap(NULL, sizeof(*block) + size, PROT_READ | PROT_WRITE,
                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
             if (p != MAP_FAILED) {
@@ -320,7 +323,7 @@ void *malloc(size_t size) {
                 *block = (struct block_header){.size = size, .mapped = 1};
             }
         }
-        if (!block) block = extend_heap(size);
+        if (!block && size >= DIRECT_MAP_THRESHOLD) block = extend_heap(size);
     }
     if (block) {
         if (!block->mapped) split_block(block,size);
@@ -908,6 +911,7 @@ void exit(int status) {
     while (atexit_count > 0) {
         atexit_handlers[--atexit_count]();
     }
+    (void)fflush(NULL);
     _exit(status);
 }
 #endif

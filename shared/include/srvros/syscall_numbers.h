@@ -191,6 +191,20 @@
 #define SYS_INOTIFY_ADD 189
 #define SYS_INOTIFY_REMOVE 190
 #define SYS_USER_MEMORY_AVAILABLE 191 /* User-eligible bytes, no arguments or reservation. */
+#define SYS_CPU_STATS 192
+#define SYS_NET_IPV6 193
+#define SYS_NET_ROUTE 194
+#define SYS_PROCESS_PRIORITY 195
+
+/* One record per online CPU. Global load is in millionths of a runnable
+ * thread. Interrupt time is currently charged to the interrupted context. */
+struct srv_cpu_stats {
+    uint64_t user_us, nice_us, system_us, idle_us;
+    uint64_t load[3];
+    uint32_t online, base_mhz;
+    char model[48 + 1];
+    uint8_t reserved[7];
+};
 
 #define SRV_WATCH_RECURSIVE 1u
 #define SRV_WATCH_READY_FD (-3)
@@ -252,6 +266,7 @@ struct srv_dirent_info { struct srv_dirent entry; uint64_t size,modified,device;
 #define SRV_PATH_LSTAT 4     /* Versioned stat output, final link preserved. */
 #define SRV_PATH_SYMLINK 6   /* Input link pathname, third argument target string. */
 #define SRV_PATH_HARDLINK 7  /* Existing name, new name. */
+#define SRV_PATH_LUTIME 9    /* Third argument points to two uint64_t timestamps. */
 #define SRV_PATH_REALPATH 8  /* Canonical absolute path of an existing entry. */
 #define SRV_PATH_READLINK 5  /* Raw target bytes, truncated to capacity. */
 #define SYS_AUDIO 126
@@ -382,6 +397,10 @@ struct srv_flock {
 #define SRV_TTY_VKILL 4
 #define SRV_TTY_VTIME 5
 #define SRV_TTY_VMIN 6
+#define SRV_TTY_VSUSP 7
+#define SRV_TTY_VQUIT 8
+#define SRV_TTY_LFLAG_TOSTOP 0x08u
+#define SRV_TTY_LFLAG_NOFLSH 0x10u
 
 #define SRV_TCSANOW 0
 #define SRV_TCSADRAIN 1
@@ -517,6 +536,8 @@ struct srv_pipe_message_layout {
 #define SRV_NET_TTL_SET 2u      /* fd, ttl */
 #define SRV_NET_TTL_CONNECT 3u  /* IPv4 address, port, nonblocking flag, ttl */
 #define SRV_NET_TTL_LISTEN 4u   /* port, ttl */
+#define SRV_NET_TTL_LISTEN_NEW 6u /* independent socket: port, ttl, loopback */
+#define SRV_NET_TTL_LOOPBACK 5u /* listen on 127.0.0.1, port, ttl (0 for default) */
 
 /* SYS_NET_UDP_BROADCAST takes an operation, native UDP fd, and value. */
 #define SRV_NET_BROADCAST_GET 0u /* Pass value 0. Returns the enabled bit. */
@@ -638,6 +659,8 @@ struct srv_meminfo {
 
 #define SRV_WAIT_NOHANG 0x01
 #define SRV_WAIT_POSIX 0x02
+#define SRV_WAIT_CONTINUED 0x08
+#define SRV_WAIT_UNTRACED 0x04
 
 #define SRV_SIGNAL_HUP 1
 #define SRV_SIGNAL_WINCH 28
@@ -657,6 +680,8 @@ struct srv_meminfo {
 #define SRV_SIGNAL_CONT 18
 #define SRV_SIGNAL_STOP 19
 #define SRV_SIGNAL_TSTP 20
+#define SRV_SIGNAL_TTIN 21
+#define SRV_SIGNAL_TTOU 22
 #define SRV_SIGNAL_XFSZ 25
 #define SRV_SIGNAL_PROF 27
 
@@ -674,6 +699,7 @@ struct srv_meminfo {
 #define SRV_EXEC_SET_SIGNAL_DEFAULT 0x04
 #define SRV_EXEC_SET_SIGNAL_MASK 0x08
 #define SRV_EXEC_INHERIT_FILES 0x10
+#define SRV_EXEC_SETSID 0x20
 
 #define SRV_THREAD_DETACHED 0x01
 

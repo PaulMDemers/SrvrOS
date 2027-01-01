@@ -80,8 +80,9 @@ static struct posix_epoll epolls[POSIX_EPOLL_MAX];
  * All public close/dup variants serialize their syscall plus bookkeeping here.
  * Direct srv_* descriptor mutations are outside this adapter contract. */
 #define EVENT_NATIVE_FDS SRV_OPEN_MAX
-#define EVENT_SOCKET_BASE 1000
-#define EVENT_SOCKET_FDS 8
+#include "socket_slots.h"
+#define EVENT_SOCKET_BASE POSIX_SOCKET_BASE
+#define EVENT_SOCKET_FDS POSIX_SOCKET_MAX
 #define EVENT_FDS (EVENT_NATIVE_FDS + EVENT_SOCKET_FDS + POSIX_EVENTFD_MAX)
 static uint64_t event_identities[EVENT_FDS];
 static uint64_t event_serial;

@@ -1,0 +1,1560 @@
+{
+  "revisions": {
+    ".": "cdac5cc1f87bbc3ec8b56cdced005eeb31ae5a41",
+    "ports": "6c122f6c469277cb95affd79d77500cbc8cd9e25",
+    "ports/upstream/node": "c7d10158bc31036de6783d66beaaaf551e3167aa",
+    "userspace/widgets": "29001462498a32ef3b8a322cc5cc69ca4ab9388c",
+    "userspace/apps": "6815962d0b839689aebf8ca01e4bbee2e1c61b05"
+  },
+  "node_sha256": "989547244eb46a5cb5534c082345208c1aa8ed23b61da34f478c844b7c649e2a",
+  "iso_sha256": "e700088f833c05c8fd38ba0316dcc7b2196b0a4e9b9de2821f9b456ddafa523f",
+  "qemu": "QEMU emulator version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.4)",
+  "kvm": true,
+  "memory_mib": 1024,
+  "vcpus": 1,
+  "timeout_s": 240,
+  "parallel_files": 4065,
+  "fixtures": {
+    "as-user.c": "fdd6f25ea87b55fbf989d309808a4f03252a73b84c9a786712668198421fe5e1",
+    "bench.cjs": "f6692a4876e5bd85cba4000fb87d84043dd7f220fcf0c9ac1ff4eb88d0c359c5",
+    "cluster.cjs": "b8c1460f2c65478d883304ddf97fab3d50ad5548f7c77e24d64078b65696d48a",
+    "identity.cjs": "6a8279df60f2b705c219c498ef0b108f3b6d82cd077af2cda47ca78c40132442",
+    "interfaces.cjs": "de1fc52e269f2dfd9b453a01265745a5e350b09e5cd2c6961cf526c2e8a89bd3",
+    "ipv6.txt": "b12414e14caef83cda9a148aec7a6db03bb211b2fb636ec014d51dbc7922f86a",
+    "limits.cjs": "da0d571a16ac00f3a2a62bdd8ad5cf880e40e5bc6031e0eca5be928ae2369ccf",
+    "mroute.cjs": "8ebd20cba5d7d2af81d7a8f81faf00202e1dcad3854f64972f5942e4a744b8fb",
+    "network.txt": "8f0bd912ce03d3e6601d42977dd16d94c7bdbf1d75acfd65972658ea011080f5",
+    "parallel.txt": "34eabf656a464dc203c8092fb132acb0fa086f575d8808ee3a8b03b9b5c64eb5",
+    "platform.cjs": "e8219d3f8c409c069499754d324ed088542993aea00e07d25e37a05c405501b5",
+    "platform.txt": "1a7dd51aca04c7a60bf46d371b5358da19079ee03793baf09ff9830eec5d5320",
+    "routing.cjs": "bda2ddb25c7189a62587b9b171745a2cbab280881dc287278e28fe20dd666bfd",
+    "scheduling.cjs": "05d9bd68d5b29868a4c3b5bc5c7e091c3bb582b7c1b9a04ad9edb90bd70e49a5",
+    "wire.cjs": "716887927bccd1316c58707e72887be610a81638f6e28610086d1d172c7f3452"
+  },
+  "cat_sha256": "87df516fe4a439d01a17a12be72c64fa9d229217338a9843fe98f51fe3e928d0",
+  "selection": null,
+  "results": {
+    "scheduling": {
+      "exit": 0,
+      "wall_ms": 31118.242,
+      "launcher": "node",
+      "status": "pass",
+      "sample": {
+        "cpus": [
+          {
+            "model": "Intel(R) Core(TM) i5-4260U CPU @ 1.40GHz",
+            "speed": 1400,
+            "times": {
+              "user": 2810,
+              "nice": 0,
+              "sys": 13377,
+              "idle": 617,
+              "irq": 0
+            }
+          }
+        ],
+        "initialLoad": [
+          0.918091,
+          0.209471,
+          0.071409
+        ],
+        "highUserUs": 5535291,
+        "lowUserUs": 1928645,
+        "after": {
+          "user": 8598,
+          "nice": 5140,
+          "sys": 21912,
+          "idle": 617,
+          "irq": 0
+        },
+        "load": [
+          1.618305,
+          0.382784,
+          0.131375
+        ],
+        "listeners": 32
+      }
+    },
+    "limits": {
+      "exit": 0,
+      "wall_ms": 10447.315,
+      "launcher": "node",
+      "status": "pass",
+      "sample": {
+        "cat": {
+          "status": 0,
+          "echoed": true
+        },
+        "listeners": 8,
+        "relisten": true
+      }
+    },
+    "platform": {
+      "exit": 0,
+      "wall_ms": 11356.603,
+      "launcher": "node",
+      "status": "pass",
+      "sample": {
+        "linkTimes": true,
+        "udp": {
+          "address": "0.0.0.0",
+          "family": "IPv4",
+          "port": 49152
+        },
+        "tcpRebind": true
+      }
+    },
+    "test-assert.js": {
+      "exit": 0,
+      "wall_ms": 14816.012,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-assert-async.js": {
+      "exit": 0,
+      "wall_ms": 11714.119,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-assert-typedarray-deepequal.js": {
+      "exit": 0,
+      "wall_ms": 17350.916,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-async-local-storage-bind.js": {
+      "exit": 0,
+      "wall_ms": 11943.372,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-async-local-storage-contexts.js": {
+      "exit": 0,
+      "wall_ms": 11749.682,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-buffer-alloc.js": {
+      "exit": 0,
+      "wall_ms": 12184.539,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-buffer-bigint64.js": {
+      "exit": 0,
+      "wall_ms": 11191.493,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-buffer-bytelength.js": {
+      "exit": 0,
+      "wall_ms": 11583.057,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-buffer-compare.js": {
+      "exit": 0,
+      "wall_ms": 11245.876,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-buffer-concat.js": {
+      "exit": 0,
+      "wall_ms": 11383.045,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-buffer-fill.js": {
+      "exit": 0,
+      "wall_ms": 11586.998,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-events-once.js": {
+      "exit": 0,
+      "wall_ms": 11670.411,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-path-join.js": {
+      "exit": 0,
+      "wall_ms": 11066.951,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-path-parse-format.js": {
+      "exit": 0,
+      "wall_ms": 11852.91,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-path-resolve.js": {
+      "exit": 0,
+      "wall_ms": 11327.385,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-whatwg-url-canparse.js": {
+      "exit": 0,
+      "wall_ms": 11652.092,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-whatwg-url-custom-parsing.js": {
+      "exit": 0,
+      "wall_ms": 12411.401,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-whatwg-url-custom-searchparams-get.js": {
+      "exit": 0,
+      "wall_ms": 11240.542,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-vm-basic.js": {
+      "exit": 0,
+      "wall_ms": 11682.072,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-vm-create-and-run-in-context.js": {
+      "exit": 0,
+      "wall_ms": 11994.658,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-module-create-require.js": {
+      "exit": 0,
+      "wall_ms": 11586.624,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-stream-pipeline-async-iterator.js": {
+      "exit": 0,
+      "wall_ms": 11568.11,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-stream-pipeline-duplex.js": {
+      "exit": 0,
+      "wall_ms": 11366.679,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-timers-ordering.js": {
+      "exit": 0,
+      "wall_ms": 11628.97,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-timers-promises.js": {
+      "exit": 0,
+      "wall_ms": 12704.02,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-perf-hooks-timerify-basic.js": {
+      "exit": 0,
+      "wall_ms": 11343.91,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-process-hrtime.js": {
+      "exit": 0,
+      "wall_ms": 11653.078,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-process-hrtime-bigint.js": {
+      "exit": 0,
+      "wall_ms": 11642.771,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-process-uptime.js": {
+      "exit": 0,
+      "wall_ms": 11386.565,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-process-cpuUsage.js": {
+      "exit": 0,
+      "wall_ms": 11565.539,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-os.js": {
+      "exit": 0,
+      "wall_ms": 11384.324,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-os-eol.js": {
+      "exit": 0,
+      "wall_ms": 11028.365,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-os-constants-signals.js": {
+      "exit": 0,
+      "wall_ms": 12548.76,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-os-process-priority.js": {
+      "exit": 0,
+      "wall_ms": 11505.187,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-stat.js": {
+      "exit": 0,
+      "wall_ms": 11890.146,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-stat-bigint.js": {
+      "exit": 0,
+      "wall_ms": 12777.393,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-statfs.js": {
+      "exit": 0,
+      "wall_ms": 11406.064,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-mkdir.js": {
+      "exit": 0,
+      "wall_ms": 13919.349,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-mkdir-mode-mask.js": {
+      "exit": 0,
+      "wall_ms": 11710.797,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-read-file-sync.js": {
+      "exit": 0,
+      "wall_ms": 11754.505,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-realpath.js": {
+      "exit": 0,
+      "wall_ms": 15446.866,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-symlink.js": {
+      "exit": 0,
+      "wall_ms": 10931.607,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-watch-enoent.js": {
+      "exit": 0,
+      "wall_ms": 10403.756,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-watch-abort-signal.js": {
+      "exit": 0,
+      "wall_ms": 10256.507,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-child-process-spawnsync.js": {
+      "exit": 0,
+      "wall_ms": 10469.128,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-child-process-spawnsync-args.js": {
+      "exit": 0,
+      "wall_ms": 10285.647,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-child-process-spawnsync-input.js": {
+      "exit": 0,
+      "wall_ms": 68840.457,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-worker-message-port.js": {
+      "exit": 0,
+      "wall_ms": 13997.368,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-worker-message-port-arraybuffer.js": {
+      "exit": 0,
+      "wall_ms": 10157.019,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-worker-message-port-receive-message.js": {
+      "exit": 0,
+      "wall_ms": 10103.755,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-inspector-bindings.js": {
+      "exit": 0,
+      "wall_ms": 12882.875,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-isip.js": {
+      "exit": 0,
+      "wall_ms": 10020.149,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-isipv6.js": {
+      "exit": 0,
+      "wall_ms": 9928.736,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-server-close.js": {
+      "exit": 0,
+      "wall_ms": 10670.514,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-connect-nodelay.js": {
+      "exit": 0,
+      "wall_ms": 10662.217,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-dns-lookup.js": {
+      "exit": 0,
+      "wall_ms": 10889.865,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-http-head-request.js": {
+      "exit": 0,
+      "wall_ms": 15170.713,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-http-keepalive-request.js": {
+      "exit": 0,
+      "wall_ms": 11614.607,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-http2-compat-serverrequest.js": {
+      "exit": 0,
+      "wall_ms": 13367.277,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-tls-basic-validations.js": {
+      "exit": 0,
+      "wall_ms": 12602.475,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-crypto-hash.js": {
+      "exit": 0,
+      "wall_ms": 11050.04,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-crypto-hmac.js": {
+      "exit": 0,
+      "wall_ms": 10634.502,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-crypto-randomuuid.js": {
+      "exit": 0,
+      "wall_ms": 10183.368,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-zlib-crc32.js": {
+      "exit": 0,
+      "wall_ms": 10219.356,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-zlib-brotli.js": {
+      "exit": 0,
+      "wall_ms": 10927.893,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-sqlite-data-types.js": {
+      "exit": 0,
+      "wall_ms": 13469.098,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-sqlite-named-parameters.js": {
+      "exit": 0,
+      "wall_ms": 12792.474,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-sqlite-aggregate-function.mjs": {
+      "exit": 0,
+      "wall_ms": 12457.506,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-chmod.js": {
+      "exit": 0,
+      "wall_ms": 10438.094,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-utimes.js": {
+      "exit": 0,
+      "wall_ms": 11322.416,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-access.js": {
+      "exit": 0,
+      "wall_ms": 11125.096,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-fs-copyfile.js": {
+      "exit": 0,
+      "wall_ms": 11002.546,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-link.js": {
+      "exit": 0,
+      "wall_ms": 10517.623,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-open-mode-mask.js": {
+      "exit": 0,
+      "wall_ms": 10388.821,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-chmod-mask.js": {
+      "exit": 0,
+      "wall_ms": 10934.913,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-chown-negative-one.js": {
+      "exit": 0,
+      "wall_ms": 10385.814,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-truncate-sync.js": {
+      "exit": 0,
+      "wall_ms": 10167.548,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-truncate-clear-file-zero.js": {
+      "exit": 0,
+      "wall_ms": 10779.668,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-opendir.js": {
+      "exit": 0,
+      "wall_ms": 11237.637,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-open.js": {
+      "exit": 0,
+      "wall_ms": 10746.811,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-open-flags.js": {
+      "exit": 0,
+      "wall_ms": 10181.266,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-append-file-sync.js": {
+      "exit": 0,
+      "wall_ms": 10727.897,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-readv-sync.js": {
+      "exit": 0,
+      "wall_ms": 10147.946,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-writev-sync.js": {
+      "exit": 0,
+      "wall_ms": 10322.851,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-readv.js": {
+      "exit": 0,
+      "wall_ms": 10528.158,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-writev.js": {
+      "exit": 0,
+      "wall_ms": 10498.94,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-exists.js": {
+      "exit": 0,
+      "wall_ms": 10253.222,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-process-umask.js": {
+      "exit": 0,
+      "wall_ms": 9983.076,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-process-chdir.js": {
+      "exit": 0,
+      "wall_ms": 10188.21,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-process-chdir-errormessage.js": {
+      "exit": 0,
+      "wall_ms": 10175.196,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-process-env-delete.js": {
+      "exit": 0,
+      "wall_ms": 10011.456,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-process-kill-null.js": {
+      "exit": 0,
+      "wall_ms": 10318.806,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-os-homedir-no-envvar.js": {
+      "exit": 0,
+      "wall_ms": 20168.011,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-os-userinfo-handles-getter-errors.js": {
+      "exit": 0,
+      "wall_ms": 19047.031,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-listen-twice.js": {
+      "exit": 0,
+      "wall_ms": 20213.428,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-listening.js": {
+      "exit": 0,
+      "wall_ms": 10035.24,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-listen-close-server.js": {
+      "exit": 0,
+      "wall_ms": 10166.796,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-server-max-connections.js": {
+      "exit": 0,
+      "wall_ms": 11111.19,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-dgram-bind.js": {
+      "exit": 0,
+      "wall_ms": 10095.244,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-dgram-bind-default-address.js": {
+      "exit": 0,
+      "wall_ms": 10287.844,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-bind-twice.js": {
+      "exit": 0,
+      "wall_ms": 10359.279,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-readdir-types.js": {
+      "exit": 0,
+      "wall_ms": 11043.523,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-readdir-types-symlinks.js": {
+      "exit": 0,
+      "wall_ms": 10527.683,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-fs-symlink-dir.js": {
+      "exit": 0,
+      "wall_ms": 11596.659,
+      "launcher": "node",
+      "status": "pass"
+    },
+    "test-net-connect-options-ipv6.js": {
+      "exit": 0,
+      "wall_ms": 10462.854,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-listen-ipv6only.js": {
+      "exit": 0,
+      "wall_ms": 10334.65,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-ipv6only.js": {
+      "exit": 0,
+      "wall_ms": 10241.751,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-udp6-link-local-address.js": {
+      "exit": 0,
+      "wall_ms": 10462.226,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-udp6-send-default-host.js": {
+      "exit": 0,
+      "wall_ms": 10497.992,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-http-host-header-ipv6-fail.js": {
+      "exit": 0,
+      "wall_ms": 11130.921,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-multicast-loopback.js": {
+      "exit": 0,
+      "wall_ms": 10197.282,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-multicast-setTTL.js": {
+      "exit": 0,
+      "wall_ms": 10265.67,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-multicast-set-interface.js": {
+      "exit": 0,
+      "wall_ms": 10425.239,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-membership.js": {
+      "exit": 0,
+      "wall_ms": 10175.007,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-default-host.js": {
+      "exit": 0,
+      "wall_ms": 10365.173,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-connect-send-default-host.js": {
+      "exit": 0,
+      "wall_ms": 10354.344,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dns-lookup-promises.js": {
+      "exit": 0,
+      "wall_ms": 10689.037,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-address.js": {
+      "exit": 0,
+      "wall_ms": 10213.88,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-implicit-bind.js": {
+      "exit": 0,
+      "wall_ms": 10224.538,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-multi-buffer-copy.js": {
+      "exit": 0,
+      "wall_ms": 10264.619,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-empty-packet.js": {
+      "exit": 0,
+      "wall_ms": 10307.199,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-sendto.js": {
+      "exit": 0,
+      "wall_ms": 10049.638,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-connect-send-empty-buffer.js": {
+      "exit": 0,
+      "wall_ms": 10394.558,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-udp4.js": {
+      "exit": 0,
+      "wall_ms": 10286.503,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-callback-buffer-length.js": {
+      "exit": 0,
+      "wall_ms": 10322.038,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-callback-multi-buffer.js": {
+      "exit": 0,
+      "wall_ms": 10327.39,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-connect-send-multi-string-array.js": {
+      "exit": 0,
+      "wall_ms": 10314.315,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-setTTL.js": {
+      "exit": 0,
+      "wall_ms": 10167.687,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-close-in-listening.js": {
+      "exit": 0,
+      "wall_ms": 10276.713,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-connect-send-callback-buffer.js": {
+      "exit": 0,
+      "wall_ms": 10335.142,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-connect-send-callback-buffer-length.js": {
+      "exit": 0,
+      "wall_ms": 10403.878,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-connect-send-callback-multi-buffer.js": {
+      "exit": 0,
+      "wall_ms": 10336.392,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-connect-send-multi-buffer-copy.js": {
+      "exit": 0,
+      "wall_ms": 10417.159,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-custom-lookup.js": {
+      "exit": 0,
+      "wall_ms": 10316.543,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-callback-buffer.js": {
+      "exit": 0,
+      "wall_ms": 10174.026,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-callback-recursive.js": {
+      "exit": 0,
+      "wall_ms": 10296.35,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-empty-array.js": {
+      "exit": 0,
+      "wall_ms": 10280.241,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-multi-string-array.js": {
+      "exit": 0,
+      "wall_ms": 10441.921,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-callback-buffer-empty-address.js": {
+      "exit": 0,
+      "wall_ms": 10331.056,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-callback-buffer-length-empty-address.js": {
+      "exit": 0,
+      "wall_ms": 10362.673,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-callback-multi-buffer-empty-address.js": {
+      "exit": 0,
+      "wall_ms": 10367.41,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-empty-buffer.js": {
+      "exit": 0,
+      "wall_ms": 10259.507,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-connect-send-empty-array.js": {
+      "exit": 0,
+      "wall_ms": 10276.133,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-connect-send-empty-packet.js": {
+      "exit": 0,
+      "wall_ms": 10356.724,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-close-is-not-callback.js": {
+      "exit": 0,
+      "wall_ms": 10437.863,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-close-during-bind.js": {
+      "exit": 0,
+      "wall_ms": 10325.9,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-setBroadcast.js": {
+      "exit": 0,
+      "wall_ms": 10234.774,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-invalid-msg-type.js": {
+      "exit": 0,
+      "wall_ms": 10189.144,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-dns-lookup-skip.js": {
+      "exit": 0,
+      "wall_ms": 10425.453,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-dns-custom-lookup.js": {
+      "exit": 0,
+      "wall_ms": 10543.033,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-listen-invalid-port.js": {
+      "exit": 0,
+      "wall_ms": 10193.723,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-abort-closed.js": {
+      "exit": 0,
+      "wall_ms": 10153.314,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-bind-socket-close-before-lookup.js": {
+      "exit": 0,
+      "wall_ms": 11173.003,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-bytes-length.js": {
+      "exit": 0,
+      "wall_ms": 10315.409,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-close.js": {
+      "exit": 0,
+      "wall_ms": 10434.944,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-listen-after-bind.js": {
+      "exit": 0,
+      "wall_ms": 10193.653,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-address-types.js": {
+      "exit": 0,
+      "wall_ms": 10321.803,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-send-bad-arguments.js": {
+      "exit": 0,
+      "wall_ms": 10434.792,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-normalize-args.js": {
+      "exit": 0,
+      "wall_ms": 10731.14,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-connect-no-arg.js": {
+      "exit": 0,
+      "wall_ms": 9994.132,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-connect-options-invalid.js": {
+      "exit": 0,
+      "wall_ms": 10166.884,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-socket-connect-invalid-autoselectfamily.js": {
+      "exit": 0,
+      "wall_ms": 10265.124,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-socket-connect-invalid-autoselectfamilyattempttimeout.js": {
+      "exit": 0,
+      "wall_ms": 10587.162,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dns-resolvens-typeerror.js": {
+      "exit": 0,
+      "wall_ms": 10121.197,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-dgram-createSocket-type.js": {
+      "exit": 0,
+      "wall_ms": 10305.711,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-options-lookup.js": {
+      "exit": 0,
+      "wall_ms": 10375.901,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-server-close-before-calling-lookup-callback.js": {
+      "exit": 0,
+      "wall_ms": 10450.804,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-socket-connecting.js": {
+      "exit": 0,
+      "wall_ms": 10525.967,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-net-socket-constructor.js": {
+      "exit": 0,
+      "wall_ms": 20778.164,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-worker-isconnected.js": {
+      "exit": 0,
+      "wall_ms": 20753.488,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-advanced-serialization.js": {
+      "exit": 0,
+      "wall_ms": 19882.017,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-message.js": {
+      "exit": 0,
+      "wall_ms": 21534.779,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-worker-init.js": {
+      "exit": 0,
+      "wall_ms": 22909.726,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-worker-events.js": {
+      "exit": 0,
+      "wall_ms": 21674.494,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-worker-isdead.js": {
+      "exit": 0,
+      "wall_ms": 22282.703,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-worker-exit.js": {
+      "exit": 0,
+      "wall_ms": 22250.935,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-worker-disconnect.js": {
+      "exit": 0,
+      "wall_ms": 22937.489,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-process-disconnect.js": {
+      "exit": 0,
+      "wall_ms": 22350.756,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-invalid-message.js": {
+      "exit": 0,
+      "wall_ms": 23294.948,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "test-cluster-setup-primary-emit.js": {
+      "exit": 0,
+      "wall_ms": 11701.673,
+      "launcher": "as-user",
+      "status": "pass"
+    },
+    "identity": {
+      "exit": 0,
+      "wall_ms": 14240.607,
+      "launcher": "as-user",
+      "status": "pass",
+      "sample": {
+        "uid": 1001,
+        "gid": 1001,
+        "cwd": "/fat/home/node-test"
+      }
+    },
+    "bench-1": {
+      "exit": 0,
+      "wall_ms": 33037.99,
+      "ready_ms": 8898.5,
+      "launcher": "node",
+      "status": "pass",
+      "sample": {
+        "platform": "srvros",
+        "arch": "x64",
+        "node": "v24.16.0",
+        "v8": "13.6.233.17-node.49",
+        "uv": "1.52.1",
+        "probe": {
+          "cpus": 1,
+          "parallelism": 1,
+          "load": [
+            3.741342,
+            3.634918,
+            3.270695
+          ],
+          "interfaces": [
+            "IPv4",
+            "IPv6",
+            "IPv4",
+            "IPv6"
+          ],
+          "user": 0,
+          "priority": 0,
+          "statfs": 4096,
+          "detached": "ENOTSUP",
+          "sqlite": "function",
+          "wasm": true,
+          "icu": [
+            "en",
+            "ja",
+            "fr",
+            "ar"
+          ],
+          "typescript": false,
+          "sqliteExtensions": "ERR_LOAD_SQLITE_EXTENSION",
+          "spareDescriptors": {
+            "count": 110,
+            "limit": "EMFILE"
+          },
+          "ipv6Loopback": true
+        },
+        "metrics": {
+          "rss_bytes": 168161280,
+          "heap_used_bytes": 4025608,
+          "json_ms": 2428.023,
+          "immediates_ms": 257.365,
+          "sha256_ms": 356.97,
+          "write_sync_ms": 377.697,
+          "read_cached_ms": 258.766,
+          "sqlite_ms": 442.216,
+          "worker_ms": 2740.407,
+          "http_ms": 1201.748
+        }
+      }
+    },
+    "bench-2": {
+      "exit": 0,
+      "wall_ms": 32748.802,
+      "ready_ms": 8858.384,
+      "launcher": "node",
+      "status": "pass",
+      "sample": {
+        "platform": "srvros",
+        "arch": "x64",
+        "node": "v24.16.0",
+        "v8": "13.6.233.17-node.49",
+        "uv": "1.52.1",
+        "probe": {
+          "cpus": 1,
+          "parallelism": 1,
+          "load": [
+            3.776686,
+            3.658601,
+            3.292973
+          ],
+          "interfaces": [
+            "IPv4",
+            "IPv6",
+            "IPv4",
+            "IPv6"
+          ],
+          "user": 0,
+          "priority": 0,
+          "statfs": 4096,
+          "detached": "ENOTSUP",
+          "sqlite": "function",
+          "wasm": true,
+          "icu": [
+            "en",
+            "ja",
+            "fr",
+            "ar"
+          ],
+          "typescript": false,
+          "sqliteExtensions": "ERR_LOAD_SQLITE_EXTENSION",
+          "spareDescriptors": {
+            "count": 110,
+            "limit": "EMFILE"
+          },
+          "ipv6Loopback": true
+        },
+        "metrics": {
+          "rss_bytes": 168189952,
+          "heap_used_bytes": 4053680,
+          "json_ms": 2421.758,
+          "immediates_ms": 252.394,
+          "sha256_ms": 360.035,
+          "write_sync_ms": 353.207,
+          "read_cached_ms": 248.426,
+          "sqlite_ms": 453,
+          "worker_ms": 2646.19,
+          "http_ms": 1200.338
+        }
+      }
+    },
+    "bench-3": {
+      "exit": 0,
+      "wall_ms": 32988.61,
+      "ready_ms": 8776.128,
+      "launcher": "node",
+      "status": "pass",
+      "sample": {
+        "platform": "srvros",
+        "arch": "x64",
+        "node": "v24.16.0",
+        "v8": "13.6.233.17-node.49",
+        "uv": "1.52.1",
+        "probe": {
+          "cpus": 1,
+          "parallelism": 1,
+          "load": [
+            3.72331,
+            3.658848,
+            3.305164
+          ],
+          "interfaces": [
+            "IPv4",
+            "IPv6",
+            "IPv4",
+            "IPv6"
+          ],
+          "user": 0,
+          "priority": 0,
+          "statfs": 4096,
+          "detached": "ENOTSUP",
+          "sqlite": "function",
+          "wasm": true,
+          "icu": [
+            "en",
+            "ja",
+            "fr",
+            "ar"
+          ],
+          "typescript": false,
+          "sqliteExtensions": "ERR_LOAD_SQLITE_EXTENSION",
+          "spareDescriptors": {
+            "count": 110,
+            "limit": "EMFILE"
+          },
+          "ipv6Loopback": true
+        },
+        "metrics": {
+          "rss_bytes": 168173568,
+          "heap_used_bytes": 4007296,
+          "json_ms": 2465.104,
+          "immediates_ms": 244.521,
+          "sha256_ms": 360.09,
+          "write_sync_ms": 359.587,
+          "read_cached_ms": 283.342,
+          "sqlite_ms": 453.632,
+          "worker_ms": 2726.604,
+          "http_ms": 1205.366
+        }
+      }
+    },
+    "bench-4": {
+      "exit": 0,
+      "wall_ms": 32577.925,
+      "ready_ms": 8673.609,
+      "launcher": "node",
+      "status": "pass",
+      "sample": {
+        "platform": "srvros",
+        "arch": "x64",
+        "node": "v24.16.0",
+        "v8": "13.6.233.17-node.49",
+        "uv": "1.52.1",
+        "probe": {
+          "cpus": 1,
+          "parallelism": 1,
+          "load": [
+            3.642084,
+            3.64845,
+            3.315229
+          ],
+          "interfaces": [
+            "IPv4",
+            "IPv6",
+            "IPv4",
+            "IPv6"
+          ],
+          "user": 0,
+          "priority": 0,
+          "statfs": 4096,
+          "detached": "ENOTSUP",
+          "sqlite": "function",
+          "wasm": true,
+          "icu": [
+            "en",
+            "ja",
+            "fr",
+            "ar"
+          ],
+          "typescript": false,
+          "sqliteExtensions": "ERR_LOAD_SQLITE_EXTENSION",
+          "spareDescriptors": {
+            "count": 110,
+            "limit": "EMFILE"
+          },
+          "ipv6Loopback": true
+        },
+        "metrics": {
+          "rss_bytes": 168185856,
+          "heap_used_bytes": 4010312,
+          "json_ms": 2441.898,
+          "immediates_ms": 233.904,
+          "sha256_ms": 336.834,
+          "write_sync_ms": 394.649,
+          "read_cached_ms": 280.16,
+          "sqlite_ms": 472.044,
+          "worker_ms": 2736.156,
+          "http_ms": 1223.041
+        }
+      }
+    },
+    "bench-5": {
+      "exit": 0,
+      "wall_ms": 33178.685,
+      "ready_ms": 8858.713,
+      "launcher": "node",
+      "status": "pass",
+      "sample": {
+        "platform": "srvros",
+        "arch": "x64",
+        "node": "v24.16.0",
+        "v8": "13.6.233.17-node.49",
+        "uv": "1.52.1",
+        "probe": {
+          "cpus": 1,
+          "parallelism": 1,
+          "load": [
+            3.70935,
+            3.665649,
+            3.332169
+          ],
+          "interfaces": [
+            "IPv4",
+            "IPv6",
+            "IPv4",
+            "IPv6"
+          ],
+          "user": 0,
+          "priority": 0,
+          "statfs": 4096,
+          "detached": "ENOTSUP",
+          "sqlite": "function",
+          "wasm": true,
+          "icu": [
+            "en",
+            "ja",
+            "fr",
+            "ar"
+          ],
+          "typescript": false,
+          "sqliteExtensions": "ERR_LOAD_SQLITE_EXTENSION",
+          "spareDescriptors": {
+            "count": 110,
+            "limit": "EMFILE"
+          },
+          "ipv6Loopback": true
+        },
+        "metrics": {
+          "rss_bytes": 168185856,
+          "heap_used_bytes": 4033296,
+          "json_ms": 2474.231,
+          "immediates_ms": 247.149,
+          "sha256_ms": 333.701,
+          "write_sync_ms": 398.199,
+          "read_cached_ms": 274.148,
+          "sqlite_ms": 462.276,
+          "worker_ms": 2746.933,
+          "http_ms": 1242.49
+        }
+      }
+    }
+  },
+  "launcher_sha256": "f082fb485fd69244ecdca549eee3404309de5517778b8ddaf8ce01e8309e6b0e",
+  "totals": {
+    "pass": 180
+  },
+  "performance": {
+    "ready_ms": {
+      "min": 8673.609,
+      "median": 8858.384,
+      "max": 8898.5
+    },
+    "rss_bytes": {
+      "min": 168161280,
+      "median": 168185856,
+      "max": 168189952
+    },
+    "heap_used_bytes": {
+      "min": 4007296,
+      "median": 4025608,
+      "max": 4053680
+    },
+    "json_ms": {
+      "min": 2421.758,
+      "median": 2441.898,
+      "max": 2474.231
+    },
+    "immediates_ms": {
+      "min": 233.904,
+      "median": 247.149,
+      "max": 257.365
+    },
+    "sha256_ms": {
+      "min": 333.701,
+      "median": 356.97,
+      "max": 360.09
+    },
+    "write_sync_ms": {
+      "min": 353.207,
+      "median": 377.697,
+      "max": 398.199
+    },
+    "read_cached_ms": {
+      "min": 248.426,
+      "median": 274.148,
+      "max": 283.342
+    },
+    "sqlite_ms": {
+      "min": 442.216,
+      "median": 453.632,
+      "max": 472.044
+    },
+    "worker_ms": {
+      "min": 2646.19,
+      "median": 2736.156,
+      "max": 2746.933
+    },
+    "http_ms": {
+      "min": 1200.338,
+      "median": 1205.366,
+      "max": 1242.49
+    }
+  }
+}

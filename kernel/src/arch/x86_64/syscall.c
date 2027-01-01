@@ -200,6 +200,8 @@ static struct srv_termios console_termios = {
         [SRV_TTY_VEOL] = '\n',
         [SRV_TTY_VERASE] = 127,
         [SRV_TTY_VINTR] = 3,
+        [SRV_TTY_VQUIT] = 28,
+        [SRV_TTY_VSUSP] = 26,
         [SRV_TTY_VKILL] = 21,
         [SRV_TTY_VTIME] = 0,
         [SRV_TTY_VMIN] = 1,
@@ -210,7 +212,7 @@ static struct srv_winsize console_winsize;
 static bool console_winsize_set;
 static uint64_t random_state;
 static uint64_t isolated_random_state;
-#define ISOLATED_RANDOM_MAX 16u
+#define ISOLATED_RANDOM_MAX 256u
 
 static uint64_t irq_save(void) {
 #if defined(SRVROS_SYSCALL_COPY_HOST_TEST)
@@ -497,6 +499,10 @@ static bool console_write_eligible(void *opaque) {
     return true;
 }
 static int64_t console_write_checked(uint64_t fd,const char *buffer,uint64_t length,bool owned) {
+    if(length && (console_termios.lflag&SRV_TTY_LFLAG_TOSTOP)) {
+        int64_t access=process_tty_access(process_current(),fd,SRV_SIGNAL_TTOU);
+        if(access<0)return access;
+    }
     struct console_fd_guard guard={.process=process_current(),.fd=fd};
     guard.generation=process_fd_generation(guard.process,fd);uint64_t written=0;
     while(written<length) {
@@ -813,6 +819,16 @@ bool syscall_reserved_append_dispatch(struct isr_frame *frame) {
     process_capture_write_record(CAP_WRITE_HANDLER,handler_at);return false;
 }
 
+bool console_flush_signals(void) {
+    return !(console_termios.lflag&SRV_TTY_LFLAG_NOFLSH);
+}
+unsigned console_input_signal(unsigned char c) {
+    if(!c || !console_input_signals_enabled())return 0;
+    if(c==console_termios.cc[SRV_TTY_VINTR])return SRV_SIGNAL_INT;
+    if(c==console_termios.cc[SRV_TTY_VQUIT])return SRV_SIGNAL_QUIT;
+    if(c==console_termios.cc[SRV_TTY_VSUSP])return SRV_SIGNAL_TSTP;
+    return 0;
+}
 bool console_input_signals_enabled(void) {
     return (console_termios.lflag & SRV_TTY_LFLAG_ISIG)!=0;
 }
@@ -872,6 +888,8 @@ static void tty_read_commit(void *opaque,char input) {
 static int64_t tty_read_console_sink(uint64_t fd,char *buffer,uint64_t length,bool owned,
     const struct srv_iovec *iov,uint64_t iov_count) {
     if(!length)return 0;
+    int64_t access=process_tty_access(process_current(),fd,SRV_SIGNAL_TTIN);
+    if(access<0)return access;
     struct tty_checked_read r={.guard={.process=process_current(),.fd=fd},.buffer=buffer,.length=length,
         .owned=owned,.canonical=(console_termios.lflag&SRV_TTY_LFLAG_ICANON)!=0,.iov=iov,.iov_count=iov_count};
     r.guard.generation=process_fd_generation(r.guard.process,fd);
@@ -1133,6 +1151,8 @@ static int64_t syscall_tty_setattr(uint64_t fd, uint64_t actions, const struct s
     if(!copy_from_user(&copy,termios,sizeof(copy))) return SRV_ERR_FAULT;
     uint64_t terminal=process_tty_handle(process_current(),fd);
     if(terminal) return process_file_pty_setattr(process_current(),fd,&copy,(unsigned)actions);
+    int64_t access=process_tty_access(process_current(),fd,SRV_SIGNAL_TTOU);
+    if(access<0)return access;
     console_termios = copy;
     return 0;
 }
@@ -1169,9 +1189,9 @@ static int64_t syscall_ioctl(uint64_t fd, uint64_t request, void *argument) {
         irq_restore(irq);
         return result;
     }
-    if (!syscall_tty_fd_ok(fd)) {
-        return -1;
-    }
+    if (!syscall_tty_fd_ok(fd))return SRV_ERR_NOTTY;
+    if((request==SRV_TIOCGPGRP || request==SRV_TIOCSPGRP) &&
+       !process_tty_controls(process_current(),fd))return SRV_ERR_NOTTY;
 
     struct pty_model *terminal=process_tty_model(process_current(),fd);
     if(request==SRV_TIOCGPGRP) {
@@ -1180,9 +1200,11 @@ static int64_t syscall_ioctl(uint64_t fd, uint64_t request, void *argument) {
     }
     if(request==SRV_TIOCSPGRP) {
         int32_t group;
-        if(!copy_from_user(&group,argument,sizeof(group)) || group<=0) return -1;
-        if(terminal) return process_tty_set_group(process_current(),fd,(uint64_t)group)?0:-1;
-        process_set_foreground_group((uint64_t)group);return 0;
+        if(!copy_from_user(&group,argument,sizeof(group)))return SRV_ERR_FAULT;
+        if(group<=0)return SRV_ERR_INVAL;
+        int64_t access=process_tty_access(process_current(),fd,SRV_SIGNAL_TTOU);
+        if(access<0)return access;
+        return process_tty_set_group(process_current(),fd,(uint64_t)group)?0:SRV_ERR_PERM;
     }
     if (request == SRV_TIOCGWINSZ) {
         struct srv_winsize winsize = terminal?terminal->size:tty_current_winsize();
@@ -1599,18 +1621,26 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     if(!copy_from_user(&request,user_request,sizeof(request))) return SRV_ERR_FAULT;
     struct process *caller=process_current();
     bool isolated=process_get_credentials(caller).uid!=0;
+    const uint64_t child_flags=SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES;
+    bool ordinary_child=!scope_token && (request.flags&child_flags)==child_flags &&
+        !request.foreground && !(request.flags&SRV_EXEC_REPLACE);
+    if((request.flags&SRV_EXEC_SETSID) && (!ordinary_child || request.process_group))
+        return SRV_ERR_INVAL;
     if(isolated) {
         const uint64_t terminal_flags=SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES|
             SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK;
-        if(request.flags==SRV_EXEC_REPLACE) {
+        if((request.flags&~SRV_EXEC_SET_SIGNAL_DEFAULT)==SRV_EXEC_REPLACE) {
             if(process_scope_display_allowed(caller) || request.stdin_fd!=-1 ||
                request.stdout_fd!=-1 || request.stderr_fd!=-1 || request.process_group ||
                request.foreground || request.file_action_count) return SRV_ERR_PERM;
+        } else if(ordinary_child) {
+            /* Ordered POSIX actions run under inherited credentials, with
+             * group membership checked by the process layer. */
         } else if(scope_token || !gui_scoped_member(process_pid(caller)) ||
                   (request.flags&~terminal_flags)) return SRV_ERR_PERM;
     }
     if(scope_token && (!(request.flags&SRV_EXEC_BACKGROUND) || (request.flags&SRV_EXEC_REPLACE))) return SRV_ERR_INVAL;
-    if(request.flags&~(SRV_EXEC_BACKGROUND|SRV_EXEC_REPLACE|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK|SRV_EXEC_INHERIT_FILES)) return SRV_ERR_INVAL;
+    if(request.flags&~(SRV_EXEC_BACKGROUND|SRV_EXEC_REPLACE|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK|SRV_EXEC_INHERIT_FILES|SRV_EXEC_SETSID)) return SRV_ERR_INVAL;
     if((request.flags&SRV_EXEC_REPLACE) && (request.file_action_count || (request.flags&SRV_EXEC_INHERIT_FILES))) return SRV_ERR_INVAL;
     if((request.flags&SRV_EXEC_INHERIT_FILES) && (request.stdin_fd!=-1 || request.stdout_fd!=-1 || request.stderr_fd!=-1)) return SRV_ERR_INVAL;
     int64_t error=copy_exec_string(request.path,path,sizeof(path),SRV_ERR_NAMETOOLONG);
@@ -1622,7 +1652,8 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
         request.file_action_count*sizeof(file_actions[0]))) return SRV_ERR_FAULT;
     if(isolated)for(uint64_t i=0;i<request.file_action_count;i++)
         if(file_actions[i].type!=SRV_SPAWN_FILE_ACTION_DUP2 &&
-           file_actions[i].type!=SRV_SPAWN_FILE_ACTION_CLOSE) return SRV_ERR_PERM;
+           file_actions[i].type!=SRV_SPAWN_FILE_ACTION_CLOSE &&
+           !(ordinary_child && srv_spawn_action_has_path(file_actions[i].type))) return SRV_ERR_PERM;
     for(uint64_t i=0;i<request.file_action_count;i++) if(srv_spawn_action_has_path(file_actions[i].type)) {
         error=copy_exec_string(file_actions[i].path,action_paths[i],sizeof(action_paths[i]),SRV_ERR_NAMETOOLONG);
         if(error) return error;
@@ -3578,7 +3609,8 @@ static int64_t syscall_signal_consume(uint64_t mask, uint64_t *signal_out) {
 static int64_t syscall_proc_group(uint64_t pid, uint64_t group, uint64_t foreground) {
     struct process *caller=process_current();
     if(process_get_credentials(caller).uid) {
-        if(foreground!=1 || (pid && (pid!=group || process_group(pid)!=group)))return SRV_ERR_PERM;
+        if(!process_tty_handle(caller,0) || !process_tty_controls(caller,0) ||
+           foreground!=1 || (pid && (pid!=group || process_group(pid)!=group)))return SRV_ERR_PERM;
         if(!group)group=process_group(0);
         return process_tty_set_group(caller,0,group)?0:SRV_ERR_PERM;
     }
@@ -3638,7 +3670,8 @@ static bool syscall_wait_copy(void *context,uint64_t status) {
     return true;
 }
 static int64_t syscall_wait(uint64_t pid,uint64_t *status_out,uint64_t flags) {
-    if(flags&~(SRV_WAIT_NOHANG|SRV_WAIT_POSIX))return SRV_ERR_INVAL;
+    if((flags&(SRV_WAIT_UNTRACED|SRV_WAIT_CONTINUED)) && !(flags&SRV_WAIT_POSIX))return SRV_ERR_INVAL;
+    if(flags&~(SRV_WAIT_NOHANG|SRV_WAIT_POSIX|SRV_WAIT_UNTRACED|SRV_WAIT_CONTINUED))return SRV_ERR_INVAL;
     if(status_out && !user_buffer_ok(status_out,sizeof(*status_out),true))return SRV_ERR_FAULT;
     int64_t result=0;
     if(!(flags&SRV_WAIT_POSIX) && process_try_wait_retired_checked(pid,syscall_wait_copy,status_out,&result))return result;
@@ -3668,16 +3701,13 @@ static int64_t syscall_net_listen(uint16_t port) {
         return -1;
     }
 
-    int64_t handle = net_listen(port);
-    if (handle < 0) {
-        return -1;
-    }
-
-    int64_t fd = process_handle_alloc(process, PROCESS_FILE_NET_LISTENER, (uint64_t)handle);
-    if (fd < 0) {
-        net_close((uint64_t)handle);
-    }
-    return fd;
+    uint64_t irq=irq_save();
+    int64_t handle=net_listen(port);
+    int64_t fd=handle<0 ? (handle==SRV_ERR_NFILE ? handle : SRV_ERR_ADDRINUSE) :
+        process_handle_alloc(process,PROCESS_FILE_NET_LISTENER,(uint64_t)handle);
+    if(handle>=0 && fd<0) net_close((uint64_t)handle);
+    irq_restore(irq);
+    return fd==-1 ? SRV_ERR_MFILE : fd;
 }
 
 static int64_t syscall_net_connect(uint32_t remote_ip, uint16_t remote_port, uint64_t flags) {
@@ -3731,12 +3761,16 @@ static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_
     }
 
     int64_t handle, fd;
-    if (op == SRV_NET_TTL_LISTEN) {
-        if (a > UINT16_MAX || !b || b > UINT8_MAX || c || d)
-            return SRV_ERR_INVAL;
+    if (op == SRV_NET_TTL_LISTEN || op == SRV_NET_TTL_LOOPBACK || op == SRV_NET_TTL_LISTEN_NEW) {
+        bool independent = op == SRV_NET_TTL_LISTEN_NEW;
+        if (a > UINT16_MAX || (!b && op == SRV_NET_TTL_LISTEN) || b > UINT8_MAX ||
+            c == 3 || (c > (independent ? SRV_BIND_V6_PREFIX : 0u) &&
+            !(independent && (c==SRV_LISTEN_V4_PRIMARY || c==SRV_LISTEN_V4_SECOND ||
+                              c==(SRV_BIND_ALT|SRV_LISTEN_V6_LINK) || c==(SRV_BIND_ALT|SRV_BIND_V6_PREFIX)))) || d) return SRV_ERR_INVAL;
         uint64_t irq = irq_save();
-        handle = net_listen_with_ttl((uint16_t)a, (uint8_t)b);
-        fd = handle < 0 ? SRV_ERR_ADDRINUSE :
+        handle = c>=SRV_LISTEN_DUAL ? net_listen6(a,b,c) : independent ? net_listen_new((uint16_t)a, (uint8_t)b, c != 0) :
+            net_listen_scoped((uint16_t)a, (uint8_t)b, op == SRV_NET_TTL_LOOPBACK);
+        fd = handle < 0 ? (handle == SRV_ERR_NFILE ? handle : SRV_ERR_ADDRINUSE) :
             process_handle_alloc(process, PROCESS_FILE_NET_LISTENER, (uint64_t)handle);
         if (handle >= 0 && fd < 0) net_close((uint64_t)handle);
         irq_restore(irq);
@@ -4477,6 +4511,21 @@ static int64_t syscall_directory(uint64_t operation,uint64_t fd,void *out,uint64
 
 static int64_t syscall_path_context(uint64_t operation,const char *input,char *out,uint64_t capacity) {
     char path[MAX_PATH_LENGTH],result[MAX_PATH_LENGTH];
+    if(operation==SRV_PATH_LUTIME) {
+        /* Match SYS_UTIME's restriction on isolated processes. */
+        if(process_get_credentials(process_current()).uid) return SRV_ERR_PERM;
+        uint64_t times[2];
+        if(capacity!=sizeof(times)) return SRV_ERR_INVAL;
+        if(!copy_from_user(times,out,sizeof(times))) return SRV_ERR_FAULT;
+        int64_t error=copy_entry_path(input,path,sizeof(path));
+        if(error) return error;
+        const struct vfs_node *link=vfs_link_node(path);
+        /* Avoid process_path_utime's content lookup for a link, including
+         * a dangling one. No target stream should be flushed or updated. */
+        if(link) return vfs_utime(path,times[0],times[1])?0:SRV_ERR_IO;
+        if(fs_stream_busy(path,false)) return SRV_ERR_BUSY;
+        return process_path_utime(path,times[0],times[1]);
+    }
     if(operation==SRV_PATH_SYMLINK) return create_link(input,out);
     if(operation==SRV_PATH_HARDLINK) return create_hardlink(input,out);
     if(operation==SRV_PATH_REALPATH) {
@@ -4513,6 +4562,46 @@ static int64_t syscall_rlimit(uint64_t resource,const struct srv_rlimit *set,str
     int64_t result=process_rlimit(resource,set?&input:NULL,&output);
     if(!result && out) *out=output;
     return result;
+}
+
+static void cpu_leaf(uint32_t leaf,uint32_t words[4]) {
+    __asm__ volatile("cpuid":"=a"(words[0]),"=b"(words[1]),"=c"(words[2]),"=d"(words[3])
+                     :"a"(leaf),"c"(0));
+}
+/* Older x86 chips can advertise a nominal GHz rating only in the brand
+ * string. Accept an explicit "@ d.ddGHz" suffix, never a model number. */
+static uint32_t cpu_brand_mhz(const char *brand) {
+    for(unsigned i=0;i+9<=48 && brand[i];i++) {
+        const char *s=brand+i;
+        if(s[0]!='@' || s[1]!=' ' || s[2]<'0' || s[2]>'9' || s[3]!='.' ||
+           s[4]<'0' || s[4]>'9' || s[5]<'0' || s[5]>'9' ||
+           s[6]!='G' || s[7]!='H' || s[8]!='z') continue;
+        return (s[2]-'0')*1000+(s[4]-'0')*100+(s[5]-'0')*10;
+    }
+    return 0;
+}
+static int64_t syscall_cpu_stats(uint64_t index,struct srv_cpu_stats *out,uint64_t size) {
+    if(index || size!=sizeof(*out)) return SRV_ERR_INVAL;
+    if(!out || !user_buffer_ok(out,size,true)) return SRV_ERR_FAULT;
+    struct srv_cpu_stats stats;
+    scheduler_cpu_stats(&stats);
+    uint32_t words[4];
+    cpu_leaf(0,words);
+    if(words[0]>=0x16) {
+        cpu_leaf(0x16,words);
+        stats.base_mhz=words[0]&0xffff;
+    }
+    cpu_leaf(0x80000000,words);
+    if(words[0]>=0x80000004) {
+        for(unsigned i=0;i<3;i++) {
+            cpu_leaf(0x80000002+i,words);
+            __builtin_memcpy(stats.model+i*16,words,16);
+        }
+    }
+    if(!stats.model[0]) __builtin_memcpy(stats.model,"x86_64",7);
+    if(!stats.base_mhz) stats.base_mhz=cpu_brand_mhz(stats.model);
+    *out=stats;
+    return 0;
 }
 
 static int64_t syscall_usage(int64_t who,struct srv_usage *out,uint64_t size) {
@@ -4608,7 +4697,7 @@ static bool signal_experimental_raw_allowed(const struct isr_frame *frame) {
     case SYS_NET_CONNECT:case SYS_NET_UDP_OPEN:case SYS_NET_UDP_BIND:case SYS_NET_UDP_SENDTO:
     case SYS_NET_UDP_RECVFROM:case SYS_NET_SOCKNAME:case SYS_NET_PEERNAME:case SYS_NET_SHUTDOWN:
     case SYS_NET_ERROR:case SYS_NET_LIST:case SYS_NET_STATUS_INFO:case SYS_NET_ARP_LIST:case SYS_NET_PING:
-    case SYS_NET_IPV4_TTL:case SYS_NET_UDP_BROADCAST:
+    case SYS_NET_ROUTE:case SYS_NET_IPV6:case SYS_NET_IPV4_TTL:case SYS_NET_UDP_BROADCAST:
     case SYS_NET_PEEK:case SYS_UNIX_BIND:case SYS_UNIX_LISTEN:case SYS_UNIX_CONNECT:case SYS_UNIX_ACCEPT:
     case SYS_UNIX_UNLINK:case SYS_SOCKET_TRY_IO:return false;
     case SYS_PREAD:case SYS_PWRITE:case SYS_PIPE_MESSAGE:
@@ -4720,6 +4809,47 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_NET_CONNECT:
         frame->rax = (uint64_t)syscall_net_connect((uint32_t)frame->rdi, (uint16_t)frame->rsi, frame->rdx);
         return;
+    case SYS_NET_ROUTE: {
+        struct srv_route entry;
+        if(frame->rdi!=SRV_ROUTE_GET && process_get_credentials(process_current()).uid) {
+            frame->rax=SRV_ERR_PERM;return;
+        }
+        if(frame->rdi!=SRV_ROUTE_GET && !copy_from_user(&entry,(const void *)frame->rdx,sizeof(entry))) {
+            frame->rax=SRV_ERR_FAULT;return;
+        }
+        uint64_t irq=irq_save();
+        frame->rax=net_route_control(frame->rdi,frame->rsi,&entry);
+        irq_restore(irq);
+        if(frame->rdi==SRV_ROUTE_GET && !frame->rax && !copy_to_user((void *)frame->rdx,&entry,sizeof(entry)))
+            frame->rax=SRV_ERR_FAULT;
+        return;
+    }
+    case SYS_NET_IPV6: {
+        uint8_t address[16];
+        void *user=(void *)frame->rdx;
+        if(frame->rdi>=SRV_IP6_UDP && frame->rdi<=SRV_IP4_BIND) {
+            uint64_t irq=irq_save();
+            struct process_file *file=process_file_at(process_current(),frame->rsi);
+            if(!file || file->type!=PROCESS_FILE_NET_UDP || frame->rdx>UINT32_MAX)
+                frame->rax=SRV_ERR_INVAL;
+            else if(frame->rdi==SRV_IP6_UDP)
+                frame->rax=net_udp6(file->handle,frame->rdx);
+            else if(frame->rdi>=SRV_GROUP_ADD_SOURCE && frame->rdi<=SRV_GROUP_DROP_SOURCE && frame->rcx>UINT32_MAX)
+                frame->rax=SRV_ERR_INVAL;
+            else frame->rax=net_group_option(file->handle,frame->rdi,frame->rdx,
+                frame->rdi>=SRV_GROUP_ADD_SOURCE && frame->rdi<=SRV_GROUP_DROP_SOURCE?frame->rcx:0);
+            irq_restore(irq);
+            return;
+        }
+        bool intern=frame->rdi==SRV_IP6_INTERN;
+        if(frame->rdi>SRV_IP6_ADDRESS || frame->rsi>UINT32_MAX) { frame->rax=SRV_ERR_INVAL;return; }
+        if(intern && !copy_from_user(address,user,16)) { frame->rax=SRV_ERR_FAULT;return; }
+        uint64_t irq=irq_save();
+        frame->rax=net_ipv6_address(intern,frame->rsi,address);
+        irq_restore(irq);
+        if(!intern && !frame->rax && !copy_to_user(user,address,16)) frame->rax=SRV_ERR_FAULT;
+        return;
+    }
     case SYS_NET_IPV4_TTL:
         frame->rax = (uint64_t)syscall_net_ipv4_ttl(frame->rdi, frame->rsi, frame->rdx, frame->rcx, frame->r8);
         return;
@@ -5228,6 +5358,12 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_RLIMIT:
         frame->rax=(uint64_t)syscall_rlimit(frame->rdi,(const struct srv_rlimit *)frame->rsi,(struct srv_rlimit *)frame->rdx,frame->rcx);
         return;
+    case SYS_PROCESS_PRIORITY:
+        frame->rax=(uint64_t)process_priority((int64_t)frame->rdi,frame->rsi,(int64_t)frame->rdx);
+        return;
+    case SYS_CPU_STATS:
+        frame->rax=(uint64_t)syscall_cpu_stats(frame->rdi,(struct srv_cpu_stats *)frame->rsi,frame->rdx);
+        return;
     case SYS_USAGE:
         frame->rax=(uint64_t)syscall_usage((int64_t)frame->rdi,(struct srv_usage *)frame->rsi,frame->rdx);
         return;
@@ -5325,6 +5461,22 @@ static bool namespace_syscall(const struct isr_frame *frame) {
  * narrower than the privileged launch, file and device interfaces. */
 static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     switch(frame->rax) {
+    /* Keep privileged ports and interface administration restricted.
+     * Use the independent listener operation to avoid aliasing a service. */
+    case SYS_NET_IPV4_TTL:
+        if(frame->rdi==SRV_NET_TTL_LISTEN_NEW) return !frame->rsi || frame->rsi>=1024;
+        return frame->rdi<=SRV_NET_TTL_CONNECT;
+    case SYS_NET_UDP_BIND:
+        return frame->rsi<=UINT16_MAX && (!frame->rsi || frame->rsi>=1024);
+    case SYS_VECTOR_IO:
+        return !process_fd_is_console(process_current(),frame->rdi,true);
+    case SYS_NET_ACCEPT: case SYS_NET_CONNECT: case SYS_NET_UDP_OPEN:
+    case SYS_NET_UDP_SENDTO: case SYS_NET_UDP_RECVFROM: case SYS_NET_IPV6:
+    case SYS_NET_UDP_BROADCAST: /* Only affects a UDP descriptor held by this process. */
+    case SYS_NET_STATUS_INFO: case SYS_NET_SOCKNAME: case SYS_NET_PEERNAME:
+    case SYS_NET_SHUTDOWN: case SYS_NET_ERROR: case SYS_NET_PEEK:
+    case SYS_SOCKET_TRY_IO:
+        return true;
     case SYS_GUI_REGISTER: case SYS_GFX_INFO:
         return process_scope_display_allowed(process_current());
     case SYS_POWEROFF:
@@ -5344,9 +5496,15 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_PROC_EXIT_STATUS:
         return gui_scoped_peer(process_pid(process_current()),frame->rdi);
     case SYS_KILL:
+        if((int64_t)frame->rdi < -1)return true; /* checked per group member */
         return (int64_t)frame->rdi<=0 ? gui_scoped_member(process_pid(process_current())) :
-            gui_scoped_peer(process_pid(process_current()),frame->rdi);
+            (gui_scoped_peer(process_pid(process_current()),frame->rdi) ||
+             process_owns_child(process_current(),frame->rdi));
     case SYS_PROC_CONTROL:
+        if(frame->rdi==SRV_PROC_SET_SESSION)return !frame->rsi && !frame->rdx;
+        if((frame->rdi==SRV_PROC_GET_PGROUP || frame->rdi==SRV_PROC_GET_SESSION) &&
+           (!frame->rsi || frame->rsi==process_pid(process_current()) ||
+            process_owns_child(process_current(),frame->rsi))) return true;
         if(frame->rdi==SRV_PROC_EXEC_TREE_BUSY)return gui_scoped_member(process_pid(process_current()));
         return gui_scoped_member(process_pid(process_current())) &&
             (frame->rdi==SRV_PROC_GET_PGROUP || frame->rdi==SRV_PROC_GET_SESSION) &&
@@ -5359,23 +5517,27 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
         return process_scope_display_allowed(process_current()) &&
             gui_server_is_owner(process_pid(process_current()));
     case SYS_RANDOM:
-        /* Portable profile UUIDs are public identifiers and need only a short
-         * best-effort read. Keep the privileged entropy interface restricted. */
-        return frame->rsi<=ISOLATED_RANDOM_MAX && !frame->rdx;
+        /* Bound each request. Never substitute best-effort output for entropy. */
+        return frame->rsi<=ISOLATED_RANDOM_MAX &&
+            (!frame->rdx || frame->rdx==SRV_RANDOM_REQUIRE_ENTROPY);
     case SYS_GUI_SEND: case SYS_GUI_RECV: case SYS_GUI_WAIT: case SYS_GUI_WAIT_IO:
     case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
     case SYS_GUI_SURFACE_BLIT: case SYS_GUI_SURFACE_COPY:
-    case SYS_THREAD_CREATE: case SYS_THREAD_EXIT: case SYS_THREAD_JOIN:
-    case SYS_THREAD_DETACH: case SYS_THREAD_STATUS: case SYS_THREAD_SIGNAL:
-    case SYS_SIGNAL_CONFIG: case SYS_SIGNAL_POLL:
-    case SYS_PIPE: case SYS_PIPE2: case SYS_PIPE_PAIR: case SYS_PIPE_PAIR_FLAGS:
-    case SYS_PIPE_MESSAGE: case SYS_PIPE_SEND_RIGHTS: case SYS_PIPE_RECV_RIGHTS:
-    case SYS_POLL: case SYS_DUP: case SYS_DUP2: case SYS_DUP3:
     case SYS_SPAWN_BG_ARGS_FDS: case SYS_FS_WRITE:
     case SYS_PTY_CREATE: case SYS_TTY_GETATTR: case SYS_TTY_SETATTR: case SYS_IOCTL:
     case SYS_PROC_GROUP:
         return gui_scoped_member(process_pid(process_current()));
+    /* Runtime operations scoped to the current process and its descriptors. */
+    case SYS_THREAD_CREATE: case SYS_THREAD_EXIT: case SYS_THREAD_JOIN:
+    case SYS_THREAD_DETACH: case SYS_THREAD_STATUS: case SYS_THREAD_SIGNAL:
+    case SYS_SIGNAL_CONFIG: case SYS_SIGNAL_POLL:
+    case SYS_EVENT_CREATE: case SYS_EVENT_SET: case SYS_EVENT_WAIT: case SYS_EVENT_CLOSE:
+    case SYS_MEMINFO: case SYS_RLIMIT: case SYS_USAGE: case SYS_CPU_STATS: case SYS_PROCESS_PRIORITY:
+    case SYS_PIPE_PAIR: case SYS_PIPE_PAIR_FLAGS:
+    case SYS_PIPE_MESSAGE: case SYS_PIPE_SEND_RIGHTS: case SYS_PIPE_RECV_RIGHTS:
+    case SYS_DUP: case SYS_DUP2: case SYS_DUP3:
+    case SYS_PIPE: case SYS_PIPE2: case SYS_POLL:
     case SYS_PROCESS_CREDENTIALS:
     case SYS_EXIT: case SYS_FORK: case SYS_EXEC:
     case SYS_GETPID: case SYS_GETPPID: case SYS_EXEPATH:
@@ -5390,14 +5552,13 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_FILE_STREAM: case SYS_MOUNT_SNAPSHOT: case SYS_FILE_CHANGE:
         return true;
     case SYS_DIRECTORY:
-        return frame->rdi==SRV_DIRECTORY_READ ||
-            ((frame->rdi==SRV_DIRECTORY_READ_INFO || frame->rdi==SRV_DIRECTORY_READ_INFO_LEGACY || frame->rdi==SRV_DIRECTORY_PATH) &&
+        return frame->rdi==SRV_DIRECTORY_READ || frame->rdi==SRV_DIRECTORY_PATH ||
+            ((frame->rdi==SRV_DIRECTORY_READ_INFO || frame->rdi==SRV_DIRECTORY_READ_INFO_LEGACY) &&
              gui_scoped_member(process_pid(process_current())));
     case SYS_FCNTL:
-        return frame->rsi==SRV_F_GETFL || frame->rsi==SRV_F_SETLK ||
-            (frame->rsi==SRV_F_SETLKW && gui_scoped_member(process_pid(process_current()))) ||
-            ((frame->rsi==SRV_F_SETFL || frame->rsi==SRV_F_SETFD || frame->rsi==SRV_F_GETFD) &&
-             gui_scoped_member(process_pid(process_current())));
+        return frame->rsi==SRV_F_DUPFD_CLOEXEC || frame->rsi==SRV_F_GETFL || frame->rsi==SRV_F_SETLK ||
+            frame->rsi==SRV_F_GETFD || frame->rsi==SRV_F_SETFD || frame->rsi==SRV_F_SETFL ||
+            (frame->rsi==SRV_F_SETLKW && gui_scoped_member(process_pid(process_current())));
     case SYS_READ:
         return !process_fd_is_console(process_current(),frame->rdi,true);
     case SYS_WAIT:
@@ -5412,7 +5573,8 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
 
 void syscall_dispatch(struct isr_frame *frame) {
     if(process_get_credentials(process_current()).uid && !isolated_syscall_allowed(frame)) {
-        frame->rax=(uint64_t)SRV_ERR_PERM;
+        frame->rax=(frame->rax==SYS_NET_UDP_BIND || frame->rax==SYS_NET_IPV4_TTL) ?
+            (uint64_t)SRV_ERR_ACCES : (uint64_t)SRV_ERR_PERM;
         return;
     }
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO

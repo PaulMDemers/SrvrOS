@@ -44,6 +44,7 @@ typedef struct {
 #define SIGCONT 18
 #define SIGSTOP 19
 #define SIGTSTP 20
+#define SIGTTIN 21
 #define SIGTTOU 22
 #define SIGXFSZ 25
 #define SIGPROF 27

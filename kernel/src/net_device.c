@@ -3,7 +3,7 @@
 #define PROVIDERS SRV_NET_ADAPTER_MAX
 static struct net_device_ops providers[PROVIDERS];
 static unsigned provider_count;
-static const struct net_device_ops *selected;
+static const struct net_device_ops *selected,*secondary;
 static bool sealed;
 static bool retiring[PROVIDERS];
 static unsigned references[PROVIDERS];
@@ -24,7 +24,7 @@ static void registry_unlock(uint64_t f) {
 #endif
 }
 static void detach(unsigned i) {
-    providers[i].context=NULL;providers[i].send=NULL;providers[i].poll=NULL;
+    providers[i].poll_scoped=NULL;providers[i].context=NULL;providers[i].send=NULL;providers[i].poll=NULL;
     providers[i].link=NULL;providers[i].rx_wake_ready=NULL;
 }
 static bool enter(const struct net_device_ops *p,struct net_device_ops *copy) {
@@ -67,7 +67,28 @@ bool net_device_select(void) {
     if(sealed) return selected!=NULL;
     sealed=true;
     for(unsigned i=0;i<provider_count;i++) if(!retiring[i] && (!selected || providers[i].priority>selected->priority)) selected=&providers[i];
+    for(unsigned i=0;i<provider_count;i++)
+        if(&providers[i]!=selected && !retiring[i] && providers[i].poll_scoped &&
+           (!secondary || providers[i].priority>secondary->priority)) secondary=&providers[i];
     return selected!=NULL;
+}
+const uint8_t *net_device_secondary_mac(void) {
+    return secondary && !retiring[secondary-providers]?secondary->mac:NULL;
+}
+bool net_device_secondary_send(const uint8_t *frame,uint16_t length) {
+    struct net_device_ops p;
+    if(!frame || length<14 || length>NET_DEVICE_FRAME_MAX || !enter(secondary,&p)) return false;
+    bool ok=p.send(p.context,frame,length);
+    leave(secondary);
+    return ok;
+}
+uint64_t net_device_secondary_poll(uint64_t budget,net_receive_fn receive) {
+    struct net_device_ops p;
+    if(!budget || !receive || !enter(secondary,&p)) return 0;
+    if(budget>32) budget=32;
+    uint64_t count=p.poll_scoped(p.context,budget,receive);
+    leave(secondary);
+    return count;
 }
 const char *net_device_name(void) { return selected?selected->name:"none"; }
 bool net_device_registry_empty(void) { return !provider_count && !selected; }
@@ -116,7 +137,7 @@ unsigned net_device_inventory(struct srv_net_adapter_info *out,unsigned capacity
     unsigned count=provider_count<capacity?provider_count:capacity;
     for(unsigned i=0;i<count;i++) {
         const struct net_device_ops *p=&providers[i];
-        out[i]=(struct srv_net_adapter_info){.id=i+1,.flags=p==selected?SRV_NET_ADAPTER_ACTIVE:0};
+        out[i]=(struct srv_net_adapter_info){.id=i+1,.flags=(p==selected || p==secondary)?SRV_NET_ADAPTER_ACTIVE:0};
         for(unsigned j=0;j<6;j++) out[i].mac[j]=p->mac[j];
         for(unsigned j=0;j<sizeof(out[i].driver)-1 && p->name[j];j++) out[i].driver[j]=p->name[j];
         struct net_device_link link={0};

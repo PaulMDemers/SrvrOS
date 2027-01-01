@@ -50,6 +50,18 @@ int main(void) {
     virtio_rng_poll();assert(submissions==2);deliver(0);assert(ready && !available);
     virtio_rng_poll();deliver(RNG_BYTES);for(unsigned i=0;i<RNG_BYTES/8;i++) assert(virtio_rng_take_u64(&value));
     assert(!virtio_rng_take_u64(&value));virtio_rng_poll();reply=-1;virtio_rng_poll();assert(!ready && frees==1 && stops==1);
+    /* Cross the old exhaustion boundary without a service turn between
+     * reads, then check a wrapped refill with a non-word-sized tail. */
+    fresh();assert(virtio_rng_init());deliver(RNG_BYTES);
+    virtio_rng_poll();assert(pending && submissions==2);deliver(RNG_BYTES);
+    virtio_rng_poll();assert(!pending && available==sizeof(pool));
+    for(unsigned i=0;i<RNG_BYTES/8+1;i++) assert(virtio_rng_take_u64(&value));
+    assert(value==0x0807060504030201ull);
+    virtio_rng_poll();assert(pending);deliver(17);
+    for(unsigned i=0;i<RNG_BYTES/8+1;i++) assert(virtio_rng_take_u64(&value));
+    assert(value==0x100f0e0d0c0b0a09ull);
+    assert(!virtio_rng_take_u64(&value));
+    for(unsigned i=0;i<sizeof(pool);i++) assert(!pool[i]);
     fresh();assert(virtio_rng_init());reply_token=99;deliver(8);assert(!ready && frees==1);
     fresh();assert(virtio_rng_init());deliver(RNG_BYTES+1);assert(!ready && frees==1);
     fresh();assert(virtio_rng_init());reset_ok=false;reply=-1;virtio_rng_poll();assert(!ready && !frees && dma);

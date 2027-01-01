@@ -106,10 +106,10 @@ static void udp_wire(void) {
 static void udp_pressure(void) {
     reset();uint64_t h=endpoint(9000);uint8_t byte=0,out;
     for(unsigned round=0;round<50;round++) {
-        for(unsigned i=0;i<6;i++) { byte=(uint8_t)i;udp_deliver(9000,0x0a000202,8000+i,&byte,1); }
+        for(unsigned i=0;i<UDP_RX_QUEUE+2;i++) { byte=(uint8_t)i;udp_deliver(9000,0x0a000202,8000+i,&byte,1); }
         assert(find_udp_socket(h)->count==UDP_RX_QUEUE);
         uint8_t huge[UDP_PAYLOAD_MAX+1]={0};udp_deliver(9000,0,0,huge,sizeof(huge));
-        for(unsigned i=2;i<6;i++) {
+        for(unsigned i=2;i<UDP_RX_QUEUE+2;i++) {
             uint16_t port;assert(net_udp_recvfrom(h,&out,1,NULL,&port,true)==1 && out==i && port==8000+i);
         }
         assert(net_udp_recvfrom(h,&out,1,NULL,NULL,true)==SRV_ERR_AGAIN && !(net_poll_events(h,SRV_POLLIN)&SRV_POLLIN));

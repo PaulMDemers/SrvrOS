@@ -30,6 +30,20 @@ struct sockaddr_in6 {
     uint32_t sin6_scope_id;
 };
 
+struct ip_mreq_source {
+    struct in_addr imr_multiaddr, imr_interface, imr_sourceaddr;
+};
+
+struct group_source_req {
+    unsigned int gsr_interface;
+    struct sockaddr_storage gsr_group, gsr_source;
+};
+
+#define IP_ADD_SOURCE_MEMBERSHIP 39
+#define IP_DROP_SOURCE_MEMBERSHIP 40
+#define MCAST_JOIN_SOURCE_GROUP 46
+#define MCAST_LEAVE_SOURCE_GROUP 47
+
 struct ip_mreq {
     struct in_addr imr_multiaddr;
     struct in_addr imr_interface;
@@ -42,11 +56,13 @@ struct ipv6_mreq {
 
 #define IP_TTL 2
 /* Public option identifiers also let callers handle unavailable features. */
+#define IP_MULTICAST_IF 32
+#define IPV6_MULTICAST_IF 17
 #define IP_MULTICAST_TTL 33
 #define IP_MULTICAST_LOOP 34
 #define IP_ADD_MEMBERSHIP 35
 #define IP_DROP_MEMBERSHIP 36
-/* Source compatibility for callers that handle unsupported IPv6 sockets. */
+#define IPV6_V6ONLY 26
 #define IPV6_UNICAST_HOPS 16
 #define IPV6_MULTICAST_HOPS 18
 #define IPV6_MULTICAST_LOOP 19

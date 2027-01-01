@@ -10,7 +10,7 @@
 #include <srvros/timer.h>
 #include <srvros/service_window.h>
 
-#define VBLK_MAX_DISKS 2u
+#define VBLK_MAX_DISKS 4u
 #define VBLK_BYTES 16384u
 #define VBLK_TIMEOUT_US 2000000ull
 #define VBLK_POLL_LIMIT 1000000u

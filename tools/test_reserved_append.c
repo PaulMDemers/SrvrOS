@@ -38,9 +38,10 @@ static bool reserved_copy(void *opaque,void *destination,uint64_t count,uint64_t
 }
 static uint8_t payload[65536];
 static uint64_t fresh(unsigned limit) {
-    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++)
+    for(unsigned i=0;i<FILE_RESERVE;i++)
         if(file_contents[i].owned)free((void *)file_contents[i].data);
     memset(file_contents,0,sizeof(file_contents));memset(write_files,0,sizeof(write_files));
+    first_write=first_read=first_content=0;
     memset(read_files,0,sizeof(read_files));memset(&subject,0,sizeof(subject));
     subject.allocated=subject.active=true;subject.image_generation=17;subject.pid=400;
     subject.fsize_limit.current=UINT64_MAX;subject.signal_catch_mask=1ull<<SRV_SIGNAL_XFSZ;

@@ -79,6 +79,7 @@ pid_t tcgetpgrp(int fd) {
 int tcsetpgrp(int fd, pid_t pgrp) {
     if(pgrp<=0) { errno=EINVAL;return -1; }
     int32_t group=pgrp;
-    if(srv_ioctl(fd,SRV_TIOCSPGRP,&group)<0) { errno=ENOTTY;return -1; }
+    long result=srv_ioctl(fd,SRV_TIOCSPGRP,&group);
+    if(result<0) { errno=(int)-result;return -1; }
     return 0;
 }

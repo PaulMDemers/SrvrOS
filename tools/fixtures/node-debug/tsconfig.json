@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "nodenext",
+    "strict": true,
+    "types": ["node"],
+    "allowJs": true,
+    "noEmit": true
+  },
+  "include": ["service.js", "checkout.ts"]
+}

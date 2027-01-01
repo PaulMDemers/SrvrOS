@@ -11,7 +11,8 @@ void pty_model_init(struct pty_model *p) {
     p->attributes.oflag=SRV_TTY_OFLAG_OPOST|SRV_TTY_OFLAG_ONLCR;
     p->attributes.lflag=SRV_TTY_LFLAG_ECHO|SRV_TTY_LFLAG_ICANON|SRV_TTY_LFLAG_ISIG;
     p->attributes.cc[SRV_TTY_VEOF]=4;p->attributes.cc[SRV_TTY_VEOL]='\n';
-    p->attributes.cc[SRV_TTY_VERASE]=127;p->attributes.cc[SRV_TTY_VINTR]=3;
+    p->attributes.cc[SRV_TTY_VERASE]=127;p->attributes.cc[SRV_TTY_VINTR]=3;p->attributes.cc[SRV_TTY_VSUSP]=26;
+    p->attributes.cc[SRV_TTY_VQUIT]=28;
     p->attributes.cc[SRV_TTY_VKILL]=21;p->attributes.cc[SRV_TTY_VMIN]=1;
     p->size=(struct srv_winsize){.row=24,.col=80};
 }
@@ -37,13 +38,20 @@ static unsigned erased_bytes(const struct pty_model *p) {
     while(start && (p->line[start]&0xc0)==0x80) start--;
     return p->line_size-start;
 }
+static unsigned input_signal(const struct pty_model *p,uint8_t c) {
+    if(!c || !(p->attributes.lflag&SRV_TTY_LFLAG_ISIG))return 0;
+    if(c==p->attributes.cc[SRV_TTY_VINTR])return SRV_SIGNAL_INT;
+    if(c==p->attributes.cc[SRV_TTY_VQUIT])return SRV_SIGNAL_QUIT;
+    if(c==p->attributes.cc[SRV_TTY_VSUSP])return SRV_SIGNAL_TSTP;
+    return 0;
+}
 bool pty_model_write_ready(const struct pty_model *p,bool master,uint8_t c) {
     if(master?p->slave_closed:p->master_closed) return true;
     if(!master) return space(&p->output)>=output_width(p,c);
     bool echo=(p->attributes.lflag&SRV_TTY_LFLAG_ECHO)!=0;
     if(c=='\r' && (p->attributes.iflag&SRV_TTY_IFLAG_ICRNL)) c='\n';
-    if((p->attributes.lflag&SRV_TTY_LFLAG_ISIG) && p->attributes.cc[SRV_TTY_VINTR] && c==p->attributes.cc[SRV_TTY_VINTR])
-        return !echo || space(&p->output)>=4;
+    if(input_signal(p,c))
+        return !(p->attributes.lflag&SRV_TTY_LFLAG_NOFLSH) || !echo || space(&p->output)>=4;
     if(!(p->attributes.lflag&SRV_TTY_LFLAG_ICANON))
         return space(&p->input) && (!echo || space(&p->output)>=output_width(p,c));
     if(p->attributes.cc[SRV_TTY_VERASE] && c==p->attributes.cc[SRV_TTY_VERASE])
@@ -61,10 +69,13 @@ static bool input(struct pty_model *p,uint8_t c) {
     bool echo=(p->attributes.lflag&SRV_TTY_LFLAG_ECHO)!=0;
     bool canonical=(p->attributes.lflag&SRV_TTY_LFLAG_ICANON)!=0;
     if(c=='\r' && (p->attributes.iflag&SRV_TTY_IFLAG_ICRNL)) c='\n';
-    if((p->attributes.lflag&SRV_TTY_LFLAG_ISIG) && p->attributes.cc[SRV_TTY_VINTR] && c==p->attributes.cc[SRV_TTY_VINTR]) {
+    if(input_signal(p,c)) {
+        if(!(p->attributes.lflag&SRV_TTY_LFLAG_NOFLSH)) {
+            clear_input(p);p->output.head=p->output.size=0;
+        }
         if(echo && space(&p->output)<4) return false;
-        clear_input(p);p->signals|=1ull<<SRV_SIGNAL_INT;
-        if(echo) { put(&p->output,'^');put(&p->output,'C');put(&p->output,'\r');put(&p->output,'\n'); }
+        p->signals|=1ull<<input_signal(p,c);
+        if(echo) { put(&p->output,'^');put(&p->output,c^0x40);put(&p->output,'\r');put(&p->output,'\n'); }
         return true;
     }
     if(!canonical) {
@@ -170,7 +181,7 @@ uint16_t pty_model_poll(const struct pty_model *p,bool master,uint16_t events) {
 int pty_model_attributes(struct pty_model *p,const struct srv_termios *a,unsigned action) {
     if(!a || action>SRV_TCSAFLUSH || a->cc[SRV_TTY_VTIME] ||
        (a->iflag&~SRV_TTY_IFLAG_ICRNL) || (a->oflag&~(SRV_TTY_OFLAG_OPOST|SRV_TTY_OFLAG_ONLCR)) ||
-       (a->lflag&~(SRV_TTY_LFLAG_ECHO|SRV_TTY_LFLAG_ICANON|SRV_TTY_LFLAG_ISIG))) return -1;
+       (a->lflag&~(SRV_TTY_LFLAG_ECHO|SRV_TTY_LFLAG_ICANON|SRV_TTY_LFLAG_ISIG|SRV_TTY_LFLAG_TOSTOP|SRV_TTY_LFLAG_NOFLSH))) return -1;
     if(action!=SRV_TCSANOW && p->output.size) return SRV_ERR_AGAIN;
     bool was_canonical=(p->attributes.lflag&SRV_TTY_LFLAG_ICANON)!=0,canonical=(a->lflag&SRV_TTY_LFLAG_ICANON)!=0;
     if(action==SRV_TCSAFLUSH) clear_input(p);

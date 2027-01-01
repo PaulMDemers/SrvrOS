@@ -21,7 +21,8 @@ static int signal_valid(int signum) {
 }
 
 static int signal_supported(int signum) {
-    return signum == SIGINT ||
+    return signum == SIGINT || signum == SIGCONT || signum == SIGTSTP ||
+        signum == SIGTTIN || signum == SIGTTOU ||
         signum == SIGQUIT || signum == SIGABRT || signum == SIGSEGV || signum == SIGPROF ||
         signum == SIGUSR1 ||
         signum == SIGUSR2 ||

@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "target": "es2020",
+    "module": "nodenext",
+    "rootDir": ".",
+    "sourceMap": true,
+    "noEmit": false,
+    "outDir": "dist",
+    "removeComments": true,
+    "incremental": true
+  },
+  "include": ["checkout.ts"]
+}

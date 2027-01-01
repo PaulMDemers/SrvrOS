@@ -97,6 +97,8 @@ bool vfs_prepare_directory(const char *path);
 void vfs_set_link_resolver(vfs_links_fn resolve);
 const char *vfs_follow_links(const char *path);
 const struct vfs_node *vfs_link_node(const char *path);
+bool vfs_register_symlink_with_metadata(const char *path,const char *target,uint64_t size,
+    const struct vfs_metadata *metadata);
 bool vfs_register_readonly_symlink(const char *path,const char *target,uint64_t size);
 bool vfs_register_boot_directory(const char *path);
 bool vfs_register_boot_file(const char *path, uint64_t size, const void *private_data,

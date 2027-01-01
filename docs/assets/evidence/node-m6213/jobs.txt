@@ -1,0 +1,7 @@
+run: entering pid=15 /fat/bin/as-user entry=0x0000000000500000 stack=0x0000000000ffffa0
+exec: entering pid=15 /fat/bin/node entry=0x0000000005edaf18 stack=0x000000000fffef20
+AUDIT {"pid":24,"group":24,"sid":24,"inherited":15,"continued":true,"parentFiles":160,"childFiles":"EMFILE","pipes":110,"rounds":3,"jobs":3}
+
+process: exited status=0
+run: pid=15 exited status=0
+srv>

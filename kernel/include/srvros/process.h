@@ -44,7 +44,7 @@ struct process_file {
     uint64_t flags;
     bool dirty;
     bool failed;
-    char path[SRV_PATH_MAX];
+    /* The referenced open description owns the path. */
 };
 
 struct process_spawn_file_action {
@@ -226,7 +226,9 @@ bool process_kill_pid(uint64_t pid);
 /* Record an uncatchable synchronous fault after acquiring the I/O exit gate. */
 bool process_record_user_fault(uint64_t signal);
 bool process_signal_is_supported(uint64_t signal);
+void process_job_checkpoint(void);
 bool process_signal_pid(uint64_t pid, uint64_t signal);
+bool process_owns_child(const struct process *parent,uint64_t pid);
 bool process_signal_target(int64_t pid, uint64_t signal);
 int64_t process_signal_action_current(uint64_t signal);
 bool process_signal_config_current(uint64_t signal, uint64_t action);
@@ -304,6 +306,8 @@ struct pty_model;
 int64_t process_file_pty_pair(struct process *process,uint64_t fds_out[2]);
 struct pty_model *process_tty_model(struct process *process,uint64_t fd);
 uint64_t process_tty_handle(struct process *process,uint64_t fd);
+int64_t process_tty_access(struct process *p,uint64_t fd,uint64_t signal);
+bool process_tty_controls(struct process *process,uint64_t fd);
 bool process_tty_set_group(struct process *process,uint64_t fd,uint64_t group);
 void process_tty_hangup(uint64_t handle);
 void process_tty_signal(uint64_t handle,uint64_t signal);
@@ -469,6 +473,8 @@ int64_t process_rlimit(uint64_t resource,const struct srv_rlimit *set,struct srv
 /* Existing file-size limit and signal semantics for explicit bounded streams. */
 uint64_t process_stream_identity(struct process *process);
 int64_t process_stream_write_allowed(uint64_t position,uint64_t length);
+int process_niceness(const void *context);
+int64_t process_priority(int64_t pid,uint64_t set,int64_t value);
 int64_t process_usage(int64_t who,struct srv_usage *out);
 uint64_t process_thread_self(void);
 int64_t process_futex_wait(uint32_t *address, uint32_t expected, uint64_t timeout_ticks);

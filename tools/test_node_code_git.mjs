@@ -1,0 +1,382 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Git, parseStatus, repository } from '../userspace/code/git.mjs'
+import { compare, mergedText } from '../userspace/code/merge.mjs'
+
+function fixture (t) {
+  const root = mkdtempSync(join(tmpdir(), 'silver-git-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const run = (...args) => execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } }).toString().trim()
+  run('init', '-b', 'main', '--template=')
+  run('config', 'user.name', 'Test')
+  run('config', 'user.email', 'test@example.invalid')
+  mkdirSync(join(root, 'pkg'))
+  const write = (name, text) => writeFileSync(join(root, name), text)
+  return { root, run, write, git: new Git(root, 'git') }
+}
+
+test('Git status parses spaces, untracked, staged, modified and unmerged paths', () => {
+  const state = parseStatus('## main\0?? a b\0MM m\0UU path\0AA both\0')
+  assert.equal(state.branch, 'main')
+  assert.deepEqual(state.items.map(i => [i.path, i.staged, i.conflict]), [
+    ['a b', false, false], ['m', true, false], ['path', false, true], ['both', false, true]
+  ])
+  assert.throws(() => parseStatus('## main\0 M ../file\0'))
+})
+
+test('stage literal paths, unstage on unborn branch and reject changes since review', async t => {
+  const { root, run, write, git } = fixture(t)
+  const name = 'pkg/-file [1].ts'
+  assert.equal(repository(join(root, name), root), root)
+  write(name, 'const value = 1')
+  await git.stage((await git.status()).items[0])
+  await git.unstage((await git.status()).items[0])
+  assert.equal(run('ls-files'), '')
+  await git.stage((await git.status()).items[0])
+  const snapshot = await git.snapshot()
+  write('pkg/extra.js', 'extra')
+  run('add', 'pkg/extra.js')
+  await assert.rejects(git.commit('stale', snapshot), /Index changed/)
+  run('rm', '--cached', 'pkg/extra.js')
+  await git.commit('first', await git.snapshot())
+  write(name, 'second')
+  const item = (await git.status()).items.find(i => i.path === name)
+  await git.stage(item)
+  await git.unstage({ ...item, staged: true, code: 'M ' })
+  assert.equal(readFileSync(join(root, name), 'utf8'), 'second')
+  assert.equal(run('show', ':' + name), 'const value = 1')
+})
+
+test('merge from three Git stages, block markers and commit only staged files', async t => {
+  const { root, run, write, git } = fixture(t)
+  const name = 'pkg/price.ts'
+  write(name, 'base\n')
+  run('add', '.')
+  run('commit', '-m', 'base')
+  run('checkout', '-b', 'topic')
+  write(name, 'theirs\n')
+  run('commit', '-am', 'topic')
+  run('checkout', 'main')
+  write(name, 'ours\n')
+  run('commit', '-am', 'main')
+  assert.throws(() => run('merge', 'topic'))
+  const state = await git.status()
+  assert(state.merge)
+  const item = state.items[0]
+  assert(item.conflict)
+  await assert.rejects(git.stage(item), /markers/)
+  const { base, ours, theirs } = await git.stages(item)
+  assert.deepEqual([base, ours, theirs], ['base\n', 'ours\n', 'theirs\n'])
+  const plan = compare(base, ours, theirs)
+  plan.conflicts[0].choice = 'disk'
+  write(name, mergedText(plan))
+  write('extra.js', 'keep out')
+  await git.stage(item)
+  await git.commit('resolved', await git.snapshot())
+  assert.equal(run('show', 'HEAD:' + name), 'theirs')
+  assert.equal(run('show', '-s', '--format=%P', 'HEAD').split(' ').length, 2)
+  assert.equal(run('status', '--porcelain'), '?? extra.js')
+  assert.equal(repository(join(root, name), join(root, 'pkg')), undefined)
+  run('fsck', '--full')
+})
+
+test('branch create, switch, fast-forward and safe delete', async t => {
+  const { git, run, write } = fixture(t)
+  write('a', 'one')
+  run('add', '.')
+  run('commit', '-m', 'initial')
+  await git.branch('create', 'fix/a')
+  write('a', 'two')
+  run('commit', '-am', 'fix')
+  await git.branch('switch', 'main')
+  await assert.rejects(git.branch('delete', 'fix/a'))
+  await git.branch('merge', 'fix/a')
+  await git.branch('delete', 'fix/a')
+  assert.deepEqual(await git.branches(), { current: 'main', names: ['main'] })
+  assert.equal(run('show', 'HEAD:a'), 'two')
+  await assert.rejects(git.branch('create', '--help'))
+  run('config', 'remote.origin.url', 'https://example.invalid/test.git')
+  const target = await git.destination()
+  run('config', 'remote.origin.url', 'https://example.invalid/changed.git')
+  await assert.rejects(git.remote('push', target), /changed/)
+})
+
+test('stage and reverse individual hunks with preceding inserts, deletes, spaces and no final newline', async t => {
+  const { root, git, run, write } = fixture(t)
+  const name = 'pkg/a b.ts'
+  const base = 'a\nb\nc\nd\ne'
+  const edited = 'extra\na\nc\nd\nlast'
+  write(name, base)
+  run('add', '.')
+  run('commit', '-m', 'base')
+  write(name, edited)
+  const item = (await git.status()).items[0]
+  const plan = await git.hunks(item, false)
+  assert.equal(plan.hunks.length, 3)
+  await git.applyHunk(plan, 2)
+  assert.equal(run('show', ':' + name), 'a\nb\nc\nd\nlast')
+  await assert.rejects(git.applyHunk(plan, 0), /changed/)
+  await git.applyHunk(await git.hunks(item, false), 1)
+  assert.equal(run('show', ':' + name), 'a\nc\nd\nlast')
+  await git.applyHunk(await git.hunks(item, false), 0)
+  assert.equal(run('show', ':' + name), edited)
+  await git.applyHunk(await git.hunks((await git.status()).items[0], true), 1)
+  assert.equal(run('show', ':' + name), 'extra\na\nb\nc\nd\nlast')
+  assert.equal(readFileSync(join(root, name), 'utf8'), edited)
+})
+
+test('conflicted merge, stale abort and preserving unrelated unstaged edits', async t => {
+  const { git, root, run, write } = fixture(t)
+  write('a', 'base\n')
+  write('b', 'unrelated\n')
+  run('add', '.')
+  run('commit', '-m', 'base')
+  run('checkout', '-b', 'feature')
+  write('a', 'theirs\n')
+  run('commit', '-am', 'theirs')
+  run('checkout', 'main')
+  write('a', 'ours\n')
+  run('commit', '-am', 'ours')
+  write('b', 'keep this\n')
+  run('add', 'b')
+  await assert.rejects(git.mergePreview('feature'), /unstage/)
+  run('reset', 'HEAD', '--', 'b')
+  const plan = await git.mergePreview('feature')
+  assert.equal(await git.applyMerge(plan), 'conflicted')
+  const abort = await git.mergePreview(null)
+  write('a', 'resolved\n')
+  run('add', 'a')
+  await assert.rejects(git.applyMerge(abort), /changed/)
+  assert.equal(await git.applyMerge(await git.mergePreview(null)), 'aborted')
+  assert.equal(readFileSync(join(root, 'a'), 'utf8'), 'ours\n')
+  assert.equal(readFileSync(join(root, 'b'), 'utf8'), 'keep this\n')
+  assert.equal((await git.status()).merge, false)
+})
+
+test('review clean divergent merge before committing and refuse a moved branch', async t => {
+  const { git, run, write } = fixture(t)
+  write('a', 'base')
+  run('add', '.')
+  run('commit', '-m', 'base')
+  run('checkout', '-b', 'feature')
+  write('b', 'feature')
+  run('add', 'b')
+  run('commit', '-m', 'feature')
+  run('checkout', 'main')
+  write('a', 'main')
+  run('commit', '-am', 'main')
+  const plan = await git.mergePreview('feature')
+  run('branch', '-f', 'feature', 'HEAD^')
+  await assert.rejects(git.applyMerge(plan), /changed/)
+  run('branch', '-f', 'feature', plan.tip)
+  assert.equal(await git.applyMerge(plan), 'ready to commit')
+  assert.equal(run('rev-parse', 'HEAD'), plan.head)
+  assert.equal(run('show', ':b'), 'feature')
+  await git.commit('reviewed', await git.snapshot())
+  assert.equal(run('show', '-s', '--format=%P'), plan.head + ' ' + plan.tip)
+  assert.equal(await git.applyMerge(await git.mergePreview('feature')), 'already up to date')
+})
+
+test('stash preview, stale selection, pop and apply preserve partially staged changes', async t => {
+  const { git, run, root, write } = fixture(t)
+  write('pkg/a', 'original\n')
+  run('add', '.')
+  run('commit', '-m', 'base')
+  assert.equal((await git.history('stash')).entries.length, 0)
+  await assert.rejects(git.stash('save'), /No tracked/)
+  write('pkg/a', 'index\n')
+  run('add', 'pkg/a')
+  write('pkg/a', 'disk\n')
+  write('extra', 'untracked')
+  await git.stash('save', null, 'mixed')
+  const list = await git.history('stash')
+  const first = list.entries[0]
+  assert.match(first.subject, /mixed/)
+  assert.match(await git.historyPatch(list, first), /\+disk/)
+  assert.equal(run('status', '--porcelain'), '?? extra')
+  write('pkg/a', 'other')
+  await git.stash('save')
+  await assert.rejects(git.stash('drop', first), /changed/)
+  await git.stash('drop', (await git.history('stash')).entries[0])
+  await git.stash('apply', first)
+  assert.equal(run('show', ':pkg/a'), 'index')
+  assert.equal(readFileSync(join(root, 'pkg/a'), 'utf8'), 'disk\n')
+  run('reset', '--hard')
+  await git.stash('pop', first)
+  assert.equal(run('show', ':pkg/a'), 'index')
+  assert.equal(run('stash', 'list'), '')
+})
+
+test('history follows a renamed file, filters unrelated changes and pins the patch', async t => {
+  const { git, write, run } = fixture(t)
+  write('pkg/a b', 'first')
+  write('other', 'unrelated')
+  run('add', '.')
+  run('commit', '-m', 'base')
+  run('mv', 'pkg/a b', 'pkg/b')
+  run('commit', '-m', 'rename')
+  write('other', 'new')
+  run('commit', '-am', 'change other')
+  const commits = await git.history('commits')
+  const file = await git.history('file', 'pkg/b')
+  assert.deepEqual(file.entries.map(e => e.subject), ['rename', 'base'])
+  assert.match(await git.historyPatch(commits, commits.entries[0]), /\+new/)
+  write('pkg/b', 'later')
+  run('commit', '-am', 'later')
+  const patch = await git.historyPatch(file, file.entries[1])
+  assert.match(patch, /\+first/)
+  assert.doesNotMatch(patch, /unrelated/)
+})
+
+test('a conflicted pop retains the stash and exposes the unmerged index', async t => {
+  const { git, run, write } = fixture(t)
+  write('a', 'base\n')
+  run('add', 'a')
+  run('commit', '-m', 'base')
+  write('a', 'stash\n')
+  await git.stash('save')
+  const entry = (await git.history('stash')).entries[0]
+  write('a', 'branch\n')
+  run('commit', '-am', 'other')
+  assert.match(await git.stash('pop', entry), /conflicted/)
+  assert.equal((await git.history('stash')).entries[0].id, entry.id)
+  assert((await git.status()).items[0].conflict)
+})
+
+test('history pages stay on the original tip when a new commit arrives', async t => {
+  const { git, write, run } = fixture(t)
+  for (let i = 0; i < 52; i++) {
+    write('a', String(i))
+    run('add', 'a')
+    run('commit', '-m', 'revision ' + i)
+  }
+  const first = await git.history('commits')
+  assert.equal(first.entries.length, 50)
+  assert(first.more)
+  run('commit', '--allow-empty', '-m', 'later')
+  for (const kind of ['commits', 'file']) {
+    const second = await git.history(kind, kind === 'file' ? 'a' : undefined, 1, first.anchor)
+    assert.deepEqual(second.entries.map(e => e.subject), ['revision 1', 'revision 0'])
+    assert(!second.more)
+  }
+})
+
+test('graph shows both sides, cherry-pick resolves, revert and amend preserve working edits', async t => {
+  const { root, git, run, write } = fixture(t)
+  write('price', 'base\n')
+  write('notes', 'original\n')
+  run('add', '.')
+  run('commit', '-m', 'base')
+  await git.branch('create', 'topic')
+  write('price', 'incoming\n')
+  run('commit', '-am', 'incoming')
+  await git.branch('switch', 'main')
+  write('price', 'local\n')
+  run('commit', '-am', 'local')
+  const graph = await git.graph()
+  const incoming = graph.entries.find(row => row.refs === 'topic')
+  assert.equal(incoming.subject, 'incoming')
+  assert(graph.entries.some(row => row.refs.includes('HEAD -> main')))
+  const review = await git.reviewState()
+  assert.equal(await git.replay(review, 'cherry-pick', incoming), 'cherry-pick conflicted')
+  assert.equal(git.operation(), 'cherry-pick')
+  await assert.rejects(git.replay(await git.reviewState(), 'continue'), /Stage/)
+  write('price', 'incoming\n')
+  run('add', 'price')
+  await git.replay(await git.reviewState(), 'continue')
+  const tip = (await git.graph()).entries.find(row => row.refs.includes('HEAD'))
+  await git.replay(await git.reviewState(), 'revert', tip)
+  const revert = (await git.graph()).entries.find(row => row.refs.includes('HEAD'))
+  write('notes', 'unsaved on disk')
+  await git.replay(await git.reviewState(), 'amend', revert, 'restore')
+  assert.equal(run('show', '-s', '--format=%s'), 'restore')
+  assert.equal(run('show', 'HEAD:notes'), 'original')
+  assert.equal(run('show', 'HEAD:price'), 'local')
+  assert.equal(readFileSync(join(root, 'notes'), 'utf8'), 'unsaved on disk')
+  await assert.rejects(git.replay(review, 'amend', revert), /changed/)
+})
+
+function rebaseFixture (t) {
+  const fixtureData = fixture(t)
+  const { root, run, write } = fixtureData
+  const bin = join(root, '.git')
+  execFileSync('cc', ['userspace/code/sequence.c', '-o', join(bin, 'sequence')])
+  const gitPath = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  execFileSync('ln', ['-s', gitPath, join(bin, 'git')])
+  write('a', 'base')
+  run('add', 'a')
+  run('commit', '-m', 'start')
+  return { ...fixtureData, git: new Git(root, join(bin, 'git')), base: run('rev-parse', 'HEAD') }
+}
+
+test('interactive rebase reorders, squashes and drops only the selected revisions', async t => {
+  const { git, run, write, base } = rebaseFixture(t)
+  for (const file of ['one', 'two', 'three']) {
+    write(file, file)
+    run('add', file)
+    run('commit', '-m', file)
+  }
+  const plan = await git.rebasePlan(base)
+  plan.rows[0].action = 'squash'
+  await assert.rejects(git.rebase(plan), /pick/)
+  plan.rows.reverse()
+  plan.rows[0].action = 'pick'
+  plan.rows[1].action = 'squash'
+  plan.rows[2].action = 'drop'
+  assert.equal(await git.rebase(plan), 'rebase complete')
+  assert.equal(run('rev-list', '--count', 'HEAD'), '2')
+  assert.equal(run('ls-files'), 'a\nthree\ntwo')
+  assert.match(run('show', '-s', '--format=%B'), /three[\s\S]+two/)
+  await assert.rejects(git.rebase(plan), /changed/)
+})
+
+test('interactive rebase can abort and continue a real conflict', async t => {
+  const { git, run, write } = rebaseFixture(t)
+  run('checkout', '-b', 'upstream')
+  write('a', 'upstream')
+  run('commit', '-am', 'upstream')
+  const onto = run('rev-parse', 'HEAD')
+  run('checkout', 'main')
+  write('a', 'local')
+  run('commit', '-am', 'local')
+  const plan = await git.rebasePlan(onto)
+  assert.equal(await git.rebase(plan), 'rebase conflicted')
+  await git.replay(await git.reviewState(), 'abort')
+  assert.equal(run('rev-parse', 'HEAD'), plan.review.head)
+  assert.equal(await git.rebase(plan), 'rebase conflicted')
+  write('a', 'resolved')
+  run('add', 'a')
+  await git.replay(await git.reviewState(), 'continue')
+  assert.equal(run('show', 'HEAD:a'), 'resolved')
+  assert.equal(run('rev-parse', 'HEAD^'), onto)
+  assert.equal(git.operation(), undefined)
+})
+
+test('publication is create-only and credentials stay scoped to the reviewed URL', async t => {
+  const { git, write, run } = fixture(t)
+  write('a', 'a')
+  run('add', '.')
+  run('commit', '-m', 'initial')
+  const url = 'https://example.invalid/shop.git'
+  run('config', 'remote.origin.url', url)
+  const anonymous = await git.destination()
+  git.authUrl = url
+  await assert.rejects(git.remote('publish', anonymous), /changed/)
+  const target = await git.destination()
+  const execute = git.execute.bind(git)
+  git.execute = (env, ...args) => args[0] === 'push' ? { env, args } : execute(env, ...args)
+  assert.deepEqual(await git.remote('publish', target), {
+    env: { SRVR_GIT_CREDENTIAL_FILE: '/auth/sdk/remote' },
+    args: ['push', '--create-only', 'origin', 'main']
+  })
+  run('config', 'remote.origin.url', 'https://example.invalid/other.git')
+  await assert.rejects(git.remote('push', target), /changed/)
+  assert.deepEqual((await git.remote('push', await git.destination())).env, {})
+  run('config', 'remote.origin.url', 'https://user@example.invalid/shop.git')
+  await assert.rejects(git.destination(), /plain HTTPS/)
+})

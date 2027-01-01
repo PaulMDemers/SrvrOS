@@ -939,6 +939,16 @@ bool vfs_register_readonly_symlink(const char *path,const char *target,uint64_t 
     return ok;
 }
 
+bool vfs_register_symlink_with_metadata(const char *path,const char *target,uint64_t size,
+    const struct vfs_metadata *metadata) {
+    if(!metadata || (metadata->mode&VFS_MODE_IFMT)!=VFS_MODE_IFLNK) return false;
+    uint64_t flags=vfs_view_write_begin();
+    bool ok=target && size && vfs_register_file_with_metadata_impl(
+        path,size,target,NULL,NULL,metadata,false,true);
+    vfs_view_write_end(flags);
+    return ok;
+}
+
 bool vfs_register_boot_directory(const char *path) {
     uint64_t flags = vfs_view_write_begin();
     bool result = vfs_register_directory_with_metadata_impl(path, NULL, true);

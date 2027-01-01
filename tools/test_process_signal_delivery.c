@@ -3,6 +3,11 @@
 #define SRVROS_PROCESS_COPY_CUSTOM_OBSERVERS
 #include "test_process_user_frame_copy.c"
 #undef main
+/* These delivery transactions do not stop jobs or notify parent waiters. */
+void net_process_wake(struct process *p) { (void)p;assert(0); }
+void scheduler_wake_all(struct scheduler_wait_queue *q) { (void)q;assert(0); }
+void keyboard_wake_waiters(void) { assert(0); }
+void pty_wake(void) { assert(0); }
 
 static bool post_store,exec_ok=true,commit_prepare_ok=true,snapshot_ok=true,consumed;
 static unsigned commits;

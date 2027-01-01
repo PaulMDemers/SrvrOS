@@ -1,4 +1,6 @@
 #include <unistd.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <errno.h>
 #include <srvros/cli.h>
 #include <srvros/exec_limits.h>
@@ -34,6 +36,7 @@ static char path_entries[PATH_MAX_ENTRIES][CLI_PATH_MAX] = {
 static size_t path_count = 3;
 static uint64_t last_status = 0;
 static int workspace_interactive, history_dirty, shell_interactive;
+#define SHELL_JOB_SIGNALS ((1ull<<SRV_SIGNAL_TSTP)|(1ull<<SRV_SIGNAL_TTIN)|(1ull<<SRV_SIGNAL_TTOU)|(1ull<<SRV_SIGNAL_QUIT))
 static uint64_t shell_pid = 0;
 static uint64_t substitution_counter = 0;
 static int shell_argc = 1;
@@ -68,7 +71,7 @@ struct shell_function {
 };
 
 struct shell_job {
-    int used;
+    int used, stopped;
     uint64_t id;
     uint64_t group;
     size_t count;
@@ -93,6 +96,8 @@ static int valid_shell_name(const char *name);
 static void shell_parameter_value(const char *name, char *out, size_t capacity, int *is_set);
 static void set_path_list(const char *value);
 static void wait_pipeline_pids(long *pids, size_t count, uint64_t *last_status);
+static int script_child_mode(void);
+static long wait_script_child(pid_t pid);
 static void print_script_context(void);
 static void shell_error(const char *message);
 
@@ -2447,7 +2452,7 @@ static void print_jobs(const char *args) {
         }
         cli_puts("[");
         cli_putn(jobs[i].id);
-        cli_puts("] group ");
+        cli_puts(jobs[i].stopped ? "] stopped group " : "] group ");
         cli_putn(jobs[i].group);
         cli_puts(" ");
         cli_puts(jobs[i].command);
@@ -2508,6 +2513,7 @@ static struct shell_job *add_job(uint64_t group, const long *pids, size_t count,
     for (size_t i = 0; i < SHELL_MAX_JOBS; i++) {
         if (!jobs[i].used) {
             jobs[i].used = 1;
+            jobs[i].stopped = 0;
             jobs[i].id = next_job_id++;
             jobs[i].group = group;
             jobs[i].count = count;
@@ -2522,27 +2528,64 @@ static struct shell_job *add_job(uint64_t group, const long *pids, size_t count,
     return 0;
 }
 
-static uint64_t wait_job_pids(long *pids, size_t count) {
-    uint64_t status = 0;
-    wait_pipeline_pids(pids, count, &status);
-    return status;
+/* Reap each pipeline member once. Keep the unfinished members when
+ * the foreground group is suspended and restore the shell's terminal. */
+static uint64_t wait_members(struct shell_job *job) {
+    uint64_t result = 0;
+    for (size_t i = 0; i < job->count; i++) {
+        if (job->pids[i] < 0) continue;
+        int status;
+        pid_t pid;
+        do {
+            pid = waitpid(job->pids[i], &status, WUNTRACED | WCONTINUED);
+            if (pid > 0 && WIFCONTINUED(status)) job->stopped = 0;
+        } while ((pid < 0 && errno == EINTR) || (pid > 0 && WIFCONTINUED(status)));
+        if (pid < 0) result = 127;
+        else if (WIFSTOPPED(status)) {
+            job->stopped = 1;
+            return 128 + WSTOPSIG(status);
+        } else result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        job->pids[i] = -1;
+    }
+    return result;
 }
 
 static uint64_t wait_shell_job(struct shell_job *job, int foreground) {
-    uint64_t status;
-    if (job == 0) {
-        return 127;
-    }
+    if (!job) return 127;
     if (foreground) {
-        (void)srv_proc_group(0, job->group, 1);
+        if (!script_child_mode()) (void)srv_proc_group(0, job->group, 1);
+        (void)srv_kill_signal(-(int64_t)job->group, SRV_SIGNAL_CONT);
+        job->stopped = 0;
     }
-    status = wait_job_pids(job->pids, job->count);
-    if (foreground) {
-        (void)srv_proc_group(0, shell_pid, 1);
-    }
-    forget_job_id(job->id);
-    job->used = 0;
+    uint64_t status = wait_members(job);
+    if (foreground && !script_child_mode()) (void)srv_proc_group(0, shell_pid, 1);
+    if (!job->stopped) {
+        forget_job_id(job->id);
+        job->used = 0;
+    } else remember_current_job(job->id);
     return status;
+}
+
+static uint64_t wait_foreground(long *pids, size_t count, const char *command) {
+    struct shell_job temp = {.group = pids[0], .count = count};
+    for (size_t i = 0; i < count; i++) temp.pids[i] = pids[i];
+    uint64_t result = wait_members(&temp);
+    (void)srv_proc_group(0, shell_pid, 1);
+    if (temp.stopped) {
+        if (add_job(temp.group, temp.pids, count, command)) {
+            last_background_pid = temp.group;
+            find_job(temp.group)->stopped = 1;
+            cli_puts("[stopped] pid ");cli_putn(temp.group);cli_puts("\n");
+        } else {
+            (void)srv_kill_signal(-(int64_t)temp.group, SRV_SIGNAL_KILL);
+            (void)wait_members(&temp);
+        }
+    } else {
+        cli_puts("status ");
+        cli_putn(result);
+        cli_puts("\n");
+    }
+    return result;
 }
 
 static int find_process_by_pid(uint64_t pid, struct srv_process_info *out) {
@@ -2577,7 +2620,7 @@ static uint64_t wait_for_job(const char *args) {
         job = find_job(pid);
         if (job != 0) {
             status = wait_shell_job(job, 0);
-            print_wait_result("[done]", (long)job->group, status);
+            print_wait_result(job->stopped ? "[stopped]" : "[done]", (long)job->group, status);
             return status;
         }
     } else {
@@ -2585,7 +2628,7 @@ static uint64_t wait_for_job(const char *args) {
         for (;;) {
             job = 0;
             for (size_t i = 0; i < SHELL_MAX_JOBS; i++) {
-                if (jobs[i].used) {
+                if (jobs[i].used && !jobs[i].stopped) {
                     job = &jobs[i];
                     break;
                 }
@@ -2604,6 +2647,11 @@ static uint64_t wait_for_job(const char *args) {
         return 0;
     }
 
+    if (script_child_mode()) {
+        long rc = wait_script_child(pid);
+        if (rc < 0) return 127;
+        return (uint64_t)rc;
+    }
     waited = srv_wait(pid, &status, 0);
     if (waited < 0) {
         cli_puts("wait: no matching background process\n");
@@ -2632,7 +2680,7 @@ static uint64_t fg_command(const char *args) {
         cli_puts(job->command);
         cli_puts("\n");
         status = wait_shell_job(job, 1);
-        print_wait_result("[done]", (long)job->group, status);
+        print_wait_result(job->stopped ? "[stopped]" : "[done]", (long)job->group, status);
         return status;
     }
     if (!find_process_by_pid(pid, &info)) {
@@ -2671,6 +2719,9 @@ static uint64_t bg_command(const char *args) {
     }
     job = find_job(pid);
     if (job != 0) {
+        if (srv_kill_signal(-(int64_t)job->group, SRV_SIGNAL_CONT) < 0) return 1;
+        job->stopped = 0;
+        remember_current_job(job->id);
         cli_puts("[bg] pid ");
         cli_putn(job->group);
         cli_puts(" background ");
@@ -2722,7 +2773,17 @@ static uint64_t kill_command(const char *args) {
         first_target = 1;
     } else if (argv[0][0] == '-' && argv[0][1] != '\0') {
         int64_t parsed_signal = 0;
-        if (!parse_i64(argv[0] + 1, &parsed_signal) ||
+        const char *name = argv[0] + 1;
+        if (cli_streq(name, "STOP")) parsed_signal = SRV_SIGNAL_STOP;
+        else if (cli_streq(name, "TSTP")) parsed_signal = SRV_SIGNAL_TSTP;
+        else if (cli_streq(name, "TTIN")) parsed_signal = SRV_SIGNAL_TTIN;
+        else if (cli_streq(name, "TTOU")) parsed_signal = SRV_SIGNAL_TTOU;
+        else if (cli_streq(name, "QUIT")) parsed_signal = SRV_SIGNAL_QUIT;
+        else if (cli_streq(name, "CONT")) parsed_signal = SRV_SIGNAL_CONT;
+        else if (cli_streq(name, "TERM")) parsed_signal = SRV_SIGNAL_TERM;
+        else if (cli_streq(name, "KILL")) parsed_signal = SRV_SIGNAL_KILL;
+        else if (cli_streq(name, "INT")) parsed_signal = SRV_SIGNAL_INT;
+        else if (!parse_i64(name, &parsed_signal) ||
             parsed_signal < 0 ||
             parsed_signal >= 64) {
             cli_puts("kill: invalid signal: ");
@@ -2767,6 +2828,9 @@ static uint64_t kill_command(const char *args) {
             cli_puts(argv[i]);
             cli_puts("\n");
             failures++;
+        } else if (job) {
+            job->stopped = signal == SRV_SIGNAL_STOP || signal == SRV_SIGNAL_TSTP ||
+                signal == SRV_SIGNAL_TTIN || signal == SRV_SIGNAL_TTOU;
         }
     }
     return failures == 0 ? 0 : 1;
@@ -5194,13 +5258,30 @@ static void close_pipeline_fds(int pipes[][2], size_t count) {
     }
 }
 
+/* Non-interactive user scripts have no job-control authority. Use
+ * child-only POSIX waits and report shell-style signal status. */
+static int script_child_mode(void) {
+    return !shell_interactive && geteuid() != 0;
+}
+
+static long wait_script_child(pid_t pid) {
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
 static void wait_pipeline_pids(long *pids, size_t count, uint64_t *last_status) {
     uint64_t interrupted_status = 0;
     uint64_t final_status = 0;
     for (size_t i = 0; i < count; i++) {
         uint64_t status = 0;
         if (pids[i] >= 0) {
-            (void)srv_wait((uint64_t)pids[i], &status, 0);
+            if (script_child_mode()) {
+                long result = wait_script_child(pids[i]);
+                status = result < 0 ? 126 : (uint64_t)result;
+            } else (void)srv_wait((uint64_t)pids[i], &status, 0);
             if (status >= 128 && interrupted_status == 0) {
                 interrupted_status = status;
             }
@@ -5213,7 +5294,7 @@ static void wait_pipeline_pids(long *pids, size_t count, uint64_t *last_status) 
 }
 
 static int open_redirection_input(const char *path) {
-    long fd = srv_open(path);
+    long fd = script_child_mode() ? srv_open_mode(path, SRV_OPEN_READ | SRV_OPEN_CLOEXEC) : srv_open(path);
     if (fd < 0) {
         print_script_context();
         cli_puts("sh: input redirect failed: ");
@@ -5225,6 +5306,7 @@ static int open_redirection_input(const char *path) {
 
 static int open_redirection_output(const char *path, int append, const char *label) {
     uint64_t flags = SRV_OPEN_WRITE | SRV_OPEN_CREATE | (append ? SRV_OPEN_APPEND : SRV_OPEN_TRUNC);
+    if (script_child_mode()) flags |= SRV_OPEN_CLOEXEC;
     long fd = srv_open_mode(path, flags);
     if (fd < 0) {
         print_script_context();
@@ -5278,11 +5360,41 @@ static long exec_external_command(const char *path,
     }
     argv[argc + 1] = 0;
 
+    /* A script launched by an ordinary user has no terminal to hand
+     * off. Keep its group and wait for the same-credential child. */
+    if (script_child_mode()) {
+        posix_spawn_file_actions_t actions;
+        if (posix_spawn_file_actions_init(&actions)) return -1;
+        const int redirects[] = {stdin_fd, stdout_fd, stderr_fd};
+        int error = 0;
+        for (int fd = 0; fd < 3 && !error; fd++) {
+            if (redirects[fd] >= 0)
+                error = posix_spawn_file_actions_adddup2(&actions, redirects[fd], fd);
+        }
+        pid_t pid;
+        posix_spawnattr_t attr;
+        if (!error) {
+            error = posix_spawnattr_init(&attr);
+            if (!error) {
+                if (background) {
+                    error = posix_spawnattr_setpgroup(&attr, process_group == SRV_EXEC_GROUP_SELF ? 0 : (pid_t)process_group);
+                    if (!error) error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
+                }
+                if (!error) error = posix_spawn(&pid, path, &actions, &attr, argv, environ);
+                posix_spawnattr_destroy(&attr);
+            }
+        }
+        posix_spawn_file_actions_destroy(&actions);
+        if (error) return -1;
+        return background ? pid : wait_script_child(pid);
+    }
+
     struct srv_exec_request request = {
         .path = path,
         .argv = argv,
         .envp = environ,
-        .flags = background ? SRV_EXEC_BACKGROUND : 0,
+        .flags = (background ? SRV_EXEC_BACKGROUND : 0) | (shell_interactive ? SRV_EXEC_SET_SIGNAL_DEFAULT : 0),
+        .signal_default = shell_interactive ? SHELL_JOB_SIGNALS : 0,
         .stdin_fd = stdin_fd,
         .stdout_fd = stdout_fd,
         .stderr_fd = stderr_fd,
@@ -5349,7 +5461,8 @@ static uint64_t exec_replace_command(const char *args,
         .path = path,
         .argv = argv,
         .envp = environ,
-        .flags = SRV_EXEC_REPLACE,
+        .flags = SRV_EXEC_REPLACE | (shell_interactive ? SRV_EXEC_SET_SIGNAL_DEFAULT : 0),
+        .signal_default = shell_interactive ? SHELL_JOB_SIGNALS : 0,
         .stdin_fd = input_fd,
         .stdout_fd = output_fd,
         .stderr_fd = error_fd,
@@ -5426,7 +5539,10 @@ static uint64_t run_pipeline(char **segments, size_t segment_count, const char *
     }
 
     for (size_t i = 0; i + 1 < segment_count; i++) {
-        if (srv_pipe(pipes[i]) < 0) {
+        /* Close both original ends at exec so a reader cannot hold its own writer. */
+        long result = script_child_mode() ?
+            srv_syscall2(SYS_PIPE2, (long)pipes[i], SRV_FD_CLOEXEC) : srv_pipe(pipes[i]);
+        if (result < 0) {
             cli_puts("sh: pipe failed\n");
             close_pipeline_fds(pipes, segment_count - 1);
             close_pipeline_redirection_fds(commands, segment_count);
@@ -5461,7 +5577,7 @@ static uint64_t run_pipeline(char **segments, size_t segment_count, const char *
             close_pipeline_fds(pipes, segment_count - 1);
             close_pipeline_redirection_fds(commands, segment_count);
             wait_pipeline_pids(pids, i, 0);
-            (void)srv_proc_group(0, 0, 1);
+            if (!script_child_mode()) (void)srv_proc_group(0, 0, 1);
             return 126;
         }
     }
@@ -5481,9 +5597,9 @@ static uint64_t run_pipeline(char **segments, size_t segment_count, const char *
         cli_puts("\n");
         return 0;
     }
+    if (shell_interactive) return wait_foreground(pids, segment_count, command_line);
     wait_pipeline_pids(pids, segment_count, &final_status);
-    (void)srv_proc_group(0, 0, 1);
-    if(shell_interactive) { cli_puts("status ");cli_putn(final_status);cli_puts("\n"); }
+    if (!script_child_mode()) (void)srv_proc_group(0, 0, 1);
     return final_status;
 }
 
@@ -5890,14 +6006,14 @@ static uint64_t run_command_impl(char *line, char *cwd, int background, int bypa
         return 0;
     }
 
-    status = exec_external_command(path, args, 0, input_fd, output_fd, error_fd, SRV_EXEC_GROUP_SELF, 1);
+    status = exec_external_command(path, args, shell_interactive, input_fd, output_fd, error_fd, SRV_EXEC_GROUP_SELF, 1);
     close_redirection_fds(input_fd, output_fd, error_fd);
     if (status < 0) {
         cli_puts("sh: exec failed\n");
         return 126;
     }
-    (void)srv_proc_group(0, shell_pid, 1);
-    if(shell_interactive) { cli_puts("status ");cli_putn((uint64_t)status);cli_puts("\n"); }
+    if (shell_interactive) return wait_foreground(&status, 1, command_text);
+    if (!script_child_mode()) (void)srv_proc_group(0, shell_pid, 1);
     return (uint64_t)status;
 }
 
@@ -7001,6 +7117,10 @@ int main(int argc, char **argv) {
     }
 
     shell_interactive=command_text==NULL && script_path==NULL && isatty(STDIN_FILENO);
+    if(shell_interactive) {
+        for(unsigned sig=1;sig<64;sig++)if(SHELL_JOB_SIGNALS&(1ull<<sig))
+            (void)srv_signal_config(sig,SRV_SIGNAL_IGNORE);
+    }
     if (positional_start > 0 && positional_start < argc) {
         shell_argv = &argv[positional_start];
         shell_argc = argc - positional_start;

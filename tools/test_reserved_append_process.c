@@ -251,3 +251,14 @@ void reserved_append_case(const char *mode,struct block_device *device) {
 }
 
 #include "test_process_file_pages.inc"
+
+/* File-only transactions must never enter a terminal wait or retire a pipe. */
+void pmm_free_frame_range(uint64_t start,uint64_t count) {
+    (void)start;(void)count;assert(0);
+}
+struct pty_model *pty_state(uint64_t handle) {
+    (void)handle;assert(0);return NULL;
+}
+bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn ready,void *arg) {
+    (void)q;(void)ready;(void)arg;assert(0);return false;
+}

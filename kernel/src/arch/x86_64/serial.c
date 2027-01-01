@@ -31,7 +31,9 @@ static bool rx_data_ready(void) {
 
 static void push_rx_char(char c) {
     /* Preserve CR for the TTY line discipline (ICRNL). */
-    if (c == 3 && console_input_signals_enabled() && process_interrupt_foreground(SRV_SIGNAL_INT)) {
+    unsigned signal=console_input_signal(c);
+    if (signal && process_interrupt_foreground(signal)) {
+        if(console_flush_signals())rx_read_index=rx_write_index;
         keyboard_wake_waiters();
         return;
     }

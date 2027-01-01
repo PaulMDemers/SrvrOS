@@ -94,6 +94,7 @@ struct thread {
     uint64_t switches;
     uint64_t sampled_ticks;
     uint64_t account_at;
+    unsigned slice_fraction;
     uint64_t ready_at;
     unsigned ready_kind;
     bool ready_excluded;
@@ -534,13 +535,45 @@ bool scheduler_trace(unsigned operation,struct srv_sched_trace *out) {
     *out=t->trace.out;irq_restore(flags);return true;
 }
 
+static struct srv_cpu_stats cpu_totals;
+
+/* Sample the ready queue every five seconds at 100 Hz. The three weights
+ * are round(1e6 * (1 - exp(-5 / period))) for 1, 5 and 15 minutes. */
+static void sample_load(void) {
+    static const uint64_t weight[]={79956,16529,5540};
+    uint64_t runnable=0;
+    for(uint64_t i=0;i<thread_capacity;i++) {
+        enum thread_state state=thread_at(i)->state;
+        if(i!=idle_thread && (state==THREAD_READY || state==THREAD_RUNNING)) runnable++;
+    }
+    for(unsigned i=0;i<3;i++)
+        cpu_totals.load[i]=(cpu_totals.load[i]*(1000000-weight[i])+500000)/1000000+
+                           runnable*weight[i];
+}
+
 static void account_current_at(uint64_t now) {
     struct thread *thread=thread_at(current_thread);
+    if(now>=thread->account_at) {
+        uint64_t delta=now-thread->account_at;
+        if(current_thread==idle_thread) cpu_totals.idle_us+=delta;
+        else if(!thread->user_context || !thread->account_user) cpu_totals.system_us+=delta;
+        else if(process_niceness(thread->user_context)>0) cpu_totals.nice_us+=delta;
+        else cpu_totals.user_us+=delta;
+    }
     if(thread->user_context && now>=thread->account_at)
         process_account_cpu(thread->user_context,thread->user_thread_context,
             thread->account_user,now-thread->account_at);
     thread->account_at=now;
 }
+void scheduler_cpu_stats(struct srv_cpu_stats *out) {
+    uint64_t flags=irq_save();
+    if(initialized) account_current_at(timer_monotonic_us());
+    *out=cpu_totals;
+    /* Only the bootstrap processor runs the scheduler. */
+    out->online=1;
+    irq_restore(flags);
+}
+
 void scheduler_account_now(void) {
     uint64_t flags=irq_save();
     if(initialized) account_current_at(timer_monotonic_us());
@@ -1443,6 +1476,8 @@ static void yield_to(uint64_t preferred) {
     next->state = THREAD_RUNNING;
     next->switches++;
     context_switches++;
+    if(process_niceness(old->user_context) || process_niceness(next->user_context))
+        preempt_tick_accumulator=0;
     next->account_at=account_now;
 #ifdef SRVROS_AIR71_CPU_WAKE
     if (air71_counting) preidle_cancel(&air71_wakes.preidle,&air71_wakes.preidle.switched);
@@ -1651,12 +1686,24 @@ static void wake_expired_waits(void) {
     }
 }
 
+static bool slice_expired(struct thread *running) {
+    /* Keep round-robin ordering and a bounded 1..3 tick slice. Carry
+     * twentieths between full quanta so adjacent nice levels differ. */
+    int nice=process_niceness(running->user_context);
+    unsigned budget=20*SCHEDULER_PREEMPT_QUANTUM_TICKS-nice+running->slice_fraction;
+    if (++preempt_tick_accumulator < budget/20) return false;
+    running->slice_fraction=budget%20;
+    preempt_tick_accumulator = 0;
+    return true;
+}
+
 static void preempt_tick(bool user_return) {
     if (!initialized || switching || s3_parked) {
         return;
     }
 
     sampled_ticks++;
+    if(sampled_ticks%500==0) sample_load();
     thread_at(current_thread)->sampled_ticks++;
 
     wake_expired_waits();
@@ -1682,11 +1729,7 @@ static void preempt_tick(bool user_return) {
         process_exit(process_current_kill_status());
     }
 
-    preempt_tick_accumulator++;
-    if (preempt_tick_accumulator < SCHEDULER_PREEMPT_QUANTUM_TICKS) {
-        return;
-    }
-    preempt_tick_accumulator = 0;
+    if(!slice_expired(thread_at(current_thread))) return;
     preemption_count++;
     /* Cancellation above runs while still unsafe. From this point until the
      * yield returns the caller performs no dispatch, user copy or teardown.

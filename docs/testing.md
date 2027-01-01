@@ -759,6 +759,28 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   in one Q35 guest. Require both isolates to pass in order, a syntax error
   and a thrown error to exit 1, and the final expression to print `SRVROS`
   and exit 0. See the [probe limitations](node-port.md#verification-and-limits).
+- `make -j1 audit-node NODE_APP_FLAGS="--kvm --timeout 120"` records the
+  [M62 upstream sample and performance probes](node-audit.md). Use
+  [`--suite platform`](node-platform.md) for the 36 additional upstream files
+  and checks of link timestamps and bind semantics. For [M62.3](node-ipv6.md)
+  use `--suite identity` to run as UID 1001 or `--suite ipv6` for six socket cases.
+  The [M62.10 network suite](node-discovery.md) expands `--suite network`
+  to 70 files and covers prefix delegation, PIM bootstrap and Node clusters.
+  The [M62.11 process suite](node-subnets.md) adds 20 files under UID 1001.
+  Use `--suite process --cat build/userspace/cat.elf` with the guest shell,
+  echo, ls and pwd helpers. The same guide covers multi-subnet and PIM checks.
+  [M62.12](node-jobs.md) includes a PTY and a non-root Node job probe in
+  `process` and `all`. Run `--suite jobs` to isolate those two probes.
+  [M62.13](node-terminal.md) adds `--suite files` with 20 non-root tests.
+  Use `--timeout 360` for the 2 GiB file and the full suite.
+  See [M62.9](node-sparse-routing.md) for DHCPv6, runtime routes and static-RP PIM-SM.
+  See [M62.8](node-routing-control.md) for DHCPv4 and querier election. Both network
+  groups run as UID 1001. Run
+  `python3 tools/node_ipv6.py --kvm` separately to check Ethernet discovery,
+  address conflicts, source filtering, group reports and routing. Use
+  [`--suite scheduling`](node-scheduling.md) for CPU contention and TCP
+  listener checks, or `--suite parallel`, `--suite limits` or `--suite bench` for individual
+  groups. See the audit for the minimal-image exclusions and comparison mode.
 - `make test-node-runtime` boots a disposable Q35 guest with the
   [integrated Node disk](node-port.md#integrated-node-runtime-m4). It checks
   version reporting, arithmetic, an uncaught exception, module loading,
@@ -791,6 +813,61 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   for page ownership and rollback. With the Node images built, run
   `python3 tools/node_exec_memory.py --kvm --kernel-iso build/node-linux/virtio.iso`
   for a two-process physical memory and reclamation check.
+  Use `--node-debug` for the [M43 server debugger](node-port.md#server-debugging-in-srvr-code-m43).
+  It checks breakpoints, object expansion, stepping and HTTP totals in
+  guest JavaScript and TypeScript servers with both language servers active.
+  The same run exercises [M44](node-port.md#worker-debugging-remote-attachment-and-typescript-projects-m44)
+  with an inherited tsconfig, worker switching, a worker breakpoint and
+  a separate Linux Node report process. It verifies the report after detach.
+  [M45](node-port.md#project-references-workspaces-and-remote-sources-m45)
+  extends this run with a guest npm workspace install, TypeScript reference
+  builds, cross-package stepping and a remote-only JavaScript file.
+  [M46](node-port.md#incremental-builds-watch-debugging-and-remote-maps-m46)
+  checks incremental emit counts, watch restarts and remote TypeScript
+  breakpoints using a map served by the Linux test host. The automated
+  test intentionally saves two edits on the disposable workspace.
+  [M47](node-port.md#conditional-breakpoints-logpoints-and-evaluation-m47)
+  checks logpoints and conditional stops in both linked packages and
+  evaluates expressions in local, worker and remote frames.
+  [M48](node-port.md#persistent-breakpoints-watches-and-exception-stops-m48)
+  relaunches Silver on the same disk and verifies saved points, live
+  watches, a caught TypeScript exception and an uncaught JavaScript error.
+  [M49](node-port.md#breakpoint-management-hit-counts-and-relocation-m49)
+  checks the breakpoint manager, hit thresholds and relocation across
+  inserted lines in both packages during watch restarts.
+  [M50](node-port.md#external-edits-and-logpoint-counts-m50)
+  runs a separate guest Node writer from the terminal to verify atomic
+  replacement, in-place edits, relocated logpoints and dirty-tab conflicts.
+  [M51](node-port.md#side-by-side-comparison-and-three-way-merge-m51)
+  reviews independent and conflicting edits, undo and redo, restart
+  results and breakpoint positions after three-way merges.
+  Use `--git` separately for [M52](node-port.md#git-staging-commits-and-merge-resolution-m52).
+  The guest resolves a real Git conflict, stages, unstages and commits files
+  and runs the edited packages. Linux Git verifies both commits and the index.
+  [M53](node-port.md#git-branches-remotes-and-partial-staging-m53) extends
+  this test with local branch management, hunk staging and verified HTTPS
+  push, fetch and pull against a temporary server. It needs Git and OpenSSL.
+  [M54](node-port.md#divergent-branch-merges-and-abort-m54) creates, aborts
+  and repeats the divergent merge in Silver before conflict resolution.
+  [M55](node-port.md#stashes-commit-history-and-file-history-m55) exercises
+  stash management, restoration of partially staged files, commit history
+  and file history in the same guest run.
+  [M56–M58](node-port.md#branch-graph-and-commit-editing-m56) add graph
+  navigation, cherry-pick conflict resolution, revert, amend, squash and
+  authenticated HTTPS branch publication. The guest needs the current
+  VirtIO block driver for a third, read-only credential disk.
+  Run `node --test tools/test_node_code_git.mjs` for host Git coverage,
+  including rebase conflict recovery. The tests compile the sequence helper
+  with the host C compiler.
+  Use `--debug-edit` for the separate [M59 debugger test](node-port.md#editing-paused-programs-in-srvr-code-m59).
+  It checks stack navigation, variable edits, exception inspection and
+  breakpoint groups in a TypeScript order calculation and a Node HTTP service.
+  Use `--debug-objects` for [M60](node-port.md#nested-objects-and-expression-edits-m60)
+  to edit a binding and a nested array element's property using expressions
+  and verify the resulting order total and live HTTP response.
+  Use `--debug-console` for [M61](node-port.md#interactive-debug-console-m61)
+  to verify local and nested completion, expression history across a step,
+  error recovery and live results after a field edit in both workspaces.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

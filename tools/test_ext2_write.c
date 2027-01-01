@@ -364,11 +364,18 @@ int main(int argc,char **argv) {
             assert(fs_delete_file("/vol/short"));
             assert(fs_delete_file("/vol/long"));
             assert(fs_rename("/vol/created","/vol/loose"));
+            uint64_t original=vfs_lookup("/vol/Hello")->metadata.mtime;
+            assert(vfs_utime("/vol/loose",123455,123456));
+            assert(vfs_link_node("/vol/loose")->metadata.mtime==123456);
+            assert(vfs_lookup("/vol/Hello")->metadata.mtime==original);
             assert(fs_write_file("/vol/index/new",payload,sizeof payload-1));
             assert(fs_unmount("/vol"));
             assert(fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
             assert(!vfs_link_node("/vol/short") && !vfs_link_node("/vol/long"));
             equal("/vol/loose",(const uint8_t *)"hello",5);
+            assert(vfs_link_node("/vol/loose")->metadata.atime==123455);
+            assert(vfs_link_node("/vol/loose")->metadata.mtime==123456);
+            assert(vfs_lookup("/vol/Hello")->metadata.mtime==original);
             equal("/vol/indir/moved",(const uint8_t *)"hello",5);
             equal("/vol/index/new",payload,sizeof payload-1);
             equal("/vol/index/entry",(const uint8_t *)"indexed",7);

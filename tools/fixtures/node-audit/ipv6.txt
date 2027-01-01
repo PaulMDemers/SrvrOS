@@ -1,0 +1,6 @@
+net-connect-options-ipv6
+net-listen-ipv6only
+dgram-ipv6only
+dgram-udp6-link-local-address
+dgram-udp6-send-default-host
+http-host-header-ipv6-fail

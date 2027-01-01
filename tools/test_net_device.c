@@ -88,6 +88,31 @@ static void test_release(void) {
     test_shared_release();
     puts("net-device-retire: PASS nested send/poll/link/wake/inventory retirement, context release and owned metadata");
 }
+static unsigned received;
+static void receive_secondary(const uint8_t *frame,uint16_t size) {
+    assert(size==64 && frame[0]==7);
+    received++;
+}
+static uint64_t poll_secondary(void *context,uint64_t budget,net_receive_fn receive) {
+    uint8_t frame[64]={7};
+    assert(context==(void *)1 && budget==32);
+    receive(frame,sizeof(frame));
+    return 1;
+}
+static void test_second(struct net_device_ops a,struct net_device_ops b) {
+    selected=secondary=NULL;sealed=false;provider_count=0;
+    b.context=(void *)1;b.poll_scoped=poll_secondary;
+    assert(net_device_register(&a) && net_device_register(&b) && net_device_select());
+    assert(net_device_secondary_mac()[5]==b.mac[5]);
+    assert(net_device_secondary_poll(100,receive_secondary)==1 && received==1);
+    uint8_t frame[64]={7};
+    assert(net_device_secondary_send(frame,64) && last_context==b.context);
+    assert(net_device_retire(&b) && !net_device_secondary_mac());
+    assert(!net_device_secondary_poll(32,receive_secondary) && !net_device_secondary_send(frame,64));
+    assert(net_device_send(frame,64) && last_context==a.context);
+    secondary=NULL;
+}
+
 int main(void) {
     assert(!net_device_rx_wake_ready());
     uint8_t frame[64]={7};struct net_device_link status;
@@ -133,6 +158,7 @@ int main(void) {
     usb.context=(void *)99;assert(!net_device_register(&usb));
     assert(net_device_select());assert(!net_device_rx_wake_ready());net_device_inventory(inventory,4);
     assert(inventory[0].flags==SRV_NET_ADAPTER_ACTIVE && !inventory[3].flags); /* Stable tie winner. */
+    test_second(pci,usb);
     test_release();
     puts("net-device: PASS validation, selection priority, immutable provider, frame bounds and poll budget");
 }

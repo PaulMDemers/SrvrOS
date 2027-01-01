@@ -42,6 +42,7 @@ struct process *process_current(void) { return (struct process *)1; }
 uint64_t process_pid(const struct process *p) { return (uintptr_t)p; }
 static bool display_member;
 bool gui_scoped_member(uint64_t pid) { return display_member && (pid==1 || pid==2); }
+bool process_owns_child(const struct process *p,uint64_t pid) { return p==process_current() && pid==42; }
 bool gui_scoped_peer(uint64_t pid,uint64_t peer) {return gui_scoped_member(pid) && gui_scoped_member(peer);}
 bool process_scope_display_allowed(const struct process *p) { return display_member && p==process_current(); }
 bool gui_server_is_owner(uint64_t pid) { return display_member && pid==1; }
@@ -306,6 +307,13 @@ static void exec_syscall_contract(void) {
     busy=user_safe=exec_private=true;
     credentials=(struct process_credentials){.uid=1001,.gid=1001};
     assert(syscall_exec(&request,0)==SRV_ERR_PERM && !exec_attempts && close_waits==waits_before);
+    request.flags|=SRV_EXEC_INHERIT_FILES;
+    request.foreground=1;assert(syscall_exec(&request,0)==SRV_ERR_PERM);
+    request.foreground=0;request.process_group=42;request.flags|=SRV_EXEC_SETSID;
+    assert(syscall_exec(&request,0)==SRV_ERR_INVAL);
+    request.flags&=~SRV_EXEC_SETSID;
+    request.process_group=0;assert(syscall_exec(&request,42)==SRV_ERR_PERM);
+    request.flags=SRV_EXEC_BACKGROUND;
     credentials=(struct process_credentials){0};
     assert(syscall_exec(&request,0)==77 && busy && user_safe && exec_attempts==1 && !exec_spawns && !exec_refreshes && close_waits==waits_before);
     exec_private=false;
@@ -327,7 +335,20 @@ static void exec_syscall_contract(void) {
     request.flags=SRV_EXEC_BACKGROUND;request.stdin_fd=-1;request.process_group=request.foreground=request.file_action_count=0;
     busy=user_safe=kill_on_wait=true;exec_private=false;unsigned spawns=exec_spawns,refreshes=exec_refreshes;
     assert(syscall_exec(&request,0)==SRV_ERR_INTR && startup_killed && exec_spawns==spawns && exec_refreshes==refreshes);
-    startup_killed=false;exec_test=false;busy=false;kill_on_wait=invalidate_on_wait=false;wait_pointer_ok=true;
+    startup_killed=false;kill_on_wait=false;
+    credentials=(struct process_credentials){.uid=1001,.gid=1001};
+    struct process_spawn_file_action actions[]={
+        {.type=SRV_SPAWN_FILE_ACTION_CHDIR,.path="/tmp"},
+        {.type=SRV_SPAWN_FILE_ACTION_OPEN,.fd=1,.path="/dev/null"}
+    };
+    request.file_actions=actions;request.file_action_count=2;
+    request.flags|=SRV_EXEC_INHERIT_FILES;
+    busy=user_safe=true;
+    assert(syscall_exec(&request,0)==88 && exec_spawns==spawns+1);
+    actions[1].type=99;
+    assert(syscall_exec(&request,0)==SRV_ERR_PERM);
+    credentials=(struct process_credentials){0};
+    exec_test=false;busy=false;kill_on_wait=invalidate_on_wait=false;wait_pointer_ok=true;
     puts("exec-prelude: PASS copied kernel snapshots, checked private result, foreign owner retained; unsupported/refused requests regain ordinary admission and refresh");
 }
 
@@ -450,10 +471,37 @@ static void scoped_desktop_admission(void) {
     assert(!isolated_syscall_allowed(&frame));
     frame.rax=SYS_RANDOM;frame.rsi=16;frame.rdx=0;
     assert(isolated_syscall_allowed(&frame));
-    frame.rsi=17;
+    frame.rsi=256;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rsi=257;
     assert(!isolated_syscall_allowed(&frame));
-    frame.rsi=16;frame.rdx=SRV_RANDOM_REQUIRE_ENTROPY;
+    frame.rsi=256;frame.rdx=SRV_RANDOM_REQUIRE_ENTROPY;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rsi=257;
     assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_NET_IPV6;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_KILL;frame.rdi=42;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=43;assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_PIPE_PAIR_FLAGS;assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_PIPE_MESSAGE;assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_NET_ROUTE;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_NET_DHCP;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_NET_IPV4_TTL;frame.rdi=SRV_NET_TTL_LISTEN_NEW;frame.rsi=80;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rsi=1024;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_NET_UDP_BIND;frame.rsi=65536+53;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_PIPE2;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_THREAD_CREATE;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_DIRECTORY;frame.rdi=SRV_DIRECTORY_PATH;
+    assert(isolated_syscall_allowed(&frame));
     frame.rax=SYS_FCNTL;frame.rsi=SRV_F_SETLK;
     assert(isolated_syscall_allowed(&frame));
     frame.rsi=SRV_F_SETLKW;
@@ -500,7 +548,10 @@ int main(void) {
     raw_console_reads();
     uint64_t saved_console_flags=console_termios.lflag;
     console_termios.lflag|=SRV_TTY_LFLAG_ISIG;assert(console_input_signals_enabled());
-    console_termios.lflag&=~SRV_TTY_LFLAG_ISIG;assert(!console_input_signals_enabled());
+    assert(console_input_signal(28)==SRV_SIGNAL_QUIT && console_input_signal(26)==SRV_SIGNAL_TSTP);
+    assert(console_flush_signals());console_termios.lflag|=SRV_TTY_LFLAG_NOFLSH;
+    assert(!console_flush_signals());
+    console_termios.lflag&=~SRV_TTY_LFLAG_ISIG;assert(!console_input_signals_enabled() && !console_input_signal(28));
     console_termios.lflag=saved_console_flags;
     directory_admission_regression();
     scoped_desktop_admission();
@@ -632,3 +683,7 @@ void scheduler_launch_trace_fcntl(uint64_t f,uint64_t c,uint64_t a,uint64_t t,ui
 
 void scheduler_launch_trace_entry(void){assert(trace_on && !user_safe && busy);trace_entries++;}
 bool process_file_buffer(uint64_t start,uint64_t length) { (void)start;(void)length;return demand_output; }
+
+int64_t process_tty_access(struct process *p,uint64_t fd,uint64_t signal) {
+    (void)p;(void)fd;(void)signal;return 0;
+}

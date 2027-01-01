@@ -1,0 +1,68 @@
+--- srvr-https.c
++++ srvr-https.c
+@@ -39,5 +39,6 @@
+ struct remote_tip {
+     const char *url;
++    int create_only;
+     char branch[MAX_BRANCH];
+     char head[MAX_BRANCH + 16];
+     char tracking[MAX_BRANCH + 32];
+@@ -444,7 +445,12 @@
+         oidcpy(&r->id, &head);
+         found = 1;
+     }
+-    if (!found || is_null_oid(&r->id)) die("remote branch missing or empty");
++    /* Publication must never update an existing branch. A zero old ID
++     * also lets receive-pack reject a competing creation after discovery. */
++    if (r->create_only) {
++        if (found) die("remote branch already exists");
++        oidclr(&r->id, the_hash_algo);
++    } else if (!found || is_null_oid(&r->id)) die("remote branch missing or empty");
+     if (!strcmp(service, RECEIVE) && !report) die("server lacks push status reporting");
+     strbuf_release(&response);
+ }
+@@ -630,7 +636,7 @@
+ int srvr_pack_revision(char *line, size_t size)
+ {
+     static int next;
+-    if (next == 2) return 0;
++    if (next == 2 || !revisions[next][0]) return 0;
+     if (strlen(revisions[next]) >= size) die("short revision buffer");
+     memcpy(line, revisions[next], strlen(revisions[next]) + 1);
+     next++;
+@@ -643,7 +649,8 @@
+     const char *args[] = {"pack-objects", "--revs", "--stdout", "-q", "--window=0", "--threads=1", NULL};
+     struct stat st;
+     xsnprintf(revisions[0], sizeof(revisions[0]), "%s", oid_to_hex(local));
+-    xsnprintf(revisions[1], sizeof(revisions[1]), "^%s", oid_to_hex(remote));
++    if (!is_null_oid(remote))
++        xsnprintf(revisions[1], sizeof(revisions[1]), "^%s", oid_to_hex(remote));
+     pack_path = repo_git_path(the_repository, "srvr-push-XXXXXX");
+     srvr_pack_fd = xmkstemp(pack_path);
+     atexit(remove_pack);
+@@ -660,6 +667,10 @@
+     struct remote_tip r = {0};
+     struct strbuf line = STRBUF_INIT, body = STRBUF_INIT, response = STRBUF_INIT;
+     struct object_id local;
++    if (argc == 4 && !strcmp(argv[1], "--create-only")) {
++        r.create_only = 1;
++        argc--; argv++;
++    }
+     if (argc > 3) usage("git push [origin [BRANCH]]");
+     get_origin(&r, argc > 1 ? argv[1] : "origin", argc == 3 ? argv[2] : tracked_branch());
+     if (refs_read_ref(get_main_ref_store(the_repository), r.head, &local)) die("missing local branch");
+@@ -669,9 +680,11 @@
+         puts("Everything up-to-date");
+         return 0;
+     }
+-    struct commit *old = lookup_commit_reference(the_repository, &r.id);
+-    struct commit *tip = lookup_commit_reference(the_repository, &local);
+-    if (!old || !tip || repo_in_merge_bases(the_repository, old, tip) != 1) die("non-fast-forward push refused");
++    if (!r.create_only) {
++        struct commit *old = lookup_commit_reference(the_repository, &r.id);
++        struct commit *tip = lookup_commit_reference(the_repository, &local);
++        if (!old || !tip || repo_in_merge_bases(the_repository, old, tip) != 1) die("non-fast-forward push refused");
++    }
+     strbuf_addf(&line, "%s %s %s", oid_to_hex(&r.id), oid_to_hex(&local), r.head);
+     strbuf_addch(&line, 0);
+     strbuf_addstr(&line, "report-status\n");

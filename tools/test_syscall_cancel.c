@@ -29,6 +29,7 @@ void scheduler_io_handoff(void) {
 }
 void scheduler_io_syscall(uint64_t number) { (void)number;trace_registered++; }
 void scheduler_io_set_user_safe(bool safe) { if(safe) safe_publications++; user_safe=safe; }
+void process_job_checkpoint(void) {}
 void scheduler_user_enter(void) { assert(!simulated_if); user_entries++; user_safe=true; }
 void scheduler_io_wait(void) { assert(trace_observed==trace_registered);assert(!user_safe); waits++; if(kill_while_waiting) killed=true; }
 bool syscall_io_safe(const struct isr_frame *frame) { (void)frame; return safe_call; }
@@ -253,3 +254,7 @@ void process_capture_write_result(uint64_t start,uint64_t n,int64_t result) {
 
 void syscall_gate_trace(const struct isr_frame *frame){(void)frame;assert(!user_safe && trace_observed+1==trace_registered);trace_observed++;}
 bool process_page_fault(uint64_t address,uint64_t error) { (void)address;(void)error;return false; }
+
+int64_t process_tty_access(struct process *p,uint64_t fd,uint64_t signal) {
+    (void)p;(void)fd;(void)signal;return 0;
+}

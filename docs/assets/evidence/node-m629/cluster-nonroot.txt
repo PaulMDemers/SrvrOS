@@ -1,0 +1,27 @@
+run: entering pid=12 /fat/bin/as-user entry=0x0000000000500000 stack=0x0000000000ffff80
+exec: entering pid=12 /fat/bin/node entry=0x0000000005edaf18 stack=0x000000000fffef00
+node:internal/child_process:441
+    throw new ErrnoException(err, 'spawn');
+    ^
+
+Error: spawn EIO
+    at ChildProcess.spawn (node:internal/child_process:441:11)
+    at spawn (node:child_process:796:9)
+    at fork (node:child_process:174:10)
+    at createWorkerProcess (node:internal/cluster/primary:129:10)
+    at cluster.fork (node:internal/cluster/primary:164:25)
+    at Object.<anonymous> (/fat/apps/audit.app/parallel/test-net-socket-constructor.js:55:26)
+    at Module._compile (node:internal/modules/cjs/loader:1854:14)
+    at Module._extensions..js (node:internal/modules/cjs/loader:1985:10)
+    at Module.load (node:internal/modules/cjs/loader:1577:32)
+    at Module._load (node:internal/modules/cjs/loader:1379:12) {
+  errno: -5,
+  code: 'EIO',
+  syscall: 'spawn'
+}
+
+Node.js v24.16.0
+
+process: exited status=1
+run: pid=12 exited status=1
+srv>

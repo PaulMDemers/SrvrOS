@@ -79,7 +79,8 @@ int main(void) {
     assert(net_respond_checked(h,"x",1,false,&transfer)==SRV_ERR_BADF && frames==before);
 
     reset();c=connection();c->accepted=false;c->pending=true;c->refs=0;c->rx_offset=1;
-    listeners[0]=(struct net_listener){.used=true,.refs=1,.id=1,.port=9000,.owner=owner()};
+    listeners[0]=(struct net_listener){.used=true,.refs=1,.id=1,.families=SRV_IP4_ONLY,.port=9000,.owner=owner()};
+    listener_by_port[9000]=1;
     pending_requests[0]=(struct pending_request){.used=true,.port=9000,.connection_index=0,.connection_id=42,.owner=owner()};
     uint64_t listener=make_handle(NET_HANDLE_LISTENER,1);
     refuse=true;assert(net_accept_checked(listener,2,true,&transfer)==SRV_ERR_FAULT);

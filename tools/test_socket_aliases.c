@@ -2,11 +2,15 @@
 #define main udp_owner_fixture_main
 #include "test_posix_udp_owner.c"
 #undef main
+long srv_net_status_info(struct srv_net_status_info *info) { (void)info;assert(0);return -1; }
 
 static int close_during_connect = -1;
 static bool connect_succeeds;
 
 int main(void) {
+    int loop = 1;
+    assert(setsockopt(-1, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop)) == -1);
+    assert(errno == EBADF);
     int first = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     assert(first == POSIX_SOCKET_BASE);
     assert(descriptor_value == SRV_FD_CLOEXEC);

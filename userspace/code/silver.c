@@ -23,7 +23,12 @@ static const struct desk_menu_item menu[] = {
     {61, 0, "Terminal", "F4"}, {64, 0, "Run npm Script", "F7"},
     {19, 0, "Search Projects", "Ctrl P"},
     {0, DESK_MENU_HEADING, "Debug", ""},
-    {69, 0, "Attach or Detach", "F12"}, {66, 0, "Toggle Breakpoint", "F9"},
+    {14, 0, "Watch or Stop Node", "Ctrl K"},
+    {10, 0, "Run or Stop Node", "Ctrl G"}, {7, 0, "Node Output", "Ctrl D"},
+    {11, 0, "Attach Node", "Ctrl H"}, {15, 0, "Next Thread", "Ctrl L"},
+    {18, 0, "Remote Sources", "Ctrl O"},
+    {69, 0, "Browser or Detach", "F12"}, {16, 0, "Manage Breakpoints", "Ctrl M"},
+    {23, 0, "Condition or Logpoint", "Ctrl T"}, {8, 0, "Evaluate or Watch", "Ctrl E"},
     {21, 0, "Pause or Continue", "Ctrl R"}, {13, 0, "Step Over", "Ctrl J"},
     {68, 0, "Step Into", "F11"}, {24, 0, "Step Out", "Ctrl U"}
 };

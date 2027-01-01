@@ -4,12 +4,17 @@
 #define SRVROS_NET_PREPARED_WORKER_HOST_TEST 1
 #include "../kernel/src/net.c"
 static jmp_buf done;
+void console_printf(const char *fmt,...) { (void)fmt;assert(0); }
 static unsigned polls,waits;
 static bool fallback,wake_ready,missed,adaptive;
 static bool allow_wait(void) { return true; }
 static uint64_t clock_ticks=100;
 bool net_device_rx_wake_ready(void) { return wake_ready; }
 uint64_t timer_ticks(void) { return clock_ticks; }
+void *kmalloc(size_t n) { (void)n;assert(0);return NULL; }
+void kfree(void *p) { (void)p;assert(0); }
+void process_tcp_wake(uint64_t handle) { (void)handle;assert(0); }
+bool net_device_send(const uint8_t *frame,uint16_t length) { (void)frame;(void)length;assert(0);return false; }
 void scheduler_yield(void) { assert(fallback);longjmp(done,1); }
 void scheduler_wake_all(struct scheduler_wait_queue *q) { assert(q==&rx_wait_queue); }
 bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn ready,void *arg) {

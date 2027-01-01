@@ -30,17 +30,17 @@ shutdown; it is not the full upstream libuv implementation or test suite.
 | --- | --- | --- |
 | Error state and workers | Thread-local errno/TLS, mutexes, realtime/monotonic condition variables, read/write locks, thread keys/destructors | Bounded worker/key slots; checked supplied-stack bounds and semaphore counts; remaining restrictions below; no real-time scheduling or pthread cancellation API |
 | Regular files | Shared contents across opens, separate open-description offsets, dup-shared offsets/status, positioned and vectored I/O, append/exclusive create, truncate, open-unlinked lifetime, record locks | exFAT metadata is root-only; filesystem size/allocation limits still apply |
-| Descriptor lifecycle | Unified standard/native FD table, atomic pipe2/dup3/F_DUPFD_CLOEXEC, ordered spawn open/close/dup/chdir actions | 128 native descriptors; socket/eventfd pseudo-descriptors have separate namespaces and restrictions |
+| Descriptor lifecycle | Unified standard/native FD table, atomic pipe2/dup3/F_DUPFD_CLOEXEC, ordered spawn open/close/dup/chdir actions | 256 native descriptors, [512 read and 512 write descriptions system-wide](node-terminal.md#allocation); socket/eventfd pseudo-descriptors have separate namespaces and restrictions |
 | Streams | Buffered file/pipe I/O, fdopen, global flush and concurrent retirement, descriptor printf, C-locale binary64 formatting | No complete locale/wide-character/extended-precision formatting; NULL-pathname freopen mode changes are rejected with EINVAL and close the stream |
 | Namespace | Kernel process CWD, openat/fchdir, directory streams, file replacement and timestamps | [Links on ext volumes](#filesystem-links) only, directory moves with open descendants remain restricted |
-| Processes | POSIX spawn/exec with [interpreter lines](#script-execution) and argument/environment budgets, single-thread CLI fork, wait selectors and exit/signal status, popen/system | Fork refuses live or unreaped worker slots and unsupported pseudo-FD cases; no full shell job control |
+| Processes | POSIX spawn/exec with [interpreter lines](#script-execution) and argument/environment budgets, single-thread CLI fork, detached spawn, wait selectors and exit/signal/stop/continue status, popen/system | Fork refuses live or unreaped worker slots and unsupported pseudo-FD cases; [job control](node-terminal.md) has bounded process and descriptor tables |
 | [Dynamic linking](dynamic-linking.md) | SDK startup dependencies, dlopen/dlsym/dlclose, dlerror, dladdr, dl_iterate_phdr, C++ unwinding, dynamic TLS and per-library cleanup | Trusted SrvrOS x86-64 objects, eager binding, general/local dynamic TLS for libraries, no external ELF interpreter |
 | [Private memory](#private-memory) | Demand-zero anonymous mmap and sbrk, guarded pthread stacks, MADV_DONTNEED | 4 KiB pages, no swap or physical reservation guarantee |
 | File mappings | Private snapshots and shared regular files with fork inheritance, protection changes, partial unmap and synchronous writeback | Shared views require readable files and an existing range. Eligible exFAT views fault on demand. Anonymous shared mappings remain unsupported |
 | Signals and time | Thread/process pending masks, supported dispositions at libc checkpoints, interrupted sleeps, absolute deadlines, CPU accounting | No general asynchronous signal frames, altstack or siginfo; stop/continue and unsupported flags fail explicitly |
-| [SrvrOS events](#persistent-events-and-file-completions) | Persistent level-triggered readiness, child exits, ordered async file completions | 128 native descriptors per process, 64 events per batch, 16 requests per file queue |
+| [SrvrOS events](#persistent-events-and-file-completions) | Persistent level-triggered readiness, child exits, ordered async file completions | 256 native descriptors per process, 64 events per batch, 16 requests per file queue |
 | Readiness | Native poll and select masks, invalid-FD/error handling, interruption and checked timeouts | At most 64 poll interests; select FD_SETSIZE=1024; separate native GUI wait accepts up to eight nonblocking pipe/PTY interests; GUI is not a POSIX descriptor |
-| Sockets | Selected IPv4 TCP/UDP and local stream/socketpair operations | No IPv6 or complete BSD socket semantics; pseudo-socket inheritance and duplicate operations remain restricted |
+| Sockets | Selected [two-link IPv4 and DNS](node-mroute.md), [IPv6](node-interfaces.md) and [UDP source filtering](node-multicast.md), and local stream/socketpair operations | One primary IPv6 address and default router per link. [Delegated LANs](node-subnets.md) support up to eight /64s. [DHCPv4](node-routing-control.md), [DHCPv6 and live routes](node-sparse-routing.md) support distinct subnets. [Delegation and PIM bootstrap](node-discovery.md) use two Ethernet links. Pseudo-socket inheritance and duplicate operations remain restricted |
 | Limits | sysconf/pathconf report selected actual bounds; file-size limits are enforced | Unsupported finite resource/scheduler policies fail; not a multi-user permission model |
 
 Public compile-time bounds include PATH_MAX=1024 (resolved absolute path,
@@ -115,6 +115,15 @@ outside this profile. Expansion stops at 40 links with `ELOOP`. The
 kernel enforces `O_NOFOLLOW` before creation or truncation. Exclusive
 creation returns `EEXIST` even for a dangling final link. See the
 [workspace test](node-port.md#filesystem-links-and-npm-workspaces-m24).
+
+On writable ext2, ext3 and ext4 volumes, `utimensat` with
+`AT_SYMLINK_NOFOLLOW` updates the final link’s timestamps even when its
+target is missing. `SRV_PATH_LUTIME` resolves parent directories and
+preserves the final entry. It retains the root-only timestamp policy.
+The ext driver stores whole seconds and rejects timestamps outside its
+supported range. Link mode, ownership and target bytes are preserved.
+The [Node platform audit](node-platform.md) covers the corresponding
+`fs.lutimes` and `fs.lutimesSync` paths.
 
 ## Private memory
 
@@ -229,6 +238,33 @@ path. Nanoseconds outside `[0, 1000000000)` still return `EINVAL` before unlocki
 This validation correction adds no layout or syscall change. Host tests include
 negative future values with modeled clocks; guest tests cover expired negative
 values with the actual realtime/monotonic clocks.
+
+#### Process priorities and CPU accounting
+
+`getpriority` and `setpriority` support `PRIO_PROCESS`. PID zero selects
+the calling process. Missing or inaccessible PIDs return `ESRCH`. Unprivileged
+callers can access themselves and same-UID peers in the same nonzero lifetime
+scope. Only UID zero can decrease the nice value (`EACCES` otherwise).
+The SDK clamps to −20 through +19. Clear errno before reading a priority
+because −1 is a valid result. Group and user selectors return `EOPNOTSUPP`.
+Children inherit the current value at creation and retain it across exec.
+All threads share the process setting.
+
+Round-robin dispatch preserves queue order. Over 20 full slices a runnable
+thread gets 40 minus its nice value in 10 ms ticks. The scheduler carries
+fractional ticks across slices, with each slice lasting one to three ticks.
+Blocking, yielding and kernel preemption guards can change observed CPU shares.
+This is a scheduling preference without real-time guarantees.
+
+`srv_cpu_stats(0, &stats)` reports the one online scheduler CPU, its CPUID
+brand, nominal MHz and cumulative microseconds. A missing frequency leaf
+falls back to a GHz rating in the brand string, then zero when unknown.
+User time at positive nice values goes into a separate counter. System and
+idle time complete the four categories. Interrupt time remains attributed
+to the interrupted context. `getloadavg` returns up to three averages of
+non-idle running and ready threads. Every five seconds the kernel updates
+fixed-point exponential averages with 1, 5 and 15 minute time constants.
+Blocked tasks are excluded. See [guest measurements](node-scheduling.md).
 
 `clock_getres` accepts an optional output pointer for realtime, monotonic and
 process/thread CPU clocks. Null output still validates the clock and required
@@ -721,11 +757,43 @@ failure and frees the buffered content. These are helper-level host regressions,
 not exhaustive concurrent fork/exec or process-kill fault coverage.
 
 
+The kernel supports 128 TCP listener records shared system-wide. A port
+index handles incoming traffic and ephemeral port checks. Final close
+releases the port. A full listener table reports `ENFILE` and a full process
+descriptor table reports `EMFILE`. The SDK reserves 128 pseudo-socket
+numbers within `fd_set`. Listening also consumes native descriptors, so
+other open files reduce the number available to one application. The
+pending request queue, established TCP slots and UDP slots have separate
+limits.
+
+The POSIX adapter delays TCP port allocation until `listen`. Independent
+sockets cannot open the same listening port twice even in one process.
+The kernel checks and allocates under the same interrupt guard through
+`SRV_NET_TTL_LISTEN_NEW`. Repeating `listen` on a listening socket and
+duplicating a descriptor still use the original listener. Legacy native
+callers retain same-owner aliases. For unconnected IPv4 sockets,
+`getsockname` combines the requested bind address with the assigned port,
+including wildcard binds to `0.0.0.0`. This does not add interface filtering
+or UDP loopback support.
+
 IPv4 TCP listeners with port zero receive an available port in
 49152–60999 from the same allocator as outbound TCP connections. Selection
 takes place at `listen()`. Use `getsockname()` on the listening descriptor
 to retrieve the assigned port. The allocator skips existing listeners
-and active or closing connections. This does not add local TCP loopback.
+and active or closing connections.
+
+On the ordinary network worker, IPv4 TCP supports local connections
+to `127.0.0.1`. A listener bound to that address accepts local connections
+only. A wildcard listener also accepts local clients. The kernel uses a
+bounded queue of 32 segments feeding the TCP receive path and never sends
+these segments through the Ethernet driver. It rejects loopback addresses
+on incoming TCP frames. The listener and connection limits are shared
+with external traffic. This requires the network stack and worker to be
+running. Other 127/8 aliases, IPv6 and UDP loopback are outside this change.
+The libc wrapper requests a loopback listener through the scoped listen
+operation on the IPv4 TTL syscall. An older kernel rejects that operation.
+Use a matching kernel and SDK. The resolver accepts `AI_NUMERICSERV`
+and returns `EAI_NONAME` for a named service when this flag is set.
 
 Native TCP descriptors retain their existing sharing restrictions. On final
 close, remaining retransmission and FIN state survives creator exit under the

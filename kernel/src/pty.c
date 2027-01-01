@@ -135,6 +135,7 @@ int64_t process_file_pty_read_checked(struct process *process,uint64_t fd,uint64
     for(;;) {
         if(!checked_current(&w)) { result=SRV_ERR_BADF;break; }
         if(process_should_exit_current()) { result=-1;break; }
+        if(length && !w.master && (result=process_tty_access(process,fd,SRV_SIGNAL_TTIN))<0)break;
         bool nonblocking=process_file_nonblocking(process,fd);
         result=pty_model_read_checked(pty_state(w.handle),w.master,length,nonblocking,copyout,context);
         if(result!=SRV_ERR_AGAIN || nonblocking) break;
@@ -153,6 +154,8 @@ int64_t process_file_pty_write_checked(struct process *process,uint64_t fd,uint6
     while(done<length) {
         if(!checked_current(&w)) { error=SRV_ERR_BADF;break; }
         if(process_should_exit_current()) { error=-1;break; }
+        if(!w.master && (pty_state(w.handle)->attributes.lflag&SRV_TTY_LFLAG_TOSTOP) &&
+           (error=process_tty_access(process,fd,SRV_SIGNAL_TTOU))<0)break;
         /* Copy at most one small bounded batch while mappings are stable.
          * If a batch crosses an inaccessible mapping, retain the accessible
          * prefix so the caller sees the same short-write behavior as before. */
@@ -203,6 +206,7 @@ int64_t process_file_pty_setattr(struct process *process,uint64_t fd,const struc
     struct checked_attr_wait w={&descriptor,{descriptor.handle,action}};
     for(;;) {
         if(!checked_current(&descriptor)) { result=SRV_ERR_BADF;break; }
+        if(!descriptor.master && (result=process_tty_access(process,fd,SRV_SIGNAL_TTOU))<0)break;
         struct pty_model *p=pty_state(descriptor.handle);
         if(p->master_closed || process_should_exit_current()) { result=-1;break; }
         result=pty_model_attributes(p,attributes,action);if(result!=SRV_ERR_AGAIN) break;

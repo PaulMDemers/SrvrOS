@@ -76,7 +76,19 @@ static int parse(const unsigned char *p,size_t n,uint32_t *ip) {
 int main(int argc,char **argv) {
     assert(argc==2);unsigned char packet[512];size_t start=question(packet),n=answer(packet,start,12,0x01020304);
     bool good=false;
-    if(!strcmp(argv[1],"valid"))good=true;
+    if(!strcmp(argv[1],"valid")) {
+        good=true;
+        unsigned char v6[512],out[16],expected[16]={0x20,1,0xd,0xb8,[15]=99};
+        memcpy(v6,packet,n);
+        put16(v6+24,28);put16(v6+start+2,28);put16(v6+start+10,16);
+        memcpy(v6+start+12,expected,16);
+        assert(srv_dns_parse_address(v6,n+12,0x7372,"outer.test",28,out)==1);
+        assert(!memcmp(out,expected,16));
+        assert(srv_dns_parse_address(v6,n+12,0x7372,"other.test",28,out)<0);
+        put16(v6+start+10,15);
+        assert(srv_dns_parse_address(v6,n+11,0x7372,"outer.test",28,out)<0);
+        assert(!memcmp(out,expected,16));
+    }
     else if(!strcmp(argv[1],"case")) { packet[13]='O';packet[19]='T';good=true; }
     else if(!strcmp(argv[1],"question"))packet[13]='x';
     else if(!strcmp(argv[1],"qtype"))put16(packet+24,28);
