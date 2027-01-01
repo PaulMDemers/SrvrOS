@@ -100,6 +100,7 @@
 #include <srvros/virtio_block.h>
 #include <srvros/display_present.h>
 #include <srvros/display_profile.h>
+#include "machine_boot.h"
 #include <srvros/pro112_surface.h>
 #include <srvros/pro81_s3_display.h>
 #include <srvros/pro81_display_probe.h>
@@ -3003,7 +3004,16 @@ static bool q35_sleep_while_halted(void) {
 void kmain(void) {
     serial_init();
     console_write("\n\nsrvros: entering kernel\n");
+    if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
+        console_write("limine: requested base revision is unsupported\n");
+        halt_forever();
+    }
     const char *cmdline = kernel_cmdline();
+    enum machine_boot_mode machine_mode = machine_boot_mode(cmdline, module_request.response);
+    if (machine_mode == MACHINE_REFUSE) {
+        console_write("machine-profile: refused mixed or invalid boot options\n");
+        halt_forever();
+    }
     const bool pro_home=cmdline_has_token(cmdline,"srvros.desktop=pro121-home");
     bool pro_native=false;
 #ifdef SRVROS_PRO121_HOME_SCAN
@@ -3195,11 +3205,6 @@ void kmain(void) {
     boot_verbose = boot_debug_requested(cmdline);
     bool a1466_capture = boot_a1466_capture_requested(cmdline);
 
-    if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
-        console_write("limine: requested base revision is unsupported\n");
-        halt_forever();
-    }
-
 #ifdef SRVROS_INTEL_GT_EARLY
     if (!early_select(cmdline)) {
         console_write("intel-early: refused boot profile before framebuffer attachment\n");
@@ -3210,8 +3215,8 @@ void kmain(void) {
         framebuffer_request.response->framebuffer_count > 0) {
         struct limine_framebuffer *console_fb=framebuffer_request.response->framebuffers[0];
         bool readable_ehci=ehci_trial || ehci_lid || ehci_sdxc || ehci_display;
-        bool readable_capture=readable_ehci || startup_journal_requested || cmdline_has_token(cmdline,"srvros.wifi-desktop-owner=1") ||
-            cmdline_has_token(cmdline,"srvros.desktop=retina-trial");
+        bool readable_capture=machine_mode == MACHINE_OBSERVE || readable_ehci || startup_journal_requested ||
+            cmdline_has_token(cmdline,"srvros.wifi-desktop-owner=1") || cmdline_has_token(cmdline,"srvros.desktop=retina-trial");
         uint64_t readable_width = readable_ehci ? 1280 : 1920;
         uint64_t readable_height = readable_ehci ? 800 : 960;
         uint64_t console_scale=readable_capture && console_fb->width>=2880 && console_fb->height>=1440?3:
@@ -3296,6 +3301,15 @@ void kmain(void) {
     /* The firmware parser can use SIMD, which arch_init enables. */
     display_profile_init(smbios_request.response, memmap_request.response,
         hhdm_request.response ? hhdm_request.response->offset : 0);
+    if (machine_mode == MACHINE_OBSERVE) {
+        boot_set_framebuffer_quiet(false);
+        console_clear();
+        console_write("SrvrOS machine identification  |  Observation only\n\n");
+        machine_report();
+        console_write("machine-profile-end: observation complete before PCI startup\n");
+        console_sync();
+        halt_forever();
+    }
     if (display_profile_is_air62()) {
         console_printf("display-profile: MacBookAir6,2 board=%s scale=1\n",
             display_profile_is_air62_board() ? "matched" : "unverified");
