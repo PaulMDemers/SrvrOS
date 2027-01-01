@@ -13085,7 +13085,7 @@ test-air62-present: $(LIMINE_PROTOCOL_DIR)/.ready build/tests/air62-ring$(HOST_E
 # Keep the private STA and profile key out of the generic image and Git.
 PRO112_WIFI_OBJ := $(addprefix build/pro112-wifi/,air_bcm4360.o air62_wifi.o bcm4360_sta.o)
 build/pro112-interactive-wifi/main.o: private CFLAGS += -DSRVROS_PRO112_POINTER -DSRVROS_PRO112_WIFI
-build/pro112-wifi/scheduler.o: kernel/src/scheduler.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro112-wifi/scheduler.o: kernel/src/scheduler.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_package.inc kernel/diagnostics/pro112_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_CPU -c $< -o $@
 -include build/pro112-wifi/scheduler.d
@@ -13093,9 +13093,10 @@ build/pro112-wifi/scheduler.o: kernel/src/scheduler.c kernel/diagnostics/pro112_
 test-pro112-cpu: build/tests/pro112-cpu$(HOST_EXE)
 	$<
 	$(PYTHON) -B -m unittest discover -s tools -p 'test_pro112_cpu.py'
-build/tests/pro112-cpu$(HOST_EXE): tools/test_pro112_cpu.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_cpu.h kernel/include/srvros/idle_audit.h
+	$(PYTHON) -B -m unittest discover -s tools -p 'test_pro112_package.py'
+build/tests/pro112-cpu$(HOST_EXE): tools/test_pro112_cpu.c kernel/diagnostics/pro112_cpu.inc kernel/diagnostics/pro112_package.inc kernel/diagnostics/pro112_cpu.h kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/package_audit_core.c -o $@
 
 build/pro112-wifi/process.o: kernel/src/process.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)

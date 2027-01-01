@@ -17,6 +17,214 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Integration status · 31 December 2026
+
+The standard Wi-Fi Home build keeps the connection up during battery
+idle. After a minute the panel dims to half the selection, subject to
+the existing 5% minimum. At two minutes the new step requests that minimum.
+Both use one saved brightness. The second step passed host tests and
+the earlier marked image passed both VM cases. Its power reduction and
+both restore paths still need confirmation on this Mac. The automatic
+radio comparison requires a separate diagnostic RAM marker.
+
+The integration with `e50f4cf7f` retains Air7,2 blanking and its
+connected sleep fixture. Host checks on `d31cd1654` covered display
+ownership, dim timers, exact brightness restore, CPU idle, sleep,
+Wi-Fi, battery and the Pro11,2 boot selection. Companion revisions
+are Apps `cfd3576dd`, UI `85cc018b3` and Ports `718555fd0`.
+
+The firmware experiments in #681 are retired. Built-in Wi-Fi and
+automatic reconnection shipped through #783 and #794. The paired
+three-adapter experiments in #590 and SrvrApps #20 are retired as well.
+Individual USB adapter results remain valid. Same-boot switching
+among all three adapters has no hardware result.
+
+### Extended battery dim · 31 December 2026
+
+**Connected versus disconnected.** The marked trial `ea87a5d5e2ca63e4`
+at `f33a74f02` passed both eight-vCPU Retina VM cases. It rejoined
+the same saved network on AC in 5.09 seconds after the request. Both
+leases and all six gateway replies verified, with no profile writes
+or unexpected losses. The operator saw Ping OK again, full brightness
+restoration and smooth dragging. All 355 flips latched. Home synced
+and released, all 641 prior files matched, and installed recovery and
+the archived exit verified. This diagnostic image disconnects on the
+first early unplug each boot. Omit its marker from subsequent images.
+
+| Same selected panel duty, 1191/1953 | Connected | Disconnected |
+|---|---:|---:|
+| CPU idle interval | 103.607 s | 99.449 s |
+| net-wifi turns/s | 61.14 | 0 |
+| CPU0 active | 6.09% | 2.23% |
+| Package C2 | 93.24% | 97.08% |
+| Package C3, C6 and C7 | 0% | 0% |
+| CPU package | 5.90 W | 5.84 W |
+| Battery at selected brightness | 19.93 W | 19.22 W |
+| Battery after dimming | 17.85 W | 17.14 W |
+
+The 113.469 s disconnected period spanned the entire CPU interval
+and both battery windows. Draw fell by 0.71 W in each window, with
+only 0.06 W difference at the package. The controller still ran.
+Keep Wi-Fi connected. The cause of zero package C3 remains open.
+
+**Next trial.** On the same branch and pins, after the normal one-minute
+dim, lower the display to the existing 5% minimum at two minutes of
+uninterrupted battery idle. Scope is the Pro11,2 Wi-Fi Home panel backend,
+optional compositor brightness command and display dispatch, timer and
+host fixtures. Keep the exact selection through both stages. Retain
+existing CPU, GT, lid and network policies. Exercise stale samples,
+drift, input and AC in host tests. Verify the guide and both exact VM
+cases, then measure all three windows with the saved connection live.
+Check pointer and AC restore, return to console and collect in Ubuntu.
+Keep installed recovery and Ubuntu default.
+
+### Idle BCM4360 polling · 31 December 2026
+
+**CPU0 accounting verified.** Release `8faf87cbc60f4704` at `544c98177`
+passed both VM cases and one 97.407 s native battery interval ending on
+AC. The thread deltas sum exactly to the interval MPERF delta. CPU0
+was active 7.78% of the time. The net-wifi context accounted for 74.83%
+of active cycles, or 5.823% of the whole interval, with 9,727 turns
+(99.86/s). The separate bcm4360 controller used 0.065% of the interval.
+Interrupt and switch costs stay with the interrupted context.
+
+Package C2 covered 91.53%, deeper package states zero. The lit and
+dimmed windows measured 19.93 and 17.86 W from the battery, 5.92 and
+5.90 W package power. All requests restored. All 388 flips latched.
+The operator confirmed AC brightness restore and smooth dragging.
+The built-in radio associated, completed DHCP and returned all three
+gateway probes. All mappings retired. The exit verified, all 629 prior
+files were intact and the installed recovery matched the archive.
+
+**Native result.** Release `51304cc4c2ea3073` at `195c5be75` passed both
+eight-vCPU VM cases and returned a verified 101.519 s battery interval.
+The comparison uses the same account of thread reference cycles as
+`8faf87cbc60f4704`. The new release allows the existing three-tick
+receive wait after 500 ms of quiet during Pro11,2 battery CPU idle.
+No shared network or STA service timing changes were needed.
+
+| Idle reading | Previous | Adaptive |
+|---|---:|---:|
+| net-wifi turns per second | 99.86 | 60.98 |
+| net-wifi share of CPU0 capacity | 5.823% | 4.153% |
+| CPU0 active | 7.78% | 6.28% |
+| Core C7 | 91.69% | 93.20% |
+| Package C2 | 91.53% | 93.05% |
+| Package C3, C6 and C7 | 0% | 0% |
+| Package power | 5.92 W | 5.91 W |
+| Battery at selected brightness | 19.93 W | 19.95 W |
+| Battery after dimming | 17.86 W | 17.89 W |
+
+The worker ran 38.9% less frequently. Neither battery window showed
+a measurable saving. The new windows span 26.19 and 28.92 seconds.
+Both CPU and graphics power settings restored. All 486 flips latched.
+The saved network joined automatically, completed DHCP and answered
+three gateway probes. There were no reported losses. The operator
+confirmed Wi-Fi remained connected, brightness returned on AC and
+Text dragged smoothly. Home synced and released, all 633 prior USB
+files were intact and installed recovery matched its archive.
+
+**Second connected sample.** The attempted disconnected test reused
+`51304cc4c2ea3073`. The RAM guide still described the connected test.
+The verified 103.607 s interval contained 6,335 net-wifi turns, one
+association for the whole session and no rejoin. Keep it as a second
+connected reference. CPU0 was active 6.09%, the package measured
+5.90 W with 0% C3, and the battery measured 19.93 W before dimming
+and 17.85 W afterwards. All 637 prior files and recovery verified.
+
+**Next comparison.** In an attended Pro11,2-only RAM trial, use the
+desktop Wi-Fi control requests to disconnect the saved row on unplug
+after a successful gateway check. Return to the same saved row on AC,
+then check the gateway again. Bound this to one attempt per trial boot
+and limit the disconnected duration. Scope is deskd, its trial helper
+and a host fixture. No driver, profile, key or ordinary Home policy
+changes. Check the actual guide and exact VM pair, network worker
+absence during idle, power windows, reconnection and exit on Ubuntu.
+
+### CPU0 activity during battery idle · 31 December 2026
+
+**Ubuntu isolation completed.** Six 17-second battery windows on this
+unit used Linux runtime PM. State and active-time counters confirmed
+each requested D0 hold throughout its window. Other participants
+remained suspended in D3hot. Automatic management was restored.
+
+| Held awake | Package C3 | Package power | CPU0 active |
+|---|---:|---:|---:|
+| None | 54.12% | 4.00 W | 0.55% |
+| Speaker audio | 56.33% | 3.95 W | 0.59% |
+| Display audio | 56.16% | 3.94 W | 0.27% |
+| Four Thunderbolt ports | 55.60% | 3.90 W | 0.47% |
+| All six | 54.51% | 4.04 W | 0.47% |
+| None again | 55.75% | 3.96 W | 0.33% |
+
+D0 alone did not prevent package C3 here. The experiment does not
+reproduce the SrvrOS drivers' traffic. Leave those devices unchanged.
+
+**Next question.** Where does CPU0 spend its active time during the
+Pro11,2 Home idle request? On the same #821 base as the comparison,
+use a separate RAM marker, the private CPU diagnostic and the scheduler
+switch boundary. Attribute MPERF deltas to outgoing thread identities,
+including interrupt and switch overhead in the interrupted context.
+Keep bounded counters and print only at exit. Check the host fixture,
+exact VM pair and one battery interval ending on AC. Preserve the
+current wake policy, installed recovery and Ubuntu default. Return to
+console and compare the summed active counts with CPU0's interval.
+
+### Package idle comparison · 31 December 2026
+
+The verified battery idle change merged in #818 at `5896677f5`.
+Does Ubuntu on this Mac pass package C2 on battery with the same USB
+and Wi-Fi devices present? Compare package counters, interrupt response
+limits and PCI power management with the two Home idle intervals.
+
+Scope is the Pro11,2 CPU diagnostic, its host fixture, build dependencies,
+comparison tooling and this record. The trial RAM image alone carries
+`/Home-package-idle` containing the single byte `1`. Capture configuration
+at CPU arm and first idle entry, outside the measured intervals. Read
+conventional PCI configuration only. Keep device and CPU policy unchanged.
+Check the same pointer and AC restores, return to console and collect
+the exit snapshot in Ubuntu. Keep the installed recovery and Ubuntu default.
+
+**Compared on this Mac.** Release `a7d16660e5ea4ccb` at `5811eff87`
+passed both eight-vCPU VM boots and returned a verified native exit.
+The same USB and built-in Wi-Fi were present. The Ubuntu window was
+20 seconds on battery. The complete SrvrOS CPU interval before pointer
+movement lasted 61.75 seconds and included the first panel dim.
+
+| Observation | Ubuntu | SrvrOS |
+|---|---:|---:|
+| CPU package | 3.98 W | 5.92 W |
+| CPU0 active | 0.47% | 7.74% |
+| Core C7 | 98.80% | 91.74% |
+| Package C2 | 40.62% | 91.58% |
+| Package C3 | 54.87% | 0% |
+| Package C6 and C7 | 0% | 0% |
+
+Package configuration and the three interrupt response limits matched
+at both checkpoints. All 23 PCI identities and decoded ASPM, clock PM
+and LTR settings matched. Before any Linux PCI config reads, both HDA
+controllers and four Thunderbolt downstream ports were in D3hot. All
+six were in D0 on SrvrOS. The different CPU workloads and sample lengths
+preclude assigning the 1.94 W difference to those devices or to C3.
+
+The battery service rejected a sample on unplug and another where
+remaining charge exceeded full charge by 2 mAh at 100%. Early idle ended
+without input and restarted after fresh samples. All three CPU intervals
+restored with no CPU fault. Four saved counter points cover only the
+first two intervals. The first dim lasted 16.74 seconds. The strict
+two-cycle analysis remains incomplete. The two settled bright windows
+measured 19.93 and 19.90 W from the battery, the second dimmed window
+17.84 W. Both brightness restores and smooth dragging were confirmed.
+All 547 flips latched, Wi-Fi completed DHCP and three gateway probes,
+Home synced and released, 625 prior files were unchanged and installed
+recovery verified.
+
+**Next check.** On Ubuntu only, temporarily keep each audio controller,
+the four downstream ports and then all six awake via driver runtime PM.
+Bracket with automatic power management. Measure actual device states,
+residency and package power. Restore automatic management on exit.
+No new SrvrOS image or changes to CPU, device or boot defaults.
+
 ### Battery idle before dimming · 31 December 2026
 
 **Verified on this Mac.** Release `30889afdf3a29d06` at `0735bffbb`

@@ -107,7 +107,8 @@ static bool change(bool dim) {
 }
 /* An early request changes no panel state and shares a single restore
  * with the later dim. Exercise cancellation on either side of the dim. */
-static unsigned starts,restores,dims;
+static unsigned starts,restores,dims,minimums;
+static void minimum_panel(void) { ++minimums; }
 static bool rejected;
 static bool early_begin(void) { ++starts;return !rejected; }
 static bool early_panel(bool dim) {
@@ -118,7 +119,7 @@ static void verify_early_idle(void) {
     struct desk_dim_timer d={0};
     struct srv_battery_status s={.state=SRV_BATTERY_ACTIVE,
         .flags=SRV_BATTERY_VALID|SRV_BATTERY_FRESH};
-#define IDLE(t,k) do {s.sampled_us=(t)*1000000ull; desk_idle_tick(&d,&s,s.sampled_us,(k)*1000000ull,false,early_panel,early_begin);} while(0)
+#define IDLE(t,k) do {s.sampled_us=(t)*1000000ull; desk_idle_tick(&d,&s,s.sampled_us,(k)*1000000ull,false,early_panel,early_begin,minimum_panel);} while(0)
     IDLE(1,0);IDLE(15,0);assert(!starts);
     IDLE(16,0);IDLE(17,0);assert(starts==1 && d.early && !dims);
     IDLE(18,18);assert(restores==1 && !d.early && !d.input_restores);
@@ -129,7 +130,7 @@ static void verify_early_idle(void) {
     IDLE(95,79);IDLE(150,79);assert(starts==3 && restores==3 && !d.early);
     s.flags&=~SRV_BATTERY_AC_PRESENT;
     IDLE(151,79);IDLE(166,79);
-    desk_idle_tick(&d,&s,173000000,79000000,false,early_panel,early_begin);
+    desk_idle_tick(&d,&s,173000000,79000000,false,early_panel,early_begin,minimum_panel);
     assert(!d.early && restores==4);
     rejected=true;
     IDLE(174,79);IDLE(189,79);IDLE(190,79);assert(!d.early && starts==5);
@@ -138,8 +139,21 @@ static void verify_early_idle(void) {
     rejected=true;IDLE(251,251);assert(d.early && d.retry);
     rejected=false;IDLE(252,251);assert(!d.early && !d.retry);
     IDLE(267,251);assert(d.early);
-    desk_idle_tick(&d,NULL,268000000,251000000,true,early_panel,early_begin);
+    desk_idle_tick(&d,NULL,268000000,251000000,true,early_panel,early_begin,minimum_panel);
     assert(!d.early && !d.dimmed);
+    assert(!minimums);
+    IDLE(300,251);IDLE(315,251);IDLE(360,251);IDLE(419,251);
+    assert(d.dimmed && !minimums);
+    IDLE(420,251);IDLE(450,251);
+    assert(minimums==1 && d.dimmed);
+    IDLE(451,451);assert(!d.dimmed && d.input_restores==3);
+    IDLE(511,451);IDLE(571,451);assert(minimums==2);
+    s.flags|=SRV_BATTERY_AC_PRESENT;
+    IDLE(572,451);assert(!d.dimmed && !d.early);
+    s.flags&=~SRV_BATTERY_AC_PRESENT;
+    IDLE(580,451);IDLE(640,451);
+    desk_idle_tick(&d,&s,700000000,451000000,false,early_panel,early_begin,minimum_panel);
+    assert(!d.dimmed && minimums==2);
 #undef IDLE
 }
 

@@ -157,7 +157,7 @@ static const struct display_present_backend b112_backend={
 #ifdef SRVROS_PRO112_INTERACTIVE
     .pro112_desktop=true,.brightness=pwm112_level,.idle_dim=pwm112_idle,
 #ifdef SRVROS_PRO112_WIFI
-    .idle_begin=pwm112_idle_begin,
+    .idle_begin=pwm112_idle_begin,.idle_minimum=pwm112_idle_minimum,
 #endif
 #endif
 #ifdef SRVROS_PRO112_LIVE
