@@ -34,6 +34,7 @@
 #include <srvros/keyboard.h>
 #include <srvros/lpss_spi.h>
 #include <srvros/monitor.h>
+#include "machine_boot.h"
 #include <srvros/syscall_numbers.h>
 #include <srvros/desktop_session.h>
 #include <srvros/net.h>
@@ -624,7 +625,7 @@ static void print_help(void) {
     console_write("developer workspace: workspace install | workspace commit (both unmount)\n");
     console_write("usbwrite <usbN> <512-byte sector count> ERASE  (blank removable drive only, see block)\n");
 #endif
-    console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block filesystems mount unmount df sync usbmedia eject workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
+    console_write("commands: help clear bootinfo machine hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block filesystems mount unmount df sync usbmedia eject workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
     console_write("storage: mount [[type|auto] device /path] | mount -w type device /path | unmount /path | df [path] | fsck [/path] | sync\n");
     console_write("workspace: status | mount <UUID> | shell | sync | unmount\n");
     console_write("desktop home: open the desktop on mounted Home; Ctrl+Alt+Esc exits\n");
@@ -635,6 +636,18 @@ static void print_help(void) {
 
 static void command_pci(void);
 static void command_ps(void);
+
+void machine_report(void) {
+    struct machine_detection detected = machine_current();
+    const struct machine_profile *p = detected.profile;
+    const char *hex = "0123456789abcdef";
+    unsigned product = p ? p->topcase : 0;
+    char topcase[5] = {0};
+    for (unsigned i = 0; i < 4; i++) topcase[i] = hex[(product >> (12 - 4 * i)) & 15];
+    console_printf("machine-profile: v=1 source=smbios status=%s model=%s input=%s topcase=%s scale_hint=%u mode=observe\n",
+        machine_status_name(detected.status), p ? p->model : "none", p ? machine_input_name(p->input) : "none",
+        topcase, (uint64_t)(p ? p->scale : 1));
+}
 
 static void command_bootinfo(void) {
     struct console_display_info display;
@@ -2030,6 +2043,8 @@ static void run_command(char *line) {
         print_help();
     } else if (streq(command, "bootinfo")) {
         command_bootinfo();
+    } else if (streq(command, "machine")) {
+        machine_report();
     } else if (streq(command, "hwdiag")) {
         command_hwdiag();
     } else if (streq(command, "dmesg")) {

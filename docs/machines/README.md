@@ -7,6 +7,10 @@ For a new unit start with the [bringup standard](../device-bringup.md),
 The records below own release-specific results and failures. Keep this index
 short and put new trial details in the matching record.
 
+Start [shared machine bringup](../unified-machine-bringup.md) with the
+read-only Linux checks. The [single-image plan](../unified-machine-image.md)
+describes how to qualify one shared desktop release across units.
+
 ## Native units
 
 | Model | Record | Where to start |

@@ -4,6 +4,12 @@ For physical acceptance, follow the [device bringup standard](device-bringup.md)
 Run `make test-device-latency` for the [input and display timing](device-latency.md)
 recorder and replay tests. Host fixtures exercise synthetic observations.
 
+For [unified machine detection](unified-machine-bringup.md), run
+`make test-machine-profile test-display-profile` on the host and
+`make smoke-machine-profile` for ten Q35 boots of one probe ISO.
+`make machine-input-inventory` checks the current Linux machine without
+rebooting. The probe ISO ends at identification and is for VM use only.
+
 For [self-hosted development](devkit.md), run `make test-native-cc test-devkit-libc`
 through `tools/host-env.sh`. The compiler tests cover archive selection,
 failed links and x86-64 SSE encoding. The library tests cover math, wide

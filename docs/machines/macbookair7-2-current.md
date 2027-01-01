@@ -3,6 +3,29 @@
 Updated 2026-12-31 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Shared machine detection · December 31
+
+Air7,2 owns the shared detector, boot entry and test matrix on
+`device/macbookair7-2/unified-image`. See the
+[device handoff](../unified-machine-bringup.md) and
+[rollout](../unified-machine-image.md). Code `7ec15df69` is based on
+`d9fa1f02f` with Apps `cfd3576dd`, UI `85cc018b3` and Ports `ff7f4aa8e`.
+The local Ubuntu comparison found the expected topcase on xHCI.
+
+```text
+source=linux-dmi status=matched model=MacBookAir7,2 input=xhci topcase=05ac:0291 scale_hint=1 mode=observation-only
+source=linux-usb status=matched mode=observation-only
+```
+
+Host fixtures passed all seven exact pairs, 42 crossed pairs, corrupt
+and conflicting tables and the existing display and radio checks.
+One Q35 probe ISO, SHA-256
+`f49b2daae1f7dcd79bcb650bff70248a98ec137b0298e2e1c5197d58006a854f`,
+reported seven matches and three refusals before PCI startup. Next,
+compare the other units' input evidence and rehearse framebuffer
+recovery. No native trial or new hardware acceptance. Installed
+`1a8afb3de1fe19db` and recovery `ae7b5048c0683033` remain unchanged.
+
 ## Sleep and wake on Air7,2
 
 **December 31, both desktop lid cycles passed.** The operator confirmed
