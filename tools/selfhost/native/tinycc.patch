@@ -87,6 +87,15 @@
 +#if 0 /* see abi.S for the syscall entry points */
  long srv_syscall0(long number) {
      __asm__ volatile ("int $0x80" : "+a"(number) : : "memory");
+--- a/bootstrap/widgets/vector.c
++++ b/bootstrap/widgets/vector.c
+@@ -238,5 +238,5 @@
+ int desk_line(struct desk_canvas *c,point a,point b,uint32_t color,int32_t width) {
+     slot slots[2];
+-    point p[]={a,b};
++    point p[2]={a,b};
+     struct desk_vector_style s={.paint={.stroke=color,.width=width}};
+     return desk_polyline(c,p,2,s,(struct desk_vector_scratch){slots,2});
 --- a/kernel/Makefile
 +++ b/kernel/Makefile
 @@ -1,4 +1,4 @@
