@@ -184,7 +184,7 @@
      ret
 --- a/kernel/kernel/src/arch/x86_64/syscall.c
 +++ b/kernel/kernel/src/arch/x86_64/syscall.c
-@@ -352,7 +352,5 @@
+@@ -356,7 +356,5 @@
      }
      for (uint64_t attempt = 0; attempt < 10; attempt++) {
 -        __asm__ volatile (
@@ -386,7 +386,7 @@
  /* Sparse lifecycle checkpoints, never per-frame/poll logging. Times are wall
 --- a/system/userspace/deskfs/deskfs.c
 +++ b/system/userspace/deskfs/deskfs.c
-@@ -14,5 +14,5 @@
+@@ -15,5 +15,5 @@
  _Static_assert(DESK_FILE_COPY_BYTES==SRV_FILE_DUPLICATE_MAX,"worker/kernel duplicate limit");
  static unsigned char input[DESK_FILE_BYTES];
 -static _Alignas(struct desk_file_entry) unsigned char output[DESK_FILE_BYTES];
