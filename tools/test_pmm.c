@@ -30,6 +30,7 @@ static uint32_t rng = 123;
 static uint32_t random32(void) { rng = rng * 1664525 + 1013904223; return rng; }
 static void reset(void) {
     bitmap = bits; frame_tags = tags; bitmap_bytes = sizeof(bits); frame_count = FRAMES;
+    supply=(struct frame_supply){0};
     free_count = 0; search_steps = naive_steps = hint_steps = 0;
     memset(search_hints, 0, sizeof(search_hints));memset(run_hints,0,sizeof(run_hints));
     next_search_hint=next_run_hint=0;
@@ -128,6 +129,25 @@ int main(void) {
     ram.base++;ram.length-=2;assert(count_ram_frames(&map)==20);
     ram.base=UINT64_MAX-10;ram.length=100;assert(count_ram_frames(&map)==6);
     uint8_t *memory = malloc((size_t)FRAMES * 4096); assert(memory); hhdm = (uint64_t)memory;
+    reset();
+    struct frame_supply initial=pmm_supply();
+    assert(initial.general==FRAMES-256 && initial.tables==FRAMES-8192 && initial.user==FRAMES-16384);
+    uint64_t run=pmm_alloc_frames_above_tagged(4,PROCESS_USER_PAGE_MIN_PHYSICAL-8192,PMM_FRAME_HEAP);
+    assert(run && pmm_supply().user==initial.user-2 && pmm_supply().tables==initial.tables-4);
+    /* Reject a mixed range before poisoning or untagging its prefix. */
+    uint64_t next=pmm_alloc_frames_above_tagged(1,run+4*PMM_FRAME_SIZE,PMM_FRAME_USER);
+    assert(next==run+4*PMM_FRAME_SIZE);
+    expect_halt=true;
+    if (!setjmp(trap)) { pmm_return_heap_frames(run,5); abort(); }
+    irq_restore(1);
+    if (!setjmp(trap)) { pmm_free_frame(run); abort(); }
+    irq_restore(1);
+    expect_halt=false;
+    assert(pmm_frames_have_tag(run,4,PMM_FRAME_HEAP) && !returned_heap);
+    assert(pmm_supply().user==initial.user-3 && pmm_frame_has_tag(next,PMM_FRAME_USER));
+    pmm_free_frame(next);
+    pmm_return_heap_frames(run,4);
+    assert(pmm_supply().user==initial.user && returned_heap==4 && !pmm_tagged_frames(PMM_FRAME_HEAP));
     const uint64_t floors[] = {0x4000000, 0x2000000, 0x100000};
     for (unsigned f = 0; f < 3; f++) {
         reset();

@@ -78,6 +78,8 @@ def adapt(path, text):
 
 inputs = [Path(p) for p in sys.argv[1:] if Path(p).name not in (
     's3_wake.S', 's3_fixture.c',
+    # The Air wake handlers depend on the omitted S3 fixture and private AML probe.
+    'air72_events.c', 'air72_policy.c',
     # Unreferenced Broadwell experiments discarded by the regular --gc-sections.
     'intel_bdw_blitter.c', 'intel_bdw_blitter_image.c', 'intel_bdw_command_traffic.c')]
 # Compile the largest translation unit first to expose memory limits early.

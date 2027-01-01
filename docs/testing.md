@@ -2128,6 +2128,37 @@ Use `tools/desktop_lifecycle_smoke.py --generated-fixture --open-with`
 for running Text and Preview services and `tools/desktop_sketch_smoke.py`
 for Edit in Sketch.
 
+For the toolkit ISO, run `make test-initramfs test-vmm-file-pages` and
+`tar -xOf build/iso_root/boot/initramfs.tar ./srvros.exfat | cmp - build/srvros.exfat`.
+Confirm the serial log reports the sparse member's logical size of
+268435456 bytes. Run the diskless `tools/desktop_toolkit_smoke.py`
+without arguments to exercise writes into the zero tail and reclamation.
+
+Run `tools/host-env.sh make test-memory-pressure` for allocator limits,
+heap trimming, cache ownership, loader rollback, spawn and desktop error
+handling. With a matching desktop ISO and disk containing both toolkits,
+run `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --memory-pressure`.
+At 384 MiB the attached Q35 guest must refuse the second editor, show a
+Qt Editor memory warning, persist an edit from GTK and start Qt once GTK
+closes. The test checks `memstat`, both clean client exits, the saved
+file and private runtime cleanup on the disposable disk. User frame
+usage must return to the pre-desktop baseline. Look under
+`build/review/desktop-toolkits/pressure/` for serial output and screenshots.
+Use `--memory-mib N` to repeat at another RAM size if the staged image
+changes. A successful first Qt launch does not exercise the refusal path.
+
+For ordinary saves, run `tools/desktop_toolkit_smoke.py` once with
+`--save-conflict gtk` and once with `--save-conflict qt`. Keep the
+standard 512 MiB Q35 setting with both editors and Files open. Repeat
+both orders with `--memory-mib 416` for a tighter concurrent workload.
+Check that both editors launch and open the same file. The second saves
+twice. The named editor must refuse a stale Ctrl+S, keep the edits
+through Save As and apply the following
+Ctrl+S to the new name. Check both files on the stopped guest disk.
+`test-file-change` covers changes with identical size and modification
+time. `test-document-dialog` checks the saved state across failures,
+empty files, repeat saves, Save As and New.
+
 For GTK and Qt Open and Save As, run `make test-document-dialog
 test-file-change test-desktop-chooser test-file-picker` through
 `tools/host-env.sh`. Check the device and inode for each path, absent
@@ -4237,6 +4268,47 @@ A clean stop with no tones or key presses only covers the service lifecycle.
 Use `python3 tools/audio_settings_smoke.py --usb-io` to exercise playback
 during file writes in a guest and `python3 tools/usb_hotplug_smoke.py --desktop`
 for the Files path.
+
+For a quick Air7,2 lid check, use `--air-bcm4360-desktop-lid` with
+the desktop volume. This adds a short read-only checklist to ordinary
+Wi-Fi Home. Run the host tests below and preview the checklist with
+`python3 tools/desktop_apps_smoke.py --air72-lid`. Verify both exact
+stage boot paths before the attended trial.
+
+Keep AC and the workspace connected. Wait for Wi-Fi, then close the
+lid for five seconds and reopen it. Check the same Text window,
+pointer and Wi-Fi, then repeat once. Use Escape only to recover
+from a dark screen and record any such use. Choose SrvrOS >
+Return to console while connected. Run
+`python3 tools/air72_power.py --sleep EXIT_LOG`. Require both fresh
+sensor transitions, display restores and repaints in one desktop
+process. Pair the log with the operator's observations. This checks
+connected idle. It does not measure firmware sleep or power savings.
+
+The sustained Air7,2 connected idle check uses
+`--air-bcm4360-desktop-sleep` with the same desktop volume. Keep the
+charger and workspace drive connected on a desk. Run `make test-smc
+test-io-scheduler test-display-present test-power`, then
+`python3 tools/desktop_apps_smoke.py --air72-sleep` and inspect
+`build/review/air72-sleep/checklist.ppm`. Verify the exact stage with
+`tools/test_intel_gt_early_q35.py` before physical use. The VM checks
+the checklist and board refusal. Only the physical Air can confirm wake.
+
+Follow Sleep-check.txt for ten seconds on AC, then a minute on battery.
+Keep the USB drive attached throughout. If the screen stays dark after
+opening, press Escape. Reconnect AC and verify the same window, lights,
+pointer, Wi-Fi and sound. Return to the console while connected. Run
+`python3 tools/air72_power.py --standby EXIT_LOG` and the usual connected
+Home return checks. The verifier checks charger transitions, a battery
+interval beyond 30 seconds, positive keyboard restoration targets and
+at least ten discharging samples. The milliwatt estimate averages
+fresh battery voltage times discharge current, once per generation,
+after five seconds of settling. It does not measure lifetime or savings.
+Use `--sleep` for short-cycle logs. Review each duration,
+keyboard level and idle count.
+A nonpositive keyboard level gives no evidence of light restoration.
+The CPU halt counters show idle loop activity only. This test makes
+no firmware sleep transition and has no battery life acceptance target.
 
 Run `make test-net-dhcp-retry test-wpa2-ccmp test-air72-bcm4360` for
 repeatable local coverage. The Air host cases use synthetic encrypted

@@ -161,6 +161,12 @@ static void test_present_owner_retirement(void) {
     setup(false);
     test_present_releases = 0;
     console_set_framebuffer_muted_owner(7,true); test_present_owner=7;
+    /* Home already muted the console. Both the S3 foreground and the
+     * parked workspace used to request silence again, ending the lease. */
+    for (unsigned i=0;i<2;i++) {
+        console_set_framebuffer_muted(true);
+        assert(console_framebuffer_muted_by(7) && test_present_owner==7 && !test_present_releases);
+    }
     console_set_framebuffer_muted_owner(8,true); assert(console_framebuffer_muted_by(7));
     console_release_framebuffer_mute_owner(8); assert(console_framebuffer_muted_by(7));
     console_release_framebuffer_mute_owner(7);

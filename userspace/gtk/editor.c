@@ -6,7 +6,7 @@
 #endif
 #include "dialogs.h"
 #ifdef __SRVROS__
-#include <srvros/document_selection.h>
+#include <srvros/document_state.h>
 #endif
 #include "document.h"
 #include <string.h>
@@ -23,6 +23,7 @@ typedef struct {
     GtkLabel *status;
     char *path, *query, *saved;
     TextFormat format;
+    struct srv_document_state *state;
     GQueue undo, redo;
     gboolean busy;
 #ifdef SRVROS_GTK_BUNDLE
@@ -174,7 +175,7 @@ static gboolean save(Editor *e, gboolean as) {
                "_Replace", FALSE) != GTK_RESPONSE_ACCEPT) return FALSE;
     g_autofree char *text = contents(e);
     g_autoptr(GError) error = NULL;
-    if (!document_write_selected(path, text, e->format, selection, &error)) {
+    if (!document_write_selected(path, text, e->format, selection, e->state, &error)) {
         prompt(e, "Cannot save", error->message, "_Close", FALSE);
         return FALSE;
     }
@@ -198,8 +199,12 @@ static void load(Editor *e, gboolean fresh, const char *document, struct desk_fi
     g_autofree char *path = NULL;
     g_autofree char *text = NULL;
     TextFormat format = {0};
-    if (fresh) text = g_strdup("");
-    else {
+    if (fresh) {
+#ifdef __SRVROS__
+        srv_document_reset(e->state);
+#endif
+        text = g_strdup("");
+    } else {
         g_autofree struct srv_document_selection *selection = NULL;
         path = document ? g_strdup(document) : choose_document(e->window, e->path, FALSE, &selection);
 #ifdef __SRVROS__
@@ -207,7 +212,7 @@ static void load(Editor *e, gboolean fresh, const char *document, struct desk_fi
 #endif
         if (!path) return;
         g_autoptr(GError) error = NULL;
-        text = document_read_selected(path, &format, &error, identity);
+        text = document_read_selected(path, &format, &error, identity, e->state);
         if (!text) {
             prompt(e, "Cannot open", error->message, "_Close", FALSE);
             return;
@@ -350,6 +355,10 @@ int main(int argc, char **argv) {
                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(style);
     Editor e = {0};
+#ifdef __SRVROS__
+    struct srv_document_state state = {0};
+    e.state = &state;
+#endif
     e.window = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
     gtk_window_set_decorated(e.window, FALSE);
     gtk_window_set_default_size(e.window, 480, 320);
@@ -416,6 +425,9 @@ int main(int argc, char **argv) {
     if (fd >= 0) g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, dropped, &e);
 #endif
     gtk_main();
+#ifdef __SRVROS__
+    srv_document_reset(e.state);
+#endif
     g_queue_clear_full(&e.undo, free_revision);
     g_queue_clear_full(&e.redo, free_revision);
     g_free(e.saved);

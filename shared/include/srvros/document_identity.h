@@ -4,6 +4,10 @@
 
 /* A live selection, never persisted. Zero/zero means an ordinary path. */
 struct desk_file_identity { uint64_t device,inode; };
+struct srv_document_snapshot {
+    struct desk_file_identity identity;
+    uint64_t size, modified;
+};
 static inline int desk_identity_valid(struct desk_file_identity id) {
     return !!id.device==!!id.inode;
 }

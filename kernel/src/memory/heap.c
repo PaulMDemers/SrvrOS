@@ -1,6 +1,7 @@
 #include <srvros/latency.h>
 #include <srvros/console.h>
 #include <srvros/heap.h>
+#include "pressure.h"
 #include <srvros/halt.h>
 #include <srvros/pmm.h>
 
@@ -308,30 +309,75 @@ void kfree(void *ptr) {
     irq_restore(flags);
 }
 
+/* Return complete pages from inside a free extent. Keep the leading
+ * header and enough payload on either side for the ordinary split/merge
+ * rules. Never keep a list cursor across an IRQ restore. */
+static uint64_t trim_extent(uint64_t minimum, uint64_t limit) {
+    const uint64_t edge = sizeof(struct heap_block) + HEAP_ALIGNMENT;
+    uint64_t flags = irq_save();
+    heap_validate_locked("trim-enter");
+    uint64_t count = 0;
+    for (struct heap_block *b = head; b; b = b->next) {
+        if (!b->free || b->size < PMM_FRAME_SIZE) continue;
+        uint64_t begin = (uintptr_t)b;
+        uint64_t end = begin + sizeof(*b) + b->size;
+        uint64_t high = end & ~(PMM_FRAME_SIZE - 1ull);
+        if (end != high && end - high < edge) high -= PMM_FRAME_SIZE;
+        uint64_t low = align_up_u64(begin + edge, PMM_FRAME_SIZE);
+        if (low < minimum) low = minimum;
+        if (low >= high) continue;
+        count = (high - low) / PMM_FRAME_SIZE;
+        if (count > limit) count = limit;
+        low = high - count * PMM_FRAME_SIZE;
+        b->size = low - begin - sizeof(*b);
+        if (end != high) {
+            struct heap_block *tail = (void *)(uintptr_t)high;
+            *tail = (struct heap_block){.magic=HEAP_MAGIC, .free=true,
+                .size=end-high-sizeof(*tail), .prev=b, .next=b->next};
+            if (tail->next) tail->next->prev = tail;
+            b->next = tail;
+        }
+        total_bytes -= count * PMM_FRAME_SIZE;
+        pmm_return_heap_frames(low - pmm_hhdm_offset(), count);
+        heap_validate_locked("trim-exit");
+        break;
+    }
+    irq_restore(flags);
+    return count;
+}
+
+uint64_t heap_trim(uint64_t minimum, uint64_t target) {
+    uint64_t offset = pmm_hhdm_offset(), done = 0;
+    if (minimum > UINT64_MAX - offset || minimum % PMM_FRAME_SIZE) return 0;
+    while (done < target) {
+        /* Bound poisoning work per critical section to 64 KiB. */
+        uint64_t n = trim_extent(offset + minimum, target - done > 16 ? 16 : target - done);
+        if (!n) break;
+        done += n;
+    }
+    return done;
+}
+
 uint64_t heap_total_bytes(void) {
     return total_bytes;
 }
 
-uint64_t heap_free_bytes(void) {
+/* A trim may return a former list node to the PMM. Keep the same
+ * exclusion as allocation and coalescing while walking the list. */
+static uint64_t heap_payload_bytes(bool free) {
+    uint64_t flags = irq_save();
     uint64_t total = 0;
-
-    for (struct heap_block *block = head; block != NULL; block = block->next) {
-        if (block->free) {
-            total += block->size;
-        }
+    for (struct heap_block *block = head; block; block = block->next) {
+        if (block->free == free) total += block->size;
     }
-
+    irq_restore(flags);
     return total;
 }
 
+uint64_t heap_free_bytes(void) {
+    return heap_payload_bytes(true);
+}
+
 uint64_t heap_used_bytes(void) {
-    uint64_t used = 0;
-
-    for (struct heap_block *block = head; block != NULL; block = block->next) {
-        if (!block->free) {
-            used += block->size;
-        }
-    }
-
-    return used;
+    return heap_payload_bytes(false);
 }

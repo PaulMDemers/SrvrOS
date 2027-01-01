@@ -36,7 +36,15 @@ int main(void) {
         assert(timer_monotonic_us()==ticks*1000000/PM_FREQUENCY);
     }
     step=100; assert(timer_delay_us(50));
+    uint64_t held=accumulated;
+    step=0; counter=0;
+    uint32_t old=last_counter;
+    assert(!timer_reference_reanchor() && accumulated==held && last_counter==old);
+    counter=PM_MASK; step=1;
+    assert(timer_reference_reanchor() && accumulated==held && last_counter==0);
+    assert(timer_monotonic_us()==(held+1)*1000000/PM_FREQUENCY);
     step=0; assert(!timer_reference_init());
+    assert(!timer_reference_reanchor());
     assert(!timer_reference_ready() && !timer_delay_us(50));
     assert(timer_monotonic_us()==420000);
     fadt[91]=0; step=1; assert(!timer_reference_init());

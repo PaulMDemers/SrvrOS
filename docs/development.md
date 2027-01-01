@@ -205,6 +205,9 @@ identifies a live object and cannot detect edits in place. For GTK and Qt
 [dialog selections](wayland.md#preserve-a-selection-through-file-io),
 build the adapters and clients with the matching version 3 SDK. Path-only
 callers and handlers that ignore the startup tag resolve paths independently.
+Use `srv_document_state` for native editors. Keep the bytes as read and
+advance the saved snapshot only on successful publication. A separate
+stat after saving could bind the next Ctrl+S to a replacement.
 
 The live driver uses one 128 KiB slot in the exFAT read cache to hold
 the working bitmap and, for fragmented files, its original contents.
@@ -232,6 +235,30 @@ Python, compiler, Git, Make, and installed library dependencies. It does not
 run package installation scripts or modify system packages. The wrapper sets
 local binary/library/firmware paths only for the invoked command. It is an
 Ubuntu/Debian convenience, not a portable substitute for a package manager.
+
+### Memory pressure during launch
+
+Read the monitor's `memstat` before and after launching an application.
+The PMM counts free 4 KiB frames at or above 1 MiB for general allocations,
+32 MiB for page tables and 64 MiB for user pages. These counts overlap.
+A contiguous request may fail even if enough frames are free in total.
+The `heap_returned` and `cache_returned_frames` counters accumulate
+reclaimed frames since boot. `user_page_retries` counts allocation retries
+after trimming the heap. `launch_refused` counts denials by the launch
+margin check.
+
+While holding filesystem admission the loader can drop clean, unaliased
+file cache runs and return idle heap pages above the user allocation floor.
+It skips dirty, failed and writeback owners. An atomic private launch can
+fall back to this path. An anonymous fault may retry after trimming the
+heap without waiting on filesystem work.
+
+After mapping the executable, TLS and stack and releasing the source
+buffer, the loader checks available user frames again. It leaves 16 MiB
+for a bundle's `Contents/bin/client` and 2 MiB for other executables under
+`Contents/bin`. This measures actual sharing and is a startup check only.
+Other processes can consume the same frames later. Commands outside
+bundles have no launch margin so operators can still attempt recovery.
 
 ## First-build troubleshooting
 

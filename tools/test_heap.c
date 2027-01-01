@@ -21,6 +21,16 @@ uint64_t pmm_alloc_frames_tagged(uint64_t n,enum pmm_frame_tag tag) {
     uint64_t p=cursor;cursor+=n*PMM_FRAME_SIZE;return p;
 }
 void *pmm_phys_to_virt(uint64_t p) { assert(p<sizeof(arena));return arena+p; }
+static uint64_t released;
+uint64_t pmm_hhdm_offset(void) { return (uintptr_t)arena; }
+void pmm_return_heap_frames(uint64_t physical, uint64_t count) {
+    assert(physical && !(physical%4096) && count && count<=16 && physical+count*4096<=cursor);
+    for(struct heap_block *b=head;b;b=b->next)
+        assert((uintptr_t)b>= (uintptr_t)arena+physical+count*4096 ||
+               (uintptr_t)block_payload(b)+b->size <= (uintptr_t)arena+physical);
+    memset(arena+physical,0xcc,count*4096);
+    released+=count;
+}
 static uint64_t block_count(void) {
     uint64_t n=0;for(struct heap_block *b=head;b;b=b->next)n++;return n;
 }
@@ -75,5 +85,17 @@ int main(void) {
     free_must_halt(b); /* already-free block, with the rest of the heap valid */
     free_must_halt((unsigned char *)c+16);
     kfree(a);kfree(c);assert(!heap_used_bytes());
+    uint8_t *left=kmalloc(84),*gap=kmalloc(200*1024),*right=kmalloc(170);
+    assert(left && gap && right);
+    memset(left,34,84);memset(right,56,170);
+    uint64_t used=heap_used_bytes()-200*1024,total=heap_total_bytes();
+    kfree(gap);
+    assert(!heap_trim(sizeof(arena),1) && !heap_trim(3,10));
+    assert(heap_trim(0,17)==17 && released==17);
+    assert(heap_trim(0,1024)>0 && !heap_trim(0,1));
+    assert(heap_total_bytes()==total-released*4096 && heap_used_bytes()==used);
+    for(unsigned i=0;i<84;i++)assert(left[i]==34);
+    for(unsigned i=0;i<170;i++)assert(right[i]==56);
+    kfree(left);kfree(right);
     puts("heap: PASS 6000 live allocations, fragmentation, 16-byte alignment, overflow/OOM, full entry/exit validation, distal corruption and invalid-free rejection");
 }

@@ -361,7 +361,20 @@ static void asynchronous_child_reap(void) {
     life_work(&w);assert(worker_reaps==1 && s.children[0]==42);
     service(&s);assert(!s.children[0] && s.child_reaped==1 && !s.child_errors);
     service(&s);assert(worker_reaps==1 && !life_reap_pending(&w,42));
-    terminal_snapshot=defer_reap=0;alive=1;
+    terminal_snapshot=defer_reap=0;
+    int saved_reaped=reaped;
+    reaped=0;waited_status=WAYLAND_STARTUP_NOMEM;
+    s.children[0]=42;s.child_editor[0]=2;
+    service(&s);
+    assert(!s.children[0] && !s.child_errors && s.launch_refused==1);
+    assert(strstr(s.scene.notice,"Qt Editor") && strstr(s.scene.notice,"Not enough memory"));
+    s.children[0]=42;s.child_last_window[0]=1;
+    service(&s);
+    assert(!s.children[0] && s.child_errors==1 && s.launch_refused==1);
+    s.children[0]=42;s.child_editor[0]=0;
+    service(&s);
+    assert(!s.children[0] && s.child_errors==2 && s.launch_refused==1);
+    reaped=saved_reaped;waited_status=0;alive=1;
     puts("desktop-child-reap: PASS deferred NOHANG, retained PID, worker-owned blocking wait and one result consumption");
 }
 uint32_t *desk_pixels_alloc(uint32_t w,uint32_t h) { if(alloc_fail && allocations==alloc_fail) return NULL; allocations++; return malloc((size_t)w*h*4); }
@@ -1113,6 +1126,86 @@ static void shutdown_dialog_lifetime(void) {
     service(&s);
     alive=0;service(&s);assert(!s.cache_bytes && !s.children[0]);alive=1;sends=0;
     puts("desktop-shutdown: PASS owned prompts survive exit, repeated exit skips modal children, cancel retains desktop and late roots close cooperatively");
+}
+static unsigned sleep_requests;
+static long sleep_result;
+long srv_poweroff(unsigned op) {
+    if(op==SRV_SLEEP_REQUEST)++sleep_requests;
+    return sleep_result;
+}
+static bool sleep_visible(struct session *s) {
+    global_menu_rebuild(s);
+    for(unsigned i=0;i<s->scene.menu.count;i++)
+        if(s->scene.menu.items[i].id==GLOBAL_SLEEP)return true;
+    return false;
+}
+static void sleep_menu_policy(void) {
+    struct session s={.scene={.focus=-1,.apps=1},.usb_home=true};
+    desk_damage_init(&s.damage,1280,800);
+    desk_menu_init(&s.scene.menu);
+    desk_palette_init(&s.scene.launcher);
+    assert(!sleep_visible(&s));
+    global_menu_action(&s,GLOBAL_SLEEP);
+    s.sleep_profile=true;
+    wifi_mock=(struct srv_wifi_snapshot){.owner=1,.count=1,.flags=SRV_WIFI_CONNECTED};
+    sleep_result=SRV_ERR_NOTSUP;
+    wifi_update(&s);
+    assert(!sleep_visible(&s));
+    sleep_result=0;
+    wifi_update(&s);
+    assert(sleep_visible(&s));
+    wifi_mock=(struct srv_wifi_snapshot){0};
+    s.capture_pending=true;
+    global_menu_action(&s,GLOBAL_SLEEP);
+    s.capture_pending=false;
+    s.exiting=true;
+    global_menu_action(&s,GLOBAL_SLEEP);
+    s.exiting=false;
+    assert(!sleep_requests);
+    sleep_result=SRV_ERR_BUSY;
+    global_menu_action(&s,GLOBAL_SLEEP);
+    assert(sleep_requests==1 && s.sleep_available && !s.exiting && strstr(s.scene.notice,"Sleep unavailable"));
+    sleep_result=0;
+    global_menu_action(&s,GLOBAL_SLEEP);
+    global_menu_action(&s,GLOBAL_SLEEP);
+    assert(sleep_requests==2 && !sleep_visible(&s) && !s.exiting && !s.end_action);
+    struct sleep_check check={.start=1};
+    wifi_mock=(struct srv_wifi_snapshot){.adapter="Broadcom BCM4360",.owner=2,.generation=1,.count=1,.flags=SRV_WIFI_CONNECTED};
+    wifi_update(&s);
+    sleep_check_tick(&s,&check,1);
+    sleep_result=SRV_ERR_BUSY;
+    sleep_check_tick(&s,&check,5000001);
+    assert(!check.requested && !s.exiting);
+    sleep_result=0;
+    sleep_check_tick(&s,&check,6000001);
+    sleep_check_tick(&s,&check,11000001);
+    assert(check.requested && !s.exiting && sleep_requests==4);
+    sleep_check_tick(&s,&check,18000001);
+    assert(!check.since && !s.exiting);
+    wifi_mock.generation=2;
+    wifi_update(&s);
+    sleep_check_tick(&s,&check,20000001);
+    assert(!check.since);
+    wifi_mock.owner++;
+    sleep_check_tick(&s,&check,21000001);
+    sleep_check_tick(&s,&check,26000001);
+    assert(check.requested==2 && !check.done && !s.exiting && sleep_requests==5);
+    sleep_check_tick(&s,&check,32000001);
+    assert(!check.since && !s.exiting);
+    wifi_mock.generation=3;
+    sleep_check_tick(&s,&check,32500001);
+    assert(!check.since && !s.exiting);
+    wifi_mock.owner++;
+    sleep_check_tick(&s,&check,33000001);
+    sleep_check_tick(&s,&check,38000001);
+    assert(check.done && s.exiting && sleep_requests==5);
+    s.exiting=false;
+    check=(struct sleep_check){.start=1};
+    sleep_check_tick(&s,&check,90000001);
+    assert(s.exiting && !check.requested && check.done && sleep_requests==5);
+    wifi_mock=(struct srv_wifi_snapshot){0};
+    puts("desktop-sleep: PASS bounded automatic menu request, busy retry, two fresh owners and three leases before exit");
+    puts("desktop-sleep: PASS hidden, busy, exiting, refused and queued once without closing Home");
 }
 static void supervised_shutdown_policy(void) {
     struct session s={.session_child=1,.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
@@ -2360,6 +2453,7 @@ int main(int argc,char **argv) {
     connection_lifetime();
     shutdown_dialog_lifetime();
     supervised_shutdown_policy();
+    sleep_menu_policy();
     dynamic_registry();
     document_routing_failures();
     editor_drop_routing();

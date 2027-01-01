@@ -1,7 +1,7 @@
 #ifdef SRVROS_PRO121_HOME_SCAN
 #include "../../drivers/pro121_home_scan.h"
 #endif
-#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
 #include "../../drivers/air62_input.h"
 #endif
 #ifdef SRVROS_PRO121_JITTER
@@ -17,6 +17,7 @@
 #include <srvros/session_scope.h>
 #include <srvros/file_stream_kernel.h>
 #include <srvros/file_verify_kernel.h>
+#include <srvros/document_commit.h>
 #include <srvros/mount_snapshot.h>
 #include <srvros/usb_media.h>
 #include <srvros/monitor.h>
@@ -77,7 +78,7 @@
 #include <srvros/vector_io.h>
 #define MAX_SYSCALL_COPY (256 * 1024)
 /* Guarded whole-document publication supports the native editors' limit. */
-#define MAX_DOCUMENT_PUBLISH (1024 * 1024)
+#define MAX_DOCUMENT_PUBLISH SRV_DOCUMENT_MAX_BYTES
 #define MAX_POLL_FDS 64
 #include <srvros/exec_limits.h>
 #include <srvros/spawn_actions.h>
@@ -2124,27 +2125,69 @@ static int64_t syscall_rename(const char *user_old_path, const char *user_new_pa
     return process_rename_file(old_path,new_path);
 }
 
+/* The saved bytes are the unmodified file representation, including
+ * any BOM and CRLF. Compare in small pieces to avoid another full copy. */
+static int64_t document_compare(const char *path,const struct vfs_node *node,
+                                const uint8_t *original,uint64_t size) {
+    if(size>MAX_DOCUMENT_PUBLISH || size>UINTPTR_MAX-(uintptr_t)original)return SRV_FILE_INVALID;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid && vfs_check_access(path,credentials.uid,credentials.gid,4)<0)return SRV_ERR_ACCES;
+    const uint8_t *data=NULL;uint64_t length=0;
+    int64_t result=0;
+    if(!vfs_read_all(node,&data,&length) || length!=size || (length && !data))result=SRV_ERR_IO;
+    uint8_t bytes[256];
+    for(uint64_t offset=0;!result && offset<size;) {
+        size_t count=min_u64(sizeof(bytes),size-offset);
+        if(!copy_from_user(bytes,original+offset,count)) { result=SRV_ERR_FAULT;break; }
+        for(size_t i=0;i<count;i++)if(data[offset+i]!=bytes[i]) { result=SRV_FILE_CHANGED;break; }
+        offset+=count;
+    }
+    vfs_release_data(node,data);
+    return result;
+}
+
 /* The syscall gate serializes filesystem continuations on this single-core
  * kernel. No yielding call separates the VFS guard from entering the existing
  * exFAT mutation scope; owned I/O keeps other namespace mutations gated. */
 static int64_t syscall_file_change(const struct srv_file_change *user_request) {
-    struct srv_file_change q;char path[MAX_PATH_LENGTH],destination[MAX_PATH_LENGTH];
-    if(abi_user_struct_size(user_request,sizeof(q),SRV_ABI_VERSION)!=sizeof(q) ||
-        !copy_from_user(&q,user_request,sizeof(q)) || q.struct_size!=sizeof(q) || q.abi_version!=SRV_ABI_VERSION ||
+    struct srv_document_commit request={0};
+    char path[MAX_PATH_LENGTH],destination[MAX_PATH_LENGTH];
+    uint64_t size=abi_user_struct_size(user_request,sizeof(request),SRV_ABI_VERSION);
+    if((size!=sizeof(request.change) && size!=sizeof(request)) ||
+       !copy_from_user(&request,user_request,size))return SRV_FILE_INVALID;
+    struct srv_file_change q=request.change;
+    if(q.struct_size!=size || q.abi_version!=SRV_ABI_VERSION ||
+        (size==sizeof(request) && q.operation!=SRV_FILE_PUBLISH) ||
         q.operation<SRV_FILE_RENAME || q.operation>SRV_FILE_UNLINK ||
         q.expected_type>VFS_NODE_DIRECTORY || copy_entry_path(q.path,path,sizeof(path)) || vfs_link_node(path)) return SRV_FILE_INVALID;
     if(q.operation==SRV_FILE_PUBLISH) {
         if(q.destination || q.expected_type!=VFS_NODE_FILE || !!q.expected_inode!=!!q.expected_device ||
            (!q.expected_inode && (q.expected_size || q.expected_mtime)) || (q.length && !q.data)) return SRV_FILE_INVALID;
         if(q.length>MAX_DOCUMENT_PUBLISH) return SRV_FILE_LIMIT;
+        if(size==sizeof(request) && (!request.receipt ||
+           !user_buffer_ok(request.receipt,sizeof(*request.receipt),true) ||
+           (request.original && !q.expected_inode)))return SRV_FILE_INVALID;
         const struct vfs_node *current=vfs_lookup(path);
         if(q.expected_inode) {
             if(!current || current->type!=VFS_NODE_FILE || vfs_node_device(current)!=q.expected_device ||
                current->metadata.inode!=q.expected_inode || current->metadata.mtime!=q.expected_mtime ||
                current->size!=q.expected_size) return SRV_FILE_CHANGED;
         } else if(current) return SRV_FILE_EXISTS;
+        if(request.original) {
+            int64_t result=document_compare(path,current,request.original,q.expected_size);
+            if(result)return result;
+        }
         /* Retain the same ownership window and access checks as SYS_FS_WRITE. */
-        return write_resolved_file(path,q.data,q.length)==(int64_t)q.length ? 0 : -1;
+        if(write_resolved_file(path,q.data,q.length)!=(int64_t)q.length)return -1;
+        if(!request.receipt)return 0;
+        current=vfs_lookup(path);
+        if(!current || current->type!=VFS_NODE_FILE || current->size!=q.length)return SRV_ERR_IO;
+        struct srv_document_snapshot committed={
+            .identity={vfs_node_device(current),current->metadata.inode},
+            .size=current->size,.modified=current->metadata.mtime
+        };
+        if(!committed.identity.device || !committed.identity.inode)return SRV_ERR_IO;
+        return copy_to_user(request.receipt,&committed,sizeof(committed))?0:SRV_ERR_FAULT;
     }
     if(!q.expected_device || !q.expected_inode) return SRV_FILE_INVALID;
     bool unlink_file=q.operation==SRV_FILE_UNLINK;
@@ -3115,7 +3158,7 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #ifdef SRVROS_PRO121_HOME_SCAN
         if(scale==1 && row+rows==height)pro121_home_done(pid);
 #endif
-#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
         if(ok && kernel && previous)air62_input_poll(AIR62_UPLOAD);
 #endif
         if (kernel != 0 && previous != kernel) {
@@ -3395,7 +3438,7 @@ static int64_t syscall_mouse_scan(struct syscall_mouse_event *event) {
         .struct_size = sizeof(copy),
     };
     if (!abi_user_struct_size(event,sizeof(copy),SRV_ABI_VERSION)) return -1;
-#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     /* Ring and MMIO access use the kernel root, as in the blit path.
      * Restore the caller before accessing its ABI buffer or yielding. */
     uint64_t flags=irq_save();
@@ -5200,7 +5243,13 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         frame->rax = (uint64_t)syscall_sync();
         return;
     case SYS_POWEROFF:
-        frame->rax = (uint64_t)monitor_poweroff_control(frame->rdi);
+        if (frame->rdi==SRV_SLEEP_QUERY || frame->rdi==SRV_SLEEP_REQUEST) {
+            uint64_t pid=process_pid(process_current());
+            bool request=frame->rdi==SRV_SLEEP_REQUEST;
+            if (!pid || !gui_server_is_owner(pid) || scheduler_current_user_thread_context())
+                frame->rax=(uint64_t)SRV_ERR_PERM;
+            else frame->rax=s3_desktop_sleep(pid,request)?0:(uint64_t)(request?SRV_ERR_BUSY:SRV_ERR_NOTSUP);
+        } else frame->rax = (uint64_t)monitor_poweroff_control(frame->rdi);
         return;
     case SYS_SIGNAL_CONFIG:
         frame->rax = (uint64_t)syscall_signal_config(frame->rdi, frame->rsi);

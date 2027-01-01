@@ -47,6 +47,7 @@ bool intel_dma_read_endpoint(struct intel_dma_sample *, const struct intel_dma_i
 bool intel_dma_read_protection(struct intel_dma_protection_sample *,
                                const struct intel_dma_sample *, const struct intel_dma_io *);
 bool intel_dma_observe(struct intel_dma_result *, const struct intel_dma_topology *, const struct intel_dma_io *);
+bool intel_dma_air_peer_resource(void);
 void intel_dma_probe_boot(void);
 bool intel_dma_probe_report(void);
 #endif

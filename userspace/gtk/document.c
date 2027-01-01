@@ -1,6 +1,6 @@
 #include "document.h"
 #ifdef __SRVROS__
-#include <srvros/document_selection.h>
+#include <srvros/document_state.h>
 #endif
 #include <errno.h>
 #include <fcntl.h>
@@ -14,10 +14,11 @@ static void io_error(GError **error, int code) {
 }
 
 char *document_read(const char *path, TextFormat *format, GError **error) {
-    return document_read_selected(path, format, error, (struct desk_file_identity){0});
+    return document_read_selected(path, format, error, (struct desk_file_identity){0}, NULL);
 }
 
-char *document_read_selected(const char *path, TextFormat *format, GError **error, struct desk_file_identity identity) {
+char *document_read_selected(const char *path, TextFormat *format, GError **error, struct desk_file_identity identity,
+                             struct srv_document_state *state) {
     int fd = g_open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
     if (fd < 0) {
         io_error(error, errno);
@@ -35,6 +36,11 @@ char *document_read_selected(const char *path, TextFormat *format, GError **erro
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The selected file changed. Select it again.");
         return NULL;
     }
+#ifdef __SRVROS__
+    struct srv_document_snapshot before = {{st.st_dev, st.st_ino}, st.st_size, st.st_mtime};
+#else
+    (void)state;
+#endif
     g_autoptr(GString) data = g_string_new(NULL);
     char block[8192];
     while (data->len <= DOCUMENT_LIMIT) {
@@ -48,12 +54,21 @@ char *document_read_selected(const char *path, TextFormat *format, GError **erro
         if (!n) break;
         g_string_append_len(data, block, n);
     }
-    close(fd);
     if (data->len > DOCUMENT_LIMIT || !g_utf8_validate(data->str, data->len, NULL)) {
+        close(fd);
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
                             "Choose a UTF-8 text file up to 1 MiB without NUL bytes.");
         return NULL;
     }
+#ifdef __SRVROS__
+    /* Remember the disk bytes before stripping the BOM or folding CRLF. */
+    if (state && srv_document_finish_read(state, path, fd, &before, data->str, data->len)) {
+        close(fd);
+        g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "Could not verify the file. Open it again.");
+        return NULL;
+    }
+#endif
+    close(fd);
     format->bom = g_str_has_prefix(data->str, "\xef\xbb\xbf");
     if (format->bom) g_string_erase(data, 0, 3);
     /* Keep mixed line endings intact. Only normalize uniformly CRLF files. */
@@ -77,11 +92,12 @@ char *document_read_selected(const char *path, TextFormat *format, GError **erro
 }
 
 gboolean document_write(const char *path, const char *text, TextFormat format, GError **error) {
-    return document_write_selected(path, text, format, NULL, error);
+    return document_write_selected(path, text, format, NULL, NULL, error);
 }
 
 gboolean document_write_selected(const char *path, const char *text, TextFormat format,
-                                 const struct srv_document_selection *selection, GError **error) {
+                                 const struct srv_document_selection *selection,
+                                 struct srv_document_state *state, GError **error) {
     g_autoptr(GString) data = g_string_new(format.bom ? "\xef\xbb\xbf" : "");
     for (const char *c = text; *c; c++) {
         if (format.crlf && *c == '\n' && (c == text || c[-1] != '\r'))
@@ -92,12 +108,12 @@ gboolean document_write_selected(const char *path, const char *text, TextFormat 
             return FALSE;
         }
     }
-    if (selection) {
+    if (state || selection) {
 #ifdef __SRVROS__
-        if (!srv_document_publish(selection, path, data->str, data->len)) return TRUE;
+        if (!srv_document_save(state, path, selection, data->str, data->len)) return TRUE;
 #endif
         g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_FAILED,
-                            "The destination changed or could not be saved. Select it again.");
+                            "The file changed or could not be saved. Use Save As to keep your edits.");
         return FALSE;
     }
     /* Write a sibling temporary file and rename only after the write succeeds. */

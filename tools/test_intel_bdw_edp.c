@@ -141,6 +141,9 @@ struct source_fixture {
     struct bdw_edp_pps_report pps;
     struct bdw_edp_pwm_report pwm;
     struct bdw_edp_pwm_image live_pwm;
+    bool reset_increment, increment_missing;
+    bool s3_buffer, reversed, port_e_busy, change_before_enable, lost_readback, missing_detect, ordinary_reset;
+    unsigned buffer_checks;
     uint32_t display_cdclk, display_gate, well_request;
     uint64_t well_ready_at;
     bool exercise_flr, function_reset, preserve_platform;
@@ -508,7 +511,7 @@ static bool source_read(void *context, uint32_t offset, uint32_t *word)
     }
     switch (offset) {
     case BDW_EDP_LP_CLOCK_GATE: *word = s->display_gate; break;
-    case 0xc2004: *word = 0x24; break;
+    case BDW_EDP_SOUTH_CHICKEN2: *word = s->increment_missing ? 4 : 0x24; break;
     case 0x48250: *word = 0; break;
     case BDW_EDP_PWM_CONTROL: *word = s->live_pwm.control; break;
     case BDW_EDP_PWM_DATA:
@@ -540,8 +543,17 @@ static bool source_read(void *context, uint32_t offset, uint32_t *word)
         *word = s->fault == SOURCE_CDCLK_WRONG ? 450u : s->display_cdclk;
         break;
     case 0x46100: *word = s->clock; break;
+    case 0x64400:
+        assert(s->s3_buffer && s->function_reset);
+        *word = s->port_e_busy ? 0x80000000u : 0x80u;
+        break;
     case 0x64000:
         *word = s->buffer;
+        if (s->s3_buffer && s->function_reset && !s->buffer_enabled_at) {
+            ++s->buffer_checks;
+            if (s->change_before_enable && s->transport == 0x80040000)
+                *word |= 0x10u;
+        }
         if (!s->buffer_enabled_at || f->time - s->buffer_enabled_at < 518)
             *word |= 0x80u;
         if (s->fault == SOURCE_LANE_CHANGED)
@@ -623,7 +635,8 @@ static enum intel_gt_write source_write(void *context, uint32_t offset, uint32_t
         if (!event(f) || s->disable_step + 1 == s->fail_disable_write)
             return GT_WRITE_UNCERTAIN;
         const struct register_write *expected = &disable_steps[s->disable_step++];
-        assert(offset == expected->offset && word == expected->value);
+        assert(offset == expected->offset);
+        assert(word == (s->s3_buffer && offset == 0x64000 ? s->image.ddi_lane_bits | 1u : expected->value));
         switch (offset) {
         case PP_CONTROL:
             f->pp_control = word;
@@ -721,12 +734,19 @@ static enum intel_gt_write source_write(void *context, uint32_t offset, uint32_t
         uint32_t expected = source_suffix[i].value;
         if (s->cycle && !s->function_reset && offset == 0x70180)
             expected |= 1u << 30;
+        if (s->s3_buffer && !s->reversed && offset == 0x64000)
+            expected &= ~(1u << 16);
         assert(source_suffix[i].offset == offset && expected == word);
         switch (offset) {
         case 0x64000:
             if (!s->buffer_enabled_at)
                 s->buffer_enabled_at = f->time;
             s->buffer = word;
+            if (s->s3_buffer) {
+                assert(s->buffer_checks >= 3);
+                s->buffer |= 1;
+                if (s->lost_readback) s->buffer &= ~0x10u;
+            }
             break;
         case 0x64040:
             s->transport = word;
@@ -1135,6 +1155,7 @@ static enum intel_gt_write flr_write(void *context, uint8_t offset, unsigned byt
         s->panel.pp_delay[1] = 0;
         s->panel.cycle_until = s->panel.time + 500000;
         s->live_pwm = (struct bdw_edp_pwm_image){0};
+        s->increment_missing = s->reset_increment;
         s->well_request = 0;
         if (!s->preserve_platform) {
             s->display_cdclk = s->flr_fault == 20 ? 539u : 449u;
@@ -1190,8 +1211,13 @@ static enum intel_gt_write resource_write(void *context, uint32_t offset, uint32
         assert(f->time >= f->cycle_until);
         f->pp_delay[(offset - PP_ON_DELAYS) / 4] = word ^ (s->flr_fault == 10);
         break;
+    case BDW_EDP_SOUTH_CHICKEN2:
+        assert(s->pps.complete && !s->pps.retained && !s->live_pwm.control);
+        assert(s->increment_missing && word == 0x24 && !f->backlight && !f->power_requested);
+        s->increment_missing = false;
+        break;
     case BDW_EDP_PWM_CONTROL:
-        assert(s->pps.complete && !s->pps.retained);
+        assert(s->pps.complete && !s->pps.retained && !s->increment_missing);
         s->live_pwm.control = word;
         break;
     case BDW_EDP_PWM_DATA:
@@ -1284,12 +1310,22 @@ static enum bdw_edp_dark_result source_reset(void *context, const struct bdw_edp
         }
         return BDW_EDP_DARK_REFUSED;
     }
-    return recover_reset(s,timings,pwm) ? BDW_EDP_DARK_RESET_RECOVERED : BDW_EDP_DARK_REFUSED;
+    if (!recover_reset(s,timings,pwm)) return BDW_EDP_DARK_REFUSED;
+    if (s->s3_buffer) {
+        s->buffer = s->missing_detect ? 0 : 1;
+        s->transport = 0;
+        if (!s->ordinary_reset) return BDW_EDP_DARK_S3_BUFFER_RESET;
+    }
+    return BDW_EDP_DARK_RESET_RECOVERED;
 }
 
 static struct bdw_edp_baseline_report setup_cycle(struct source_fixture *s)
 {
-    const struct bdw_edp_baseline_report reference = setup_source(s);
+    struct bdw_edp_baseline_report reference = setup_source(s);
+    if (s->s3_buffer) {
+        s->image.ddi_lane_bits = s->reversed ? 0x10010 : 0x10;
+        reference.sample.buffer = 0x80000001 | s->image.ddi_lane_bits;
+    }
     s->cycle = true;
     if (!s->panel_off_delay_us)
         s->panel_off_delay_us = 324000u;
@@ -1836,8 +1872,29 @@ static unsigned test_cycle(void)
     assert(f.reopen.cdclk_before == 449u && !f.reopen.gate_before);
     assert(f.primary == 0x98000400u && f.panel.pp_writes == 2 && f.proofs == 2);
     assert(f.pps.complete && f.pps.writes == 3 && f.pps.wait_us >= 390000 && !f.pps.retained);
-    assert(f.pwm.complete && f.pwm.writes == 3 && !f.pwm.retained);
+    assert(f.pwm.complete && f.pwm.writes == 4 && !f.pwm.retained);
     assert(r.mask_writes == 3 && r.mask_restored && f.irq_mask == UINT32_MAX);
+    f = (struct source_fixture){.exercise_flr = true, .reset_increment = true};
+    assert(run_cycle(&f, &r) && !r.retained && f.panel.backlight);
+    assert(f.pwm.complete && f.pwm.clock_before == 4 && f.pwm.clock_after == 0x24);
+    assert(f.pwm.writes == 5 && !f.pwm.retained && r.restore.crc_checks == 2);
+    f = (struct source_fixture){.exercise_flr = true, .reset_increment = true, .s3_buffer = true};
+    assert(run_cycle(&f, &r) && !r.retained && f.panel.backlight);
+    assert(r.restore.trained_buffer == 0x80000011 && r.restore.crc_checks == 2);
+    assert(f.buffer_checks == 3 && f.pwm.writes == 5 && r.restore.verified_frames >= 4);
+    f = (struct source_fixture){.exercise_flr = true, .s3_buffer = true, .reversed = true};
+    assert(run_cycle(&f, &r) && !r.retained && f.panel.backlight);
+    assert(r.restore.trained_buffer == 0x80010011 && r.restore.crc_checks == 2);
+    for (unsigned fault = 0; fault < 5; ++fault) {
+        f = (struct source_fixture){.exercise_flr = true, .s3_buffer = true,
+            .port_e_busy = fault == 0, .missing_detect = fault == 1, .ordinary_reset = fault == 2,
+            .change_before_enable = fault == 3, .lost_readback = fault == 4};
+        assert(!run_cycle(&f, &r) && r.retained && !f.panel.backlight);
+        assert(!r.restore.trained_buffer && !r.restore.crc_checks);
+        if (fault < 3) assert(!f.panel.power_requested && !r.restore.source_writes);
+        if (fault < 4) assert(!f.buffer_enabled_at);
+        assert(r.restore.source_error == (fault == 4 ? BDW_EDP_SOURCE_REGISTER : BDW_EDP_SOURCE_RESET_STATE));
+    }
     f = (struct source_fixture){.exercise_flr = true, .preserve_platform = true};
     assert(run_cycle(&f, &r) && !r.retained && f.panel.backlight);
     assert(f.reopen.writes == 1 && f.reopen.driver_before == 0x40000000u);

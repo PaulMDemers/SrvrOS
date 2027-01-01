@@ -227,6 +227,11 @@ void air_bcm4360_personal(bool automatic);
 bool air_bcm4360_home_stop(void);
 enum air_bcm_scope { AIR_BCM_ATTACH, AIR_BCM_PREPARE, AIR_BCM_PASSIVE, AIR_BCM_HOLD, AIR_BCM_PROBE, AIR_BCM_ASSOC, AIR_BCM_WPA, AIR_BCM_CHECK, AIR_BCM_HOME, AIR_BCM_PROFILES, AIR_BCM_TRANSFER };
 bool air_bcm4360_probe(enum air_bcm_scope scope);
+/* Only the foreground may confirm that a new saved lease has its checkpoint. */
+bool air_bcm4360_arm_sleep(bool (*park)(void),unsigned limit);
+bool air_bcm4360_confirm_sleep_link(uint64_t token);
+bool air_bcm4360_sleep_request(bool request);
+bool air_bcm4360_resume_card(void);
 void air_bcm4360_prepare(enum sta_mode mode);
 void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32],bool client);
 void air_bcm4360_result(void);

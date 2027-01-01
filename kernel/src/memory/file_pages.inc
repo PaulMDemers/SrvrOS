@@ -70,7 +70,7 @@ static bool file_add_page(uint64_t va) {
     if (!pd) return false;
     uint64_t *pt=ensure_next_table(kernel_cr3,pd,pd_index(va),0);
     if (pt && pt[pt_index(va)]) __builtin_trap();
-    uint64_t frame=pt ? pmm_alloc_frames_above_tagged(1,0x4000000ull,PMM_FRAME_USER) : 0;
+    uint64_t frame=pt ? pmm_alloc_frames_above_tagged(1,PROCESS_USER_PAGE_MIN_PHYSICAL,PMM_FRAME_USER) : 0;
     if (!frame) {
         if (!pt_index(va)) {
             if (pt) file_drop_entry(&pd[pd_index(va)]);

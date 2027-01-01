@@ -1,4 +1,4 @@
-/* Dedicated Air6,2 and Air7,1 desktops only. Never yield, dequeue past an unrelated
+/* Dedicated Air6,2 and Air7 desktops only. Never yield, dequeue past an unrelated
  * event, or submit control traffic from a presentation callback. */
 #include "../src/drivers/air62_input.h"
 #include "pointer_hub.inc"
@@ -28,6 +28,7 @@ static struct xhci_trackpad_endpoint *air62_pad(const struct xhci_trb *e) {
 #ifdef SRVROS_AIR71_INPUT
     const uint16_t product=0x0290;
 #else
+    /* Air6,2 and Air7,2 share the same Type 3 top case. */
     const uint16_t product=0x0291;
 #endif
     unsigned cc=e->status>>24;

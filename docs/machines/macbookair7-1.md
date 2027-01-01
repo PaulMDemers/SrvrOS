@@ -3,6 +3,90 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## System memory pressure
+
+2026-12-31. OS `3410cd6ae`, ports `718555fd0ce`, Apps `cfd3576dd00`
+and UI `85cc018b3` on `device/macbookair7-1/memory-pressure`.
+Track eligible physical frames for kernel, table and user allocations,
+reclaim unused heap and clean file cache pages, gate application startup
+and report resource failures through the desktop. Exercise recovery
+using concurrent GTK and Qt clients on disposable Q35 disks.
+
+Built the toolkit ISO with the staged Qt binaries, refreshed bridges,
+desktop and kernel. Host allocator, file page, cache, loader, private
+spawn, failure, fault, service, mapping and desktop session checks passed.
+At 384 MiB with Files and GTK open the Qt client had 1,739 eligible
+frames after mapping. The loader required 4,096 and rolled back once.
+The first rehearsal exposed a bridge cleanup error that masked the memory
+refusal. After fixing it, the desktop showed the complete app name with
+retry instructions. GTK saved its edit and closed, Qt started on retry
+and both clients exited cleanly. The launch owner reaped all five children.
+User frames returned to 1,065 and the final disk contained no stale
+Wayland runtimes. No heap or cache frames were eligible for reclamation
+in this guest. The host fixtures exercised both reclaim paths.
+
+Both launch orders passed the concurrent Ctrl+S conflict and Save As
+checks at 416 and 512 MiB. Each run used a separate disposable AHCI
+disk and verified both documents after stopping the guest. The 512 MiB
+diskless desktop also passed. Both copy and delete cycles returned
+general frames from 3,772 to 308. Interleaved appends recovered 256
+frames and preserved the adjacent file. No physical boot.
+
+## Qt editor startup at 512 MiB
+
+2026-12-31. OS `f39c1c29b`, ports `718555fd0ce`, Apps `cfd3576dd00`
+and UI `85cc018b3` on `device/macbookair7-1/qt-startup-512`.
+Reproduce the Qt startup fault with GTK and Files on the full desktop.
+Check physical frame and heap use during launch. Verify any change on
+disposable Q35 disks with 512 MiB and both editor launch orders.
+
+With the original desktop archive the Qt client faulted at RIP
+`0xc71740` writing `0x118c000`. The allocator refused one user frame at
+the 64 MiB floor with 1,575 frames still free below it. The diagnostic
+kernel used the same merged source with temporary serial instrumentation.
+Kept the allocator limits unchanged.
+
+Rebuilt the kernel and ISO using the previously staged Ctrl+S userspace
+and disk. The toolkit ISO now stores 127,095,808 of the 268,435,456
+disk bytes and maps the zero suffix read-only. Free frames on the
+attached-disk boot rose from 34,482 to 68,851. Both `--save-conflict`
+directions passed at 512 MiB. The diskless guest mounted the entire
+live volume, reached 137,928 KiB used in both copy cycles and returned
+from 3,772 general frames to 308 each time. The interleaved append
+test recovered 256 frames and preserved its neighbour. Host archive,
+mapping, fault, PMM, heap, RAM disk and guard checks passed after adding
+the shared header path to four VMM test recipes. GNU tar reproduced the
+full disk byte for byte. No physical boot.
+
+## Ordinary GTK and Qt saves
+
+2026-12-31. OS `6eab10a87fa`, ports `718555fd0ce`, Apps `cfd3576dd00`
+and UI `85cc018b3` on `device/macbookair7-1/editor-save-identity`.
+Keep the opened or committed snapshot through Ctrl+S. Check for
+replacement, removal and changes to the original bytes under the
+filesystem gate, including equal-size edits within a timestamp tick.
+
+Rebuilt the kernel, SDK, GTK editor, Qt editor and viewer, desktop and
+installer images. Reused the staged toolkit libraries and ran the
+generated Qt client compile and link commands. Both directions of
+`--save-conflict` passed on 768 MiB Q35 guests with the release kernel.
+Checked the two saved files after shutdown, including CRLF, UTF-8,
+two saves by the other editor, conflict recovery via Save As and another
+Ctrl+S. On the 512 MiB full image with Files and GTK already running,
+the Qt child exited with signal 11 before opening a window. The initial
+free count fell from 67,443 frames in the earlier text-transfer image
+to 34,482 here. Increasing guest memory allowed the test to run. The
+cause of the 512 MiB failure remains unconfirmed.
+
+At 512 MiB both `--documents` and `--live-documents` passed, as did
+`--windows` with each standalone editor. Reused the original Files
+selection after an ordinary save. Text startup traces split the
+preference reset message in two different places. The test now checks
+that the saved handler was removed from the stopped disk and that Text
+read the expected length. Host checks passed for GTK document I/O, saved
+state, guarded publish, file verification, syscall I/O, chooser, picker
+and documentation. No physical boot.
+
 ## GTK and Qt dialog identity
 
 2026-12-31. Starting from OS `59ba273609f`, Apps `cfd3576dd00`, UI

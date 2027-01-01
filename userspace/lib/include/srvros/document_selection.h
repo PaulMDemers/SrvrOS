@@ -30,10 +30,6 @@ struct srv_document_result {
  * is create-only. In all other cases a complete identity is required. */
 #define SRV_DOCUMENT_BOUND 3
 #define SRV_DOCUMENT_SELECTION_KEY "srvros-document-selection-v3"
-struct srv_document_snapshot {
-    struct desk_file_identity identity;
-    uint64_t size, modified;
-};
 struct srv_document_selection {
     struct srv_document_result result;
     struct srv_document_snapshot snapshots[SRV_DOCUMENT_FILES];

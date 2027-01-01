@@ -2,6 +2,7 @@
 #include <srvros/halt.h>
 #include <srvros/pmm.h>
 #include <srvros/vmm.h>
+#include "pressure.h"
 
 #define ENTRIES_PER_TABLE 512
 #define PAGE_MASK 0x000ffffffffff000ull
@@ -17,7 +18,6 @@
 #define USER_TABLES(shift) ((USER_TLS_LIMIT + (1ull << (shift)) - 1) >> (shift))
 #define VMM_MAX_TRACKED_TABLES (2 + USER_TABLES(30) + USER_TABLES(21))
 _Static_assert(USER_TLS_LIMIT <= (1ull << 39), "user range needs another PDPT");
-#define VMM_PAGE_TABLE_MIN_PHYSICAL 0x2000000ull
 
 enum reserved_mutation {RESERVED_MAP,RESERVED_REMOVE,RESERVED_PROTECT,RESERVED_ROOT,RESERVED_SWITCH};
 static bool reserved_mutation_enter(enum reserved_mutation,uint64_t,uint64_t,uint64_t,uint64_t);
@@ -178,6 +178,7 @@ static uint64_t active_address_space(void) {
 #if !defined(SRVROS_VMM_HOST_TEST) || defined(SRVROS_VMM_FILE_PAGES_TEST)
 #include "file_pages.h"
 #include "file_pages.inc"
+#include "boot_image.inc"
 #endif
 
 static bool is_kernel_virtual(uint64_t virtual_address) {
