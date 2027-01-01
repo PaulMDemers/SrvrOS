@@ -88,22 +88,22 @@ def main():
                 shortcut("meta_l-spc");type_text("Sketch new app");qmp.key("ret");wait(b"desksketch: starting");wait(b"deskd: commit");time.sleep(.5)
                 shortcut("ctrl-k");shortcut("end");shortcut("tab");shortcut("home");shortcut("tab");shortcut("home");shot("color-panel")
                 click(329,496);time.sleep(.4);click(585,496);wait(b"desksketch: color=ff0000")
-                # Canvas is centered at (137,269), native 640 x 360, in window 1.
+                # The 640 x 360 canvas starts at (137,244) in window 1.
                 shortcut("shift-tab");shortcut("home");shortcut("tab")
                 def stroke(x0,y0,x1,y1,marker):
                     qmp.mouse(x0-pointer[0],y0-pointer[1]);pointer[:]=[x0,y0]
                     qmp.mouse(0,0,1);qmp.mouse(x1-x0,y1-y0,1);qmp.mouse(0,0,0);pointer[:]=[x1,y1]
                     wait(marker)
-                stroke(157,289,237,289,b"desksketch: stroke revision=2 tool=0")
+                stroke(157,264,237,264,b"desksketch: stroke revision=2 tool=0")
                 qmp.key("l");wait(b"desksketch: action=31")
-                stroke(157,309,237,389,b"desksketch: stroke revision=3 tool=1")
+                stroke(157,284,237,364,b"desksketch: stroke revision=3 tool=1")
                 shortcut("ctrl-z");wait(b"desksketch: action=5 revision=2")
                 shortcut("ctrl-shift-z");wait(b"desksketch: action=6 revision=3")
                 qmp.key("r");wait(b"desksketch: action=32")
-                stroke(277,289,337,349,b"desksketch: stroke revision=4 tool=2");shot("drawing")
+                stroke(277,264,337,324,b"desksketch: stroke revision=4 tool=2");shot("drawing")
                 qmp.key("b");wait(b"desksketch: action=30")
                 shortcut("ctrl-s");wait(b"desksketch: picker ready mode=2");type_text("sketch-proof.bmp");qmp.key("ret");wait(b"desksketch: saving revision=4")
-                click(337,369);wait_all([b"desksketch: stroke revision=5 tool=0",b"desksketch: saved success=1 status=0 revision=4 current=5"],90)
+                click(337,344);wait_all([b"desksketch: stroke revision=5 tool=0",b"desksketch: saved success=1 status=0 revision=4 current=5"],90)
                 shortcut("ctrl-w");wait(b"desksketch: confirm operation=11");shot("unsaved-drawing");shortcut("esc")
                 # Refuse replacement of the first copy, then save the newer edit.
                 shortcut("ctrl-s");wait(b"desksketch: picker ready mode=2");type_text("sketch-proof.bmp");qmp.key("ret");wait(b"desksketch: saved success=0 status=4",90)

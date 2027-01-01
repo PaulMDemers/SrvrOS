@@ -46,7 +46,11 @@ int main(void) {
     t.window.width=560;t.window.height=480;t.body_size=16;
     desk_ui_init(&t.ui);assert(!desk_text_buffer_init(&t.name_text,t.name_store[0],t.name_store[1],128));
     desk_edit_init(&t.name,&t.name_text,0);tool_settings_init(&t);tool_layout(&t);
-    assert(t.settings_page==SETTINGS_APPEARANCE && t.ui.count==14);
+    assert(t.settings_page==SETTINGS_APPEARANCE && t.ui.count==8);
+    for(unsigned i=0;i<3;i++) {
+        assert(t.appearance_tabs[i].frame.x==110 && t.appearance_tabs[i].enabled);
+        assert(t.appearance_tabs[i].frame.y==106+(int)i*48);
+    }
     select_page(&t,SETTINGS_DEVICES);
     tool_settings_action(&t,(struct desk_action){SETTINGS_WIFI,DESK_WIDGET_ACTIVATED});
     assert(launches==1);
@@ -81,36 +85,39 @@ int main(void) {
     tool_settings_action(&t,(struct desk_action){SETTINGS_ACCENT_TEAL,DESK_WIDGET_ACTIVATED});
     assert(mask==DESK_PREF_ACCENT && requested.theme_accent==2 && t.appearance_pending && t.preferences.theme_accent==0);
     struct desk_preferences appearance=t.preferences;appearance.theme_accent=2;memcpy(p.text,&appearance,sizeof(appearance));
-    tool_settings_receive(&t,&p);assert(!t.appearance_pending && t.preferences.theme_accent==2 && t.checks[15].checked);
+    tool_settings_receive(&t,&p);assert(!t.appearance_pending && t.preferences.theme_accent==2 && desk_tabs_selected(&t.appearance_tabs[1])==SETTINGS_ACCENT_TEAL);
     tool_settings_action(&t,(struct desk_action){SETTINGS_GLASS_CLEAR,DESK_WIDGET_ACTIVATED});
     assert(t.appearance_pending && t.preferences.glass_level==1);
     ticks+=501;tool_settings_tick(&t);assert(!t.appearance_pending && strstr(t.status,"not confirmed"));
     tool_settings_action(&t,(struct desk_action){SETTINGS_STYLE_AERO,DESK_WIDGET_ACTIVATED});
     assert(mask==DESK_PREF_STYLE && requested.theme_style==DESK_THEME_AERO && t.appearance_pending && t.preferences.theme_style==DESK_THEME_SILVER);
     appearance=t.preferences;appearance.theme_style=DESK_THEME_AQUA;memcpy(p.text,&appearance,sizeof(appearance));
-    tool_settings_receive(&t,&p);assert(t.appearance_pending && t.checks[21].checked);
+    tool_settings_receive(&t,&p);assert(t.appearance_pending && desk_tabs_selected(&t.appearance_tabs[0])==SETTINGS_STYLE_AQUA);
     appearance.theme_style=DESK_THEME_AERO;memcpy(p.text,&appearance,sizeof(appearance));
-    tool_settings_receive(&t,&p);assert(!t.appearance_pending && t.checks[20].checked);
+    tool_settings_receive(&t,&p);assert(!t.appearance_pending && desk_tabs_selected(&t.appearance_tabs[0])==SETTINGS_STYLE_AERO);
     t.window.width=280;t.window.height=240;tool_layout(&t);
     for(unsigned i=0;i<t.settings_tabs.count;i++)
         assert(desk_text_width(&desk_font_16,t.settings_tabs.items[i].label)<=desk_tabs_item_rect(&t.settings_tabs,i).w-16);
-    assert(desk_text_width(&desk_font_16,"Silver")<=(280-64)/3-22);
-    assert(t.settings_scroll.offset==0 && t.checks[19].button.frame.y==156);
-    assert(t.checks[19].button.enabled && t.checks[20].button.enabled && t.checks[21].button.enabled);
-    static uint32_t top_pixels[280*240];struct desk_canvas top_canvas;
-    assert(!desk_canvas_init(&top_canvas,top_pixels,280,240,280));tool_settings_draw(&t,&top_canvas);
-    int preview_ink=0;for(int i=100*280;i<152*280;i++) if(top_pixels[i]) preview_ink++;
-    assert(preview_ink>100);
-    struct desk_rect aqua=t.checks[21].button.frame;
+    assert(!t.settings_scroll.offset && t.appearance_tabs[0].enabled);
+    assert(t.appearance_tabs[0].frame.x==16 && t.appearance_tabs[0].frame.w==232);
+    struct desk_rect aqua=desk_tabs_item_rect(&t.appearance_tabs[0],2);
     struct desk_widget_event style_press={.type=DESK_WIDGET_POINTER,.x=aqua.x+10,.y=aqua.y+10,.down=1,.pressed=1};
     desk_ui_pointer(&t.ui,style_press,0);style_press.down=style_press.pressed=0;
     struct desk_action chosen=desk_ui_pointer(&t.ui,style_press,0);
-    assert(chosen.id==SETTINGS_STYLE_AQUA && (chosen.flags&DESK_WIDGET_ACTIVATED));
+    assert(chosen.id==SETTINGS_STYLE_ROW && (chosen.flags&DESK_WIDGET_CHANGED));
     tool_settings_action(&t,chosen);assert(mask==DESK_PREF_STYLE && requested.theme_style==DESK_THEME_AQUA);
-    desk_ui_focus(&t.ui,SETTINGS_STYLE_SILVER);
+    desk_ui_focus(&t.ui,SETTINGS_STYLE_ROW);
     struct srv_key_event space={.usage=SRV_KEY_SPACE,.flags=SRV_KEY_DOWN_EVENT};
-    chosen=desk_ui_key(&t.ui,&space);assert(chosen.id==SETTINGS_STYLE_SILVER && (chosen.flags&DESK_WIDGET_ACTIVATED));
+    struct srv_key_event home={.usage=SRV_KEY_HOME,.flags=SRV_KEY_DOWN_EVENT};
+    chosen=desk_ui_key(&t.ui,&home);assert(chosen.id==SETTINGS_STYLE_ROW && (chosen.flags&DESK_WIDGET_CHANGED));
     tool_settings_action(&t,chosen);assert(requested.theme_style==DESK_THEME_SILVER);
+    tool_settings_scroll(&t,appearance_metrics(&t).preview);
+    static uint32_t top_pixels[280*240];struct desk_canvas top_canvas;
+    assert(!desk_canvas_init(&top_canvas,top_pixels,280,240,280));tool_settings_draw(&t,&top_canvas);
+    struct desk_theme preview;
+    assert(!desk_theme_configure_style(&preview,appearance.theme_style,appearance.theme_accent,appearance.glass_level,16));
+    assert(top_pixels[(64+49+10)*280+24+10+10]==preview.accent);
+    tool_settings_scroll(&t,-1000);
     /* Arrow keys on the tab strip select Wallpaper and preserve the active page on resize. */
     desk_ui_focus(&t.ui,SETTINGS_TABS);
     struct srv_key_event right={.usage=SRV_KEY_RIGHT,.flags=SRV_KEY_DOWN_EVENT};
@@ -118,6 +125,8 @@ int main(void) {
     assert(chosen.id==SETTINGS_TABS && (chosen.flags&DESK_WIDGET_CHANGED));
     tool_settings_action(&t,chosen);
     assert(t.settings_page==SETTINGS_WALLPAPER && t.ui.count==6+SETTINGS_WALLPAPER_COUNT+DESK_WALLPAPER_CUSTOM_COUNT);
+    desk_tabs_init(&t.settings_tabs);tool_layout(&t);
+    assert(desk_tabs_selected(&t.settings_tabs)==SETTINGS_WALLPAPER+1);
     assert(!strcmp(t.wallpaper_layout_label,"Fill…"));
     desk_ui_focus(&t.ui,SETTINGS_WALLPAPER_LAYOUT);
     chosen=desk_ui_key(&t.ui,&space);tool_settings_action(&t,chosen);

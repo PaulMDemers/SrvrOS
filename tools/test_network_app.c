@@ -52,6 +52,10 @@ int main(void) {
     static uint32_t full[980*660],tiled[980*660];const int sizes[][2]={{680,460},{280,240},{400,320},{960,640}};
     for(unsigned size=0;size<4;size++) {
         app.window.width=sizes[size][0];app.window.height=sizes[size][1];layout();
+        assert(app.tabs.frame.x==app.target.frame.x && app.target.frame.x==app.document.frame.x);
+        if(app.window.width>=448) assert(app.target.frame.y==app.run.frame.y && app.target.frame.x+app.target.frame.w<app.run.frame.x);
+        else assert(app.target.frame.y+app.target.frame.h<app.run.frame.y);
+        assert(app.run.frame.y==app.stop.frame.y && app.stop.frame.y==app.copy.frame.y && app.stop.frame.y+app.stop.frame.h<app.document.frame.y);
         assert(app.copy.frame.x+app.copy.frame.w<=(int)app.window.width-12 && app.document.frame.h>0);
         struct desk_canvas a,b;memset(full,0,sizeof(full));memset(tiled,0,sizeof(tiled));desk_canvas_init(&a,full,app.window.width,app.window.height,980);desk_canvas_init(&b,tiled,app.window.width,app.window.height,980);draw(&a);
         for(int y=0;y<(int)app.window.height;y+=53) for(int x=0;x<(int)app.window.width;x+=73) { desk_clip(&b,(struct desk_rect){x,y,73,53});draw(&b); }

@@ -9,6 +9,7 @@ void tool_text_save_path(struct tool *t,const char *path,struct desk_file_identi
 void tool_text_open_path(struct tool *t,const char *path,struct desk_file_identity identity) { (void)identity; (void)t;(void)path;assert(0); }
 void tool_settings_import_wallpaper(struct tool *t,const char *path,int apply,struct desk_file_identity identity) { (void)identity;(void)t;(void)path;(void)apply;assert(0); }
 int desk_file_job_init(struct desk_file_job *job) { (void)job;assert(0);return -1; }
+void tool_context_open(struct tool *t,int x,int y,int keyboard) { (void)t;(void)x;(void)y;(void)keyboard;assert(0); }
 void tool_files_info_open(struct tool *t) { (void)t;assert(0); }
 void tool_files_info_finish(struct tool *t,int result) { (void)t;(void)result;assert(0); }
 void tool_files_copy_path(struct tool *t) { (void)t;assert(0); }
@@ -438,7 +439,55 @@ static void ssd_navigation(int width) {
     assert(!t.ssd_navigation && launched==1 && !t.job.busy);
     strcpy(t.saved_path,"/ssd2");assert(!tool_files_on_ssd(&t));
 }
+static void view_tests(void) {
+    init();
+    assert(t.grid_mode==FILE_ICONS && t.grid.collection.used==3 && t.grid.collection.columns>1);
+    assert(t.filter.enabled && t.path.frame.x+t.path.frame.w<t.filter.frame.x);
+    struct desk_rect tile=t.tiles[0].frame;
+    struct desk_widget_event click={.type=DESK_WIDGET_POINTER,.x=tile.x+8,.y=tile.y+8,.down=1,.pressed=1};
+    assert(tool_files_grid_pointer(&t,click,100) && t.table.body.selected==0);
+    click.down=click.pressed=0;
+    assert(tool_files_grid_pointer(&t,click,150) && !t.job.busy);
+    assert(tool_files_grid_key(&t,&(struct srv_key_event){.usage=SRV_KEY_RIGHT,.flags=SRV_KEY_DOWN_EVENT}));
+    assert(t.table.body.selected==1);
+    for(int view=FILE_LIST;view<=FILE_DETAILS;view++) {
+        assert(desk_tabs_select(&t.file_views,view)>0);
+        tool_files_action(&t,(struct desk_action){TOOL_FILE_VIEW,DESK_WIDGET_CHANGED});
+        assert(t.table.body.selected==1 && t.grid_mode==(view==FILE_LIST?FILE_LIST:0));
+    }
+    assert(desk_tabs_select(&t.file_views,FILE_ICONS)>0);
+    tool_files_action(&t,(struct desk_action){TOOL_FILE_VIEW,DESK_WIDGET_CHANGED});
+    desk_text_buffer_set(&t.filter_text,"NOTES",5);
+    tool_files_action(&t,(struct desk_action){TOOL_FILTER,DESK_EDIT_SUBMIT});
+    assert(t.job.busy);listing(0);
+    assert(t.file_count==1 && !strcmp(t.entries[0].name,"notes.txt"));
+    activate(TOOL_ROOT);listing(0);
+    assert(!t.filter_text.length && t.file_count==3);
+    activate(TOOL_BACK);listing(0);
+    assert(t.file_count==1 && !strcmp(t.filter_text.data,"NOTES"));
+    desk_text_buffer_set(&t.filter_text,"",0);activate(TOOL_REFRESH);listing(0);
+    for(int i=0;i<2;i++) {
+        click.down=click.pressed=1;
+        assert(tool_files_grid_pointer(&t,click,1000+i*100));
+        click.down=click.pressed=0;
+        assert(tool_files_grid_pointer(&t,click,1010+i*100));
+    }
+    assert(t.job.busy && !strcmp(t.job.request.path,"/fat/Folder"));listing(0);
+    int parent=t.path.frame.x+4+desk_text_width(&desk_font_16,"/")+22;
+    assert(tool_files_path_click(&t,parent,t.path.frame.y+10));
+    assert(t.job.busy && !strcmp(t.job.request.path,"/fat"));listing(0);
+    t.window.width=2560;t.window.height=1600;tool_layout(&t);
+    assert(t.grid_mode==FILE_ICONS);
+    t.window.height=416;
+    for(int w=280;w<=840;w+=8) {
+        t.window.width=w;tool_layout(&t);
+        assert(t.grid_mode==FILE_ICONS && t.name.frame.w>0);
+        assert(t.buttons[3].frame.x+t.buttons[3].frame.w<=t.more_button.frame.x);
+        assert(t.path.frame.w>0 && t.file_views.frame.x+t.file_views.frame.w<=w);
+    }
+}
 int main(int argc,char **argv) {
+    view_tests();
     ssd_navigation(400);ssd_navigation(720);
     page_actions();
     if(argc==2) {
@@ -463,18 +512,18 @@ int main(int argc,char **argv) {
     assert(t.dialog.choices[1].id==TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_TEXT);
     tool_files_dialog(&t,TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_CALCULATOR);assert(t.modal==4 && launched==1);
     tool_files_dialog(&t,1003);assert(!t.modal && launched==1 && !t.job.busy);
-    t.table.body.pressed=t.table.body.selected;
+    t.grid_pressed=t.table.body.selected;
     tool_files_drop(&t,0);assert(!drop_requests);
     t.job.busy=1;tool_files_drop(&t,42);t.job.busy=0;assert(!drop_requests);
     tool_files_drop(&t,42);assert(drop_requests==1);
-    t.table.body.pressed=-1;tool_files_drop(&t,42);assert(drop_requests==1);
+    t.grid_pressed=-1;tool_files_drop(&t,42);assert(drop_requests==1);
     choose(12);tool_files_mark(&t,0);assert(t.mark_count==0);
     choose(8);tool_files_mark(&t,0);choose(5);tool_files_mark(&t,0);
     assert(t.mark_count==2 && !strcmp(t.table_rows[t.table.body.selected].cells[1],"Marked"));
-    t.table.body.pressed=t.table.body.selected;
+    t.grid_pressed=t.table.body.selected;
     tool_files_drop(&t,42);assert(drop_requests==3);
     tool_files_mark(&t,1);assert(!t.mark_count);
-    t.table.body.pressed=-1;
+    t.grid_pressed=-1;
     strcpy(t.window.configure.text," txt md ");
     activate(TOOL_OPEN_WITH);assert(t.modal==4 && t.dialog.count==3);
     assert(t.dialog.choices[2].id==FILES_MORE_APPS);

@@ -719,7 +719,7 @@ def main():
                         wait(f"files-location path=/usb{index+1} ")
                         time.sleep(.3)
                     shot("opened")
-                    click(700,553)
+                    click(544,553)
                     wait("file-result role=files op=4 status=0")
                     shot("created")
                     click(477,235)

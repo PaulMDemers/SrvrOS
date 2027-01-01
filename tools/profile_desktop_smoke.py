@@ -196,8 +196,7 @@ def boot(disk, out, number, args, home, speed, offset_minutes, edit=False):
                     wait(b'deskd: geometry pid='); wait(b'\n')
                     geometry = re.findall(rb'deskd: geometry pid=(\d+) window=\d+ frame=(\d+),(\d+),(\d+),(\d+)', output)[-1]
                     _, sx, sy, sw, _ = map(int, geometry)
-                    column = (sw - 2 - 64) // 3
-                    click(sx + 1 + 24 + column + 15, sy + 44 + 172 + 16)
+                    click(sx + 1 + 110 + (sw - 152) // 2, sy + 44 + 64 + 42 + 18)
                     wait(b'theme_accent=0 glass_level=1 theme_style=1'); wait(b'status=1 ')
                 else:
                     if b'theme_accent=0 glass_level=1 theme_style=1' not in output:

@@ -135,8 +135,9 @@ def app_create(vm, name, alias, expect='success'):
     c.observe(vm, rb'profile-ui: state=editing', start)
     frame = t.geometry(vm, start); w, h = frame[2:]
     t.click_client(vm, frame, 5 * w // 6, 25)
-    t.click_client(vm, frame, 180, 64); vm.key('ctrl-a'); t.text(vm, name)
-    t.click_client(vm, frame, 180, 105); vm.key('ctrl-a'); t.text(vm, alias)
+    t.click_client(vm, frame, 180, 186 if h >= 400 else 64); vm.key('ctrl-a'); t.text(vm, name)
+    local = (180, 105) if h < 400 else (w - 80, 186) if w >= 680 else (180, 228)
+    t.click_client(vm, frame, *local); vm.key('ctrl-a'); t.text(vm, alias)
     before = len(vm.output); t.click_client(vm, frame, w - 60, h - 54)
     if expect == 'invalid':
         # Invalid input is rejected locally and cannot start a preview worker.

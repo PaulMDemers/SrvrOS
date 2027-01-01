@@ -114,6 +114,9 @@ def main():
                 click(390,750);wait(b"desktools: starting role=files");wait(b"file-result role=files op=3 status=0")
                 shortcut("ctrl-l");type_text("/fat/find-fixture");qmp.key("ret");wait(b"files-location path=/fat/find-fixture")
                 shortcut("ctrl-f");wait_all([b"deskfind: starting",b"size=760x500"])
+                # Choose a folder from a short listing and return to the fixture.
+                shortcut("alt-up");shortcut("ctrl-o");wait(b"deskfind: picker ready folders=");shot("find-folder")
+                shortcut("esc")
                 shortcut("ctrl-l");type_text("/fat/find-fixture/../find-fixture//");shortcut("ctrl-f");type_text("REPORT");qmp.key("ret");wait(b"deskfind: started root=/fat/find-fixture query=REPORT kind=0");wait(b"count=2 matched=2 skipped=0");shot("find-results")
                 # Result selection has keyboard focus after completion.
                 shortcut("ctrl-c");wait(b"deskfind: copy path=/fat/find-fixture/Report-one.txt");time.sleep(.5)
@@ -142,7 +145,8 @@ def main():
                 qmp.mouse(x+w+2,y+h+2);pointer[:]=[x+w+2,y+h+2]
                 qmp.mouse(0,0,1);qmp.mouse(-480,-260,1);qmp.mouse(0,0,0);pointer[0]-=480;pointer[1]-=260
                 wait_all([f'deskd: commit pid={pid}'.encode(),b'size=280x240']);shot("find-compact")
-                click(x+1+24,y+44+146+24+14)
+                # Three compact rows, then the table header and the first result.
+                click(x+1+24,y+44+106+30+14)
                 shortcut("down");shortcut("ctrl-c");wait(b"deskfind: copy path=/fat/find-fixture/report-two.txt")
                 shortcut("ctrl-shift-2");shortcut("ctrl-f");type_text("first report");shortcut("ctrl-ret")
                 wait(b"deskfind: started root=/fat/find-fixture query=first report kind=1 mode=1")

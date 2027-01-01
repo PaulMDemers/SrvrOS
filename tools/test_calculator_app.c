@@ -26,7 +26,9 @@ int main(void) {
     t.role=DESK_APP_CALCULATOR;t.window.width=640;t.window.height=520;
     desk_ui_init(&t.ui);assert(!desk_text_buffer_init(&t.body_text,t.body_store[0],t.body_store[1],CALC_EXPRESSION_BYTES));
     desk_edit_init(&t.body,&t.body_text,0);tool_calculator_init(&t);tool_calculator_layout(&t);desk_ui_focus(&t.ui,TOOL_BODY);
-    assert(t.ui.count==DESK_UI_MAX_CONTROLS && t.calc_history.body.enabled && t.calc_keys.h>0);
+    assert(t.ui.count==DESK_UI_MAX_CONTROLS && !t.calc_history.body.enabled && t.calc_keys.w==608);
+    assert(t.buttons[1].frame.x==t.calc_keys.x && t.buttons[1].frame.y==t.calc_keys.y);
+    assert(t.buttons[0].frame.x==t.buttons[10].frame.x && t.buttons[0].frame.y==t.buttons[20].frame.y);
     expression("2 + 3 * 4");action(CALC_EVALUATE);assert(t.calc_value.valid && t.calc_just_evaluated && !strcmp(t.calc_result,"14") && t.calc_count==1);
     assert(t.body_text.anchor==0 && t.body_text.caret==t.body_text.length);
     action(CALC_KEY_FIRST+11);assert(!strcmp(t.body_text.data,"(14)*"));action(CALC_KEY_FIRST+13);action(CALC_EVALUATE);assert(!strcmp(t.calc_result,"28") && t.calc_count==2);
@@ -42,7 +44,7 @@ int main(void) {
     expression("1e99999999999");action(CALC_EVALUATE);assert(strstr(t.status,"range"));
     for(unsigned i=0;i<30;i++) { char text[32];snprintf(text,sizeof(text),"%u+1",i);expression(text);action(CALC_EVALUATE); }
     assert(t.calc_count==CALC_HISTORY_LIMIT && !strcmp(t.calc_entries[0].expression,"29+1") && !strcmp(t.calc_entries[15].expression,"14+1"));
-    desk_list_select(&t.calc_history.body,5);action(CALC_HISTORY);assert(!strcmp(t.body_text.data,"24+1") && !strcmp(t.calc_result,"25"));
+    action(CALC_PANEL_BUTTON);desk_list_select(&t.calc_history.body,5);action(CALC_HISTORY);assert(!strcmp(t.body_text.data,"24+1") && !strcmp(t.calc_result,"25"));
     char full[256];memset(full,'1',255);full[255]=0;expression(full);size_t length=t.body_text.length;action(CALC_KEY_FIRST+18);assert(t.body_text.length==length && !strcmp(t.body_text.data,full));
     clipboard_fail=1;action(CALC_COPY);assert(strstr(t.status,"unavailable"));clipboard_fail=0;
     paint(640,520);paint(280,240);assert(!t.calc_keys.h && !t.calc_history.body.enabled && t.buttons[0].enabled && t.buttons[1].enabled && !t.buttons[2].enabled && t.buttons[3].enabled);
@@ -55,21 +57,26 @@ int main(void) {
     expression("sin(30)");action(CALC_EVALUATE);assert(!strcmp(t.calc_result,"0.5"));
     action(CALC_ANGLE);expression("cos(pi)");action(CALC_EVALUATE);assert(!strcmp(t.calc_result,"-1"));
     paint(640,520);paint(280,240);
+    paint(480,416);
+    assert(t.calc_keys.w==(480-32)*65/100 && t.calc_aux[0].frame.x>t.calc_keys.x+t.calc_keys.w);
+    action(CALC_CLEAR);expression("0");action(CALC_AUX_FIRST+1);action(CALC_EVALUATE);assert(!strcmp(t.calc_result,"1"));
     action(CALC_FOR_PROGRAMMER);assert(!t.body_text.length);
+    assert(!t.calc_aux[5].enabled && t.calc_aux[5].frame.w);
     action(CALC_BASE);choice(3);action(CALC_WIDTH);choice(0);
-    expression("FF");action(CALC_EVALUATE);assert(!strcmp(t.calc_result,"0xFF"));
+    assert(t.calc_aux[10].enabled);action(CALC_AUX_FIRST+10);action(CALC_AUX_FIRST+10);action(CALC_EVALUATE);assert(!strcmp(t.calc_result,"0xFF"));
     action(CALC_BASE);choice(2);assert(!strcmp(t.calc_result,"255"));
     action(CALC_SIGN);assert(!strcmp(t.calc_result,"-1"));
     paint(640,520);paint(280,240);
     action(CALC_BITS);action(CALC_AUX_FIRST);assert(!strcmp(t.calc_result,"127"));
     paint(280,240);assert(!t.calc_tabs.frame.w);action(CALC_PANEL_BUTTON);
     action(CALC_FOR_CONVERT);action(CALC_CATEGORY);choice(4);action(CALC_FROM);choice(1);action(CALC_TO);choice(0);
-    expression("32");action(CALC_EVALUATE);assert(!strcmp(t.calc_result,"0"));
+    paint(640,520);assert(t.calc_keys.h && t.calc_aux[0].frame.x>t.calc_keys.x+t.calc_keys.w);
+    action(CALC_KEY_FIRST+14);action(CALC_KEY_FIRST+13);action(CALC_EVALUATE);assert(!strcmp(t.calc_result,"0"));
     action(CALC_SWAP);assert(!strcmp(t.calc_result,"32"));
     action(CALC_COPY);assert(!strcmp(t.clipboard,"32"));t.clip.mode=0;
     paint(640,520);paint(280,240);
     action(CALC_PANEL_BUTTON);desk_list_select(&t.calc_history.body,1);action(CALC_HISTORY);
     assert(t.calc_settings.mode==CALC_CONVERT && t.calc_settings.conversion.from==1 && !strcmp(t.calc_result,"0"));
-    action(CALC_FOR_SCIENTIFIC);assert(!strcmp(t.body_text.data,"cos(pi)"));
+    action(CALC_FOR_SCIENTIFIC);assert(!strcmp(t.body_text.data,"cos(0)"));
     puts("calculator-app: PASS keypad, full-precision chaining, memory, all modes, history recall, clipboard, and normal and compact drawing");
 }

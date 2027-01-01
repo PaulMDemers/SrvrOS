@@ -73,7 +73,12 @@ def main():
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 wait(b"desktools: starting role=text");wait(b"deskd: commit")
                 type_text("One two ONE.\nA second line with one.")
-                shortcut("ctrl-home");shortcut("ctrl-f");wait(b"search opened");type_text("one");wait(b"search match=0..3 wrapped=0")
+                # Exercise the default inline query before opening advanced search.
+                shortcut("ctrl-home");click(160,204);type_text("one")
+                wait(b"search match=0..3 wrapped=0");click(676,204)
+                wait(b"search match=8..11 wrapped=0");shot("text-inline-find")
+                click(160,204);shortcut("ctrl-a");qmp.key("backspace")
+                click(140,244);shortcut("ctrl-home");shortcut("ctrl-f");wait(b"search opened");type_text("one");wait(b"search match=0..3 wrapped=0")
                 qmp.key("ret");wait(b"search match=8..11 wrapped=0")
                 shortcut("shift-ret");wait(b"search match=0..3 wrapped=0")
                 # Match case is a shared checkbox reached by Tab.
@@ -84,10 +89,10 @@ def main():
                 type_text("THREE")
                 shortcut("ctrl-f");wait(b"search opened");shortcut("ctrl-a");shortcut("ctrl-v");wait(b"clipboard role=2 action=32 bytes=3");wait(b"search no-match")
                 shortcut("ctrl-a");type_text("one");wait(b"search match=34..37 wrapped=0")
-                click(215,260);wait(b"search match=34..37 wrapped=0")
+                click(215,238);wait(b"search match=34..37 wrapped=0")
                 shortcut("ctrl-g");wait(b"search match=0..3 wrapped=1");shot("search-bar")
                 # Clicking into the document restores typing while search stays visible.
-                click(500,302);type_text(" Kept.")
+                click(500,280);type_text(" Kept.")
                 shortcut("ctrl-f");wait(b"search opened");shortcut("ctrl-o");wait(b"search closed");wait(b"picker ready mode=1")
                 shortcut("esc");shortcut("ctrl-f");wait(b"search opened");shortcut("esc");wait(b"search closed")
                 shortcut("f10");shortcut("right");shortcut("right");shortcut("right");shortcut("ret");wait(b"search opened")

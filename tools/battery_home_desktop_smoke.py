@@ -345,7 +345,7 @@ def main():
                             time.sleep(.5)
                             qmp.mouse(x-pointer[0],y-pointer[1]);pointer[:]=[x,y]
                             qmp.mouse(0,0,1);qmp.mouse(0,0,0)
-                        control_click(758,252);wait(b'desktools: system-page=sensors')
+                        control_click(630,209);wait(b'desktools: system-page=sensors')
                         for epoch in (1,2):
                             control_click(379,590)
                             wait(b'battery-ui: request=2 result=0')

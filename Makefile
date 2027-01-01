@@ -1836,6 +1836,9 @@ build/tools/srvapp-host$(HOST_EXE): userspace/srvapp/srvapp.c $(APP_BUNDLE_SRC) 
 test-app-bundle: build/tools/srvapp-host$(HOST_EXE)
 	$(PYTHON) tools/test_app_bundle.py $<
 test-desktop: test-app-bundle
+.PHONY: test-native-app-bundles
+test-native-app-bundles: build/srvros.exfat
+	$(PYTHON) tools/check_native_apps.py $<
 
 # Cross-build the SDK example for package publishers without a guest compiler.
 build/examples/hello-bundle/hello.c.o: examples/hello-bundle/hello.c $(ZIG) $(USER_SYSROOT_HEADERS)
@@ -3458,7 +3461,7 @@ test-core: test-file-verify
 .PHONY: test-files
 test-files: build/tests/files-host$(HOST_EXE)
 	$<
-build/tests/files-host$(HOST_EXE): tools/test_files.c $(APP_BUNDLE_SRC) $(APP_BUNDLE_HEADER) userspace/apps/desktools/picker.c userspace/desktop_runtime/chooser.c userspace/apps/desktools/files_app.c userspace/apps/desktools/app.h shared/include/srvros/desktop_apps.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) shared/include/srvros/desktop_file.h shared/include/srvros/sdxc.h userspace/lib/include/srvros/desk_theme_preferences.h
+build/tests/files-host$(HOST_EXE): tools/test_files.c $(APP_BUNDLE_SRC) $(APP_BUNDLE_HEADER) userspace/apps/desktools/picker.c userspace/desktop_runtime/chooser.c userspace/apps/desktools/files_app.c userspace/apps/desktools/files_grid.h userspace/apps/desktools/files_tiles.h userspace/apps/desktools/app.h shared/include/srvros/desktop_apps.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) shared/include/srvros/desktop_file.h shared/include/srvros/sdxc.h userspace/lib/include/srvros/desk_theme_preferences.h
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I userspace/widgets/include tools/test_files.c $(APP_BUNDLE_SRC) userspace/desktop_runtime/chooser.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 test-desktop: test-files
@@ -3854,8 +3857,8 @@ test-desktop: test-network-app
 DESKFIND_OBJ := build/userspace/apps/deskfind/deskfind.c.o
 FINDFSWORKER_OBJ := build/userspace/apps/deskfind/worker.c.o
 $(DESKFIND_OBJ) $(FINDFSWORKER_OBJ): USER_CFLAGS += -I $(DESK_WIDGETS_INCLUDE)
-$(USER_DESKFIND): $(ZIG) $(USER_CRT0_OBJ) $(DESKFIND_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
-	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(DESKFIND_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) -o $@
+$(USER_DESKFIND): $(ZIG) $(USER_CRT0_OBJ) $(DESKFIND_OBJ) $(DESK_RUNTIME_A) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(DESKFIND_OBJ) $(DESK_RUNTIME_A) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) -o $@
 $(USER_FINDFSWORKER): $(ZIG) $(USER_CRT0_OBJ) $(FINDFSWORKER_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(FINDFSWORKER_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) -o $@
 -include $(DESKFIND_OBJ:.o=.d) $(FINDFSWORKER_OBJ:.o=.d)
@@ -3876,9 +3879,9 @@ test-desktop: test-file-search test-find-worker
 .PHONY: test-find-app
 test-find-app: build/tests/find-app-host$(HOST_EXE)
 	$<
-build/tests/find-app-host$(HOST_EXE): tools/test_find_app.c userspace/apps/deskfind/deskfind.c userspace/lib/src/desk_clipboard.c $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h shared/include/srvros/desktop_search.h
+build/tests/find-app-host$(HOST_EXE): tools/test_find_app.c userspace/desktop_runtime/chooser.c userspace/lib/include/srvros/desk_chooser.h userspace/apps/deskfind/deskfind.c userspace/lib/src/desk_clipboard.c $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h shared/include/srvros/desktop_search.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_find_app.c userspace/lib/src/desk_clipboard.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_find_app.c userspace/desktop_runtime/chooser.c userspace/lib/src/desk_clipboard.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -Wl,--gc-sections -o $@
 test-desktop: test-find-app
 
 .PHONY: test-path
@@ -5880,6 +5883,14 @@ test-file-service: build/tests/file-service-host$(HOST_EXE)
 build/tests/file-service-host$(HOST_EXE): tools/test_file_service.c userspace/apps/desktools/file_service.h userspace/lib/src/desk_file_job.c userspace/lib/include/srvros/desk_file_job.h userspace/lib/include/srvros/desk_theme_preferences.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-tool-text-layout
+test-desktop: test-tool-text-layout
+test-tool-text-layout: build/tests/tool-text-layout-host$(HOST_EXE)
+	$<
+build/tests/tool-text-layout-host$(HOST_EXE): tools/test_tool_text_layout.c userspace/apps/desktools/text_app.c userspace/apps/desktools/app.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) $< $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -Wl,--gc-sections -o $@
 
 .PHONY: test-tool-text-history
 test-desktop: test-tool-text-history

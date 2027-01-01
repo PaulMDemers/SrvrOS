@@ -10,6 +10,9 @@ int command_probe_chdir(const char *path);
 static unsigned invoked;
 static void record(void *context,unsigned id) {(void)context;invoked=id;}
 int main(void) {
+    struct desk_rect compact=viewport(280,240),resized=viewport(1000,550);
+    assert(compact.x==8 && compact.y==8 && compact.w==264 && compact.h==198);
+    assert((resized.w-30)/10==95 && (resized.h-12)/22==22);
     struct srv_key_event key={.flags=SRV_KEY_DOWN_EVENT,.modifiers=SRV_KEY_CTRL,.usage=6};
     assert(!terminal_shortcut(&key)); /* Ctrl-C belongs to the shell. */
     key.usage=7;assert(!terminal_shortcut(&key)); /* Ctrl-D */

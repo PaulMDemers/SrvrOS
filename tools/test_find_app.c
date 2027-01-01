@@ -5,6 +5,19 @@
 static int started,poll_result,spawn_fail,launched,child_mode,close_calls,retire_polls;static unsigned launch_app;static char launch_path[160],child_root[160],child_query[96];
 static struct { struct desk_search_header header;struct desk_search_entry entries[3]; } payload;
 static unsigned changed_device;
+int desk_file_job_init(struct desk_file_job *job) { assert(job==&app.listing);return 0; }
+int desk_file_job_start(struct desk_file_job *job,unsigned op,const char *path,const void *data,size_t length,unsigned flags,uint32_t crc) {
+    assert(job==&app.listing && !job->busy && op==DESK_FILE_LIST && !data && !length && !flags && !crc);
+    job->busy=1;job->request.operation=op;job->request.id=++job->next_id;strcpy(job->request.path,path);return 0;
+}
+int desk_file_job_poll(struct desk_file_job *job) {
+    assert(job->busy);
+    struct desk_file_entry listing[]={{.name="Doc",.directory=1,.device=9,.inode=13},{.name="doc.txt",.device=9,.inode=14}};
+    memcpy(job->incoming,listing,sizeof(listing));
+    job->response=(struct desk_file_response){.id=job->request.id,.length=sizeof(listing),.count=2};job->busy=0;return 1;
+}
+void desk_file_job_close(struct desk_file_job *job) { assert(!job->busy); }
+int desk_file_job_retire(struct desk_file_job *job) { assert(!job->busy);return 1; }
 long srv_stat(const char *path,struct srv_stat *st) {
     if(!strcmp(path,"/fat/home")) {*st=(struct srv_stat){.device=9,.inode=11,.type=1};return 0;}
     for(unsigned i=0;i<payload.header.count;i++) {
@@ -39,7 +52,17 @@ static void finish(void) {
 }
 int main(void) {
     initialize(NULL);app.window.width=760;app.window.height=500;app.window.focused=1;app.window.server=42;layout();assert(app.query.focused);desk_ui_focus(&app.ui,FIND_QUERY);
-    assert(!strcmp(app.root_text.data,"/fat/home"));run();assert(!started && strstr(app.status,"Enter part"));
+    assert(!strcmp(app.root_text.data,"/fat/home"));
+    action((struct desk_action){FIND_FOLDER,DESK_WIDGET_ACTIVATED});assert(app.listing.busy && app.chooser.active && !app.ui.active);
+    picker_action((struct desk_picker_result){.operation=DESK_PICKER_CANCEL});
+    assert(!app.chooser.active && app.chooser.pending && app.ui.active && !app.folder.enabled);
+    poll_job();assert(!app.chooser.pending && app.folder.enabled);
+    action((struct desk_action){FIND_UP,DESK_WIDGET_ACTIVATED});assert(!strcmp(app.root_text.data,"/fat"));
+    open_folder();poll_job();assert(app.chooser.count==1 && app.picker.list.count==1 && !strcmp(app.picker.directory,"/fat"));
+    strcpy(app.picker.target,"/fat/home");picker_action((struct desk_picker_result){.operation=DESK_PICKER_BROWSE});
+    poll_job();picker_action((struct desk_picker_result){.operation=DESK_PICKER_ACCEPT});
+    assert(!app.chooser.active && app.query.focused && !strcmp(app.root_text.data,"/fat/home"));
+    run();assert(!started && strstr(app.status,"Enter part"));
     set(&app.query_text,"report");set(&app.root_text,"relative");run();assert(!started && strstr(app.status,"absolute"));set(&app.root_text,"/fat/../fat//home/");
     spawn_fail=1;run();assert(!started && strstr(app.status,"could not start"));spawn_fail=0;run();assert(started==1 && app.job.busy && !app.search.enabled && app.stop.enabled);
     set(&app.query_text,"newer");set(&app.root_text,"/elsewhere");run();assert(started==1 && !strcmp(child_query,"report") && !strcmp(child_root,"/fat/home"));
@@ -61,10 +84,16 @@ int main(void) {
     run();payload.header.magic=0;poll_result=1;poll_job();poll_result=0;assert(!app.header.count && strstr(app.status,"did not finish"));
     run();app.job.timed_out=1;poll_result=-1;poll_job();poll_result=0;assert(strstr(app.status,"60 seconds"));app.job.timed_out=0;
     run();finish();context(0,0,1);assert(desk_popup_active(&app.context));layout();assert(!desk_popup_active(&app.context));
-    static uint32_t full[980*660],tiled[980*660];const int sizes[][2]={{760,500},{280,240},{400,320},{960,640}};
-    for(unsigned size=0;size<4;size++) {
+    static uint32_t full[980*660],tiled[980*660];const int sizes[][2]={{760,500},{280,240},{400,320},{960,640},{504,416},{440,280}};
+    for(unsigned size=0;size<sizeof(sizes)/sizeof(sizes[0]);size++) {
         app.window.width=sizes[size][0];app.window.height=sizes[size][1];layout();
         assert(app.table.body.focused);
+        if(app.window.width>=496) {
+            assert(app.folder.frame.y==app.query.frame.y && app.search.frame.y==app.query.frame.y);
+            assert(app.up.frame.x+app.up.frame.w<app.query.frame.x && app.query.frame.x+app.query.frame.w<app.search.frame.x);
+            assert(app.root.frame.x+app.root.frame.w<app.open.frame.x && app.mode_tabs.frame.y==app.tabs.frame.y);
+            assert(app.table.frame.y<130);
+        }
         assert(app.mode_tabs.frame.h>=desk_font_16.line_height+4);
         assert(app.open.frame.x+app.open.frame.w<=(int)app.window.width-12 && app.table.body.frame.h>=28);
         struct desk_canvas a,b;memset(full,0,sizeof(full));memset(tiled,0,sizeof(tiled));desk_canvas_init(&a,full,app.window.width,app.window.height,980);desk_canvas_init(&b,tiled,app.window.width,app.window.height,980);draw(&a);

@@ -18,7 +18,7 @@ int main(int argc,char **argv) {
     assert(help_topic_count<=DESK_PALETTE_ITEMS && help_topic_alias(NULL)->id==1 && help_topic_alias("unknown")->id==1);
     assert(desk_dock_count()==6 && !desk_application_info(DESK_APP_HELP)->dock);
     assert(help_topic_alias("wifi-trial")->id==23);
-    assert(help_topic_alias("presentation-trial")->id==36);
+    assert(help_topic_alias("presentation-trial")->id==36 && help_topic_alias("profiles")->application==DESK_APP_PROFILES);
     initialize();app.window.width=760;app.window.height=540;app.window.focused=1;app.window.server=42;
     for(unsigned i=0;i<help_topic_count;i++) {
         const struct help_topic *p=&help_topics[i];assert(help_topic(p->id)==p && help_topic_alias(p->alias)==p);
@@ -56,6 +56,24 @@ int main(int argc,char **argv) {
     assert(!strcmp(app.topics.text.data,"preview") && app.topics.list.count==1);
     choose(7);chooser_open();query_clipboard(DESK_EDIT_PASTE);chooser_close();
     app.clipboard.mode=0;clipboard_finish(1);assert(!app.chooser && app.page->id==7 && app.buttons[4].enabled);
+    press(9,SRV_KEY_CTRL);assert(app.sidebar.query.focused);
+    desk_text_buffer_set(&app.sidebar.text,"image zoom",10);action((struct desk_action){HELP_FILTER,DESK_WIDGET_CHANGED});
+    assert(app.sidebar.list.count==1 && app.page->id==7 && app.sidebar.query.focused);
+    desk_text_buffer_set(&app.sidebar.text,"no such topic",13);filter_topics();
+    assert(empty() && !app.buttons[3].enabled && !app.buttons[4].enabled);
+    press(SRV_KEY_ESCAPE,0);assert(!empty() && app.document.focused && app.sidebar.list.count==(int)help_topic_count);
+    desk_list_select(&app.sidebar.list,0);action((struct desk_action){HELP_LIST,DESK_WIDGET_CHANGED});
+    assert(app.page->id==1 && app.sidebar.list.focused);
+    press(9,SRV_KEY_CTRL);query_clipboard(DESK_EDIT_PASTE);strcpy((char *)app.clipboard_data,"preview");
+    app.clipboard.length=7;app.clipboard.mode=0;clipboard_finish(1);
+    assert(app.page->id==7 && app.sidebar.list.count==1);
+    history(-1);assert(app.page->id==1 && !app.sidebar.text.length);
+    press(9,SRV_KEY_CTRL);
+    for(const char *c="preview";*c;c++) {
+        key(&(struct srv_key_event){.usage=*c-'a'+4,.codepoint=*c,.flags=SRV_KEY_DOWN_EVENT});
+        assert(app.sidebar.query.focused);
+    }
+    press(SRV_KEY_ENTER,0);assert(app.page->id==7 && app.document.focused && app.buttons[3].enabled);
     static uint32_t full[980*660],tiled[980*660];
     const int sizes[][2]={{760,540},{280,240},{460,320},{960,640}};
     for(unsigned font=0;font<2;font++) {
@@ -63,6 +81,8 @@ int main(int argc,char **argv) {
         for(unsigned mode=0;mode<4;mode++) for(unsigned modal=0;modal<2;modal++) {
             app.window.width=sizes[mode][0];app.window.height=sizes[mode][1];visit(10);layout();
             if(modal) chooser_open();else chooser_close();
+            if(split()) assert(app.sidebar.list.frame.x+app.sidebar.list.frame.w<app.document.frame.x && app.sidebar.list.frame.y==app.document.frame.y);
+            else assert(!app.sidebar.list.enabled && !app.sidebar.query.enabled);
             for(unsigned i=0;i<5;i++) assert(app.buttons[i].frame.x>=12 && app.buttons[i].frame.x+app.buttons[i].frame.w<=sizes[mode][0]-12);
             memset(full,0,sizeof(full));memset(tiled,0,sizeof(tiled));struct desk_canvas a,b;
             desk_canvas_init(&a,full,sizes[mode][0],sizes[mode][1],980);desk_canvas_init(&b,tiled,sizes[mode][0],sizes[mode][1],980);draw(&a);

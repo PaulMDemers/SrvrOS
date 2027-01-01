@@ -1,5 +1,27 @@
 # MacBookAir6,1 — local bring-up
 
+## Native application layouts
+
+December 31, 2026. Start with SrvrOS `3410cd6ae`, SrvrApps `cfd3576`,
+SrvrUI `85cc018` and SrvrPorts `718555f`. Bring the standalone desktop
+layouts to the native applications in standard and self-hosted images.
+Keep the native application services, document handling and theme.
+Validation uses host tests and disposable QEMU images.
+
+Pin SrvrApps `25120938a1eb2034e20c4ddf2aeb468093fb2971`. Both build
+paths use the native app directories. Find links the desktop chooser.
+The native bundle check compares each manifest and launch binary on
+the live volume and checks the Sketch guide.
+
+The standard ISO and USB builds, desktop host suite, profile tests and
+bundle checks passed. QEMU covered Files, Text, Calculator, Profiles,
+Settings, System, Network, Help, Find, Clock, Terminal, Sketch and Preview.
+The System UI passed without a network adapter, but the final libc UDP
+probe needs one. The complete System smoke passed with `--network`.
+The two-gallery wallpaper test passed at 768 MiB. At 512 MiB the second
+import lost its image worker after a desktop restart. A shorter Files
+import passed at 512 MiB. No change to normal boot memory or hardware.
+
 ## GCC 14.4 from TinyCC
 
 On December 31, 2026, SrvrOS `c4a7d7d29`, Ports `328a539`, Apps

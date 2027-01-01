@@ -113,11 +113,20 @@ def main():
                 shortcut("meta_l-spc");wait(b"launcher opened");type_text("Preview");qmp.key("ret")
                 wait(b"launcher application=7");wait(b"deskview: starting");wait(b"deskd: commit")
                 shot("preview-empty")
+                def accept_picker():
+                    # Small images can finish before the picker has retired.
+                    # Wait for focus and leave both results for the caller.
+                    nonlocal consumed
+                    start=consumed
+                    qmp.key("ret")
+                    wait(b"deskd: retired pid=")
+                    wait(b"deskd: focused pid=")
+                    consumed=start
                 def open_name(name,first=False):
                     shortcut("ctrl-o");wait(b"deskview: picker ready")
                     if first:
                         shortcut("ctrl-l");type_text("/fat/pictures");qmp.key("ret");wait(b"deskview: picker ready")
-                    shortcut("tab");shortcut("ctrl-a");type_text(name);qmp.key("ret")
+                    shortcut("tab");shortcut("ctrl-a");type_text(name);accept_picker()
                 open_name("Landscape.png",True);wait(b"deskview: loaded path=/fat/pictures/Landscape.png width=1600 height=1000")
                 shot("preview-fit")
                 # Exercise the titlebar control itself, then wait for the large
@@ -175,7 +184,7 @@ def main():
                 wait(b"deskview: picker canceled pending=0 retained=1");shot("preview-picker-canceled")
                 # The picker uses the shared asynchronous clipboard path.
                 shortcut("ctrl-o");wait(b"deskview: picker ready");shortcut("tab");type_text("Landscape.png")
-                shortcut("ctrl-a");shortcut("ctrl-c");time.sleep(.5);type_text("wrong");shortcut("ctrl-a");shortcut("ctrl-v");time.sleep(.5);qmp.key("ret")
+                shortcut("ctrl-a");shortcut("ctrl-c");time.sleep(.5);type_text("wrong");shortcut("ctrl-a");shortcut("ctrl-v");time.sleep(.5);accept_picker()
                 wait(b"loaded path=/fat/pictures/Landscape.png width=1600 height=1000")
                 # Global View menu and compact client surface.
                 shortcut("f10");shortcut("right");shortcut("right");shortcut("down");shortcut("ret")
@@ -183,13 +192,14 @@ def main():
                 qmp.mouse(819-pointer[0],654-pointer[1]);pointer[:]=[819,654]
                 qmp.mouse(0,0,1);qmp.mouse(-470,-270,1);qmp.mouse(0,0,0);pointer[0]-=470;pointer[1]-=270;time.sleep(.5)
                 wait_all([b"edges=10 frame=56,88,292,295",b"size=290x250"])
-                click(203,158);wait(b"deskview: action=3");wait(b"fit=1");shot("preview-compact")
+                # Fit is in the first row of the compact bottom overlay.
+                click(199,305);wait(b"deskview: action=3");wait(b"fit=1");shot("preview-compact")
                 shortcut("ctrl-w");wait(b"deskview: exited failure=0")
                 # Files associates the image extension with Preview.
                 shortcut("meta_l-spc");wait(b"launcher opened");type_text("Files new app");qmp.key("ret")
                 wait(b"launcher application=1");wait(b"desktools: starting role=files");wait(b"file-result role=files op=3 status=0")
                 shortcut("ctrl-l");type_text("/fat/pictures");qmp.key("ret");wait(b"file-result role=files op=3 status=0")
-                qmp.key("home");qmp.key("down");qmp.key("ret")
+                qmp.key("home");qmp.key("right");qmp.key("ret")
                 wait(b"deskview: starting");wait(b"loaded path=/fat/pictures/Landscape.png width=1600 height=1000");shot("preview-files-launch")
                 shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
                 if args.stress:

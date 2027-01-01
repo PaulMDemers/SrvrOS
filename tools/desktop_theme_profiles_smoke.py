@@ -188,10 +188,10 @@ def main():
                 shortcut('ctrl-l'); shortcut('ctrl-a'); text('/fat/home/profile-proof.txt')
                 shortcut('ctrl-s'); wait(b'picker ready mode=2'); qmp.key('ret')
                 wait(b'file-result role=text op=2 status=0')
-                click(90, 225); shortcut('ctrl-a'); shortcut('ctrl-c')
+                click(90,243); shortcut('ctrl-a'); shortcut('ctrl-c')
                 wait(b'clipboard role=2 action=8 bytes=23')
                 shot('silver-existing')
-                silver = selection_color(out / 'silver-existing.ppm', 49, 64+44+102)
+                silver = selection_color(out / 'silver-existing.ppm', 49, 64+44+120)
                 # Keep Files alive while Settings broadcasts each profile.
                 files_start = len(output)
                 click(390, 750); wait(b'desktools: starting role=files', start=files_start)
@@ -248,9 +248,9 @@ def main():
                 settings_pid, sx, sy, sw, sh = geometry[-1]
                 sx, sy, sw, sh = map(int, (sx, sy, sw, sh))
                 client_w = sw - 2
-                column = (client_w - 64) // 3
+                column = (client_w - 150) // 3
                 for style, name in ((1, 'aero'), (2, 'aqua')):
-                    click(sx + 1 + 24 + style * column + 15, sy + 44 + 172 + 16)
+                    click(sx + 1 + 110 + style * column + column // 2, sy + 44 + 64 + 42 + 18)
                     wait(f'theme_accent=0 glass_level=1 theme_style={style}'.encode())
                     wait(b'status=1 ')
                     shot(name + '-settings')
@@ -258,7 +258,7 @@ def main():
                     click(490, 750); shortcut('ctrl-c')
                     wait(b'clipboard role=2 action=8 bytes=23')
                     shot(name + '-existing')
-                    current = selection_color(out / (name + '-existing.ppm'), 49, 64+44+102)
+                    current = selection_color(out / (name + '-existing.ppm'), 49, 64+44+120)
                     if current == silver:
                         raise AssertionError(f'{name}: original Text selection did not repaint')
                     shortcut('f10'); shortcut('right'); shot(name + '-popup'); qmp.key('esc')
@@ -269,7 +269,7 @@ def main():
                         raise AssertionError('new Text window reused original ID')
                     text(phrase); shortcut('ctrl-a'); shot(name + '-new')
                     nx, ny, _, _ = frame(text_pid)
-                    inherited = selection_color(out / (name + '-new.ppm'), nx+17, ny+44+102)
+                    inherited = selection_color(out / (name + '-new.ppm'), nx+17, ny+44+120)
                     if inherited != current:
                         raise AssertionError(f'{name}: new Text selection {inherited} differs from existing {current}')
                     qmp.key('backspace'); shortcut('ctrl-w'); wait(b'text-runtime: closed window=' + new_window + b' ')

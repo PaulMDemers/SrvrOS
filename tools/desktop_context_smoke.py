@@ -80,16 +80,17 @@ def main():
                 wait(b"srv> ",100)
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 wait(b"desktools: starting role=text");wait_all([b"deskd: commit",b"text history=multi-step"])
-                type_text("Context proof.");shortcut("ctrl-a");right_click(100,230);wait(b"context opened role=2 target=5");shot("text-context")
+                type_text("Context proof.");shortcut("ctrl-a");right_click(100,248);wait(b"context opened role=2 target=5");shot("text-context")
                 qmp.key("c");qmp.key("c");qmp.key("ret");wait(b"clipboard role=2 action=8")
-                qmp.key("right");control_click(150,230);wait(b"context opened role=2 target=5");qmp.key("p");qmp.key("ret");wait(b"clipboard role=2 action=32")
+                qmp.key("right");control_click(150,248);wait(b"context opened role=2 target=5");qmp.key("p");qmp.key("ret");wait(b"clipboard role=2 action=32")
                 shortcut("shift-f10");wait(b"context opened role=2 target=5");shortcut("end");shortcut("ret");qmp.key("right");type_text(" Done.")
                 shortcut("ctrl-l");type_text("/fat/context-proof.txt");shortcut("ctrl-s");wait(b"picker ready mode=2");qmp.key("ret");wait(b"file-result role=text op=2 status=0")
-                click(250,230);shortcut("ctrl-end");right_click(150,230);wait(b"context opened role=2 target=5")
+                click(250,248);shortcut("ctrl-end");right_click(150,248);wait(b"context opened role=2 target=5")
                 click(80,138);type_text(" Kept.");shortcut("ctrl-s");wait(b"file-result role=text op=2 status=0")
                 # The outside press on New must only dismiss the popup.
-                qmp.mouse(749-pointer[0],584-pointer[1]);pointer[:]=[749,584]
+                qmp.mouse(756-pointer[0],591-pointer[1]);pointer[:]=[756,591]
                 qmp.mouse(0,0,1);qmp.mouse(-440,-240,1);qmp.mouse(0,0,0);pointer[0]-=440;pointer[1]-=240;time.sleep(.5)
+                wait(b"size=280x240")
                 shortcut("shift-f10");wait(b"context opened role=2 target=5");shot("text-context-compact");shortcut("esc")
                 right_click(1000,600);wait(b"desktop context opened");shot("desktop-context");shortcut("home");shortcut("ret")
                 wait(b"desktools: starting role=files");wait(b"file-result role=files op=3 status=0")

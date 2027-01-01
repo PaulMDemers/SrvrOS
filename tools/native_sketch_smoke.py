@@ -76,16 +76,16 @@ def sketch_workflow(qmp, wait, serial, evidence, output, bootstrap):
     wait(b"deskd: commit", 15)
     shot("sketch")
 
-    # At 1280x800 the third window's 640x360 canvas starts at (161,293).
+    # At 1280x800 the third window's 640x360 canvas starts at (161,268).
     # Draw a terminal prompt with the real Box and Line tools.
     pointer = [890, 750]
 
     def stroke(x0, y0, x1, y1, revision):
-        qmp.mouse(161 + x0 - pointer[0], 293 + y0 - pointer[1])
+        qmp.mouse(161 + x0 - pointer[0], 268 + y0 - pointer[1])
         qmp.mouse(0, 0, 1)
         qmp.mouse(x1 - x0, y1 - y0, 1)
         qmp.mouse(0, 0, 0)
-        pointer[:] = [161 + x1, 293 + y1]
+        pointer[:] = [161 + x1, 268 + y1]
         wait(f"desksketch: stroke revision={revision} ".encode(), 10)
 
     qmp.key("r")

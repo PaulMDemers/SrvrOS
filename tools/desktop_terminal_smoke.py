@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise native desktop applications and persisted files in a disposable VM."""
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -85,11 +86,11 @@ def main():
                 for _ in range(3): qmp.key("backspace")
                 shot("backspace-cleared")
                 # Fixed initial terminal geometry and /fat/home $ prompt:
-                # exclude its blinking caret at x=195, compare the remaining
-                # input row (the stale slash appears around x=225).
+                # exclude its blinking caret at x=191, compare the remaining
+                # input row (the stale slash appears around x=221).
                 with Image.open(out/"terminal-prompt.ppm") as before, Image.open(out/"backspace-cleared.ppm") as after:
                     assert before.size==after.size==(1280,800)
-                    area=(200,210,830,232)
+                    area=(196,168,826,190)
                     assert before.crop(area).getextrema()==((249,249),(247,247),(241,241)), "Unexpected initial input-row geometry"
                     assert before.crop(area).tobytes()==after.crop(area).tobytes(), "Backspace left stale terminal pixels"
                 shortcut("ctrl-shift-v");wait(b"deskterm: clipboard pasted");qmp.key("ret");time.sleep(1)
@@ -113,8 +114,13 @@ def main():
                 type_text("echo $? > /fat/terminal-interrupted.txt\n");time.sleep(1)
                 type_text("echo survived > /fat/terminal-survived.txt\n");time.sleep(1);shot("second-session")
                 type_text("clear\n");time.sleep(.5);shot("cleared-terminal")
-                qmp.mouse(899-pointer[0],653-pointer[1]);pointer[:]=[899,653]
-                qmp.mouse(0,0,1);qmp.mouse(180,50,1);qmp.mouse(0,0,0);pointer[:]=[1079,703];time.sleep(1)
+                # Drag from the compositor's outer resize handle, clear of client controls.
+                frames=re.findall(rb"deskd: geometry pid=\d+ window=\d+ frame=(\d+),(\d+),822,545",output)
+                x,y=map(int,frames[-1])
+                qmp.mouse(-1600,-1000);pointer[:]=[0,0]
+                qmp.mouse(x+822+2,y+545+2);pointer[:]=[x+822+2,y+545+2]
+                qmp.mouse(0,0,1);qmp.mouse(180,50,1);qmp.mouse(0,0,0)
+                pointer[0]+=180;pointer[1]+=50;wait(b"size=1000x550")
                 type_text("stty size > /fat/terminal-size.txt\n");time.sleep(1);shot("resized-terminal")
                 type_text("exit\n");wait(b"deskterm: shell exited status=0");shot("session-ended")
                 shortcut("ctrl-shift-w");wait(b"deskterm: exited failure=0")
@@ -146,10 +152,10 @@ def main():
                 serial.sendall(b"cat /fat/read-fixture/tap-diagnostics-v2/sequence.txt\n")
                 wait(b"started\r\ncompleted");wait(b" $ ")
                 serial.sendall(b"exit\n");wait(b"srv> ")
-                # 820x500 client + 180x50 drag, minus terminal insets 54x98,
-                # with current 10x22 cells: 94 columns and 20 rows.
+                # 820x500 client + 180x50 drag, minus terminal insets 46x54,
+                # with current 10x22 cells: 95 columns and 22 rows.
                 for name,contents in [("multiline","report first report second"),("followup","fresh-followup"),("paste","from-clipboard"),("one","terminal-one"),("two","terminal-two"),
-                                      ("survived","survived"),("first-alive","first-alive"),("interrupted","130"),("size","20 94"),("edited","abc")]:
+                                      ("survived","survived"),("first-alive","first-alive"),("interrupted","130"),("size","22 95"),("edited","abc")]:
                     serial.sendall(f"cat /fat/terminal-{name}.txt\n".encode())
                     wait((contents+"\r\n").encode());wait(b"srv> ")
                 if b"failure=1" in output or b"deskd: FAIL" in output or b"exception:" in output:

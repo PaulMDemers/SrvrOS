@@ -192,7 +192,7 @@ def import_selection(vm, directory='/fat/desktop-signin-test', name='profile.srv
     if restore:
         frame = shrink_window(vm, frame, 490, 326)
     width, height = frame[2:4]
-    choose_profile_file(vm, frame, (60, 64), 'import', directory, name)
+    choose_profile_file(vm, frame, (60, 186 if height >= 400 else 64), 'import', directory, name)
     click_client(vm, frame, width - 60, height - 54)
     vm.wait(b'profile-ui: state=selecting operation=import result=ready', 25)
     if subset:
@@ -214,7 +214,7 @@ def rollback_account_profile(vm):
     frame = open_profiles(vm)
     width, height = frame[2:4]
     click_client(vm, frame, width * 5 // 6, 25)
-    click_client(vm, frame, 70, 130)
+    click_client(vm, frame, 70, 244 if height >= 400 else 130)
     vm.wait(b'profile-ui: state=reviewing operation=rollback result=ready', 35)
     time.sleep(.4)
     vm.qmp.call('screendump', {'filename': str(vm.out / 'account-rollback-review.ppm')})
@@ -239,8 +239,8 @@ def export_account_profile(vm, *, round_trip):
 
     frame = open_profiles(vm)
     click_client(vm, frame, frame[2] // 2, 25)
-    choose_profile_file(vm, frame, (45, 105), 'export', home + '/Documents', 'selected.txt')
-    choose_profile_file(vm, frame, (60, 64), 'export', home, 'Backup.srvrprofile', save=True)
+    choose_profile_file(vm, frame, (45, 268 if frame[3] >= 400 else 105), 'export', home + '/Documents', 'selected.txt')
+    choose_profile_file(vm, frame, (60, 186 if frame[3] >= 400 else 64), 'export', home, 'Backup.srvrprofile', save=True)
     # Switching to Import and back must preserve the export selection.
     click_client(vm, frame, frame[2] // 6, 25)
     click_client(vm, frame, frame[2] // 2, 25)
@@ -481,7 +481,7 @@ def set_appearance(vm, short_idle=False):
     vm.wait(b'deskd: geometry pid='); vm.wait(b'\n')
     geometry = re.findall(rb'deskd: geometry pid=\d+ window=\d+ frame=(\d+),(\d+),(\d+),\d+', vm.output)
     x, y, width = map(int, geometry[-1])
-    click(vm, x + 1 + 24 + (width - 66) // 3 + 15, y + 44 + 172 + 16)
+    click(vm, x + 1 + 110 + (width - 152) // 2, y + 44 + 64 + 42 + 18)
     while True:
         vm.wait(b'deskd: preferences revision=', 20)
         result = vm.wait(b'\n', 5)

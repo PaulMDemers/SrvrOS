@@ -9,6 +9,7 @@ import subprocess
 import tarfile
 import tempfile
 
+from check_native_apps import check_native_apps
 from devkit.stage import ROOT, initialize_metadata, command as generate
 from devkit_smoke import check_program
 from exfat_test_image import ExfatFixture, check_clean_image
@@ -192,6 +193,7 @@ def verify_refresh_image(image, output, reference=None, gcc=False):
                 raise RuntimeError("system CA files differ from the checkout")
             live = ExfatFixture(archive.extractfile("./srvros.exfat").read())
             tree = ExfatFixture(archive.extractfile("./build.exfat.prefix").read())
+    check_native_apps(live)
     if gcc:
         installed = {}
         for record in tree.read("sdk/system/files").decode().splitlines():

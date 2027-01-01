@@ -168,7 +168,7 @@ def main():
                 wait(b"files-location path=/fat history=")
                 # The Places sidebar moved the name field right of x=221.
                 # x=180 hits outside it and leaves the default "New folder" name.
-                click(300,550);shortcut("ctrl-a");type_text("GUI folder");click(700,553)
+                click(300,550);shortcut("ctrl-a");type_text("GUI folder");click(544,553)
                 wait(b"file-result role=files op=4 status=0");wait(b"file-result role=files op=3 status=0")
                 shortcut("ctrl-l");type_text("/fat/GUI folder");qmp.key("ret")
                 wait(b"file-result role=files op=3 status=0");shot("new-folder")
@@ -200,20 +200,20 @@ def main():
                 settings_tab(2);click(sx+177,sy+176);time.sleep(.3);click(490,750);shot("larger-text")
                 # Select existing Text content: its selection fill is widget-owned,
                 # so a changed pixel proves the already-running client repainted.
-                click(90,225);shortcut("ctrl-a");shot("theme-before")
-                before=selection_color(out/"theme-before.ppm",49,64+44+102)
+                click(90,243);shortcut("ctrl-a");shot("theme-before")
+                before=selection_color(out/"theme-before.ppm",49,64+44+120)
                 assert before==(0xc9,0xe1,0xf6), f"Expected Blue selection, got {before}"
                 click(790,750)
                 # Return to Appearance at the top and choose Teal and Clear.
                 settings_tab(0)
-                choice_x=sx+45+2*((client_width-64)//3)
-                teal_y=sy+44+64+148+36+16
-                clear_y=sy+44+64+224+36+16
+                choice_x=sx+1+110+5*(client_width-150)//6
+                teal_y=sy+44+64+90+18
+                clear_y=sy+44+64+138+18
                 click(choice_x,teal_y);wait(b"theme_accent=2 glass_level=1")
                 click(choice_x,clear_y);wait(b"theme_accent=2 glass_level=2")
                 wait(b"status=1 ");shot("theme-settings-saved")
                 click(490,750);shot("theme-existing-window")
-                teal=selection_color(out/"theme-existing-window.ppm",49,64+44+102)
+                teal=selection_color(out/"theme-existing-window.ppm",49,64+44+120)
                 assert teal==(0xc6,0xe7,0xdf), f"Existing Text selection did not adopt Teal: {teal}"
                 shortcut("ctrl-shift-n");wait(b"text-runtime: admitted window=");wait(b"\n")
                 new_window=re.findall(rb"text-runtime: admitted window=(\d+)",output)[-1]
@@ -222,7 +222,7 @@ def main():
                 frames=re.findall(rb"deskd: geometry pid="+text_pid+rb" window=\d+ frame=(\d+),(\d+),(\d+),(\d+)",output)
                 assert frames, "New Text window geometry missing"
                 nx,ny,_,_=map(int,frames[-1])
-                assert selection_color(out/"theme-new-window.ppm",nx+17,ny+44+102)==teal, "New Text window did not inherit Teal"
+                assert selection_color(out/"theme-new-window.ppm",nx+17,ny+44+120)==teal, "New Text window did not inherit Teal"
                 qmp.key("backspace");shortcut("ctrl-w");wait(b"text-runtime: closed window="+new_window+b" ")
                 click(490,750)
                 # Minimize and restore through the dock, then zoom and restore.
@@ -252,6 +252,10 @@ def main():
                 shortcut("ctrl-o");ready_modal(b"picker ready mode=1");type_text("GUI folder");qmp.key("ret")
                 wait(b"picker ready mode=1");shot("picker-folder");shortcut("alt-up");wait(b"picker ready mode=1");qmp.key("esc")
                 modal_closed()
+                # Inspect the live appearance and transfer groups without modifying profiles.
+                shortcut("meta_l-spc");wait(b"launcher opened");type_text("Profiles new app");qmp.key("ret")
+                wait_all([b"profile-ui: started pid=",b"size=760x560"]);shot("profiles")
+                shortcut("ctrl-w");wait(b"profile-ui: exited pid=")
                 # Return through the global menu; saved documents close normally.
                 shortcut("f10");shortcut("end");shortcut("ret")
                 wait(b"deskd: exited",60);wait(b"srv> ")

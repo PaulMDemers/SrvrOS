@@ -31,7 +31,9 @@ def main():
         disk.add_directory_files("wallpaper-input",{"Import.png":sample,"Menu sample.png":menu_sample})
         (tmp/"disk.exfat").write_bytes(disk.data)
         iso=build_iso(str(root),str(tmp),1280,800,os.environ.copy())
-        command=["qemu-system-x86_64","-M","q35","-m","512M","-cdrom",str(iso),"-boot","d",
+        # This test keeps two galleries, multiple image workers and the
+        # full-resolution desktop wallpaper live during a Files import.
+        command=["qemu-system-x86_64","-M","q35","-m","768M","-cdrom",str(iso),"-boot","d",
             "-drive",f"if=none,id=disk,file={tmp/'disk.exfat'},format=raw",
             "-device","ich9-ahci,id=ahci","-device","ide-hd,drive=disk,bus=ahci.0",
             "-device","qemu-xhci,id=xhci","-device","usb-kbd,bus=xhci.0",

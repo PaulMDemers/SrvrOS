@@ -106,7 +106,11 @@ long srv_net_status_info(struct srv_net_status_info *n) {
     return 0;
 }
 void tool_status(struct tool *t,const char *text) { snprintf(t->status,sizeof(t->status),"%s",text);t->window.dirty=1; }
-void tool_launch(struct tool *t,int application,const char *path) { (void)t;assert(application==DESK_APP_NETWORK && !*path); }
+static int launched;
+void tool_launch(struct tool *t,int application,const char *path) {
+    (void)t;assert((application==DESK_APP_NETWORK || application==DESK_APP_SETTINGS) && !*path);
+    launched=application;
+}
 static void wifi_render_fixture(struct tool *t){
     const char *path=getenv("SRV_SYSTEM_WIFI_PPM");if(!path)return;
     static uint32_t pixels[760*500];struct desk_canvas c;
@@ -343,6 +347,9 @@ int main(void) {
     assert(!strcmp(settings.sensor_values[0],"Not available") && !strcmp(settings.sensor_values[7],"Not available"));
     thermal_phase=smc_phase=0;
     t.window.width=760;t.window.height=500;desk_ui_init(&t.ui);tool_system_init(&t);tool_system_layout(&t);desk_ui_layout_changed(&t.ui);
+    assert(t.system_tabs.frame.y+t.system_tabs.frame.h<t.buttons[1].frame.y);
+    assert(t.buttons[1].frame.x<t.buttons[0].frame.x && t.buttons[2].frame.x<t.buttons[12].frame.x);
+    tool_system_action(&t,(struct desk_action){SYSTEM_SETTINGS,DESK_WIDGET_ACTIVATED});assert(launched==DESK_APP_SETTINGS);
     tool_system_action(&t,(struct desk_action){SYSTEM_BATTERY_START,DESK_WIDGET_ACTIVATED});assert(!control_requests);
     control_available=1;tool_system_refresh(&t,1);
     tool_system_action(&t,(struct desk_action){SYSTEM_BATTERY_START,DESK_WIDGET_ACTIVATED});assert(control_requests==1);
@@ -434,6 +441,14 @@ int main(void) {
     wifi_bad=0;tool_system_refresh(&t,1);wifi_live[0]=false;tool_system_refresh(&t,1);assert(t.wifi.owner==wifi_owner[1]);
     wifi_live[0]=true;tool_system_refresh(&t,1);assert(t.wifi.adapter_count==1);
     wifi_live[1]=false;tool_system_refresh(&t,1);assert(t.wifi_valid && !t.wifi.owner && !t.wifi.count);
+    t.window.width=280;t.window.height=240;
+    desk_tabs_select(&t.system_tabs,SYSTEM_SENSORS);tool_system_layout(&t);
+    assert(desk_tabs_selected(&t.system_tabs)==SYSTEM_SENSORS);
+    assert(t.sensor_table.body.frame.h>=30 && t.buttons[4].frame.x+t.buttons[4].frame.w<=280);
+    assert(t.sensor_table.frame.y+t.sensor_table.frame.h<t.buttons[3].frame.y);
+    assert(t.buttons[1].frame.y+t.buttons[1].frame.h<t.sensor_table.frame.y);
+    assert(t.buttons[0].frame.x+t.buttons[0].frame.w<t.buttons[12].frame.x);
+    t.window.width=760;t.window.height=500;desk_tabs_select(&t.system_tabs,SYSTEM_WIFI);tool_system_layout(&t);
     test_managed_wifi(false);
     test_managed_wifi(true);
     test_settings_scan(440,340);

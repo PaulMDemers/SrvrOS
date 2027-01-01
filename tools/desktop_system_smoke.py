@@ -92,9 +92,9 @@ def main():
                 click(720,305);wait(b"system-sort column=4 descending=1")
                 shortcut("left");shortcut("ret");wait(b"system-sort column=3 descending=0")
                 shortcut("f6");shortcut("end");shot("system-sorted")
-                click(660,163);wait(b"system-paused=1")
+                click(230,204);wait(b"system-paused=1")
                 shortcut("f5");wait(b"system-refresh processes=");shot("system-paused")
-                click(340,204);wait(b"system-page=network");shot("system-network")
+                click(340,161);wait(b"system-page=network");shot("system-network")
                 if args.network:
                     readings=re.findall(rb"network-refresh valid=1 initialized=1 ip=167772687 rx=(\d+) tx=(\d+)",output)
                     if not readings or not all(int(value)>0 for value in readings[-1]):
@@ -115,7 +115,7 @@ def main():
                 qmp.mouse(813-pointer[0],628-pointer[1]);pointer[:]=[813,628]
                 qmp.mouse(0,0,1);qmp.mouse(-160,-120,1);qmp.mouse(0,0,0);pointer[0]-=160;pointer[1]-=120;time.sleep(.5)
                 click(170,320);shortcut("end");shot("system-narrow")
-                click(500,163);wait(b"system-paused=0")
+                click(230,204);wait(b"system-paused=0")
                 # Global View menu uses the same pause/refresh commands.
                 shortcut("f10");shortcut("right");shortcut("right");shortcut("ret")
                 wait(b"system-paused=1")

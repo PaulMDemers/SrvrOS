@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise native network diagnostics, link changes and responsive background jobs in a disposable VM."""
 import os
+import re
 import argparse
 import displayd_resolution_smoke as boot
 from pathlib import Path
@@ -104,21 +105,21 @@ def main():
                 launch_network();wait_all([b"desknet: starting",b"size=680x460"])
                 shortcut("ctrl-ret");wait(b"desknet: started mode=ping target=10.0.2.2");wait(b"desknet: finished result=1 exit=0");shot("network-ping")
                 shortcut("ctrl-shift-c");wait(b"desknet: copy-report");time.sleep(.5)
-                click(490,750);shortcut("ctrl-v");wait(b"clipboard role=2 action=32");save_text("network-ping.txt")
+                click(44,82);shortcut("ctrl-v");wait(b"clipboard role=2 action=32");save_text("network-ping.txt")
                 launch_network();wait(b"launcher window=")
                 shortcut("ctrl-2");shortcut("ctrl-l");type_text("localhost");shortcut("ctrl-ret")
                 wait(b"desknet: started mode=lookup target=localhost");wait(b"desknet: finished result=1");shot("network-lookup")
                 shortcut("ctrl-shift-c");wait(b"desknet: copy-report");time.sleep(.5)
-                click(490,750);shortcut("ctrl-n");shortcut("ctrl-v");wait(b"clipboard role=2 action=32");save_text("network-lookup.txt")
+                click(44,82);shortcut("ctrl-n");shortcut("ctrl-v");wait(b"clipboard role=2 action=32");save_text("network-lookup.txt")
                 launch_network();wait(b"launcher window=")
                 shortcut("ctrl-1");shortcut("ctrl-l");type_text("10.0.2.99");shortcut("ctrl-ret");wait(b"desknet: started mode=ping target=10.0.2.99")
-                click(490,750);shortcut("ctrl-n");type_text("A");shot("network-typing-during-job")
+                click(44,82);shortcut("ctrl-n");type_text("A");shot("network-typing-during-job")
                 launch_network();wait(b"launcher window=");shortcut("esc");wait(b"desknet: canceled")
-                click(490,750);save_text("network-input-proof.txt")
+                click(44,82);save_text("network-input-proof.txt")
                 # A retained DHCP address is not a connected cable. System reads
                 # the device's current STATUS, and Network Utility refuses Run.
-                click(690,750);wait(b"desktools: starting role=system");wait(b"desktools: system-ready")
-                click(370,228);wait(b"system-page=network");time.sleep(.5)
+                click(640,750);wait(b"desktools: starting role=system");wait(b"desktools: system-ready")
+                click(370,185);wait(b"system-page=network");time.sleep(.5)
                 click(400,350);shortcut("end");shot("network-adapters")
                 qmp.call("set_link",{"name":"nic0","up":False})
                 if args.usb_only:
@@ -141,12 +142,17 @@ def main():
                 if not args.usb_only:
                     wait(b"link=15 speed=1000",5)
                     # Return System to front without forcing a data refresh.
-                    click(690,750);time.sleep(.5);shot("network-reconnected-system")
+                    click(640,750);time.sleep(.5);shot("network-reconnected-system")
                     launch_network();wait(b"launcher window=")
                 shortcut("ctrl-l");type_text("10.0.2.2");shortcut("ctrl-ret");wait(b"desknet: started mode=ping target=10.0.2.2");wait(b"desknet: finished result=1 exit=0")
                 # Compact layout, shared context menu, and global Help topic.
-                qmp.mouse(733-pointer[0],588-pointer[1]);pointer[:]=[733,588]
-                qmp.mouse(0,0,1);qmp.mouse(-400,-220,1);qmp.mouse(0,0,0);pointer[0]-=400;pointer[1]-=220;time.sleep(.5);shot("network-compact")
+                # Drag from the compositor's outer resize handle, clear of client controls.
+                frames=re.findall(rb"deskd: geometry pid=\d+ window=\d+ frame=(\d+),(\d+),682,505",output)
+                x,y=map(int,frames[-1])
+                qmp.mouse(-1600,-1000);pointer[:]=[0,0]
+                qmp.mouse(x+682+2,y+505+2);pointer[:]=[x+682+2,y+505+2]
+                qmp.mouse(0,0,1);qmp.mouse(-400,-220,1);qmp.mouse(0,0,0)
+                pointer[0]-=400;pointer[1]-=220;wait(b"size=280x240");shot("network-compact")
                 shortcut("ctrl-l");shortcut("shift-f10");shot("network-target-context");shortcut("esc")
                 shortcut("f1");wait(b"deskhelp: starting");shot("network-help");shortcut("ctrl-w");wait(b"deskhelp: exited")
                 # Close during a pending read-only command; no child survives.

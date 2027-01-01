@@ -36,6 +36,13 @@ static int parse(cJSON *j) {
     memset(&a,0,sizeof(a));a.tabs.selected=EXPORT;memcpy(a.out,text,n+1);a.stdout_stream.used=n;cJSON_free(text);return parse_review();
 }
 int main(void) {
+    struct profile_layout m=profile_layout(760,560,0);
+    assert(m.grouped && m.appearance.y+m.appearance.h<m.source.y && m.source.y+m.source.h<m.alias.y);
+    assert(m.name.y==m.local.y && m.name.x+m.name.w<m.local.x-100);
+    m=profile_layout(490,420,0);
+    assert(m.grouped && m.name.y+m.name.h<m.local.y && m.local.x+m.local.w==478);
+    m=profile_layout(280,240,0);
+    assert(!m.grouped && m.list_y<240-80 && m.appearance.y>=240-68);
     cJSON *j=review(64,1048576);assert(!parse(j));assert(a.report.count==6);
     unsigned lines=0;for(unsigned k=2;k<=4;k++)for(const char *p=a.report_text[k];*p;p++)if(*p=='\n')lines++;assert(lines==64);
     cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(j,"bytes"),1);assert(parse(j));cJSON_Delete(j);

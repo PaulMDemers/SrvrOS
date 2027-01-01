@@ -96,10 +96,10 @@ def main():
                 wait(b"files-location path=/fat history=2/2")
                 type_text("file-actions");shortcut("f2");modal_ready(b"files-prompt operation=5");shot("rename-prompt")
                 type_text("renamed-actions.txt");qmp.key("ret");wait_all([b"file-result role=files op=5 status=0",b"file-result role=files op=3 status=0",retired])
-                click(605,162);modal_ready(b"files-prompt operation=7");shot("duplicate-prompt");qmp.key("ret")
+                click(730,553);wait(b"context opened role=1 target=9");qmp.key("d");qmp.key("ret");modal_ready(b"files-prompt operation=7");shot("duplicate-prompt");qmp.key("ret")
                 wait_all([b"file-result role=files op=7 status=0",b"file-result role=files op=3 status=0",retired]);shot("copy-verified")
-                click(708,162);modal_ready(b"files-delete-confirm");shot("delete-confirm");qmp.key("ret");wait_all([b"files-delete-canceled",retired])
-                click(708,162);modal_ready(b"files-delete-confirm")
+                shortcut("delete");modal_ready(b"files-delete-confirm");shot("delete-confirm");qmp.key("ret");wait_all([b"files-delete-canceled",retired])
+                shortcut("delete");modal_ready(b"files-delete-confirm")
                 # Owned 560x280 dialog: Delete is centered at (585,388).
                 click(585,388)
                 wait_all([b"file-result role=files op=6 status=0",b"file-result role=files op=3 status=0",retired])
@@ -110,7 +110,7 @@ def main():
                 # refresh: a following action must still target the source.
                 shortcut("f2");modal_ready(b"files-prompt operation=5 name=renamed-actions.txt")
                 qmp.key("esc");wait(retired)
-                click(605,162);modal_ready(b"files-prompt operation=7 name=renamed-actions.txt")
+                click(730,553);wait(b"context opened role=1 target=9");qmp.key("d");qmp.key("ret");modal_ready(b"files-prompt operation=7 name=renamed-actions.txt")
                 type_text("Collision target");qmp.key("ret")
                 wait_all([b"file-result role=files op=7 status=2",retired])
                 shortcut("ctrl-r");wait(b"file-result role=files op=3 status=0")
@@ -130,11 +130,13 @@ def main():
                 shortcut("ctrl-w");wait(b"text-runtime: closed window="+routed+b" ")
                 click(390,750)
                 # Exercise directory creation and guarded empty-directory rename.
-                click(300,550);shortcut("ctrl-a");type_text("Action folder");click(700,553)
+                click(300,550);shortcut("ctrl-a");type_text("Action folder");click(544,553)
                 wait(b"file-result role=files op=4 status=0");wait(b"file-result role=files op=3 status=0")
                 type_text("Action folder");shortcut("f2");modal_ready(b"files-prompt operation=5");type_text("Renamed folder");qmp.key("ret")
                 wait_all([b"file-result role=files op=5 status=0",b"file-result role=files op=3 status=0",retired])
                 # Sort via the shared heading and inspect details.
+                shortcut("ctrl-2");wait(b"files-view 2");shot("files-list")
+                shortcut("ctrl-3");wait(b"files-view 3")
                 click(670,247);wait(b"files-sort column=3 descending=0");shot("files-details")
                 # Places and history commit only after the requested folder opens.
                 shortcut("alt-home");wait(b"files-location path=/fat/home history=3/3")

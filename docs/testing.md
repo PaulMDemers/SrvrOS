@@ -300,6 +300,14 @@ Run `make test-air-http` for the simulated lease and gateway cases.
 
 ## Current native desktop
 
+Run `tools/host-env.sh make -j2 all test-native-app-bundles` to check all
+13 SrvrApps manifests and entry binaries in the standard live volume against
+their native launch paths. The Git self-host smoke runs the same check on
+the guest-built volume before booting it. Both check the Sketch guide.
+See the [native layout guide](../userspace/apps/docs/desktop-layouts.md#native-srvros)
+for the window controls. Use `make test-files test-tool-text-layout` for
+compact windows, view switching, history and the inline search row.
+
 [MacBookPro12,1 Home](machines/macbookpro12-1.md#2026-12-27--double-buffered-home)
 uses the existing `make -j2 pro121-home` and `--pro121-home` stage option.
 Run `make test-pro121-flip test-pro121-home-scan` for live image write

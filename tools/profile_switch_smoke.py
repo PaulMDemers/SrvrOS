@@ -219,8 +219,8 @@ def active_io_waves(vm):
     x, y, w, h = profile_frame
     client = (x + 1, y + 44, w - 2, h - 45)
     t.click_client(vm, client, client[2] // 2, 25)
-    t.select_file(vm, client, (45, 105), A + '/Documents', 'profile-io.bin', 'open')
-    t.select_file(vm, client, (60, 64), '/work', 'io-export.json', 'save')
+    t.select_file(vm, client, (45, 268 if client[3] >= 400 else 105), A + '/Documents', 'profile-io.bin', 'open')
+    t.select_file(vm, client, (60, 186 if client[3] >= 400 else 64), '/work', 'io-export.json', 'save')
     preview = len(vm.output); t.click_client(vm, client, client[2] - 60, client[3] - 54)
     observe(vm, rb'profile-ui: state=reviewing operation=export result=ready', preview)
     mutation = len(vm.output); t.click_client(vm, client, client[2] - 60, client[3] - 54)

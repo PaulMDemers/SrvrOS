@@ -132,7 +132,7 @@ def boot(disk, transport, out, label, args, stage, checkpoint=None):
                         wait(b'deskd: geometry pid='); wait(b'\n')
                         geometry = re.findall(rb'deskd: geometry pid=(\d+) window=\d+ frame=(\d+),(\d+),(\d+),(\d+)', output)[-1]
                         _, sx, sy, sw, _ = map(int, geometry)
-                        click(sx + 1 + 24 + (sw - 2 - 64) // 3 + 15, sy + 44 + 172 + 16)
+                        click(sx + 1 + 110 + (sw - 152) // 2, sy + 44 + 64 + 42 + 18)
                         wait(b'theme_accent=0 glass_level=1 theme_style=1'); wait(b'status=1 ')
                     elif b'theme_accent=0 glass_level=1 theme_style=1' not in output:
                         wait(b'theme_accent=0 glass_level=1 theme_style=1')

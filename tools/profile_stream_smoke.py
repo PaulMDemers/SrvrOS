@@ -200,12 +200,12 @@ def gui_transfer(vm, operation, *, checkpoint=None, filename='transfer.srvrprofi
     if operation == 'export':
         t.click_client(vm, frame, w // 2, 25)
         for path in docs:
-            t.select_file(vm, frame, (45, 105), A + '/Documents', path.split('/')[-1], 'open')
-        t.select_file(vm, frame, (60, 64), '/work', filename, 'save')
+            t.select_file(vm, frame, (45, 268 if h >= 400 else 105), A + '/Documents', path.split('/')[-1], 'open')
+        t.select_file(vm, frame, (60, 186 if h >= 400 else 64), '/work', filename, 'save')
     else:
         t.click_client(vm, frame, w // 6, 25)
-        t.select_file(vm, frame, (60, 64), directory, filename, 'open')
-        t.click_client(vm, frame, 180, 105); vm.key('ctrl-a'); t.text(vm, alias)
+        t.select_file(vm, frame, (60, 186 if h >= 400 else 64), directory, filename, 'open')
+        t.click_client(vm, frame, 180, 268 if h >= 400 else 105); vm.key('ctrl-a'); t.text(vm, alias)
     preview = len(vm.output); t.click_client(vm, frame, w - 60, h - 54)
     c.observe(vm, rb'profile-ui: state=previewing operation=' + operation.encode() + rb' result=started', preview)
     if outcome == 'preview-error':

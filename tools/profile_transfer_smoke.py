@@ -246,12 +246,12 @@ def transfer(vm, operation, checkpoint=None, filename='transfer.json', alias='lo
     if operation == 'export':
         click_client(vm, frame, w // 2, 25)
         for name in ('migration.txt', 'binary.dat'):
-            select_file(vm, frame, (45, 105), source_home + '/Documents', name, 'open')
-        select_file(vm, frame, (60, 64), '/work', filename, 'save')
+            select_file(vm, frame, (45, 268 if h >= 400 else 105), source_home + '/Documents', name, 'open')
+        select_file(vm, frame, (60, 186 if h >= 400 else 64), '/work', filename, 'save')
     else:
         click_client(vm, frame, w // 6, 25)
-        select_file(vm, frame, (60, 64), '/work', filename, 'open')
-        click_client(vm, frame, 180, 105); vm.key('ctrl-a'); text(vm, alias)
+        select_file(vm, frame, (60, 186 if h >= 400 else 64), '/work', filename, 'open')
+        click_client(vm, frame, 180, 268 if h >= 400 else 105); vm.key('ctrl-a'); text(vm, alias)
     preview = len(vm.output)
     click_client(vm, frame, w - 60, h - 54)
     c.observe(vm, rb'profile-ui: state=previewing operation=' + operation.encode() + rb' result=started', preview)

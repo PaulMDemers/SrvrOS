@@ -92,12 +92,17 @@ def main():
                 shortcut("alt-left");wait(b"deskhelp: history topic=text")
                 shortcut("alt-right");wait(b"deskhelp: history topic=keyboard")
                 shortcut("ctrl-c");wait(b"deskhelp: copy-page result=1")
-                click(490,750);shortcut("ctrl-v");wait(b"clipboard role=2 action=32")
+                # Text’s title bar remains exposed when the dock grows.
+                click(44,82);shortcut("ctrl-v");wait(b"clipboard role=2 action=32")
                 shortcut("ctrl-l");type_text("/fat/help-proof.txt");shortcut("ctrl-s");wait(b"picker ready mode=2");qmp.key("ret");wait(b"file-result role=text op=2 status=0")
                 shortcut("meta_l-spc");wait(b"launcher opened");type_text("Help Keyboard");qmp.key("ret");wait(b"launcher window=")
-                shortcut("ctrl-l");wait(b"deskhelp: topics opened");type_text("preview");qmp.key("ret");wait(b"deskhelp: page=preview")
+                shortcut("ctrl-f");type_text("preview");wait(b"deskhelp: page=preview");shot("help-filter")
+                qmp.key("ret")
                 # The related-app action uses the normal desktop launch protocol.
-                click(368,158);wait(b"deskview: starting");wait(b"deskd: commit");shortcut("ctrl-w");wait(b"deskview: exited failure=0")
+                frames=re.findall(rb"deskd: geometry pid="+help_pid+rb" window=\d+ frame=(\d+),(\d+),(\d+),(\d+)",output)
+                x,y,w,h=map(int,frames[-1])
+                qmp.mouse(-1600,-1000);pointer[:]=[0,0]
+                click(x+1+760//3+6+53,y+44+12+15);wait(b"deskview: starting");wait(b"deskd: commit");shortcut("ctrl-w");wait(b"deskview: exited failure=0")
                 shortcut("meta_l-spc");wait(b"launcher opened");type_text("Help Preview");qmp.key("ret");wait(b"launcher window=")
                 # Query copy/paste is separate from copying the displayed page.
                 shortcut("ctrl-l");wait(b"deskhelp: topics opened");type_text("desktop");shortcut("ctrl-a");shortcut("ctrl-c");time.sleep(.5)
@@ -108,7 +113,8 @@ def main():
                 shot("help-runtime-start")
                 qmp.key("end");wait(b"deskhelp: scroll=");shot("help-runtime-return")
                 # Shrink to the minimum width, keeping the toolbar and document usable.
-                qmp.mouse(813-pointer[0],668-pointer[1]);pointer[:]=[813,668]
+                qmp.mouse(-1600,-1000);pointer[:]=[0,0]
+                qmp.mouse(x+w+2,y+h+2);pointer[:]=[x+w+2,y+h+2]
                 qmp.mouse(0,0,1);qmp.mouse(-480,-300,1);qmp.mouse(0,0,0);pointer[0]-=480;pointer[1]-=300;time.sleep(.5)
                 qmp.key("home");wait(b"deskhelp: scroll=0");shot("help-compact")
                 shortcut("ctrl-l");wait(b"deskhelp: topics opened");type_text("about");shot("help-compact-topics");qmp.key("ret");wait(b"deskhelp: page=about")
