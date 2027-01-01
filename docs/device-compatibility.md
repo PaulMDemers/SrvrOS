@@ -6,7 +6,7 @@ Air6,2 reviewed 22 December 2026 through [private Home release `11b8a6446c8a4dd3
 Air7,1 reviewed 22 December 2026 through [Saved Home release `7d205a635fa64b5c`](machines/macbookair7-1.md#saved-home-trackpad-timing).
 
 Seven Intel Macs have run the native desktop. Six have demonstrated tear-free
-presentation on the internal panel. Five have connected using built-in Wi-Fi.
+presentation on the internal panel. Six have connected using built-in Wi-Fi.
 Two more models are planned. No model has a qualified internal-disk installation.
 
 **How to read the tables** — **Yes** means the function worked on the recorded
@@ -30,7 +30,7 @@ MacBookPro. Match the full model identifier, including the digit after the comma
 | Trackpad pointer and clicks | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Two-finger scrolling | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Panel brightness | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Keyboard illumination | Yes | Limited | Yes | Yes | — | — | Limited |
+| Keyboard illumination | Yes | Limited | Yes | Yes | — | Yes | Limited |
 
 Page flips describe presentation of a completed frame. They establish no
 general GPU rendering or 3D acceleration. Screen dimensions are panel pixels.
@@ -46,7 +46,7 @@ Trackpad entries do not cover every gesture, tap threshold or palm rejection.
 | Fan speed readout | 1 fan | 1 fan | 1 fan | 1 fan | 1 fan | 2 fans | 1 fan |
 | Battery level | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Unplug and reconnect | Yes | Yes | Yes | Yes | Yes | Yes | Limited |
-| Lid suspend and wake | — | — | — | — | Yes | — | — |
+| Lid suspend and wake | — | — | — | — | Yes | Yes | — |
 
 Fan and battery readings are observations. Fan control, charger control and
 runtime estimates require separate evidence. GPU idle or CPU sleep-state
@@ -56,14 +56,15 @@ measurements do not count as a lid suspend and wake cycle.
 
 | Capability | Air6,1 | Air6,2 | Air7,1 | Air7,2 | Pro8,1 | Pro11,2 | Pro12,1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Built-in Wi-Fi | Yes | Yes | Yes | Yes | Limited | — | Blocked |
+| Built-in Wi-Fi | Yes | Yes | Yes | Yes | Limited | Yes | Blocked |
 | USB Wi-Fi | — | — | — | Yes | — | Yes | — |
 | Wired Ethernet | — | — | — | USB ECM | BCM57765 | USB ECM | — |
 | Persistent USB workspace | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Internal SSD file access | Probe | Read-only | — | — | — | — | — |
+| External ext4 system boot | — | — | — | Limited | — | — | — |
+| Internal SSD file access | Probe | Read-only | — | Read-only | — | — | — |
 | SDXC in Files | — | — | — | — | Read-only | — | — |
 
-The native desktop runs from RAM with a separate USB workspace. Keep the host OS
+The usual Home desktop runs from RAM with a separate USB workspace. Keep the host OS
 and recovery image available. No reviewed unit has an accepted native path for
 general internal-disk writes, Bluetooth, microphone recording, camera capture
 or HDMI audio playback. An enumerated device, Linux driver or VM test alone
@@ -95,6 +96,32 @@ does not qualify a physical device.
 
 ### MacBookAir7,2
 
+- [Two firmware S3 wakes per boot](air72-sleep.md#same-build-repeat)
+  passed on two boots of the same release on AC with the lid open.
+  Each power-button wake restored the running Home session, panel,
+  USB workspace and built-in Wi-Fi. Lid wake from S3 remains unverified.
+- [Read-only internal SSD access](disk-installation.md#macbookair72-read-only-ubuntu-volume)
+  passed on the Samsung SM0256G. The [unattended hardware check](machines/macbookair7-2-current.md#december-24-read-only-internal-ssd)
+  verified two files, SMART and port shutdown. A second physical test
+  verified automatic mounting in Home, directory paging in Files and
+  opening a linked document in Text. [QEMU](testing.md#air72-home-browsing)
+  also verified Home startup with a mismatched drive.
+- The experimental [Ubuntu write mode](disk-installation.md#macbookair72-ubuntu-write-access)
+  passed a [physical create and replace test](machines/macbookair7-2-current.md#december-25-physical-ssd-write-test)
+  on this Air’s existing ext4 partition. In a separate
+  [Files trial](machines/macbookair7-2-current.md#december-26-files-write-trial),
+  Files duplicated and renamed a document and opened it in Text. Ubuntu
+  verified both files after reboot. The merged build also completed the
+  Wi-Fi connection and DHCP checks. A later [permission trial](machines/macbookair7-2-current.md#december-26-physical-permission-trial)
+  verified root-owned private copies, masked permissions, `cp -p` and
+  overwrite. Wi-Fi scanning was incomplete on that run. The subsequent
+  [Text trial](machines/macbookair7-2-current.md#december-26-physical-text-saves)
+  verified two saves across a close and reopen, preserved file ownership
+  and permissions, and completed Wi-Fi and DHCP. Ordinary Home still
+  mounts the SSD read-only.
+- The [December 24 external ext4 trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
+  verified two EFI boots and console file persistence on one 29.3 GiB USB drive
+  with AHCI disabled. A 480 MiB stick stopped in recovery before init.
 - [Unified Home](machines/macbookair7-2-current.md#unified-home-on-air72) is the reference for saved BCM4360 Wi-Fi, panel and keyboard lighting, speaker controls, battery and sensors together. Connected Home requires the private package. An offline build is available.
 - [Direct Edimax USB Wi-Fi](machines/macbookair7-2-current.md#edimax-usb-wi-fi-on-air-home), [removable media](machines/macbookair7-2-current.md#usb-hot-plug-and-removable-media), headphones and [USB Ethernet](machines/macbookair7-2.md) have separate evidence. The matched Ethernet adapter uses CDC ECM.
 
@@ -105,8 +132,10 @@ does not qualify a physical device.
 
 ### MacBookPro11,2
 
-- [Standard offline Unified Home](machines/macbookpro11-2.md#standard-offline-unified-home) uses 2× presentation and USB Home. [Headphone playback](machines/macbookpro11-2.md#headphone-isolation-preflight) was separately confirmed. [Battery monitoring](machines/macbookpro11-2.md#automatic-battery-monitoring) tracked AC removal and reconnection while both fans continued reporting.
-- [Individual USB Wi-Fi tests](machines/macbookpro11-2.md#usb-wi-fi-release-check) passed with Edimax MT7610U at 5 GHz and Realtek RTL8188CU and Netgear RTL8822BU at 2.4 GHz through the tested hub. Switching adapters in one boot and internal BCM4360 operation remain separate work.
+- [Lid suspend-to-idle](machines/macbookpro11-2.md#lid-suspend-to-idle-in-unified-home--27-december-2026) resumed the same desktop twice on AC power. The built-in BCM4360 reconnected automatically and passed DHCP and three gateway pings after each wake. Firmware S3 and battery savings remain unverified.
+- [Keyboard brightness](machines/macbookpro11-2.md#keyboard-backlight-in-unified-home--27-december-2026) worked on the internal keyboard with F5 and F6. The operator also confirmed the slider in Settings → Devices.
+- [Standard Unified Home](machines/macbookpro11-2.md#current-handoff) uses 2× presentation and USB Home. On this Mac the private build saved a WPA2 network and reconnected automatically on the next boot using the built-in BCM4360. Both boots passed DHCP and three gateway pings. [Headphone playback](machines/macbookpro11-2.md#headphone-isolation-preflight) was separately confirmed. [Battery monitoring](machines/macbookpro11-2.md#automatic-battery-monitoring) tracked AC removal and reconnection while both fans continued reporting.
+- [Individual USB Wi-Fi tests](machines/macbookpro11-2.md#usb-wi-fi-release-check) passed with Edimax MT7610U at 5 GHz and Realtek RTL8188CU and Netgear RTL8822BU at 2.4 GHz through the tested hub. Switching adapters within one boot remains unverified.
 
 ### MacBookPro12,1
 

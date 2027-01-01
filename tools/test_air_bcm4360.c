@@ -10,12 +10,21 @@
 #include <string.h>
 #include "fixtures/wpa2-handshake-synthetic.h"
 #include "fixtures/wpa2-ccmp-synthetic.h"
+#ifdef TEST_PRO112_WIFI
+#define SRVROS_PRO112_WIFI
+#define SRVROS_AIR61_REGISTER_SAMPLE
+#define SRVROS_PRO112_ALIAS
+#include "../kernel/diagnostics/pro112_wifi_display.h"
+#endif
 #include "../kernel/diagnostics/bcm4360_sta.c"
 #define SRVROS_BCM4360_MODEL
 #ifdef TEST_AIR62_WIFI
 #define SRVROS_AIR62_WIFI
 #endif
 #include "../kernel/diagnostics/air_bcm4360.c"
+#ifdef TEST_PRO112_WIFI
+#undef SRVROS_PRO112_WIFI
+#endif
 #ifdef TEST_AIR62_WIFI
 #undef SRVROS_AIR62_WIFI
 #endif
@@ -25,6 +34,7 @@ static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 static unsigned allocations;
 static bool manual_reconnect,manual_disconnect,manual_case,profile_case,beacon_loss,lease_loss,endurance,cold_join;
 static unsigned extensions,group_acks,wildcards;
+static bool home_sleep;
 static bool empty_confirm,absent_confirm;
 static bool retry_focus,miss_twice;
 static unsigned startup_filters;
@@ -58,11 +68,17 @@ static bool air61_rx,sticky_status,late_status,startup_status;
 static unsigned status_writes;
 static bool rx_mode;
 static unsigned grants;
-static bool user_roots;
+static bool user_roots,home_resume,connected_sleep,missing_checkpoint;
+static unsigned sleep_cycles;
+static unsigned resume_pages;
+static bool resume_bad_page,resume_stuck;
 static unsigned long tx_pa[5];
 static void *tx_mem[5];
 static unsigned tx_len[5];
 #define IS(name) (!strcmp(scenario,name))
+#ifdef TEST_PRO112_WIFI
+bool display_profile_is_pro112_board(void) { return !IS("machine"); }
+#endif
 #ifdef TEST_AIR62_WIFI
 bool display_profile_is_air62_wifi_board(void) { return air61_rx && !IS("air61wrong"); }
 bool display_profile_is_air61_wifi_board(void) { return IS("air61both"); }
@@ -83,7 +99,16 @@ const struct pci_device *pci_device_at(uint64_t i) { assert(!i);return &dev; }
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t off) { assert(p==&dev);return cfg[off/4]; }
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
 uint8_t pci_read_config8(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
+static unsigned control_writes;
+static bool control_stuck;
 void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
+    if(off==0xb4) {
+        assert(p==&dev && home_resume && grants==(connected_sleep?2*epoch:0u) && (cfg[1]&0xffff)==0x402);
+        assert(v==0x3c10 && resume_pages==PAGES && dma_owner.passes==(connected_sleep?2u:0u));
+        control_writes++;
+        if(!control_stuck)cfg[off/4]=(cfg[off/4]&0xffff0000u)|v;
+        return;
+    }
     if(off==0xb6) {
         assert(p==&dev && air61_rx && !preparing && !maps && !calls && !status_writes);
         assert(v==2 && (cfg[1]&0xffff)==0x402 && !grants);
@@ -104,6 +129,10 @@ void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
 }
 void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
     assert(p==&dev && (off==WINDOW || off==0x70) && !(cfg[1]&MASTER));
+    if(home_resume && cfg[WINDOW/4]==0x18003000) {
+        assert(off==WINDOW && v==0x18001000);
+        if(resume_stuck)return;
+    }
     if(off==WINDOW) {
         uint32_t *cc=(void *)(bars+(REG-RAM));
         if(v==0x1810a000)memcpy(cc,rom,sizeof rom);
@@ -202,6 +231,19 @@ static bool battery_home_display_session_run(void *,void *);
 bool workspace_log_active(void) { return !connected_done; }
 bool process_wait_startup(uint64_t pid,uint64_t ticks) { return pid==123 && ticks==1000; }
 bool process_exit_status(uint64_t pid,uint64_t *status) { assert(pid==123 && !status);return false; }
+#endif
+#if !defined(SRVROS_AIR71_CONNECTED) && !defined(SRVROS_AIR62_WIFI) && !defined(SRVROS_AIR61_WIFI) && !defined(TEST_PRO112_WIFI)
+#define SRVROS_AIR72_S3_HOME
+#include <srvros/workspace_log.h>
+#define home_sleep_requested home_resume
+static unsigned link_snapshots;
+static void air72_home_suspend(void);
+bool workspace_log_s3_checkpoint(enum workspace_s3_stage stage) {
+    assert(home_resume && stage==S3_WORKSPACE_LINK && scheduler_current_thread_id()==4);
+    ++link_snapshots;
+    assert(!air_bcm4360_sleep_request(false));
+    return connected_sleep && !missing_checkpoint;
+}
 #endif
 #include "../kernel/src/air_bcm4360_owner.inc"
 #ifdef SRVROS_AIR71_CONNECTED
@@ -951,7 +993,8 @@ bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
     return !(dma_owner.passes && PROOF("pairbarleasedmapool"));
 }
 bool vmm_kernel_mmio_pat3_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
-    unsigned offset=4096*dma_owner.bar_pages;
+    unsigned offset=4096*(home_resume && (!home.started || sleep_link.parked) ? resume_pages++ : dma_owner.bar_pages);
+    if(resume_bad_page && offset==4096*(PAGES-1))return false;
     assert(user_roots && root==1 && va==aperture+offset && pa==(dev.bar[2]&~15u)+offset && bits==39 && writable);
     assert(maps==PAGES && !(cfg[1]&MASTER));
     return !(dma_owner.passes && ((PROOF("pairbarleasedmaram") && pa==(dev.bar[0]&~15u)-4096) ||
@@ -984,14 +1027,15 @@ void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned u,bool pio,void *
                  void *regs,unsigned type,void *arg,unsigned *err) {
     calls++;
     assert(vendor==0x14e4 && id==0x43a0 && !pio && type==1 && !(cfg[1]&MASTER));
+    assert(osl_pci_bus(os)==(pro_home()?2u:3u) && !osl_pci_slot(os));
     assert(regs==bars+(REG-RAM) && maps==PAGES);
     assert(osl_readl(regs)==0x15034360);
     osl_pci_write_config(os,0xac,4,0x18100000);
-    assert(cfg[0x70/4]==0x18100000 && osl_pci_read_config(os,0xac,4)==0x10);
+    assert(cfg[0x70/4]==0x18100000 && osl_pci_read_config(os,0xac,4)==(pro_home()?0x20010u:0x10u));
     if(IS("unlisted"))osl_pci_write_config(os,0xac,4,0x18103000);
     if(IS("unaligned"))osl_pci_write_config(os,0xac,4,0x18100001);
     if(IS("capability"))osl_pci_write_config(os,0xac,4,0x12340010);
-    assert(cfg[0x70/4]==0x18100000 && cfg[0xac/4]==0x10);
+    assert(cfg[0x70/4]==0x18100000 && cfg[0xac/4]==(pro_home()?0x20010u:0x10u));
     osl_pci_write_config(os,WINDOW,4,COMMON);
     assert(cfg[WINDOW/4]==COMMON);
     unsigned n;
@@ -1131,7 +1175,16 @@ static int64_t srv_net_status_info(struct srv_net_status_info *v) {
 bool wpa2_nonce_generate(uint8_t out[32]) {
     if(manual_case) {
         assert(!(cfg[1]&MASTER) && !bus && pool_blank() && home.rejections<=1);
-        memcpy(out,(manual_reconnect && rejoin.first) || (profile_case && profiles.losses)?lease_idle_sn:hs_sn,32);
+        if(home_sleep && rejoin.first) {
+            assert(epoch==1 || epoch==2);
+            memcpy(out,epoch==1?lease_idle_sn:lease_again_sn,32);
+            return true;
+        }
+        if(connected_sleep && epoch==2 && rejoin.scrubs==5) {
+            memcpy(out,lease_again_sn,32);
+            return true;
+        }
+        memcpy(out,((manual_reconnect || connected_sleep) && rejoin.first) || (profile_case && profiles.losses)?lease_idle_sn:hs_sn,32);
         if(!profile_case && !home.rejections)out[0]^=1;
         return true;
     }
@@ -1172,6 +1225,9 @@ bool air_bcm4360_adaptive(void) { return !air61_rx; }
 
 bool air_bcm4360_connected_turn(uint64_t token,uint64_t polls,uint64_t packets,uint64_t beacons) {
     assert(token==epoch && polls==lease.polls && packets==lease.delivered && beacons==link_result.peer_beacons);
+#ifdef SRVROS_AIR72_S3_HOME
+    air72_notify_link();
+#endif
     return air_bcm4360_home_turn();
 }
 
@@ -1183,12 +1239,115 @@ bool air_bcm4360_home_exited(void) {
     assert(bcm_is_owner() && bcm_state()==BCM_RUNNING && home.connected);
     return model_exit && !PROOF("pairbarleaseclientcrash");
 }
+/* Run the real handoff with the radio worker waiting, before the first
+ * DMA validation. The final success continues through saved-network join. */
+static void resume_radio_model(void) {
+    unsigned before=writes;
+    cfg[1]|=MASTER;
+    assert(!air_bcm4360_resume_card());
+    cfg[1]&=~MASTER;
+    cfg[0x48/4+1]|=3;
+    assert(!air_bcm4360_resume_card());
+    cfg[0x48/4+1]&=~3u;
+    assert(!resume_pages && writes==before);
+    resume_bad_page=true;
+    assert(!air_bcm4360_resume_card() && resume_pages==PAGES && writes==before);
+    resume_bad_page=false;
+    /* The observed wake value has meaning only for this selector and
+     * this saved window. Check the rest before the first write. */
+    const unsigned refused[]={0x18002000,0x18003001,0x18004000,UINT32_MAX};
+    for(unsigned i=0;i<sizeof refused/sizeof *refused;i++) {
+        cfg[WINDOW/4]=refused[i];
+        resume_pages=0;
+        assert(!air_bcm4360_resume_card() && writes==before);
+    }
+    cfg[WINDOW/4]=0x18003000;
+    original[0]=COMMON;
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && writes==before);
+    original[0]=0x18001000;
+    cfg[0x70/4]=0x18003000;
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && writes==before);
+    cfg[0x70/4]=0;
+    resume_stuck=true;
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && !grants && writes==before);
+    resume_stuck=false;
+    cfg[WINDOW/4]=COMMON;
+    cfg[0x70/4]=0x1811f000; /* outside this ROM's wrapper set */
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && resume_pages==PAGES && writes==before);
+    cfg[0x70/4]=0x18100000;
+    cfg[0x84/4]=COMMON;
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && writes==before);
+    cfg[0x84/4]=0;
+    cfg[WINDOW/4]=0;
+    resume_pages=0;
+    rom[20]=0x181030c5; /* valid ROM with a different wrapper */
+    unsigned saved=wrapper_pages;
+    assert(!air_bcm4360_resume_card() && cfg[WINDOW/4]==COMMON+4096 && !cfg[0x70/4]);
+    rom[20]=0x181020c5;
+    assert(wrapper_pages==saved);
+    assert(air72_control==0x3c10 && !control_writes);
+    const unsigned invalid[]={0x103c30,0x106c10,0x107c10,0x10bc10,0x123c10,UINT32_MAX};
+    for(unsigned i=0;i<sizeof invalid/sizeof *invalid;i++) {
+        cfg[0xb4/4]=invalid[i];
+        resume_pages=0;
+        assert(!air_bcm4360_resume_card() && !control_writes && !grants);
+    }
+    cfg[0xb4/4]=0x102810;
+    resume_pages=0;
+    control_stuck=true;
+    assert(!air_bcm4360_resume_card() && control_writes==1 && !grants);
+    control_stuck=false;
+    const uint32_t values[]={COMMON+4096,0,0x1810a000,COMMON,0x18003000};
+    for(unsigned i=0;i<sizeof values/sizeof *values;i++) {
+        cfg[WINDOW/4]=values[i];
+        cfg[0x70/4]=i==3?0x18100000:0;
+        resume_pages=0;
+        assert(air_bcm4360_resume_card());
+        assert(control_writes==2 && cfg[0xb4/4]==0x103c10 && cfg_write(0xb4,0x103c10));
+        assert(resume_pages==PAGES && !dma_owner.passes && !grants);
+        assert(cfg[WINDOW/4]==COMMON+4096 && !cfg[0x70/4] && !(cfg[1]&MASTER));
+    }
+    puts("PASS Air7,2 S3 radio admission, 0x18003000 wake, stuck selector, ROM drift and DMA denial");
+}
+#ifdef SRVROS_AIR72_S3_HOME
+static void air72_home_suspend(void) {
+    assert(connected_sleep && !on_controller && bcm_state()==BCM_SUSPENDING && link_snapshots+1==epoch);
+    assert(!watching && !servicing && lease.stopped && lease.cleared && sleep_link.parked);
+    assert(proof_erased && !profiles.list.count && !eligible(NULL) && !(cfg[1]&MASTER));
+    assert(grants==2*epoch && rejoin.scrubs==2*epoch && pool_blank() && !dma_owner.root);
+    assert(sleep_link.requested==epoch && sleep_link.restored+1==epoch);
+    assert(!air_bcm4360_confirm_sleep_link(epoch) && !air_bcm4360_confirm_sleep_link(epoch+1));
+    resume_pages=0;
+    unsigned before=writes;
+    cfg[WINDOW/4]=0x18003000;
+    cfg[0xb4/4]=0x102c10;
+    memory[sizeof memory-1]=1;
+    assert(!air_bcm4360_resume_card() && writes==before);
+    memory[sizeof memory-1]=0;
+    lease.stopped=false;
+    assert(!air_bcm4360_resume_card() && writes==before);
+    lease.stopped=true;
+    assert(air_bcm4360_resume_card() && resume_pages==PAGES && grants==2*epoch);
+    assert(!air_bcm4360_resume_card() && control_writes==epoch && !(cfg[1]&MASTER));
+}
+#endif
 static bool bcm_desktop_start(void) {
     assert(!on_controller && bcm_state()==BCM_OPEN_HOME);
     if(PROOF("pairbarleaseowneropen"))return false;
     assert(lease_case() && !(cfg[1]&MASTER) && !watching && !servicing);
     assert(!user_roots && dma_owner.root==1 && maps==PAGES);
     user_roots=true;
+    if(home_resume && !connected_sleep) {
+        resume_radio_model();
+#ifdef SRVROS_AIR72_S3_HOME
+        air72_after_sleep=true;
+#endif
+    }
     client.directory=client_mode?"/test":NULL;
     assert(!vmm_diagnostic_sole_kernel_root(dma_owner.root));
     if(air_bcm4360_interactive())return true;
@@ -1276,6 +1435,18 @@ bool air_bcm4360_home_turn(void) {
             struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
                 .owner=v.owner,.generation=v.generation,.index=SRV_WIFI_NONE};
             assert(v.flags&SRV_WIFI_PROFILES);
+#ifdef TEST_PRO112_WIFI
+            if(home_sleep && radio_wait112) {
+                assert(!(v.flags&SRV_WIFI_CONNECTED) && (v.flags&SRV_WIFI_DISCONNECTED));
+                assert(!bus && !(cfg[1]&MASTER) && pool_blank() && proof_erased);
+                assert(lease.stopped && lease.cleared && resume112.owner==home.owner);
+                assert(v.generation==epoch+1 && resume112.generation==v.generation);
+                assert(pro112_wifi_waiting(true));
+                simulated_us+=90000000;
+                pro112_wifi_waiting(false);
+                return true;
+            }
+#endif
             if(!home.connect) {
                 assert(!(cfg[1]&MASTER) && !bus && pool_blank());
                 if(!profiles.rescans) {
@@ -1294,8 +1465,33 @@ bool air_bcm4360_home_turn(void) {
                        net.dhcp_configured && net.local_ip && (net.link_flags&SRV_NET_LINK_UP));
                 assert(lease.configured && lease.offer==1 && lease.ack==1);
                 assert(profile_written && (v.row[1].flags&SRV_WIFI_ROW_SAVED));
+#ifdef TEST_PRO112_WIFI
+                if(home_sleep) {
+                    assert(epoch<=3 && profiles.autojoin==epoch && !profiles.losses && !profiles.commits);
+                    if(epoch<3) {
+                        assert(!pro112_wifi_waiting(true));
+                        return true;
+                    }
+                    model_exit=true;
+                    return false;
+                }
+#endif
                 if(cold_join) {
-                    assert(epoch==1 && profiles.autojoin==1 && !profiles.commits && !profiles.rescans);
+                    if(connected_sleep && epoch<=sleep_cycles) {
+                        static unsigned turns;
+                        if(!air_bcm4360_sleep_request(false)) {
+                            assert(epoch==2 && ++turns<10000);
+                            sched_yield();
+                            return true;
+                        }
+                        if(++turns<3)return true;
+                        assert(air_bcm4360_sleep_request(true));
+                        assert(!air_bcm4360_sleep_request(false) && !air_bcm4360_sleep_request(true));
+                        return true;
+                    }
+                    assert(!air_bcm4360_sleep_request(true));
+                    assert(epoch==sleep_cycles+1 && profiles.autojoin==epoch &&
+                           !profiles.commits && profiles.rescans==sleep_cycles);
                     assert(!profiles.losses && !profiles.error && !home.rejections);
                     model_exit=true;
                     return false;
@@ -2063,7 +2259,11 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
     assert(cmd==98 && n==68);
     *(struct sta_revision *)data=(struct sta_revision){.vendor=0x14e4,.device=0x43a0,
         .chip=IS("wrong")?0x4331:0x4360,.bus=1,.core=42,.chiprev=3,.phy=11,.phyrev=1,
+#ifdef TEST_PRO112_WIFI
+        .radio=0x42069000,.board_vendor=0x106b,.board=IS("shadow")?0x112:0x134,.boardrev=0x2420};
+#else
         .radio=0x42069000,.board=0x117,.boardrev=0x2205};
+#endif
     return 0;
 }
 unsigned wlc_detach(void *core) {
@@ -2351,6 +2551,12 @@ static void self_free_timer(void *ctx) {
 void wlc_init(void *core) {
     assert(!(cfg[1]&MASTER));
     assert(watching);
+    if(pro_home()) {
+        unsigned mask=osl_pci_read_config(core,0x94,4);
+        assert(!(mask&0x200));
+        osl_pci_write_config(core,0x94,4,mask|0x200);
+        assert(!rejected && cfg[0x94/4]==mask);
+    }
     osl_pci_write_config(core,WINDOW,4,0x18001000);
     uint32_t *base=(void *)(bars+(REG-RAM));
     osl_writel(0,base+0x164/4);
@@ -3051,6 +3257,32 @@ int main(int argc,char **argv) {
     route_counts_test();
 #endif
     assert(argc==2);scenario=argv[1];
+#ifdef TEST_PRO112_WIFI
+    if(IS("display-budget")) {
+        /* Return from 854fd522c9e551c4. No window was published. */
+        struct air61_read_series_result s={.state=AIR61_READ_REFUSED,.started=1};
+        static struct air61_read_pass_result p={
+            .census={.status=1,.pages=61},
+            .window={.state=AIR61_WINDOW_REFUSED,.begin=168237,.end=243773,.fault="allocation-budget"}
+        };
+        assert(pro112_wifi_use_framebuffer(&s,&p));
+        p.window.fault="publication-budget";
+        p.window.frames[0]=4096;
+        assert(!pro112_wifi_use_framebuffer(&s,&p));
+        p.window.frees=1;
+        assert(pro112_wifi_use_framebuffer(&s,&p));
+        p.window.parent_attempts=1;
+        assert(!pro112_wifi_use_framebuffer(&s,&p));
+        p.window.parent_attempts=0;
+        s.state=AIR61_READ_POISONED;
+        assert(!pro112_wifi_use_framebuffer(&s,&p));
+        s.state=AIR61_READ_REFUSED;
+        p.window.fault="alias-census";
+        assert(!pro112_wifi_use_framebuffer(&s,&p));
+        puts("PASS Pro Wi-Fi framebuffer after display timeout");
+        return 0;
+    }
+#endif
 #ifdef SRVROS_AIR62_SAVED
     if(IS("totals")) {
         lease.frames_tx=4;lease.frames_rx=5;
@@ -3164,7 +3396,10 @@ int main(int argc,char **argv) {
         puts("PASS BCM4360 profilestore");
         return 0;
     }
-#ifdef TEST_AIR62_WIFI
+#ifdef TEST_PRO112_WIFI
+    bool air61_settings=!strncmp(scenario,"pro112-home",11);
+    if(air61_settings)scenario++;
+#elif defined(TEST_AIR62_WIFI)
     bool air61_settings=!strncmp(scenario,"air62-home",10);
 #else
     bool air61_settings=!strncmp(scenario,"air61-home",10);
@@ -3175,7 +3410,15 @@ int main(int argc,char **argv) {
     endurance=IS("homeendurance");
     empty_confirm=IS("homeempty");
     absent_confirm=IS("homeabsent");
-    cold_join=IS("homeautojoin");
+#ifdef TEST_PRO112_WIFI
+    home_sleep=IS("homesleep");
+#else
+    missing_checkpoint=IS("homesleepnolink");
+    sleep_cycles=IS("homesleeptwice")?2u:(IS("homesleep") || missing_checkpoint);
+    connected_sleep=sleep_cycles!=0;
+    home_resume=IS("homeresume") || connected_sleep;
+#endif
+    cold_join=IS("homeautojoin") || home_resume || home_sleep;
     if(cold_join) {
         /* A previous boot committed a peer. Keep only the simulated media. */
         struct saved_peer saved={.size=AIR_HOME_SSID_SIZE,.channel=AIR_HOME_CHANNEL};
@@ -3244,6 +3487,7 @@ int main(int argc,char **argv) {
     cfg[0]=0x43a014e4;cfg[1]=0x100006;cfg[2]=0x02800003;
     cfg[4]=REG|4;cfg[6]=RAM|4;cfg[11]=0x0117106b;
     cfg[0x34/4]=0x48;cfg[0x48/4]=0xac01;cfg[0xac/4]=0x10;
+    if(home_resume)cfg[0xb4/4]=0x103c10;
     cfg[WINDOW/4]=COMMON+4096;
     uint32_t *cc=(void *)(bars+(REG-RAM));
     cc[0]=0x15034360;cc[0xfc/4]=0x1810a000;
@@ -3272,12 +3516,40 @@ int main(int argc,char **argv) {
         return 0;
     }
 #endif
+#ifdef TEST_PRO112_WIFI
+    dev.bus=IS("bus")?3:2;
+    cfg[4]=dev.bar[0]=0xa0600004;
+    cfg[6]=dev.bar[2]=0xa0400004;
+    static const struct { unsigned offset; uint32_t expected; } pro112_endpoint[]={
+        {0,0x43a014e4},{4,0x08100402},{8,0x02800003},{12,0x40},
+        {0x10,0xa0600004},{0x14,0},{0x18,0xa0400004},{0x1c,0},
+        {0x2c,0x0134106b},{0x34,0x48},{0x3c,0x100},{0x48,0xfe035801},
+        {0x4c,0x4108},{0x58,0x806805},{0x68,0x44ac09},
+        {0x70,0x18101000},{0x74,0},{0x78,0},{0x80,0x18001000},{0x84,0},
+        {0xac,0x20010},{0xb4,0x00123c10},{0xbc,0x10110143}
+    };
+    for(unsigned i=0;i<sizeof pro112_endpoint/sizeof *pro112_endpoint;i++)
+        cfg[pro112_endpoint[i].offset/4]=pro112_endpoint[i].expected;
+    cfg[1]=0x08100006;
+    if(IS("board"))cfg[11]=0x0117106b;
+    if(IS("msi"))cfg[0x58/4]|=1u<<16;
+    air61_rx=true;
+    if(!air61_settings) {
+        if(IS("bar"))cfg[6]^=0x400000;
+        assert(!air_bcm4360_probe(IS("scope")?AIR_BCM_HOME:AIR_BCM_PROFILES));
+        assert(!maps && !grants && retired);
+        if(IS("shadow"))assert(calls==1 && detaches==1 && !(cfg[1]&MASTER));
+        else assert(!calls && !writes);
+        return 0;
+    }
+#else
     if(air61_test && !IS("air61wrong")) {
         cfg[4]=dev.bar[0]=0xb0600004;
         cfg[6]=dev.bar[2]=0xb0400004;
         if(IS("air61live"))cfg[6]^=0x400000;
         if(IS("air61sub"))cfg[11]++;
     }
+#endif
     if(inherited || sticky_status || late_status || fatal)
         cfg[0xb4/4]=(fatal?0x16u:0x13u)<<16;
     bool air61_hold=air61_rx && tx_case();
@@ -3445,12 +3717,16 @@ int main(int argc,char **argv) {
     return 0;
 #endif
     if(air61_rx) {
-        assert(status_writes==(unsigned)(inherited || sticky_status || late_status));
+        assert(status_writes==(unsigned)(inherited || sticky_status || late_status || pro_home()));
         if(fatal || sticky_status) {
             assert(!clean && retired && !grants && !calls && !maps && !(cfg[1]&MASTER));
             assert(!strcmp(phase,"pcie-baseline"));return 0;
         }
+#ifdef TEST_PRO112_WIFI
+        assert(clean && layout==&pro112 && status_writes==1 && air61_pcie.baseline==0x10);
+#else
         assert(clean && layout==&air61);
+#endif
         if(inherited || late_status)assert(air61_pcie.baseline==0x11);
         if(startup_status) {
             air_bcm4360_prepare(STA_PASSIVE);
@@ -3521,9 +3797,21 @@ int main(int argc,char **argv) {
             bool early=PROOF("pairbarleaseownerspawn") || PROOF("pairbarleaseownerid") ||
                 PROOF("pairbarleaseowneropen");
             if(personal_case)air_bcm4360_personal(true);
+#ifdef SRVROS_AIR72_S3_HOME
+            if(connected_sleep) {
+                assert(!air_bcm4360_arm_sleep(NULL,1));
+                assert(!air_bcm4360_arm_sleep(air72_radio_park,0));
+                assert(air_bcm4360_arm_sleep(air72_radio_park,missing_checkpoint?2:sleep_cycles));
+                assert(!air_bcm4360_sleep_request(false) && !air_bcm4360_sleep_request(true));
+                assert(!air_bcm4360_arm_sleep(air72_radio_park,missing_checkpoint?2:sleep_cycles));
+            }
+#endif
             if(manual_case)bcm_controller_run(NULL,NULL,NULL,true);
             else bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
             if(launched)assert(!pthread_join(controller_thread,NULL));
+#ifdef SRVROS_AIR72_S3_HOME
+            assert(link_snapshots==(connected_sleep?sleep_cycles:(unsigned)home_resume));
+#endif
             if(retry_focus)assert(startup_filters==2);
 #ifdef SRVROS_AIR62_SAVED
             if(cold_join)assert(air62_session.auto_attempts==1 && air62_session.auto_connected==1 && air62_session.saved && !air62_session.saves && air62_session.leases==1);
@@ -3535,9 +3823,23 @@ int main(int argc,char **argv) {
                 puts("PASS BCM4360 air61-focus-absent");
                 return 0;
             }
+            if(home_sleep) {
+                assert(home.closed && home.exited && home.removed && home.exit_connected);
+                assert(rejoin.complete && passed && retired && epoch==3 && !provider_live);
+                assert(pool_blank() && !maps && !(cfg[1]&MASTER) && proof_erased);
+                puts("PASS Pro11,2 two lid disconnects, idle radio, three saved joins and clean exit");
+                return 0;
+            }
             if(endurance || cold_join) {
                 assert(home.closed && home.exited && home.removed && home.exit_connected);
-                assert(rejoin.complete && passed && retired && epoch==1 && !provider_live);
+                assert(rejoin.complete && passed && retired && epoch==sleep_cycles+1 && !provider_live);
+                if(connected_sleep) {
+                    assert(sleep_link.restored==sleep_cycles && !sleep_link.parked &&
+                           grants==2*epoch && rejoin.scrubs==grants);
+                    assert(sleep_link.confirmed==sleep_cycles && !air_bcm4360_sleep_request(true));
+                    printf("PASS Air7,2 saved link, full retirement, S3 handoffs=%u fresh leases=%u missing checkpoint=%u\n",
+                           sleep_cycles,sleep_cycles+1,missing_checkpoint);
+                }
                 assert(pool_blank() && !maps && !(cfg[1]&MASTER) && proof_erased);
                 puts(cold_join?"PASS BCM4360 saved profile startup without input":"PASS BCM4360 homeendurance 2h simulated, seven HTTP flows, four renewals, one GTK rotation");
                 return 0;
@@ -3555,6 +3857,9 @@ int main(int argc,char **argv) {
                 return 0;
             }
             if(manual_case) {
+#ifdef TEST_PRO112_WIFI
+                assert(!session_only && !profile_written && home.connected && lease.configured && pro112_wifi_idle());
+#endif
 #ifdef TEST_AIR62_WIFI
                 struct air62_wifi_status wifi=air62_wifi_status();
 #ifdef SRVROS_AIR62_SAVED

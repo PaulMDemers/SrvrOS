@@ -719,12 +719,60 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "desktop-profiles", "desktop-profiles-guide", "check", "power"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "desktop-sleep", "desktop-lid", "desktop-profiles", "desktop-profiles-guide", "check", "power"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
                 run.assert_called_once()
                 self.assertEqual(run.call_args.kwargs["air_bcm4360"], mode)
+        with patch("sys.argv", stage + ["--air72-s3-preflight"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-preflight")
+        with patch("sys.argv", stage + ["--air72-s3-lid"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-lid")
+        with patch("sys.argv", stage + ["--air72-s3-route"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-route")
+        with patch("sys.argv", stage + ["--air72-s3-wake"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-wake")
+        with patch("sys.argv", stage + ["--air72-s3-entry"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-entry")
+        with patch("sys.argv", stage + ["--air72-s3-return"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-return")
+        with patch("sys.argv", stage + ["--air72-s3-controller"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-controller")
+        with patch("sys.argv", stage + ["--air72-s3-peers"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-peers")
+        with patch("sys.argv", stage + ["--air72-s3-reset"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-reset")
+        with patch("sys.argv", stage + ["--air72-s3-connect"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-connect")
+        with patch("sys.argv", stage + ["--air72-s3-state"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-state")
+        with patch("sys.argv", stage + ["--air72-s3-xhci"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-xhci")
+        with patch("sys.argv", stage + ["--air72-s3-arm"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-arm")
+        with patch("sys.argv", stage + ["--air72-s3-events"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-events")
+        with patch("sys.argv", stage + ["--air72-s3-rehearse"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-rehearse")
+        with patch("sys.argv", stage + ["--air72-s3-rehearse", "--air72-s3-preflight"]), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            boot.main()
         for args in (stage[:2], stage + ["--air-bcm4360-wpa-proof"], stage + ["--diagnostic"]):
             with patch("sys.argv", args + ["--air-bcm4360-home"]), patch.object(boot, "stage") as run, \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
@@ -1287,8 +1335,13 @@ class InstallTests(unittest.TestCase):
             path.write_text(name)
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
+        def git_output(command, *, cwd, text=False):
+            self.assertEqual(cwd, self.root)
+            return {("git", "rev-parse", "HEAD"): "a"*40,
+                    ("git", "status", "--porcelain"): b""}[tuple(command)]
+
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*18):
+                boot.subprocess, "check_output", side_effect=git_output):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -1308,6 +1361,18 @@ class InstallTests(unittest.TestCase):
             (self.root / "build/air72-bcm4360/home.enabled").touch()
             ordinary = self.stage / boot.stage(desktop_volume="37d8c5d0")
             guided = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-guide")
+            data = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-ssd-rw")
+            self.assertEqual(boot.verify(data)["config_version"], boot.verify(ordinary)["config_version"])
+            with tarfile.open(data/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Home-ssd-rw").read(), b"Ubuntu ext4 rw\n")
+            with tarfile.open(ordinary/"initramfs.tar") as image:
+                self.assertNotIn("Home-ssd-rw", image.getnames())
+                self.assertNotIn("Home-ssd-files", image.getnames())
+            files = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-ssd-files")
+            self.assertEqual(boot.verify(files)["config_version"], boot.verify(ordinary)["config_version"])
+            with tarfile.open(files/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Home-ssd-rw").read(), b"Ubuntu ext4 rw\n")
+                self.assertRegex(image.extractfile("Home-ssd-files").read(), rb"^[0-9a-f]{16}$")
             usb = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-usb-guide")
             self.assertEqual(boot.verify(usb)["config_version"],boot.verify(ordinary)["config_version"])
             self.assertEqual((usb/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())
@@ -1320,8 +1385,108 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(image.extractfile("Home-check.txt").read(), boot.AIR72_HOME_GUIDE)
             with self.assertRaisesRegex(ValueError, "already present"):
                 boot.add_air72_home_guide(guided/"initramfs.tar")
+            sleep = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-sleep")
+            self.assertEqual(boot.verify(sleep)["config_version"], boot.verify(ordinary)["config_version"])
+            self.assertEqual((sleep/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())
+            with tarfile.open(sleep/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Sleep-check.txt").read(), boot.AIR72_SLEEP_GUIDE)
+                self.assertNotIn("Home-check.txt",image.getnames())
+            with self.assertRaises(ValueError):
+                boot.add_air72_home_guide(sleep/"initramfs.tar")
+            lid = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-lid")
+            self.assertNotEqual(lid, sleep)
+            self.assertEqual(boot.verify(lid)["config_version"], boot.verify(ordinary)["config_version"])
+            self.assertEqual((lid/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())
+            self.assertIsNone(boot.air72_preflight_mode(lid/"initramfs.tar"))
+            with tarfile.open(lid/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Sleep-check.txt").read(), boot.AIR72_LID_GUIDE)
+                self.assertEqual(image.getmember("Sleep-check.txt").mode, 0o444)
+                self.assertNotIn("Home-check.txt", image.getnames())
+                self.assertNotIn("Home-ssd-rw", image.getnames())
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(lid/"initramfs.tar", "s3-entry")
+            survey = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-preflight")
+            self.assertEqual(boot.verify(survey)["config_version"], boot.verify(ordinary)["config_version"])
+            rehearsal = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-rehearse")
+            events = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-events")
+            arm = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-arm")
+            usb = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-xhci")
+            self.assertEqual(boot.air72_preflight_mode(usb/"initramfs.tar"), "s3-xhci")
+            state = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-state")
+            self.assertEqual(boot.air72_preflight_mode(state/"initramfs.tar"), "s3-state")
+            connect = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-connect")
+            self.assertEqual(boot.air72_preflight_mode(connect/"initramfs.tar"), "s3-connect")
+            reset = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-reset")
+            self.assertEqual(boot.air72_preflight_mode(reset/"initramfs.tar"), "s3-reset")
+            lid = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-lid")
+            self.assertEqual(boot.air72_preflight_mode(lid/"initramfs.tar"), "s3-lid")
+            route = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-route")
+            self.assertEqual(boot.air72_preflight_mode(route/"initramfs.tar"), "s3-route")
+            wake = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-wake")
+            self.assertEqual(boot.air72_preflight_mode(wake/"initramfs.tar"), "s3-wake")
+            peers = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-peers")
+            self.assertEqual(boot.air72_preflight_mode(peers/"initramfs.tar"), "s3-peers")
+            controller = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-controller")
+            self.assertEqual(boot.air72_preflight_mode(controller/"initramfs.tar"), "s3-controller")
+            dispatch = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-return")
+            self.assertEqual(boot.air72_preflight_mode(dispatch/"initramfs.tar"), "s3-return")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(dispatch/"initramfs.tar", "s3-controller")
+            entry = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-entry")
+            self.assertEqual(boot.air72_preflight_mode(entry/"initramfs.tar"), "s3-entry")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(entry/"initramfs.tar", "s3-return")
+            self.assertEqual(len({entry, dispatch, controller, peers, wake, route, lid, reset, connect, state, usb, arm, events, rehearsal, survey, ordinary}), 16)
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(controller/"initramfs.tar", "s3-peers")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(peers/"initramfs.tar", "s3-wake")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(wake/"initramfs.tar", "s3-route")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(route/"initramfs.tar", "s3-lid")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(lid/"initramfs.tar", "s3-reset")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(reset/"initramfs.tar", "s3-connect")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(connect/"initramfs.tar", "s3-state")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(state/"initramfs.tar", "s3-connect")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(state/"initramfs.tar", "s3-xhci")
+            self.assertEqual(boot.verify(arm)["config_version"], boot.verify(ordinary)["config_version"])
+            self.assertEqual(boot.air72_preflight_mode(arm/"initramfs.tar"), "s3-arm")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(arm/"initramfs.tar", "s3-events")
+            self.assertEqual(boot.verify(events)["config_version"], boot.verify(ordinary)["config_version"])
+            self.assertEqual(boot.air72_preflight_mode(events/"initramfs.tar"), "s3-events")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(events/"initramfs.tar", "s3-rehearse")
+            with self.assertRaises(ValueError):
+                boot.add_air72_home_guide(events/"initramfs.tar")
+            self.assertEqual(boot.verify(rehearsal)["config_version"], boot.verify(ordinary)["config_version"])
+            self.assertEqual(boot.air72_preflight_mode(rehearsal/"initramfs.tar"), "s3-rehearse")
+            self.assertEqual(boot.air72_preflight_mode(survey/"initramfs.tar"), "s3-preflight")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(rehearsal/"initramfs.tar")
+            with self.assertRaises(ValueError):
+                boot.add_air72_home_guide(rehearsal/"initramfs.tar", sleep=True)
+            self.assertTrue(boot.has_air72_preflight(survey/"initramfs.tar"))
+            self.assertFalse(boot.has_air72_preflight(ordinary/"initramfs.tar"))
+            with self.assertRaises(ValueError):
+                boot.add_air72_home_guide(survey/"initramfs.tar")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(guided/"initramfs.tar")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(files/"initramfs.tar", "s3-entry")
+            with self.assertRaises(ValueError):
+                boot.add_home_guide(survey/"initramfs.tar", b"Ubuntu ext4 rw\n", "Home-ssd-rw")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(survey/"initramfs.tar")
             with tarfile.open(ordinary/"initramfs.tar") as image:
                 self.assertNotIn("Home-check.txt", image.getnames())
+                self.assertNotIn("Sleep-check.txt", image.getnames())
             auto = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="check")
             discharge = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="discharge")
             power = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="power")
@@ -1506,6 +1671,39 @@ class InstallTests(unittest.TestCase):
                              release == ordinary)
             self.assertEqual((folder/"srvros.elf").read_text(),
                              "pro112-battery-desktop/srvros.elf" if release == ordinary else "kernel/srvros.elf")
+
+    def test_pro112_saved_wifi_default(self):
+        for name in ("limine-binary/BOOTX64.EFI", "initramfs.tar", "kernel/srvros.elf",
+                     "pro112-wifi/srvros.elf", "pro112-battery-desktop/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        volume = "37d8c5d0"
+        self.pro112_wifi.return_value = True
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*6):
+            foreign = boot.stage(desktop_volume=volume)
+            self.pro112_host.return_value = True
+            ordinary = boot.stage(desktop_volume=volume)
+            basic = boot.stage(desktop_volume=volume, desktop_basic=True)
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_UNIFIED": "1"}):
+                unified = boot.stage(desktop_volume=volume, desktop_retina=True)
+                with patch.dict(boot.os.environ, {"SRVROS_PRO112_WIFI": "1"}):
+                    explicit = boot.stage(desktop_volume=volume, desktop_retina=True)
+                with patch.dict(boot.os.environ, {"SRVROS_PRO112_BATTERY_DESKTOP": "1"}):
+                    offline = boot.stage(desktop_volume=volume, desktop_retina=True)
+            # A clean tree must request the Wi-Fi build, even with an old offline ELF.
+            (self.root / "build/pro112-wifi/srvros.elf").unlink()
+            with self.assertRaises(FileNotFoundError):
+                boot.stage(desktop_volume=volume)
+        self.assertEqual(ordinary, unified)
+        self.assertEqual(ordinary, explicit)
+        private = self.stage / ordinary / "srvros.elf"
+        self.assertEqual(private.read_text(), "pro112-wifi/srvros.elf")
+        self.assertEqual(private.stat().st_mode & 0o077, 0)
+        for other in (basic, foreign):
+            self.assertEqual((self.stage / other / "srvros.elf").read_text(), "kernel/srvros.elf")
+        self.assertEqual((self.stage / offline / "srvros.elf").read_text(), "pro112-battery-desktop/srvros.elf")
 
     def test_ordinary_air61_home(self):
         for name in ("limine-binary/BOOTX64.EFI", "air61-services/srvros.elf",
@@ -3202,6 +3400,7 @@ class InstallTests(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         self.pro112_host = self.stack.enter_context(patch.object(boot, "pro112_desktop_host", return_value=False))
+        self.pro112_wifi = self.stack.enter_context(patch.object(boot, "pro112_wifi_enabled", return_value=False))
         self.air61_host = self.stack.enter_context(patch.object(boot, "air61_desktop_host", return_value=False))
         self.air_host = self.stack.enter_context(patch.object(boot, "air_desktop_host", return_value=False))
         for name, value in {"STAGE": self.stage, "ESP": self.esp, "BASE": self.base,

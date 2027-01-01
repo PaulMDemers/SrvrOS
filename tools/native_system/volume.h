@@ -1,9 +1,18 @@
 /* Build an ASCII-named exFAT volume in the initramfs member itself.
  * The root, bitmap and upcase table occupy one FAT cluster each.
  * All other streams are contiguous, with no FAT chain. */
+/* Leave room for the loader, kernel and tar overhead on the 208 MiB
+ * medium. The source tree now needs more than 80 MiB even with TinyCC.
+ * GCC's smaller stripped programs leave more room for source growth. */
+#ifdef SRVROS_SYSTEM_GCC
+#define VOLUME (96u * 1024 * 1024)
+#elif defined(SRVROS_SELFHOST)
+#define VOLUME (108u * 1024 * 1024)
+#else
 #define VOLUME (112u * 1024 * 1024)
+#endif
 #define BUILD_VOLUME (512u * 1024 * 1024)
-#define PREFIX_MAX (80u * 1024 * 1024)
+#define PREFIX_MAX (192u * 1024 * 1024 - VOLUME)
 static unsigned heap_sector;
 static unsigned cluster_bytes, clusters, limit;
 static unsigned char *vol;

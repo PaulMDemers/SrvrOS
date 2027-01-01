@@ -7,13 +7,14 @@ static uint32_t registers[256];
 static struct { uint8_t reg;uint32_t value; } writes[256];
 static unsigned written;
 static bool ignore_unmask;
+static uint8_t drop;
 static struct acpi_ioapic_info info={.present=true,.address=0xfec00000};
 static struct acpi_interrupt_source_override override;
 uint32_t ioapic_test_read(uint8_t reg) { return registers[reg]; }
 void ioapic_test_write(uint8_t reg,uint32_t value) {
     assert(written<256);writes[written].reg=reg;writes[written++].value=value;
     if(ignore_unmask && reg>=IOAPIC_REDTBL_BASE && !(reg&1))value|=IOAPIC_REDIR_MASKED;
-    registers[reg]=value;
+    if (reg!=drop) registers[reg]=value;
 }
 const struct acpi_ioapic_info *acpi_ioapic(void) {return &info;}
 const struct acpi_interrupt_source_override *acpi_irq_override(uint8_t irq) {return override.present && override.source==irq?&override:NULL;}
@@ -47,6 +48,24 @@ int main(void) {
     assert(ioapic_restore_masked_gsi(9,IOAPIC_REDIR_MASKED,0));
     assert(registers[0x22]==IOAPIC_REDIR_MASKED && registers[0x23]==0);
     assert(!ioapic_mask_gsi(9,false));
+    /* Air7,2 wake left the source masked with a non-legacy high word. */
+    for (unsigned fault=0;fault<6;fault++) {
+        written=0;
+        registers[0x22]=0x10fc1;
+        registers[0x23]=0x96dd0000;
+        if(fault==1)registers[0x22]&=~IOAPIC_REDIR_MASKED;
+        if(fault==2)registers[0x22]|=1u<<12;
+        if(fault==3)registers[0x22]|=1u<<14;
+        drop=fault==4 ? 0x22 : fault==5 ? 0x23 : 0;
+        assert(ioapic_restore_masked_gsi(9,IOAPIC_REDIR_MASKED,0)==!fault);
+        if (fault>=1 && fault<=3) {assert(!written);continue;}
+        assert(written==(!fault ? 2u : 3u) && writes[0].reg==0x23 && !writes[0].value);
+        for(unsigned i=1;i<written;i++)
+            assert(writes[i].reg==0x22 && writes[i].value==IOAPIC_REDIR_MASKED);
+        assert(registers[0x22]&IOAPIC_REDIR_MASKED);
+        if (!fault) assert(registers[0x22]==IOAPIC_REDIR_MASKED && !registers[0x23]);
+    }
+    drop=0;
     info.gsi_base=32;written=0;assert(ioapic_init());assert(!ioapic_prepare_gsi(9,41,true,true));assert(ioapic_prepare_gsi(41,41,true,true));
     registers[IOAPIC_VER]=255<<16;assert(!ioapic_init());assert(!ioapic_mask_gsi(41,false));
     puts("ioapic: PASS masked prepare/order, explicit polarity/trigger, live/pending-route refusal, register bounds, readback failure and legacy routing");

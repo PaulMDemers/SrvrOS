@@ -46,7 +46,20 @@ struct smc_power_trace {
 };
 bool smc_air62_battery_init(void);
 bool smc_air72_battery_init(void);
-bool smc_air72_home_init(void);
+bool smc_air72_home_init(bool lid);
+/* Storage-only S3 trial. One synchronous owner for the write-only keyboard light. */
+bool smc_air72_signal_start(void);
+bool smc_air72_signal_release(void);
+/* Repeat one pair of counts (1..4), 21 with a detail pair (1..6, 1..4),
+ * or a retained PCI access refusal. The latter starts with 5 for a match
+ * to the first pre-fence image or 6 for a difference, then three counts
+ * in 1..5 identifying the root and newly enabled command bits. */
+bool smc_air72_signal_finish(unsigned code);
+struct air72_lid_status {
+    uint64_t samples, sampled_us;
+    bool valid, closed, stable, light_busy;
+};
+bool smc_air72_lid_status(struct air72_lid_status *out);
 bool smc_air62_sensors_init(void);
 bool smc_air62_light_init(void);
 bool smc_air62_range_init(bool attended);
@@ -57,6 +70,12 @@ bool smc_pro121_power_init(bool read_light, bool keyboard);
 /* Read-only MSLD probe. The shared Pro8,1 worker must yield before a read. */
 bool smc_lid_probe_start(void);
 bool smc_lid_probe_read(uint8_t *closed);
+/* CPU0, IRQs masked. Request or consume one Pro11,2 worker sample.
+ * Lid returns 0 open, 1 closed, -2 busy, -1 unavailable. */
+int smc_pro112_lid(void);
+/* Synchronous reads only while the scheduler and SMC worker are parked. */
+int smc_pro112_lid_parked(void);
+bool smc_pro112_keyboard_sleep(bool dark);
 struct battery_service_status;
 void smc_battery_status(struct battery_service_status *);
 bool smc_quiesce(void); /* Stop admitting reads and drain any in-flight transaction. */

@@ -45,7 +45,7 @@ static int read_regular(const char *path,char *out,size_t cap) {
     }
     char extra;
     if(ok && (read(fd,&extra,1)!=0 || fstat(fd,&after) ||
-        before.st_ino!=after.st_ino || before.st_size!=after.st_size ||
+        before.st_dev!=after.st_dev || before.st_ino!=after.st_ino || before.st_size!=after.st_size ||
         before.st_mtime!=after.st_mtime))ok=0;
     if(close(fd))ok=0;
     if(!ok)return -1;

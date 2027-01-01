@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #define SRVROS_SYSCALL_IO_HOST_TEST
 #include "../kernel/src/arch/x86_64/syscall.c"
 static bool console_fd,busy,user_safe,startup_killed,kill_on_wait,invalidate_on_wait;
@@ -397,8 +398,11 @@ bool process_directory_try_read_info(uint64_t fd,void *out,uint64_t cap,int64_t 
     *(struct srv_dirent_info *)out=(struct srv_dirent_info){.size=77};*result=1;return true;
 }
 int64_t process_directory(uint64_t op,uint64_t fd,void *out,uint64_t cap) {
-    assert(op==SRV_DIRECTORY_READ_INFO && fd==3 && cap==sizeof(struct srv_dirent_info) && !user_safe && !busy);
-    *(struct srv_dirent_info *)out=(struct srv_dirent_info){.size=88};directory_reads++;return 1;
+    struct srv_dirent_info *entries=out;
+    assert(op==SRV_DIRECTORY_READ_INFO && fd==3 && cap==2*sizeof(*entries) && !user_safe && !busy);
+    entries[0]=(struct srv_dirent_info){.size=88,.device=5};
+    entries[1]=(struct srv_dirent_info){.size=99,.device=6};
+    directory_reads++;return 2;
 }
 static void directory_admission_regression(void) {
     struct srv_dirent_info out={0};int64_t result=99;
@@ -410,6 +414,15 @@ static void directory_admission_regression(void) {
     unsigned attempts=directory_attempts;
     assert(syscall_directory_try_read_info(3,&out,sizeof(out)-1,&result) && result==SRV_ERR_INVAL && directory_attempts==attempts);
     busy=false;user_safe=false;
+    enum { stride=offsetof(struct srv_dirent_info,device) };
+    unsigned char legacy[2*stride+1]={0};
+    legacy[2*stride]=0x5a;
+    assert(syscall_directory(SRV_DIRECTORY_READ_INFO_LEGACY,3,legacy,2*stride)==2);
+    memcpy(&out,legacy,stride);assert(out.size==88);
+    memcpy(&out,legacy+stride,stride);assert(out.size==99 && legacy[2*stride]==0x5a);
+    struct srv_dirent_info current[2];
+    assert(syscall_directory(SRV_DIRECTORY_READ_INFO,3,current,sizeof(current))==2);
+    assert(current[0].device==5 && current[1].device==6);
 }
 
 static void scoped_desktop_admission(void) {
@@ -428,6 +441,10 @@ static void scoped_desktop_admission(void) {
     frame.rax=SYS_POWEROFF;frame.rdi=SRV_POWEROFF_QUERY;
     assert(isolated_syscall_allowed(&frame));
     frame.rdi=SRV_POWEROFF_REQUEST;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_SLEEP_QUERY;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_SLEEP_REQUEST;
     assert(!isolated_syscall_allowed(&frame));
     frame.rax=SYS_SESSION_SCOPE;frame.rdi=SRV_SCOPE_DESKTOP_PARK;
     assert(isolated_syscall_allowed(&frame));

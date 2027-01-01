@@ -114,6 +114,12 @@ static bool backend_scope_live(void) {
 bool display_present_available(void) {
     return backend && !poisoned && backend_scope_live() && backend->available();
 }
+bool display_present_viewports(struct srv_display_layout *out) {
+    if (!out || !display_present_info_available() || !display_present_available() ||
+        !backend->viewports) return false;
+    if (display_present_active()) backend->viewports(out);
+    return true;
+}
 bool display_present_pro112_desktop(void) {
     return display_present_available() && backend->pro112_desktop && owned_backend_held();
 }
@@ -173,7 +179,8 @@ static void install_staging(const struct limine_framebuffer *next,
     if (!inherited_exclusion.epoch) console_set_graphics_framebuffer(staging);
 }
 enum present_operation {
-    PRESENT_BEGIN, PRESENT_FRAME, PRESENT_END, PRESENT_DIM, PRESENT_RESTORE, PRESENT_BRIGHTNESS
+    PRESENT_BEGIN, PRESENT_FRAME, PRESENT_END, PRESENT_IDLE, PRESENT_DIM, PRESENT_RESTORE, PRESENT_BRIGHTNESS,
+    PRESENT_BLANK, PRESENT_UNBLANK
 };
 
 static bool operation_inner(uint64_t pid, enum present_operation op, bool terminal, int *level) {
@@ -224,6 +231,12 @@ static bool operation_inner(uint64_t pid, enum present_operation op, bool termin
             *level = backend->brightness((unsigned)*level);
             ok = *level >= 5 && *level <= 100;
         }
+    } else if (op == PRESENT_BLANK || op == PRESENT_UNBLANK) {
+        ok = backend->blank && backend->active() && backend_scope_live() &&
+             backend->blank(op == PRESENT_BLANK);
+    } else if (op == PRESENT_IDLE) {
+        ok = backend->idle_begin && backend->idle_dim && backend->active() &&
+             backend_scope_live() && backend->idle_begin();
     } else if (op == PRESENT_DIM || op == PRESENT_RESTORE) {
         ok = backend->idle_dim && backend->active() && backend_scope_live() &&
              backend->idle_dim(op == PRESENT_DIM);
@@ -312,6 +325,10 @@ bool display_mode_set(uint64_t pid,uint64_t index) {
 bool display_present_handoff_idle(void) {return !inherited_exclusion.epoch && !owner && !busy && !poisoned;}
 bool display_present_begin(uint64_t pid) { return operation(pid, PRESENT_BEGIN, NULL); }
 bool display_present_frame(uint64_t pid) { return operation(pid, PRESENT_FRAME, NULL); }
+bool display_present_blank(uint64_t pid, bool blank) {
+    return operation(pid, blank ? PRESENT_BLANK : PRESENT_UNBLANK, NULL);
+}
+bool display_present_idle_begin(uint64_t pid) { return operation(pid, PRESENT_IDLE, NULL); }
 bool display_present_idle_dim(uint64_t pid, bool dim) { return operation(pid, dim ? PRESENT_DIM : PRESENT_RESTORE, NULL); }
 int display_present_brightness(uint64_t pid, unsigned percent) {
     if (percent && (percent < 5 || percent > 100)) return -1;

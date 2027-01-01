@@ -23,8 +23,9 @@ def main():
 
     def check(expected):
         before = image.read_bytes()
-        run("clean-check", expected)
-        assert image.read_bytes() == before
+        for mode in ("clean-check", "metadata-check"):
+            run(mode, expected)
+            assert image.read_bytes() == before
 
     image.write_bytes(empty_image(4 * 1024 * 1024).data)
     check("accept")

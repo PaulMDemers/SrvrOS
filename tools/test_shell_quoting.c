@@ -149,7 +149,10 @@ static void expansions(void) {
 }
 
 long srv_stat(const char *path,struct srv_stat *info) {
-    if(!strcmp(path,"/first/report")) *info=(struct srv_stat){.mode=0644};
+    if(!strcmp(path,"/work/doc")) *info=(struct srv_stat){.device=3,.inode=42};
+    else if(!strcmp(path,"/home/doc") || !strcmp(path,"/fat/home/doc"))
+        *info=(struct srv_stat){.device=2,.inode=42};
+    else if(!strcmp(path,"/first/report")) *info=(struct srv_stat){.mode=0644};
     else if(!strcmp(path,"/dir/report")) *info=(struct srv_stat){.type=1,.mode=0755};
     else if(!strcmp(path,"/project/node_modules/.bin/report")) *info=(struct srv_stat){.mode=0755};
     else return -1;
@@ -290,6 +293,10 @@ int main(void) {
     check(path_count == 3 && !strcmp(path_entries[0], "/fat/bin") &&
           !strcmp(path_entries[2], "/fat") && !strcmp(getenv("PATH"), "/fat/bin:/:/fat"),
           "missing PATH supplies the shell default");
+    char *identity[]={"/home/doc","-ef","/fat/home/doc"};
+    check(!test_eval_simple(3,identity), "same mounted file through aliases");
+    identity[2]="/work/doc";
+    check(test_eval_simple(3,identity)==1, "same inode on different devices");
     inherited_search_path();
     argument_limit();
     words(); scans(); expansions(); command_words();

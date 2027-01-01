@@ -68,6 +68,58 @@ int desktop_window_drag(int width,int height,struct desk_rect original,
     *result=original;return 1;
 }
 
+void desktop_project(struct desktop_layout *layout,const struct srv_display_layout *physical,
+                     unsigned pw,unsigned ph,int width,int height) {
+    *layout=(struct desktop_layout){0};
+    if(!pw || !ph || width<=0 || height<=0 || width>16384 || height>16384)return;
+    for(unsigned i=0;i<SRV_DISPLAY_SLOTS;i++) {
+        const struct srv_display_rect *r=&physical->outputs[i];
+        if(!r->width || !r->height || r->x>=pw || r->y>=ph ||
+           r->width>pw-r->x || r->height>ph-r->y)continue;
+        int x=(uint64_t)r->x*width/pw,y=(uint64_t)r->y*height/ph;
+        int right=(uint64_t)(r->x+r->width)*width/pw,bottom=(uint64_t)(r->y+r->height)*height/ph;
+        if(right>x && bottom>y)layout->views[i]=(struct desk_rect){x,y,right-x,bottom-y};
+    }
+}
+
+unsigned desktop_nearest(const struct desktop_layout *layout,int x,int y) {
+    unsigned selected=0;
+    uint64_t best=UINT64_MAX;
+    for(unsigned i=0;i<SRV_DISPLAY_SLOTS;i++) {
+        struct desk_rect r=layout->views[i];
+        if(!r.w)continue;
+        int64_t dx=x-resize_clamp(x,r.x,r.x+r.w-1),dy=y-resize_clamp(y,r.y,r.y+r.h-1);
+        uint64_t distance=(uint64_t)(dx*dx)+(uint64_t)(dy*dy);
+        if(distance<best) {selected=i;best=distance;}
+        if(!distance)break;
+    }
+    return selected;
+}
+
+void desktop_project_point(const struct desktop_layout *layout,int *x,int *y) {
+    struct desk_rect r=layout->views[desktop_nearest(layout,*x,*y)];
+    if(!r.w)return;
+    *x=resize_clamp(*x,r.x,r.x+r.w-1);
+    *y=resize_clamp(*y,r.y,r.y+r.h-1);
+}
+
+struct desk_rect desktop_viewport(int width,int height,int pair,int64_t anchor) {
+    if(width<1 || height<1 || width>16384 || height>16384)return (struct desk_rect){0};
+    if(!pair)return (struct desk_rect){0,0,width,height};
+    int seam=(width+1)/2;
+    return anchor<seam?(struct desk_rect){0,0,seam,height}:
+                       (struct desk_rect){seam,0,width-seam,height};
+}
+
+int desktop_place_in(struct desk_rect viewport,struct desk_rect original,
+    unsigned placement,struct desk_rect *result) {
+    if(viewport.x<0 || viewport.y<0 || viewport.x>16384 || viewport.y>16384 ||
+       viewport.w>16384-viewport.x || viewport.h>16384-viewport.y ||
+       !desktop_window_placement(viewport.w,viewport.h,original,placement,result))return 0;
+    result->x+=viewport.x;result->y+=viewport.y;
+    return 1;
+}
+
 int desktop_window_placement(int screen_width,int screen_height,struct desk_rect original,
     unsigned placement,struct desk_rect *result) {
     if(!result || screen_width<1 || screen_height<1 || screen_width>16384 || screen_height>16384 ||
@@ -289,7 +341,7 @@ static void window_control(struct desk_canvas *c,struct desk_rect frame,unsigned
         desk_fill(c,(struct desk_rect){x+11-n,y+1+n,2,2},ink);
     }
 }
-static void draw_window(struct desk_canvas *c,const struct desktop_window *w,int focused,int standard,const struct desk_theme *t,int skip_body,int skip_content,int optimize) {
+static void draw_decorations(struct desk_canvas *c,const struct desktop_window *w,int focused,int standard,const struct desk_theme *t,int skip_body,int skip_content,int optimize) {
     if (!w->visible || w->minimized) return;
     struct desk_rect r=w->frame;
     /* Shadow stays inside the established right+5 / bottom+7 damage bounds.
@@ -338,6 +390,15 @@ static void draw_window(struct desk_canvas *c,const struct desktop_window *w,int
     for(unsigned control=DESKTOP_CLOSE;control<=(standard?DESKTOP_MINIMIZE:DESKTOP_CLOSE);control++)
         window_control(c,r,control,w->maximized,focused,t);
     desk_fill(c,(struct desk_rect){r.x+1,r.y+43,r.w-2,1},t->chrome_border);
+}
+
+static void draw_window(struct desk_canvas *c,const struct desktop_window *w,int focused,int standard,const struct desk_theme *t,int skip_body,int skip_content,int optimize) {
+    if(!w->visible || w->minimized)return;
+    struct desk_rect r=w->frame;
+    if(w->maximized&DESK_WINDOW_FULLSCREEN) {
+        if(!skip_body && (!w->pixels || w->width<r.w-2 || w->height<r.h-45))
+            desk_fill(c,desktop_body(r),0);
+    } else draw_decorations(c,w,focused,standard,t,skip_body,skip_content,optimize);
     if (w->pixels && !skip_body && !skip_content) {
         struct desk_rect content={r.x+1,r.y+44,w->width,w->height};
         struct desk_rect visible=desk_intersect(c->clip,
@@ -547,7 +608,7 @@ static void draw_stack(struct desk_canvas *c,const struct desktop_scene *s,
             const struct desktop_window *w=desktop_window_at(s,order[n]);
             if(!w->visible || w->minimized)continue;
             struct desk_rect r=w->frame;
-            if(r.w<128 || r.h<45)break;
+            if((w->maximized&DESK_WINDOW_FULLSCREEN) || r.w<128 || r.h<45)break;
             struct desk_rect body=desk_intersect(clip,(struct desk_rect){r.x,r.y+44,r.w,r.h-44});
             if((int64_t)body.w*body.h*2<(int64_t)clip.w*clip.h)break;
             int right=body.x+body.w,bottom=body.y+body.h;
@@ -569,6 +630,29 @@ static void draw_stack(struct desk_canvas *c,const struct desktop_scene *s,
     draw_layers(c,s,order,count,occlusion);
 }
 
+static void draw_pointer_image(struct desk_canvas *c,const struct desktop_scene *s) {
+    const struct desktop_bitmap *b=s->pointer_image;
+    if(!b)return;
+    struct desk_rect box={s->cursor_x+b->x,s->cursor_y+b->y,b->width,b->height};
+    struct desk_rect clip=desk_intersect(c->clip,box);
+    unsigned scale=desk_canvas_scale(c);
+    for(int y=clip.y;y<clip.y+clip.h;y++)for(int x=clip.x;x<clip.x+clip.w;x++) {
+        uint32_t src=b->pixels[(y-box.y)*b->width+x-box.x];
+        unsigned alpha=src>>24;
+        if(!alpha)continue;
+        for(unsigned j=0;j<scale;j++)for(unsigned i=0;i<scale;i++) {
+            uint32_t *dest=&c->pixels[(y*scale+j)*c->stride+x*scale+i];
+            uint32_t rgb=0;
+            for(unsigned k=0;k<24;k+=8) {
+                unsigned value=((src>>k)&255)+(((*dest>>k)&255)*(255-alpha)+127)/255;
+                rgb|=(value>255?255:value)<<k;
+            }
+            *dest=rgb;
+            c->pixel_writes++;
+        }
+    }
+}
+
 static void draw_overlays(struct desk_canvas *c,const struct desktop_scene *s) {
     const struct desk_theme *t=scene_theme(s);
     if(s->snap_preview) for(unsigned i=0;i<4;i++) {
@@ -579,7 +663,8 @@ static void draw_overlays(struct desk_canvas *c,const struct desktop_scene *s) {
         desk_fill(c,(struct desk_rect){r.x+((i&1)?r.w-4:0),r.y,4,r.h},t->accent);
     }
     if(s->apps) {
-        dock(c,s);
+        struct desk_rect bar=desktop_dock_frame(s,c->width,c->height);
+        if(!desktop_fullscreen_at(s,bar.x+bar.w/2,bar.y+bar.h/2))dock(c,s);
         if(s->notice[0]) {
             if(s->automatic_test) {
                 struct desk_rect banner={16,c->height-112,c->width-32,36};
@@ -602,7 +687,9 @@ static void draw_overlays(struct desk_canvas *c,const struct desktop_scene *s) {
         if(s->notifications.opened || (!s->launcher_open && !s->calendar_open && s->menu.open<0 && !desk_popup_active(&s->context))) desktop_notice_view_draw(c,&s->notifications,t);
     }
     if(s->apps) desk_popup_draw(c,&s->context,t);
-    desktop_cursor_draw(c,s->cursor_x,s->cursor_y,s->cursor_icon,s->cursor_scale,s->cursor_shape);
+    draw_pointer_image(c,s);
+    if(s->cursor_shape!=DESK_SHAPE_BITMAP && s->cursor_shape!=DESK_SHAPE_HIDDEN)
+        desktop_cursor_draw(c,s->cursor_x,s->cursor_y,s->cursor_icon,s->cursor_scale,s->cursor_shape);
 }
 
 void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
@@ -619,7 +706,7 @@ int desktop_draw_translation(struct desk_canvas *c,const struct desktop_scene *s
     if(top<0 || s->focus<0 || order[top]!=s->focus || desk_canvas_scale(c)!=2)return 0;
     const struct desktop_window *w=desktop_window_at(s,s->focus);
     struct desk_rect r=w->frame,clip=c->clip;
-    if(!w->visible || w->minimized || !w->pixels || r.w<128 || r.h<=45 ||
+    if((w->maximized&DESK_WINDOW_FULLSCREEN) || !w->visible || w->minimized || !w->pixels || r.w<128 || r.h<=45 ||
        w->width!=r.w-2 || w->height!=r.h-45 || w->scale>2)return 0;
     struct desk_rect body={r.x+1,r.y+44,w->width,w->height};
     struct desk_rect b=desk_intersect(clip,body);
@@ -689,7 +776,17 @@ static struct desk_rect cursor_bounds(int x,int y,unsigned icon,unsigned scale,u
 
 struct desk_rect desktop_cursor_bounds(const struct desktop_scene *s) {
     unsigned scale=s->cursor_scale?s->cursor_scale:DESK_CURSOR_SCALE_MIN;
-    return cursor_bounds(s->cursor_x,s->cursor_y,s->cursor_icon,scale,s->cursor_shape);
+    struct desk_rect r=cursor_bounds(s->cursor_x,s->cursor_y,s->cursor_icon,scale,s->cursor_shape);
+    const struct desktop_bitmap *b=s->pointer_image;
+    if(!b)return r;
+    int x=s->cursor_x+b->x,y=s->cursor_y+b->y;
+    int right=x+(int)b->width,bottom=y+(int)b->height;
+    if(right<r.x+r.w)right=r.x+r.w;
+    if(bottom<r.y+r.h)bottom=r.y+r.h;
+    if(x<r.x)r.x=x;
+    if(y<r.y)r.y=y;
+    r.w=right-r.x;r.h=bottom-r.y;
+    return r;
 }
 
 static void cursor_cell(struct desk_canvas *c,struct desk_rect bounds,unsigned scale,int x,int y,int fill) {
@@ -719,7 +816,25 @@ void desktop_cursor_draw(struct desk_canvas *c,int x,int y,unsigned icon,unsigne
     int horizontal=(edges&3)!=0,vertical=(edges&12)!=0;
     unsigned char mask[CURSOR_GRID][CURSOR_GRID]={{0}};
     for(int row=0;row<CURSOR_GRID;row++)for(int col=0;col<CURSOR_GRID;col++) {
-        if(!edges) {
+        if(edges==DESK_SHAPE_TEXT) {
+            mask[row][col]=(col==8 && row>=2 && row<=14) ||
+                ((row==2 || row==14) && col>=5 && col<=11);
+        } else if(edges==DESK_SHAPE_LINK) {
+            mask[row][col]=(col>=6 && col<=7 && row>=2 && row<=12) ||
+                (col>=8 && col<=13 && row>=7+(col-8)/2 && row<=12) ||
+                (row>=10 && row<=14 && col>=row-7 && col<=12);
+        } else if(edges==DESK_SHAPE_COPY) {
+            mask[row][col]=(row>=6 && row<=14 && col>=6 && col<=14 &&
+                (row==6 || row==14 || col==6 || col==14 || (row==10 && col>=8 && col<=12) ||
+                 (col==10 && row>=8 && row<=12))) ||
+                (col>=2 && col<=10 && row>=2 && row<=10 && (row==2 || col==2 || (row==10 && col<6) || (col==10 && row<6)));
+        } else if(edges==DESK_SHAPE_MOVE) {
+            int dx=col>8?col-8:8-col,dy=row>8?row-8:8-row;
+            mask[row][col]=((!dx || !dy) && dx+dy<=6) || (dx+dy==6 && (dx>=4 || dy>=4));
+        } else if(edges==DESK_SHAPE_FORBIDDEN) {
+            int radius=(col-8)*(col-8)+(row-8)*(row-8);
+            mask[row][col]=(radius>=28 && radius<=40) || (row==col && radius<36);
+        } else if(!edges || edges==DESK_SHAPE_CROSS) {
             mask[row][col]=(row==8 && col>=2 && col<=14) || (col==8 && row>=2 && row<=14);
         } else if(horizontal && vertical) {
             int u=col,v=(edges==5 || edges==10)?row:16-row;

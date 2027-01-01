@@ -73,7 +73,14 @@ long srv_write(int fd,const void *data,size_t bytes) {
         assert(admitted_count<256);admitted[admitted_count++]=r.id;
         const void *reply=r.operation==DESK_FILE_READ?r.path:NULL;
         unsigned length=r.operation==DESK_FILE_READ?strlen(r.path):0;
-        struct desk_file_response response={.magic=DESK_FILE_MAGIC,.id=r.id+(bad_response?1:0),.length=length,.crc=desk_file_crc(reply,length)};
+        struct desk_file_response response={.magic=DESK_FILE_MAGIC,.identity={5,9},.id=r.id+(bad_response?1:0),.length=length,.crc=desk_file_crc(reply,length)};
+        const struct desk_file_type type = {"image/png"};
+        if (r.operation == DESK_FILE_IDENTIFY) {
+            response.count = 1;
+            reply = &type;
+            length = response.length = sizeof(type);
+            response.crc = desk_file_crc(reply,length);
+        }
         bad_response=0;memcpy(w->output,&response,sizeof(response));
         if(length)memcpy(w->output+sizeof(response),reply,length);
         w->total=sizeof(response)+length;
@@ -119,6 +126,15 @@ int main(void) {
     assert(desk_file_job_cancel_unsubmitted(&jobs[0])==1 && pool.head==&jobs[2]);
     assert(desk_file_job_cancel_unsubmitted(&jobs[2])==1 && pool.head==pool.tail && pool.head==&jobs[3]);
     assert(!desk_file_job_cancel_unsubmitted(&jobs[3]) && jobs[3].busy && !spawned);assert(finish(3)==1);retired();
+    reset();bind(0);
+    struct desk_file_entry sample[2] = {{.name="sample",.inode=1},{.name="second",.inode=2}};
+    assert(!desk_file_job_start(&jobs[0],DESK_FILE_IDENTIFY,"/fat",sample,sizeof(*sample),0,0));
+    assert(desk_file_job_cancel_unsubmitted(&jobs[0]) && !spawned);
+    assert(!desk_file_job_start(&jobs[0],DESK_FILE_IDENTIFY,"/fat",sample,sizeof(*sample),0,0));
+    assert(finish(0)==1 && !strcmp((char *)jobs[0].incoming,"image/png"));
+    /* The fake worker returns one result even when two were requested. */
+    assert(!desk_file_job_start(&jobs[0],DESK_FILE_IDENTIFY,"/fat",sample,sizeof(sample),0,0));
+    assert(finish(0)==-1 && jobs[0].broken);retired();
     reset();bind(0);struct desk_file_probe probe={0};
     assert(!desk_file_job_start(&jobs[0],DESK_FILE_STAT,"/probe",&probe,sizeof(probe),0,0));
     canceled_id=jobs[0].request.id;assert(desk_file_job_cancel_unsubmitted(&jobs[0])==1 && !pool.head && !pool.tail);

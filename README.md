@@ -41,9 +41,11 @@ no mockup or browser UI. [More screenshots and provenance](docs/screenshots.md).
   memory, a shell with jobs/pipelines/scripts, a growing libc compatibility layer
   and selected source ports. The [portable C/POSIX profile](docs/posix-supported-profile.md)
   describes tested contracts and remaining compatibility limits.
-- **Storage and networking:** exFAT, USB mass storage, AHCI, e1000, a small IPv4
-  stack and static HTTP serving. The laptop workflow uses RAM for the boot image
-  and a separate exFAT USB workspace for persistent files.
+- **Storage and networking** include USB mass storage, AHCI, e1000, a small IPv4
+  stack and static HTTP serving. Fresh installations use ext4. The usual laptop
+  workflow boots from RAM and saves files to a separate exFAT USB workspace.
+  [Removable storage](docs/filesystem-drivers.md) supports FAT12/16/32, exFAT
+  and ext2/3/4, including multiple partitions on one drive.
 - **Reference MacBook Air:** built-in keyboard and trackpad, USB file workflows,
   panel brightness, speaker volume and temperature/fan readings have physical
   evidence. Exact acceptance boundaries are in the [status page](docs/status.md).
@@ -121,6 +123,11 @@ VM exits. `make run-ahci-net` attaches `build/srvros.exfat` as a writable VM dis
 and forwards host port 8080 to guest port 80. Test harnesses use disposable disk
 copies. See [development setup](docs/development.md) for build artifacts,
 MSYS2, optional locally unpacked tools and troubleshooting.
+
+For a persistent installation on Linux, install `e2fsprogs` and `fakeroot`.
+`make install-image` builds the boot components and a journaled ext4 system
+volume. Follow the [disk installation guide](docs/disk-installation.md#fresh-ext4-installation)
+to assemble a bootable GPT image in a new directory.
 
 ## Build, test, contribute
 

@@ -186,6 +186,7 @@ static enum intel_air71_recipe observation_recipe(const char *line) {
                     "gt-bootstrap-scanout-v3"
 #endif
                     ))return AIR71_EFI_SCANOUT;
+    if(match_recipe(line,DISPLAY_PREFIX "srvros.intel-hpd=read-only srvros.capture-failure=reboot"))return AIR71_HPD;
     if(match_recipe(line,DISPLAY_PREFIX "srvros.capture-failure=reboot"))return AIR71_DISPLAY;
     if(match_recipe(line,BACKING_PREFIX "srvros.capture-failure=reboot"))return AIR71_BACKING;
     if(match_recipe(line,BACKING_PREFIX "srvros.intel-lifetime=shadow srvros.capture-failure=reboot"))return AIR71_SHADOW;
@@ -350,6 +351,66 @@ static bool same(const struct intel_capture_identity *a,const struct intel_captu
     for(unsigned i=0;i<4;i++) if(a->bar[i]!=b->bar[i]) return false;
     return true;
 }
+static bool hpd_baseline(const struct intel_capture_result *r) {
+    return r && r->status==INTEL_CAPTURE_OBSERVED && r->air71_recipe==AIR71_HPD &&
+        r->mapped==INTEL_CAPTURE_PAGES && !r->retained && r->active_planes==1 &&
+        r->after.subsystem==0x011a106b && same(&r->before,&r->after);
+}
+
+bool intel_hpd_capture_matches(const struct intel_capture_result *r,
+                               const struct intel_capture_identity *id) {
+    uint64_t base=0;
+    return hpd_baseline(r) && id && same(&r->after,id) &&
+        admit(id,&base,&r->fb,AIR71_HPD,false)==INTEL_CAPTURE_OBSERVED && base==r->mmio_base;
+}
+/* Read the PCH live level only. No pending interrupt, enable, AUX or
+ * hotplug control registers are accessed. Keep raw history for debounce
+ * and evidence review after the temporary mapping has retired. */
+void intel_hpd_observe(struct intel_hpd_watch *w,const struct intel_capture_result *r,
+                       const struct intel_capture_io *io) {
+    if(!w)return;
+    *w=(struct intel_hpd_watch){.status=INTEL_CAPTURE_INVALID};
+    if(!hpd_baseline(r) || !io || !io->identity || !io->map || !io->read || !io->unmap || !io->now)return;
+    struct intel_capture_identity id;
+    w->status=INTEL_CAPTURE_IDENTITY;
+    if(!io->identity(io->ctx,&id) || !intel_hpd_capture_matches(r,&id))return;
+    w->status=INTEL_CAPTURE_MAP;
+    if(!io->map(io->ctx,0,r->mmio_base+INTEL_HPD_SDEISR))return;
+    uint64_t start=io->now(io->ctx),last=start;
+    w->status=INTEL_CAPTURE_CLOCK;
+    if(!start || start<r->sample[1].end_us)goto done;
+    for(unsigned i=0;i<INTEL_HPD_SAMPLES;i++) {
+        uint64_t at=last;
+        w->status=INTEL_CAPTURE_CLOCK;
+        for(unsigned spin=0;i && at-last<100000;spin++) {
+            if(spin==4000000)goto done;
+            uint64_t tick=io->now(io->ctx);
+            if(tick<at || tick-last>150000)goto done;
+            at=tick;
+#if defined(__x86_64__) || defined(__i386__)
+            __asm__ volatile("pause");
+#endif
+        }
+        if(at-start>11000000)goto done;
+        w->status=INTEL_CAPTURE_UNSTABLE;
+        if(!io->identity(io->ctx,&id) || !same(&r->after,&id))goto done;
+        uint32_t raw;
+        w->status=INTEL_CAPTURE_REGISTER;
+        if(!io->read(io->ctx,INTEL_HPD_SDEISR,&raw) || raw==UINT32_MAX)goto done;
+        w->levels[i]=(raw>>21)&7u;
+        w->elapsed_us[i]=(uint32_t)(at-start);
+        w->count++;
+        last=at;
+    }
+    w->status=io->identity(io->ctx,&id) && same(&r->after,&id) ?
+        INTEL_CAPTURE_OBSERVED:INTEL_CAPTURE_UNSTABLE;
+done:
+    if(!io->unmap(io->ctx,0)) {
+        w->retained=1;
+        w->status=INTEL_CAPTURE_RETAINED_MAPPING;
+    }
+}
+
 static bool fb_valid(const struct intel_capture_fb *f,uint64_t base) {
     if(!f->physical || !f->width || f->width>4096 || !f->height || f->height>4096 ||
        f->pitch<f->width*4 || f->pitch>65536 || (f->pitch&3) || f->bpp!=32 ||
@@ -522,6 +583,33 @@ done:
 #endif
     return r->status==INTEL_CAPTURE_OBSERVED;
 }
+/* Decode only the already-admitted pair of snapshots. Broadwell
+ * TRANS_DDI_FUNC_CTL fields follow Linux v6.12 i915_reg.h. Disabled
+ * transcoders and FDI do not establish a digital connector route. */
+bool intel_display_route(const struct intel_capture_result *r,unsigned trans,
+                         struct intel_display_route *out) {
+    if(!r || !out || trans>=INTEL_CAPTURE_TRANS || r->status!=INTEL_CAPTURE_OBSERVED ||
+       r->retained || (r->before.id!=0x16268086 && r->before.id!=0x162b8086))return false;
+    const uint32_t *t=r->sample[1].trans[trans];
+    uint32_t ddi=t[3];
+    if(!(ddi>>31) || (t[4]>>30)!=3 || t[4]==UINT32_MAX ||
+       ddi!=r->sample[0].trans[trans][3] || t[4]!=r->sample[0].trans[trans][4])return false;
+    unsigned port=(ddi>>28)&7,mode=(ddi>>24)&7,pipe=trans;
+    static const char *const links[]={"hdmi","dvi","dp-sst","dp-mst"};
+    if(mode>3 || port>4)return false;
+    if(trans==3) {
+        unsigned input=(ddi>>12)&7;
+        if(port || mode!=2 || (input && (input<4 || input>6)))return false;
+        pipe=input?input-4:0;
+    } else if(!port)return false;
+    uint32_t source=r->sample[1].source[pipe];
+    if(source!=r->sample[0].source[pipe] || source==UINT32_MAX ||
+       !(r->active_planes&(1u<<pipe)))return false;
+    *out=(struct intel_display_route){port,pipe,1+((source>>16)&0x1fff),
+                                     1+(source&0xfff),trans==3?"edp":links[mode]};
+    return true;
+}
+
 const char *intel_capture_status_name(enum intel_capture_status s) {
     static const char *names[]={"invalid","observed","identity-refused","access-refused",
         "framebuffer-refused","map-failed","well-off","register-invalid","unstable",

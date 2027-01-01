@@ -32,11 +32,11 @@ profile_stream_handle profile_stream_open_read(const char *path){return call(SRV
 profile_stream_handle profile_stream_open_new(const char *path){return call(SRV_FILE_STREAM_CREATE_APPEND,0,path,NULL,0,0,0600);}
 int64_t profile_stream_pread(profile_stream_handle h,void *buffer,size_t n,uint64_t offset){return call(SRV_FILE_STREAM_PREAD,h,NULL,buffer,n,offset,0);}
 int64_t profile_stream_write(profile_stream_handle h,const void *buffer,size_t n){return call(SRV_FILE_STREAM_APPEND,h,NULL,(void *)buffer,n,0,0);}
-int profile_stream_stat(profile_stream_handle h,struct profile_stream_info *out){struct srv_file_stream_stat s={0};if(call(SRV_FILE_STREAM_STAT,h,NULL,&s,sizeof(s),0,0)<0)return -1;if(s.abi_version!=SRV_ABI_VERSION||s.struct_size!=sizeof(s)||s.type!=0){errno=EIO;return -1;}*out=(struct profile_stream_info){s.size,s.inode,s.mode,s.nlink,s.mtime,s.ctime,1};return 0;}
+int profile_stream_stat(profile_stream_handle h,struct profile_stream_info *out){struct srv_file_stream_stat s={0};if(call(SRV_FILE_STREAM_STAT,h,NULL,&s,sizeof(s),0,0)<0)return -1;if(s.abi_version!=SRV_ABI_VERSION||s.struct_size!=sizeof(s)||s.type!=0){errno=EIO;return -1;}*out=(struct profile_stream_info){s.size,s.inode,s.mode,s.nlink,s.mtime,s.ctime,s.device};return 0;}
 int profile_stream_sync(profile_stream_handle h){return (int)call(SRV_FILE_STREAM_SYNC,h,NULL,NULL,0,0,0);}
 int profile_stream_close(profile_stream_handle h){return (int)call(SRV_FILE_STREAM_CLOSE,h,NULL,NULL,0,0,0);}
 int profile_stream_publish(const char *source,const char *destination,const struct profile_stream_info *expected){
-    struct srv_file_change request={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(request),.operation=SRV_FILE_RENAME,.expected_inode=expected->inode,.expected_size=expected->size,.expected_mtime=expected->mtime,.expected_type=0,.path=source,.destination=destination};
+    struct srv_file_change request={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(request),.operation=SRV_FILE_RENAME,.expected_device=expected->dev,.expected_inode=expected->inode,.expected_size=expected->size,.expected_mtime=expected->mtime,.expected_type=0,.path=source,.destination=destination};
     if(srv_file_change(&request)!=0){errno=EIO;return -1;}return 0;
 }
 #endif

@@ -1,4 +1,5 @@
 #include "pmm_boot_dma.h"
+#include "pressure.h"
 #include <srvros/console.h>
 #include <srvros/halt.h>
 #include <srvros/pmm.h>
@@ -18,7 +19,8 @@ static uint64_t ram_count;
 static uint64_t free_count;
 static uint64_t hhdm;
 
-#define PMM_DEFAULT_MIN_PHYSICAL 0x100000ull
+static struct frame_supply supply;
+static uint64_t returned_heap;
 
 /* Keep a shared lowest-free frontier plus size-specific earliest run bounds.
  * Smaller holes remain available to other sizes. Allocation cannot create an
@@ -86,6 +88,12 @@ static void set_frame_tag(uint64_t frame, enum pmm_frame_tag tag) {
 static void bitmap_set(uint64_t frame, bool used) {
     uint8_t mask = (uint8_t)(1u << (frame % 8));
     bool was_used = bitmap_get(frame);
+    if (used != was_used) {
+        uint64_t delta = used ? UINT64_MAX : 1;
+        if (frame >= PMM_DEFAULT_MIN_PHYSICAL / PMM_FRAME_SIZE) supply.general += delta;
+        if (frame >= VMM_PAGE_TABLE_MIN_PHYSICAL / PMM_FRAME_SIZE) supply.tables += delta;
+        if (frame >= PROCESS_USER_PAGE_MIN_PHYSICAL / PMM_FRAME_SIZE) supply.user += delta;
+    }
 
     if (used) {
         bitmap[frame / 8] |= mask;
@@ -276,7 +284,8 @@ void pmm_init(struct limine_memmap_response *memmap, uint64_t hhdm_offset) {
     for (uint64_t i = 0; i < bitmap_bytes; i++) {
         bitmap[i] = 0xff;
     }
-    free_count = 0;
+    free_count = returned_heap = 0;
+    supply = (struct frame_supply){0};
     for (uint64_t i = 0; i < PMM_TAG_COUNT; i++) {
         tag_counts[i] = 0;
     }
@@ -422,7 +431,7 @@ void pmm_free_frame(uint64_t physical_address) {
     pmm_free_frame_range(physical_address, 1);
 }
 
-void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
+static void return_frames(uint64_t physical_address, uint64_t count, bool heap) {
     uint64_t frame = physical_address / PMM_FRAME_SIZE;
     if ((physical_address % PMM_FRAME_SIZE) != 0 ||
         count == 0 ||
@@ -457,12 +466,15 @@ void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
                 (frame + i) * PMM_FRAME_SIZE);
             halt_forever();
         }
-        if (tag == PMM_FRAME_HEAP) {
-            console_printf("pmm: free heap frame=%u phys=%x\n",
+        if ((tag == PMM_FRAME_HEAP) != heap) {
+            console_printf("pmm: incorrect heap ownership frame=%u phys=%x\n",
                 frame + i,
                 (frame + i) * PMM_FRAME_SIZE);
             halt_forever();
         }
+    }
+    if (heap) returned_heap += count;
+    for (uint64_t i = 0; i < count; i++) {
         uint8_t *bytes = pmm_phys_to_virt((frame + i) * PMM_FRAME_SIZE);
         for (uint64_t j = 0; j < PMM_FRAME_SIZE; j++) {
             bytes[j] = PMM_POISON_FREE;
@@ -489,6 +501,21 @@ void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
         }
     }
     irq_restore(flags);
+}
+
+void pmm_free_frame_range(uint64_t physical, uint64_t count) {
+    return_frames(physical, count, false);
+}
+
+void pmm_return_heap_frames(uint64_t physical, uint64_t count) {
+    return_frames(physical, count, true);
+}
+
+struct frame_supply pmm_supply(void) {
+    uint64_t flags = irq_save();
+    struct frame_supply copy = supply;
+    irq_restore(flags);
+    return copy;
 }
 
 uint64_t pmm_ram_frames(void) { return ram_count; }
@@ -553,6 +580,9 @@ const char *pmm_tag_name(enum pmm_frame_tag tag) {
 }
 
 void pmm_print_status(void) {
+    struct frame_supply available = pmm_supply();
+    console_printf("pmm: eligible general_1MiB=%u tables_32MiB=%u user_64MiB=%u heap_returned=%u frames\n",
+        available.general, available.tables, available.user, returned_heap);
     console_printf("pmm: total=%u free=%u used=%u frames\n",
         pmm_total_frames(),
         pmm_free_frames(),

@@ -6,6 +6,7 @@
 
 #define BLOCK_MAX_DEVICES 32
 #define BLOCK_MAX_BATCH_BYTES 16384u
+#define BLOCK_PREPARE_PAGE_BYTES 4096u
 
 struct block_device;
 
@@ -40,6 +41,28 @@ struct block_device {
     /* A private writable view exclusively leased from a read-only disk.
      * Include its checkpoints in global sync without granting raw writes. */
     struct block_device *sync_view;
+    /* Optional, best-effort hint for a released filesystem byte range.
+     * The provider owns cache invalidation and serialization. */
+    void (*reclaim)(struct block_device *device, uint64_t offset, uint64_t length);
+    /* Optional private backing for existing metadata before writable mount.
+     * One bit per BLOCK_PREPARE_PAGE_BYTES, low bit first. All or nothing.
+     * No content changes and no retained pointer into the caller's map. */
+    bool (*prepare_metadata)(struct block_device *device, const uint8_t *map,
+                             uint64_t pages, uint64_t spare_pages);
+    /* Count unbacked pages of an existing byte range without modifying it.
+     * Valid only under exclusive filesystem ownership. */
+    bool (*missing_pages)(struct block_device *device, uint64_t offset, uint64_t length,
+                          uint64_t *count);
+    /* Optional paired callbacks under exclusive filesystem ownership.
+     * Before dirty marking, hold fresh frames for ordinary payloads and
+     * supplement the protected metadata reserve. Release unused frames
+     * on every outer exit, including a failed dirty marker. */
+    bool (*begin_growth)(struct block_device *device, uint64_t payload_pages,
+                         uint64_t metadata_pages);
+    void (*end_growth)(struct block_device *device);
+    /* Back new directory or internal metadata bytes. Ordinary data writes
+     * must never consume the emergency frames reserved during admission. */
+    bool (*prepare_growth)(struct block_device *device, uint64_t offset, uint64_t length);
 };
 
 void block_init(void);
@@ -47,8 +70,10 @@ struct block_device *block_register_memory(const char *name,
     const uint8_t *data,
     uint64_t size,
     uint64_t block_size);
-/* Explicit volatile boot-lifetime copy, capped at 128 MiB. Registration failure
- * releases its frames; successful devices live until reboot. Original is immutable. */
+/* The boot image remains immutable and resident for the lifetime of this
+ * volatile device. Larger images allocate private pages on first write. */
+struct block_device *block_register_boot_ram(const char *name,const uint8_t *data,uint64_t size);
+/* Independent eager copy for scratch images up to 128 MiB. */
 struct block_device *block_register_ram_copy(const char *name,const uint8_t *data,uint64_t size);
 #ifdef SRVROS_SELFHOST
 struct block_device *block_register_build_ram(const uint8_t *prefix,uint64_t length);

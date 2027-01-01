@@ -14,6 +14,7 @@
 #define DESK_MAX_WIDTH 1440
 #define DESK_MAX_HEIGHT 900
 #define DESK_CLIPBOARD_BYTES 65536
+#define DESK_CLIPBOARD_FORMATS 4u
 #define DESK_MAX_WINDOWS 16 /* Inline compatibility storage, not dynamic admission. */
 #define DESK_REGISTRY_BYTES (8ull*1024*1024)
 /* Current admission budgets; distinct pools, not promises of available RAM. */
@@ -25,6 +26,36 @@
 #define DESK_CACHE_BYTES (96ull*1024*1024)
 #define DESK_RELEASE_RETRY 1u
 #define DESK_OPEN_CONNECTION 1u
+/* Managed windows can request coalesced content bounds. DESK_OUTPUT_VIEW
+ * carries desk_output_view in text. All coordinates are logical pixels. */
+#define DESK_OPEN_OUTPUT_VIEW 4u
+/* Managed toplevels opt in to window state. DESK_CONFIGURE.serial carries
+ * the state matching the new surface. STATE.value updates it without a
+ * resize. REQUEST.width selects bits to update in value. A resize instead
+ * supplies a valid xdg edge in height and echoes the pointer press serial. */
+#define DESK_OPEN_WINDOW_STATE 8u
+#define DESK_WINDOW_MAXIMIZED 1u
+#define DESK_WINDOW_FULLSCREEN 2u
+#define DESK_WINDOW_RESIZING 4u
+#define DESK_WINDOW_MINIMIZE 8u
+/* REQUEST.width == CURSOR selects a transient shape for this generation.
+ * Values 1..10 share the native resize edge bits. */
+#define DESK_WINDOW_CURSOR 16u
+enum desk_pointer_shape {
+    DESK_SHAPE_ARROW=0, DESK_SHAPE_TEXT=16, DESK_SHAPE_LINK, DESK_SHAPE_CROSS,
+    DESK_SHAPE_COPY, DESK_SHAPE_MOVE, DESK_SHAPE_FORBIDDEN, DESK_SHAPE_DRAG
+};
+#define DESK_WINDOW_MODES (DESK_WINDOW_MAXIMIZED | DESK_WINDOW_FULLSCREEN | DESK_WINDOW_MINIMIZE)
+/* Optional DESK_COMMIT.text payload. The sealed surface always contains
+ * a complete frame. Coordinates are logical and relative to the body.
+ * Unknown or invalid hints require a full copy, as does a new generation. */
+#define DESK_COMMIT_RECT_V1 0x314d4144u
+struct desk_commit_rect {
+    uint32_t tag, x, y, width, height;
+};
+struct desk_output_view {
+    int32_t x, y, width, height, canvas_width, canvas_height;
+};
 #define DESK_OPEN_MODAL 2u /* generation names a live same-process parent. */
 enum desk_open_result { DESK_OPEN_OK, DESK_OPEN_INVALID, DESK_OPEN_CAPACITY, DESK_OPEN_MEMORY };
 enum desk_packet_type {
@@ -32,8 +63,15 @@ enum desk_packet_type {
     DESK_CLOSE, DESK_TEXT, DESK_FOCUS, DESK_SCROLL, DESK_POINTER,
     DESK_KEY, DESK_CLOSE_REQUEST, DESK_CANCEL_CLOSE, DESK_TITLE, DESK_LAUNCH,
     DESK_PREFERENCES_SET, DESK_PREFERENCES,
-    DESK_CLIPBOARD_SET, DESK_CLIPBOARD_GET, DESK_CLIPBOARD_ACK, DESK_CLIPBOARD_DATA, DESK_MENU_SET, DESK_MENU_ACTION, DESK_NOTIFY, DESK_NOTIFY_ACK, DESK_CONTEXT, DESK_BRIGHTNESS, DESK_AUDIO, DESK_RESIZE_REFUSED, DESK_OPEN_REPLY, DESK_CLOSE_ACK, DESK_APP_SERVICE, DESK_OPEN_DOCUMENT, DESK_OPEN_DOCUMENT_REPLY, DESK_DISPLAY, DESK_DISPLAY_STATE, DESK_WALLPAPER_REMOVE, DESK_WALLPAPER_RESULT
+    DESK_CLIPBOARD_SET, DESK_CLIPBOARD_GET, DESK_CLIPBOARD_ACK, DESK_CLIPBOARD_DATA, DESK_MENU_SET, DESK_MENU_ACTION, DESK_NOTIFY, DESK_NOTIFY_ACK, DESK_CONTEXT, DESK_BRIGHTNESS, DESK_AUDIO, DESK_RESIZE_REFUSED, DESK_OPEN_REPLY, DESK_CLOSE_ACK, DESK_APP_SERVICE, DESK_OPEN_DOCUMENT, DESK_OPEN_DOCUMENT_REPLY, DESK_DISPLAY, DESK_DISPLAY_STATE, DESK_WALLPAPER_REMOVE, DESK_WALLPAPER_RESULT, DESK_OUTPUT_VIEW,
+    DESK_TEXT_DROP, DESK_WINDOW_REQUEST, DESK_WINDOW_STATE
 };
+/* Desktop-issued release serial. width is the total UTF-8 byte length,
+ * height the byte offset. A zero width is the destination's completion
+ * reply. value is the selected action, or zero for a refused drop. */
+#define DESK_DROP_TEXT_BYTES 4096u
+#define DESK_DROP_COPY 1u
+#define DESK_DROP_MOVE 2u
 /* REMOVE carries the slot in value, a nonzero serial and the displayed file's
  * desk_wallpaper_file in text. RESULT echoes the serial or uses zero for a gallery
  * update, with value=desk_wallpaper_result and width=the invalidated slot mask. */
@@ -90,7 +128,8 @@ _Static_assert(sizeof(struct desk_packet) == 168, "desktop wire layout");
  * Acceptance owns a copied intent, not successful file I/O. No duplicate launch
  * after an unacknowledged timeout; report uncertainty and let the user retry.
  * OPEN_MODAL is valid only with OPEN_CONNECTION. OPEN.generation names a live
- * non-dialog parent in that process. One dialog per parent; nesting is refused.
+ * parent in that process. One dialog per parent. State-aware windows
+ * support a second dialog level.
  * Other OPEN generations must be zero. A modal child redirects parent activation
  * and input, while sibling documents and other apps remain usable.
  * OPEN.value=DESK_OPEN_CONNECTION opts into acknowledged window lifetime.
@@ -152,6 +191,9 @@ _Static_assert(sizeof(struct desk_packet) == 168, "desktop wire layout");
  * clipboard. GET carries serial=request. ACK value=0 success, 1 failure.
  * Only a focused window may begin copy/paste. No data is exposed on partial
  * paste, and a clipboard revision change cancels an in-flight paste.
+ * A GET with value bit DESK_CLIPBOARD_FORMATS accepts a multi-format
+ * snapshot. Its SET and DATA chunks all carry this bit in addition to
+ * the final bit. Unflagged GETs return only the plain-text prefix.
  * MENU_SET publishes one desk_menu_item per packet: serial=revision,
  * generation=item index, width=total items (0..32), value=final (0/1).
  * Index zero starts a replacement; the old snapshot remains until the entire

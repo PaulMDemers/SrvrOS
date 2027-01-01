@@ -7,6 +7,7 @@
 #include <string.h>
 #include <setjmp.h>
 #define SRVROS_PROCESS_HOST_TEST
+#define SRVROS_PRESSURE_HOST_TEST
 #include "../kernel/src/process.c"
 /* These fixtures have no live owned scope; cancellation must stay unused. */
 void net_process_wake(struct process *p) { (void)p;assert(0); }
@@ -17,6 +18,13 @@ int64_t net_close(uint64_t h) {(void)h;assert(0);return -1;}
 int64_t net_hold(uint64_t h) {(void)h;assert(0);return -1;}
 void pty_close(uint64_t h,bool m) {(void)h;(void)m;assert(0);}
 bool pty_ref(uint64_t h,bool m) {(void)h;(void)m;assert(0);return false;}
+static uint64_t supply_user=100000,trim_budget;
+struct frame_supply pmm_supply(void) { return (struct frame_supply){.user=supply_user}; }
+uint64_t heap_trim(uint64_t minimum,uint64_t n) {
+    assert(minimum==PROCESS_USER_PAGE_MIN_PHYSICAL && n && n<=16);
+    if(n>trim_budget)n=trim_budget;
+    trim_budget-=n;supply_user+=n;return n;
+}
 static struct process first, second,clone;
 static struct process *current;
 static bool exec_commit_test;
@@ -35,6 +43,7 @@ bool vmm_prepare_user_kernel_mappings(uint64_t space) {assert(space==3 && clone.
 void vmm_destroy_address_space(uint64_t space) { assert(space==3);destroyed_spaces++; }
 static uint8_t frames[4096][4096];
 static unsigned allocated, freed, fail_after;
+static bool refuse_once, poison_entry;
 static bool freed_frames[4096];
 static bool interleave,allocating,releasing;
 static struct process *nested;
@@ -72,6 +81,7 @@ uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t minimum,enum pmm_
         assert(load_segment(&second,image,sizeof(image),&segment,NULL));
         assert(map_user_stack(&second,0x1000000));
     }
+    if(refuse_once) { refuse_once=false; return 0; }
     if(fail_after && allocated==fail_after) return 0;
     assert(allocated+1<4096);return (uint64_t)++allocated*4096;
 }
@@ -165,7 +175,13 @@ const struct vfs_node *vfs_lookup(const char *path) {
 bool vfs_read_all(const struct vfs_node *node, const uint8_t **data, uint64_t *size) {
     (void)node; *data=executable_data; *size=executable_size; return true;
 }
-void vfs_release_data(const struct vfs_node *node, const uint8_t *data) { (void)node; (void)data; }
+void vfs_release_data(const struct vfs_node *node, const uint8_t *data) {
+    (void)node;
+    if(poison_entry) {
+        assert(data==image);
+        ((struct elf64_header *)image)->entry=0;
+    }
+}
 static void test_elf_loading(void) {
     memset(image,0,sizeof(image));
     struct elf64_header *h=(struct elf64_header *)image;
@@ -192,7 +208,25 @@ static void test_elf_loading(void) {
     ph[1].align=4096; ph[1].offset=8193;
     assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     ph[1].offset=8192;
+    const char *client="/fat/apps/Editor.app/Contents/bin/client";
+    assert(launch_margin(client)==4096 && launch_margin("/fat/bin/shell")==0);
+    assert(launch_margin("/fat/apps/Test.app/Contents/bin/bridge")==USER_STACK_PAGES);
+    supply_user=4095;
+    uint64_t previous=destroyed_spaces;
+    assert(load_elf_image_checked_impl(client,&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOMEM);
+    assert(!clone.mapping_count && !clone.address_space && allocated==freed && destroyed_spaces==previous+1);
+    assert(pressure_denied==1);
+    trim_budget=1;
+    assert(!pressure_supply(4096,true) && trim_budget==1);
+    assert(launch_memory_ok(client,false) && supply_user==4096 && !trim_budget);
+    supply_user=100000;
+    memset(freed_frames,0,sizeof(freed_frames));allocated=freed=0;
+    refuse_once=poison_entry=true;
+    trim_budget=4;
     assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==0 && entry==0x500000);
+    assert(!h->entry && clone.entry==entry && pressure_retries==1 && !trim_budget);
+    poison_entry=false;
+    h->entry=entry;
     uint64_t physical;
     assert(vmm_virt_to_phys_in_space(3,0x500000,&physical) && *(uint8_t *)pmm_phys_to_virt(physical)==0xaa);
     assert(vmm_virt_to_phys_in_space(3,0x502000,&physical) && *(uint8_t *)pmm_phys_to_virt(physical)==0xbb);

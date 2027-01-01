@@ -37,6 +37,7 @@ struct entry {
     char path[];
 };
 struct volume {
+    struct vfs_inode_space vfs_inodes;
     struct block_device *device;
     struct layout g;
     uint64_t claim;
@@ -418,6 +419,7 @@ static void discard(struct volume *v) {
 #include "fat_write.inc"
 
 static bool publish(struct volume *v) {
+    fs_bind_vfs();
     /* Unregistering a failed or retired mount must never remove prior nodes. */
     for(uint64_t i=0;i<vfs_count();i++) {
         const struct vfs_node *node=vfs_node_at(i);
@@ -433,7 +435,6 @@ static bool publish(struct volume *v) {
             publish_file(e);
         if(!ok) { vfs_unregister_prefix(v->path);return false; }
     }
-    fs_bind_vfs();
     vfs_set_spelling_resolver(fat_spelling);
 #ifdef SRVROS_EXFAT_HOST_TEST
     if(vfs_namespace_set_spelling)
@@ -529,7 +530,7 @@ static bool stat_fat(const char *path,struct fs_info *info) {
 static bool describe(unsigned bits,unsigned i,struct fs_volume *out) {
     if(i>=SRV_MOUNT_VOLUME_MAX || mounts[i].bits!=bits) return false;
     struct volume *v=&mounts[i];
-    *out=(struct fs_volume){.path=v->path,.source=v->device->name,.ready=v->ready,
+    *out=(struct fs_volume){.inodes=&v->vfs_inodes,.path=v->path,.source=v->device->name,.ready=v->ready,
         .files=v->files,.allocation_unit=v->g.unit,.writable=can_write(v)};
     return true;
 }

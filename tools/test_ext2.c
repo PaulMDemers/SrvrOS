@@ -69,12 +69,14 @@ int main(int argc,char **argv) {
     }
     assert(fs_probe(&d)==driver);
     assert(!fs_mount_request(ext3?"ext2":"ext3","/vol",&d));
+    bool installed_ext4=false;
     if(ext4) {
         assert(!fs_mount_request("ext2","/vol",&d));
         assert(driver->write && driver->rename && driver->replace);
         uint8_t compat;
         assert(pread(fd,&compat,1,1024+92)==1);
         bool writable=compat&4;
+        installed_ext4=writable;
         assert(fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE)==writable);
         if(writable) assert(fs_is_writable("/vol") && fs_unmount("/vol"));
         retired(&d,base);
@@ -87,9 +89,28 @@ int main(int argc,char **argv) {
     }
     d.write=NULL;
     assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+    assert(!fs_mount_block(driver,"/vol",&d,FS_AUTHENTICATED));
+    assert(!fs_mount_block(driver,"/vol",&d,FS_CLEAN));
     d.write=block_write;
     assert(!fs_mount_block(driver,"/vol",&d,FS_BOOT_IMAGE));
-    assert(!fs_mount_block(driver,"/vol",&d,FS_AUTHENTICATED));
+    /* Only an installed ext4 partition may use the selected-root policies. */
+    struct block_device partition=d;
+    struct block_device parent=d;
+    parent.block_count++;
+    partition.backing=&parent;
+    partition.backing_offset=d.block_size;
+    const enum fs_admission roots[]={FS_INSTALLED,FS_INSTALLED_AUTH};
+    for(unsigned i=0;i<2;i++) {
+        assert(!fs_mount_block(driver,"/fat",&d,roots[i]));
+        assert(!fs_mount_block(driver,"/vol",&partition,roots[i]));
+        assert(fs_mount_block(driver,"/fat",&partition,roots[i])==installed_ext4);
+        if(installed_ext4)assert(fs_is_writable("/fat") && fs_unmount("/fat"));
+        assert(!vfs_lookup("/fat") && block_claim_available(&parent,NULL));
+    }
+    /* Installed ext4 requires both a clean journal and writable transport. */
+    assert(fs_mount_block(driver,"/vol",&d,FS_AUTHENTICATED)==installed_ext4);
+    if(installed_ext4) assert(fs_is_writable("/vol") && fs_unmount("/vol"));
+    retired(&d,base);
     for(unsigned i=1;i<=12;i++) {
         fail_alloc_at=alloc_calls+i;
         assert(!fs_mount_request(NULL,"/vol",&d));

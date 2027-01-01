@@ -61,6 +61,9 @@ struct servent {
     char *s_proto;
 };
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 int getaddrinfo(const char *node,
     const char *service,
     const struct addrinfo *hints,
@@ -81,5 +84,8 @@ int getservbyport_r(int port,
     char *buf,
     size_t buflen,
     struct servent **result);
+#ifdef __cplusplus
+}
+#endif
 
 #endif

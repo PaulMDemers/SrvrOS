@@ -2,6 +2,7 @@
 #include <srvros/halt.h>
 #include <srvros/pmm.h>
 #include <srvros/vmm.h>
+#include "pressure.h"
 
 #define ENTRIES_PER_TABLE 512
 #define PAGE_MASK 0x000ffffffffff000ull
@@ -11,8 +12,12 @@
 #define PAGE_SIZE 4096
 #define VMM_MAX_ADDRESS_SPACES 64
 #define VMM_MAX_KERNEL_MAPPINGS 128
-#define VMM_MAX_TRACKED_TABLES 256
-#define VMM_PAGE_TABLE_MIN_PHYSICAL 0x2000000ull
+#include "user_layout.h"
+/* One root, one PDPT, one directory per GiB and a leaf per 2 MiB.
+ * Keep tracking allocation-free on the fault path. */
+#define USER_TABLES(shift) ((USER_TLS_LIMIT + (1ull << (shift)) - 1) >> (shift))
+#define VMM_MAX_TRACKED_TABLES (2 + USER_TABLES(30) + USER_TABLES(21))
+_Static_assert(USER_TLS_LIMIT <= (1ull << 39), "user range needs another PDPT");
 
 enum reserved_mutation {RESERVED_MAP,RESERVED_REMOVE,RESERVED_PROTECT,RESERVED_ROOT,RESERVED_SWITCH};
 static bool reserved_mutation_enter(enum reserved_mutation,uint64_t,uint64_t,uint64_t,uint64_t);
@@ -173,6 +178,7 @@ static uint64_t active_address_space(void) {
 #if !defined(SRVROS_VMM_HOST_TEST) || defined(SRVROS_VMM_FILE_PAGES_TEST)
 #include "file_pages.h"
 #include "file_pages.inc"
+#include "boot_image.inc"
 #endif
 
 static bool is_kernel_virtual(uint64_t virtual_address) {
@@ -675,7 +681,7 @@ static bool vmm_unmap_page_in_space_impl(uint64_t address_space,
         *physical_address = entry & PAGE_MASK;
     }
     pt[index] = 0;
-    /* A single sequential scan can cross more than 256 leaf tables.
+    /* A single sequential scan can cross hundreds of leaf tables.
      * Detach empty, private user PTs from the root's destruction ledger
      * before recycling them. Never touch a shared supervisor subtree. */
     uint64_t retired=0;

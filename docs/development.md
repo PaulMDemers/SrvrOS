@@ -40,11 +40,184 @@ make smoke
 For an existing checkout, run `git submodule update --init --recursive` from
 the repository root before building.
 
+For [installed disk images](disk-installation.md#fresh-ext4-installation),
+also install `e2fsprogs` and `fakeroot`. Run `make -j2 install-image` to build
+`build/srvros.ext4` and its boot components. The installer assembles these
+into a GPT disk file. The live USB target remains separate.
+
 `-j2` is suitable for this dual-core MacBook Air. `make run` opens QEMU;
 `make run-ahci-net` attaches the generated exFAT disk and forwards host port
 8080 to guest port 80. Interactive disk changes persist in that image. Smoke
 harnesses use disposable copies. `make clean` removes generated OS images;
 `make distclean` removes everything under `build`, including downloaded tools.
+
+The standard live image `build/srvros.exfat` uses the `--live` profile
+of `tools/mk_exfat_image.py`. Its 256 MiB volume uses 8 KiB clusters.
+The ISO embeds that entire image. Budget for the larger initramfs when
+sizing a VM. Before admitting the writable diskless volume, exFAT
+identifies the pages covering the main volume flags, addressable FAT
+entries, allocation bitmap, upcase table and existing directories. The
+RAM disk reserves private copies in one operation. If any allocation
+fails, it returns the pending frames and the boot path can use the
+read-only image. Ordinary file data still uses copy-on-write. The serial
+log reports the number of prepared 4 KiB pages. The desktop build with
+both editors and Image Viewer used 249 pages (996 KiB) in Q35.
+
+The writable live mount also reserves 36 frames (144 KiB) for directory
+growth and replacement of the internal `.srvros/meta` file. This budgets
+128 KiB for replacement data plus two directory clusters. The driver tries
+the frame allocator first. Ordinary file payloads cannot draw from the
+reserve. After the bitmap update succeeds, fully released private pages
+refill the reserve before returning to the frame allocator.
+
+Two reusable 16 KiB buffers cover common allocation and directory work.
+The mount prepares file and directory tables, serialization buffers and
+shared VFS capacity for up to 16 more nodes. Other mounts can use the
+VFS slots. Later requests recheck and grow these tables before writing.
+
+Before setting the dirty bit, the live filesystem estimates the frames
+needed for the outer operation. It counts payload pages, a possible
+directory extension, and the current serialized metadata plus space for
+changed records. Growth also budgets another sidecar replacement
+to leave room for deletion. The RAM disk temporarily allocates payload
+frames and any shortfall in the metadata reserve. Nested sidecar work
+shares the outer reservation. Unused temporary frames return to the
+allocator at the end of the operation.
+
+For edits inside an existing file, exFAT follows the actual extents and
+charges only the touched pages that still need private backing. Both
+immutable image bytes and reclaimed zero pages need a frame on first
+write. Stream appends count the existing tail and the new suffix. For a
+whole-buffer write with a block-aligned old length, exFAT can use that
+same estimate after comparing the entire old prefix with the source
+under filesystem ownership. A mismatch or an ineligible extent keeps
+the full replacement budget. A failed comparison read stops the write.
+
+If the reservation fails, no disk bytes change. The volume remains writable
+and a caller can retry after reclaiming memory. An append stream keeps its
+handle on this refusal. New files and replacements initialize whole
+clusters. A range write that starts inside a file and extends it reserves
+both parts together. The estimator counts the page containing the old
+end of file once, including any new data written into that page. The
+stream allocator checks space for the suffix before overwriting data.
+These checks cover resource refusal. A write or flush failure after
+admission can still leave a partial change and require recovery.
+
+For a torn append on persistent exFAT media, preserve an untouched
+image before attempting repair. See [recovering a torn append](testing.md#recovering-a-torn-exfat-append)
+for the supported case and limitations.
+
+For new disposable images, [experimental exFAT undo logging](testing.md#testing-exfat-replacement-recovery)
+covers one outer mutation, including data, allocation metadata,
+directory entries and nested sidecar writes. The original 1 MiB log
+holds 512 distinct 512-byte records. The optional 8 MiB log holds
+4096 records (2 MiB of changed data including metadata). Both use
+the same OEM marker. The larger format adds version 2 in the next
+four bytes and reserves the gap immediately after the boot regions.
+Older journal-aware kernels refuse writes on the larger geometry.
+[Fresh exFAT installations](disk-installation.md#fresh-exfat-installation)
+use this larger format unless the input already has a journal or the
+operator asks to preserve the layout. The default installation uses ext4.
+
+The driver allocates memory in batches of 64 records (64.5 KiB per
+batch) and keeps both the old and intended bytes. Reads see staged
+changes. A staging failure leaves the disk unchanged. Remount after
+an I/O or staging error to discard tentative VFS state.
+
+The writer compares final staged sectors to their original bytes before
+logging. Identical sectors still count toward the staging bound but need
+no log, write or erasure. Contiguous 512-byte slices within one device
+block share a write. Replay keeps the full log intact for validation and
+skips writes to sectors that already contain their original bytes.
+
+The primary dirty flag selects recovery. The writer flushes a complete
+checksummed log, sets and flushes the flag, writes and flushes the home
+sectors, then clears and flushes the flag. Only then can it clear the
+log. A clean image ignores the gap even after an interrupted cleanup.
+An error near the final flush or during cleanup can leave the new version
+committed. Check the image before retrying. The guarantee applies to
+one outer mutation, so a series of writes can have multiple commits.
+
+During a normal writable mount, the exclusive owner validates a dirty
+log, overlays the old bytes for the directory scan, checks allocations
+and validates the metadata sidecar before writing. Restoring the old
+sectors uses the same flush, clean and erase sequence as committing.
+A crash before clean publication leaves the log available for another
+attempt. Generic clean-only, authenticated, read-only and removable
+mounts refuse dirty journaled volumes. No format conversion happens on
+mount.
+
+After a unique GPT system partition has been selected, the boot path
+uses `FS_INSTALLED` or `FS_INSTALLED_AUTH` at `/fat`. Only a direct
+partition view is eligible. Both [installed exFAT policies](disk-installation.md#automatic-recovery-at-boot)
+validate the old metadata before rollback. The authenticated policy
+requires a complete sidecar. Ext4 uses its existing clean admission for
+both policies. A failed mount never falls back to normal admission.
+
+Managed exFAT volumes omit their own `.srvros` metadata subtree from the
+sidecar. Its directory, current file and temporary replacements use
+boot-local inode numbers. The existing `SRVROSMETA1` format stores only
+volume-local inodes. A restore can displace provisional IDs in the
+unpublished subtree and ignores other devices. Duplicate saved IDs or
+an outside owner on the same device still fail the entire restore.
+
+Each registered filesystem driver owns a zeroed `vfs_inode_space` per
+mount. Expose it from the reserved slot and bind the VFS before registering
+the first node. Keep it alive until every node retires. Device 1 belongs
+to the initial namespace. Mounted devices get fresh runtime numbers
+that can change after unmount or reboot. Compare `(st_dev, st_ino)` or
+`(device, inode)` for live file identity, including namespace projections.
+The native stat and file-stream stat records append the device field.
+The kernel also accepts the original 112-byte buffers. Rebuild programs
+that compare files across mounts to use the pair.
+
+The current directory metadata operation returns the device of each
+selected node, including projected entries. Operation 3 still returns
+the old packed records. Guarded changes and media verification require
+both identity fields. Rebuild older callers before deployment. A
+zero pair is valid for a create-only publication or an unbound read
+or probe. It never authorizes replacing an existing file.
+
+Build the desktop clients, widgets and workers together. The file,
+image and search protocols changed. Keep the original pair through
+selection, asynchronous work and overwrite confirmation. A list row
+key is only for presentation. The file worker checks the saved CRC
+before submitting a guarded publication. Under the namespace gate the
+kernel rechecks device, inode, size and modification time, or requires
+the destination to be absent. Guarded unlink uses regular unlink
+semantics so a reader can finish after temporary-file cleanup.
+The Files delete action retains its busy-file refusal.
+
+Use `desk_app_launch_file`, `desk_app_open_selection` or
+`desk_app_drop_selection` for a document selected from a listing.
+Each LAUNCH or OPEN_DOCUMENT fragment repeats the device in generation
+and the low and high 32 bits of the inode in x and y. Reject incomplete
+or inconsistent pairs. A zero pair retains path-only behavior.
+An existing service receives the snapshot in `desk_open_document`.
+A new process receives the same path argument and, for a bound request,
+`SRVROS_DOCUMENT_ID` (16 lowercase hex digits each for device and inode).
+Use `desk_identity_parse` for that startup path only. Compare the pair
+against the opened descriptor before reading. A successful launcher
+check alone cannot detect replacement between launch and open.
+
+Rebuild the launcher, clients and Wayland bridge together. The pair
+identifies a live object and cannot detect edits in place. For GTK and Qt
+[dialog selections](wayland.md#preserve-a-selection-through-file-io),
+build the adapters and clients with the matching version 3 SDK. Path-only
+callers and handlers that ignore the startup tag resolve paths independently.
+Use `srv_document_state` for native editors. Keep the bytes as read and
+advance the saved snapshot only on successful publication. A separate
+stat after saving could bind the next Ctrl+S to a replacement.
+
+The live driver uses one 128 KiB slot in the exFAT read cache to hold
+the working bitmap and, for fragmented files, its original contents.
+Comparing the two identifies the released clusters. This step needs no heap
+allocation, even at the smallest supported cluster size on a 256 MiB disk.
+Physical disks receive no reservation or discard requests.
+See [desktop image checks](wayland.md#desktop-image) for the 512 MiB
+Q35 guest. The generic image builder keeps its 128 MiB default and the
+installer, compact device images and self-hosting disks use separate
+profiles. Rebuilding a live image does not resize an existing disk.
 
 When administrative installation is unavailable, use the optional local setup:
 
@@ -62,6 +235,30 @@ Python, compiler, Git, Make, and installed library dependencies. It does not
 run package installation scripts or modify system packages. The wrapper sets
 local binary/library/firmware paths only for the invoked command. It is an
 Ubuntu/Debian convenience, not a portable substitute for a package manager.
+
+### Memory pressure during launch
+
+Read the monitor's `memstat` before and after launching an application.
+The PMM counts free 4 KiB frames at or above 1 MiB for general allocations,
+32 MiB for page tables and 64 MiB for user pages. These counts overlap.
+A contiguous request may fail even if enough frames are free in total.
+The `heap_returned` and `cache_returned_frames` counters accumulate
+reclaimed frames since boot. `user_page_retries` counts allocation retries
+after trimming the heap. `launch_refused` counts denials by the launch
+margin check.
+
+While holding filesystem admission the loader can drop clean, unaliased
+file cache runs and return idle heap pages above the user allocation floor.
+It skips dirty, failed and writeback owners. An atomic private launch can
+fall back to this path. An anonymous fault may retry after trimming the
+heap without waiting on filesystem work.
+
+After mapping the executable, TLS and stack and releasing the source
+buffer, the loader checks available user frames again. It leaves 16 MiB
+for a bundle's `Contents/bin/client` and 2 MiB for other executables under
+`Contents/bin`. This measures actual sharing and is a startup check only.
+Other processes can consume the same frames later. Commands outside
+bundles have no launch margin so operators can still attempt recovery.
 
 ## First-build troubleshooting
 
@@ -90,6 +287,10 @@ Windows archive and Limine's supplied `limine.exe`. Set `PYTHON=python` if the
 installation does not expose `python3`.
 
 ## Developing applications in SrvrOS
+
+With the native GTK 3 and Qt Widgets ports staged, the standard desktop
+includes both editors. See [desktop image selection](wayland.md#desktop-image)
+for build options and the diskless launcher test.
 
 Use the [native C developer disk](native-cc.md) to compile and link a desktop
 application, assemble its bundle and launch it from Terminal in QEMU.

@@ -26,7 +26,9 @@ struct life_memory {
     uint64_t elapsed;
 };
 struct life_launch {
+    struct desk_file_identity identity;
     unsigned state,document_fallback;
+    char extensions[sizeof(((struct desk_packet *)0)->text)];
     int application,child_slot;
     char path[160],home[160],bundle[SRV_BUNDLE_PATH];
     struct srv_profile_session profile;
@@ -34,11 +36,12 @@ struct life_launch {
     uint64_t elapsed,queued_us,begin_us,end_us;
 };
 struct life_catalog {
-    unsigned state;
+    unsigned state, toolkit_mask;
     struct srv_profile_session profile;
     struct srv_bundle_catalog result;
 };
 struct life_document {
+    struct desk_file_identity identity;
     unsigned state,action;
     uint64_t origin;
     char path[SRV_BUNDLE_PATH], id[SRV_BUNDLE_ID];
@@ -93,12 +96,12 @@ static void life_queue(struct lifecycle_worker *w,unsigned *state,unsigned value
     life_publish(state,value);life_notify(&w->work_event);
 }
 static int life_document_submit(struct lifecycle_worker *w,unsigned action,uint64_t origin,
-                               const struct srv_profile_session *profile,const char *path,const char *id) {
+                               const struct srv_profile_session *profile,const char *path,const char *id,struct desk_file_identity identity) {
     if(!w || life_state(&w->stop) || strlen(path)>=SRV_BUNDLE_PATH || strlen(id)>=SRV_BUNDLE_ID)return 0;
     for(unsigned i=0;i<LIFE_DOCUMENT_SLOTS;i++) {
         struct life_document *job=&w->document[i];
         if(life_state(&job->state)!=LIFE_IDLE)continue;
-        job->action=action;job->origin=origin;job->profile=*profile;
+        job->identity=identity;job->action=action;job->origin=origin;job->profile=*profile;
         strcpy(job->path,path);strcpy(job->id,id);
         life_queue(w,&job->state,LIFE_QUEUED);return 1;
     }
@@ -266,7 +269,12 @@ static void life_work(struct lifecycle_worker *w) {
         struct life_launch *j=&w->launch[n];
         if(life_state(&j->state)!=LIFE_QUEUED)continue;
         j->begin_us=(uint64_t)srv_monotonic_us();
-        j->pid=desktop_launch_application(&w->owner,&j->application,j->path,j->bundle,&j->profile);
+        if(j->application==DESK_APP_FILES && !srv_profile_has_store(&j->profile))
+            toolkit_catalog(NULL,j->extensions,sizeof(j->extensions));
+        else if(j->bundle[0]=='/')
+            toolkit_catalog(j->bundle,j->extensions,sizeof(j->extensions));
+        else j->extensions[0]=0;
+        j->pid=desktop_launch_application(&w->owner,&j->application,j->path,j->bundle,&j->profile,j->identity);
         j->end_us=(uint64_t)srv_monotonic_us();j->elapsed=j->end_us-j->begin_us;
         /* Live UART backpressure must stay off the compositor input loop.
          * Keep ownership until this immutable launch receipt is written. */
@@ -274,6 +282,7 @@ static void life_work(struct lifecycle_worker *w) {
         life_publish(&j->state,LIFE_DONE);
     }
     if(life_state(&w->catalog.state)==LIFE_QUEUED) {
+        w->catalog.toolkit_mask=toolkit_catalog(NULL,NULL,0);
         w->catalog.result=(struct srv_bundle_catalog){0};
         if(srv_profile_has_store(&w->catalog.profile)) srv_bundle_catalog_profile(w->catalog.profile.home,&w->catalog.result);
         life_publish(&w->catalog.state,LIFE_DONE);

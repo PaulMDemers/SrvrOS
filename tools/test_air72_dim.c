@@ -105,6 +105,44 @@ static bool change(bool dim) {
     ++calls;
     return !refuse && desk_idle_dim(dim);
 }
+/* An early request changes no panel state and shares a single restore
+ * with the later dim. Exercise cancellation on either side of the dim. */
+static unsigned starts,restores,dims;
+static bool rejected;
+static bool early_begin(void) { ++starts;return !rejected; }
+static bool early_panel(bool dim) {
+    if(dim) ++dims;else ++restores;
+    return !rejected;
+}
+static void verify_early_idle(void) {
+    struct desk_dim_timer d={0};
+    struct srv_battery_status s={.state=SRV_BATTERY_ACTIVE,
+        .flags=SRV_BATTERY_VALID|SRV_BATTERY_FRESH};
+#define IDLE(t,k) do {s.sampled_us=(t)*1000000ull; desk_idle_tick(&d,&s,s.sampled_us,(k)*1000000ull,false,early_panel,early_begin);} while(0)
+    IDLE(1,0);IDLE(15,0);assert(!starts);
+    IDLE(16,0);IDLE(17,0);assert(starts==1 && d.early && !dims);
+    IDLE(18,18);assert(restores==1 && !d.early && !d.input_restores);
+    IDLE(33,18);IDLE(77,18);assert(starts==2 && !dims && d.early);
+    IDLE(78,18);assert(d.dimmed && d.early && dims==1);
+    IDLE(79,79);assert(!d.dimmed && !d.early && restores==2 && d.input_restores==1);
+    IDLE(94,79);s.flags|=SRV_BATTERY_AC_PRESENT;
+    IDLE(95,79);IDLE(150,79);assert(starts==3 && restores==3 && !d.early);
+    s.flags&=~SRV_BATTERY_AC_PRESENT;
+    IDLE(151,79);IDLE(166,79);
+    desk_idle_tick(&d,&s,173000000,79000000,false,early_panel,early_begin);
+    assert(!d.early && restores==4);
+    rejected=true;
+    IDLE(174,79);IDLE(189,79);IDLE(190,79);assert(!d.early && starts==5);
+    rejected=false;IDLE(234,79);assert(d.dimmed && dims==2);
+    IDLE(235,235);IDLE(250,235);assert(d.early && starts==6);
+    rejected=true;IDLE(251,251);assert(d.early && d.retry);
+    rejected=false;IDLE(252,251);assert(!d.early && !d.retry);
+    IDLE(267,251);assert(d.early);
+    desk_idle_tick(&d,NULL,268000000,251000000,true,early_panel,early_begin);
+    assert(!d.early && !d.dimmed);
+#undef IDLE
+}
+
 static void verify_timer(void) {
     struct desk_dim_timer d={0};
     struct srv_battery_status s={.state=SRV_BATTERY_ACTIVE,
@@ -172,6 +210,7 @@ static void verify_panel_trial(void) {
 int main(void) {
     verify_pwm();
     verify_timer();
+    verify_early_idle();
     verify_panel_trial();
     uint32_t original=raw;
     assert(desk_brightness(0)==14 && desk_brightness(1)<0 && desk_brightness(101)<0);
@@ -181,6 +220,12 @@ int main(void) {
     assert(desk_idle_dim(true) && desk_brightness(0)==100 && desk_pwm.pending);
     assert(desk_brightness(35)==35 && !desk_pwm.pending);
     assert(desk_idle_dim(false) && desk_brightness(0)==35);
+    uint32_t user=raw;
+    assert(desk_idle_dim(true) && desk_blank(true) && raw==(user&0xffff0000u));
+    assert(!desk_blank(true) && desk_brightness(50)<0 && !desk_idle_dim(true));
+    raw+=155;assert(!desk_blank(false) && (raw&65535)==155);
+    raw-=155;assert(desk_blank(false) && raw==user);
+    assert(desk_blank(true) && desk_blank(false) && raw==user);
     raw++;assert(desk_brightness(50)<0 && !desk_dim_end());raw--;
     assert(desk_idle_dim(true) && desk_dim_end() && raw==original && desk_pwm.returned);
     puts("air72-dim: PASS battery idle, activity, AC, stale data, exit, ownership, drift and exact duty restoration");

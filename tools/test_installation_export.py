@@ -89,7 +89,7 @@ class InstalledExportTests(unittest.TestCase):
         self.assertEqual(value['profile'], {'id': PROFILE_ID, 'display_name': 'alice'})
         self.assertEqual(value['documents'], [])
 
-    def test_native_export_accepts_guest_inode_two_and_refuses_root_collision(self):
+    def test_native_export_accepts_volume_root_one_and_refuses_same_volume_collision(self):
         self.publish()
         spec = json.loads((self.stage / 'plan.json').read_bytes())['layout']['exfat']
         with (self.stage / 'image.img').open('rb') as disk:
@@ -97,21 +97,21 @@ class InstalledExportTests(unittest.TestCase):
             fs = ExfatFixture(disk.read(spec['size_bytes']))
         rows = [line.split(b'\t') for line in fs.read('.srvros/meta').splitlines()[1:]]
         fat_root = next(row for row in rows if row[0] == b'/fat')
-        self.assertFalse(any(row[0] != b'/fat' and row[1] == b'2' for row in rows))
-
-        # The current guest gives /init a boot inode, so /fat can use inode 2.
+        # The host namespace root owns inode 1 on its own device.
+        self.assertFalse(any(row[0] != b'/fat' and row[1] == b'1' for row in rows))
         original_row = b'\t'.join(fat_root) + b'\n'
-        guest_row = b'\t'.join([fat_root[0], b'2', *fat_root[2:]]) + b'\n'
-        mutate_profile_file(self.stage, '.srvros/meta', lambda data: data.replace(original_row, guest_row, 1))
+        guest_row = b'\t'.join([fat_root[0], b'1', *fat_root[2:]]) + b'\n'
+        if guest_row != original_row:
+            mutate_profile_file(self.stage, '.srvros/meta', lambda data: data.replace(original_row, guest_row, 1))
         value = self.check(True, documents=['Documents/notes.txt'])
         self.assertEqual(value, bundle())
         self.assertEqual(self.payloads, {'Documents/notes.txt': DATA})
 
-        # Inode 1 really is occupied by the host VFS root and must still refuse.
-        collision = b'\t'.join([fat_root[0], b'1', *fat_root[2:]]) + b'\n'
+        other = next(row[1] for row in rows if row[0] != b'/fat')
+        collision = b'\t'.join([fat_root[0], other, *fat_root[2:]]) + b'\n'
         mutate_profile_file(self.stage, '.srvros/meta', lambda data: data.replace(guest_row, collision, 1))
         refusal = self.check(False, output=self.root / 'collision.srvrprofile', documents=['Documents/notes.txt'])
-        self.assertIn('export-clean-admission', refusal['reason'])
+        self.assertIn('installation inspection refused: clean-admission', refusal['reason'])
 
     def test_tracked_publication_reconciles_without_changing_installation(self):
         import installation_export_publication as publication

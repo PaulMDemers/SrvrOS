@@ -21,10 +21,11 @@ image assembly and system-level tests. It pins complete known revision sets.
 The UI and ports retain extracted path history. SrvrApps begins at the grouping
 commit; its earlier history remains under `userspace/desk*` in SrvrOS at
 `74d38d59869f9e6201c6cad6547461cd9fa8dac6`. No OS history was rewritten.
-The OS integration builds against matched revisions. SrvrUI also has a standalone
-portable core and macOS SDL3 showcase; see its
-[host guide](../userspace/widgets/docs/host-showcase.md). SrvrApps and SrvrPorts
-remain tied to the OS SDK; none is independently bootable.
+The OS image uses the pinned SrvrUI core and native SrvrApps sources.
+SrvrUI also provides a [standalone core and SDL3 showcase](../userspace/widgets/docs/host-showcase.md).
+The `userspace/apps/desktop` directory contains separate SDL3 programs for
+[Windows](../userspace/apps/docs/windows.md) and [Linux](../userspace/apps/docs/linux.md).
+Building SrvrOS does not require SDL3.
 
 ## Clone, update and develop
 
@@ -56,8 +57,9 @@ before changing branches or updating submodules.
 | SrvrPorts | [AGENTS.md](../ports/AGENTS.md) | [Port development](../ports/docs/development.md) |
 
 Each entry point links to its repository skills under `.agents/skills/`.
-SrvrApps and SrvrPorts use SrvrOS build and test tools through the matched
-checkout. SrvrUI also provides standalone CMake and CTest entry points.
+Use the matched SrvrOS checkout to build and test native apps, widgets and
+ports. SrvrUI and the standalone SrvrApps programs also provide CMake and
+CTest entry points for host development.
 
 ## Publish changes across repositories
 

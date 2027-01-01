@@ -58,7 +58,7 @@ int64_t file_stream_open(uint64_t o,const char *p,bool create,uint64_t mode,uint
 int64_t file_stream_pread(uint64_t o,uint64_t h,void *b,uint64_t n,uint64_t offset){(void)o;(void)h;(void)offset;calls++;if(b)memset(b,0x5a,n);return backend_result?backend_result:(int64_t)n;}
 int64_t file_stream_append_count(uint64_t o,uint64_t h,uint64_t n){(void)o;(void)h;return admitted_override==INT64_MIN?(int64_t)n:admitted_override;}
 int64_t file_stream_append(uint64_t o,uint64_t h,const void *b,uint64_t n){(void)o;(void)h;calls++;if(n)assert(b && ((const unsigned char *)b)[0]==0x39);return backend_result?backend_result:(int64_t)n;}
-int64_t file_stream_stat(uint64_t o,uint64_t h,struct srv_file_stream_stat *s){(void)o;(void)h;calls++;memset(s,0,sizeof(*s));s->size=123;return backend_result;}
+int64_t file_stream_stat(uint64_t o,uint64_t h,struct srv_file_stream_stat *s){(void)o;(void)h;calls++;memset(s,0,sizeof(*s));s->size=123;s->device=17;return backend_result;}
 int64_t file_stream_sync(uint64_t o,uint64_t h){(void)o;(void)h;calls++;return backend_result;}
 int64_t file_stream_close(uint64_t o,uint64_t h){(void)o;(void)h;calls++;return backend_result;}
 struct process_file *process_file_at(struct process *p,uint64_t fd){(void)p;(void)fd;return NULL;}
@@ -94,7 +94,10 @@ int main(void){
     assert(syscall_file_stream(&q)==65536 && bytes[0]==0x5a && bytes[65535]==0x5a);
     q.offset=UINT64_MAX;assert(syscall_file_stream(&q)==SRV_ERR_INVAL);q.offset=0;backend_result=65537;assert(syscall_file_stream(&q)==SRV_ERR_IO);
     backend_result=0;q.length=1;deny_copy=1;copy_calls=0;assert(syscall_file_stream(&q)==SRV_ERR_FAULT);
-    reset(SRV_FILE_STREAM_STAT);q.handle=42;q.buffer=(uint64_t)(uintptr_t)&out;q.length=sizeof(out);assert(syscall_file_stream(&q)==0 && out.size==123);
+    reset(SRV_FILE_STREAM_STAT);q.handle=42;q.buffer=(uint64_t)(uintptr_t)&out;q.length=sizeof(out);assert(syscall_file_stream(&q)==0 && out.size==123 && out.device==17);
+    q.length=112;out.device=42;
+    assert(syscall_file_stream(&q)==0 && out.struct_size==112 && out.device==42);
+    q.length=sizeof(out);
     q.length--;assert(syscall_file_stream(&q)==SRV_ERR_INVAL);q.length++;q.buffer=1;assert(syscall_file_stream(&q)==SRV_ERR_FAULT);
     reset(SRV_FILE_STREAM_SYNC);q.handle=42;backend_result=SRV_ERR_IO;assert(syscall_file_stream(&q)==SRV_ERR_IO);q.buffer=1;assert(syscall_file_stream(&q)==SRV_ERR_INVAL);
     reset(SRV_FILE_STREAM_CLOSE);q.handle=42;assert(syscall_file_stream(&q)==0);q.operation=999;assert(syscall_file_stream(&q)==SRV_ERR_INVAL);

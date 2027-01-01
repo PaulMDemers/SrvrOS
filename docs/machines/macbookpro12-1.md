@@ -5892,3 +5892,54 @@ tears. Help scrolled and exited normally. The desktop reaped both
 children, one with status 143 during shutdown. Home returned cleanly.
 The trial, recovery and Ubuntu EFI files verified on return.
 Only the logs and workspace metadata changed.
+
+## 2026-12-27 · Double-buffered Home
+
+Integrate the tested presenter on main `d2db8a691` for the existing
+MacBookPro12,1 Home profile. Scope covers the Intel probe, Home display
+ownership and handback, brightness routing, staging and regression tests.
+Keep main's companion pins and scanline fallback. Verify the matched build
+and exact-stage Q35 refusal before merging. Preserve local recovery.
+
+The standard `make -j2 pro121-home` build now includes the page flip
+presenter. Stage it with the usual `--pro121-home --desktop-volume`
+and the qualified USB volume. Fresh stages require the presenter and
+matching compositor. Previously installed images remain verifiable.
+
+The driver reserves the existing boot image and spare range under the
+display lock. It checks the recorded layout, cache policy, panel mode
+and mappings. It assumes firmware has stopped drawing and devices use
+their own DMA buffers. It leaves the graphics translation table, SSD
+and remappers unchanged. Before presenting the desktop it switches to a
+copy of the console and back. It writes changed tiles only to the hidden
+image and waits for an advancing frame and the live surface address
+before reusing the retired image. Clean refusal leaves the old path
+available. An ambiguous switch keeps the display pinned until reset.
+
+### Hardware results before integration
+
+Source `f3f045a1a` on the local acceptance branch produced release
+`48a86188fce817b9`. The operator reported success during the first
+window movement test. The repeat used the same installed image.
+
+| Session | Desktop frames | Switches latched | Drag intervals over 25 ms |
+| --- | ---: | ---: | ---: |
+| `00066397c1d44add-00` | 2,082 | 2,086 of 2,086 | 2 of 1,299 |
+| `00066397e14d459b-00` | 2,555 | 2,558 of 2,558 | 1 of 1,431 |
+
+Both runs recorded zero misses, display faults and scanline updates.
+They exercised even and odd handback, verified both saved images and
+restored the original console. Ubuntu returned with no pending selection
+and verified EFI images. Only the session logs and workspace metadata
+changed. The exit log precedes USB unmount. The longest drag interval
+was 98.718 ms. These measurements apply to the tested release. The
+integration branch uses newer desktop dependencies and omits unrelated
+diagnostics from the acceptance branch.
+
+PR #782 brings the presenter to the standard Home build. Its host
+tests for the presenter, display ownership, brightness, staging and
+scanline fallback passed. Shared display and thread headers are required
+by the fallback fixtures on this base. The machine now selects the
+twice-tested release as SrvrOS current. Ubuntu stays the default OS,
+with the older Home and console entries available. The next native
+check for a newer release is window movement and console handback.

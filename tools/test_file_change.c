@@ -25,7 +25,7 @@ const struct vfs_node *vfs_link_node(const char *path) { (void)path;return NULL;
 bool vfs_namespace_system_protects(const char *path) { (void)path;return false; }
 struct process_file *process_file_at(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return NULL; }
 uint64_t process_fd_generation(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return UINT64_MAX; }
-static struct vfs_node node={.used=true,.path="/fat/source/old",.type=VFS_NODE_FILE,.size=3,.metadata={.inode=71,.mtime=123}};
+static struct vfs_node node={.used=true,.path="/fat/source/old",.type=VFS_NODE_FILE,.size=3,.metadata={.inode=71,.mtime=123,.mode=VFS_MODE_IFREG|0600,.uid=42,.gid=43}};
 static int exists,busy,fail,calls,operation,reads,releases,read_fail,read_mismatch;static const void *invalid;
 static struct process_credentials credentials;
 static unsigned parent_checks;
@@ -53,12 +53,14 @@ int64_t vfs_check_access(const char *path,uint64_t uid,uint64_t gid,unsigned acc
     return source_parent_result;
 }
 uint64_t process_creation_mode(const char *path,uint64_t mode) {
-    assert(!strcmp(path,"/fat/target/new") && mode==0666);
-    return 0644;
+    assert(!strcmp(path,"/fat/target/new") && mode==(node.metadata.mode&0777));
+    return mode&~0027ull;
 }
 bool fs_write_file_owned(const char *path,const uint8_t *data,uint64_t length,
                            uint64_t mode,uint64_t uid,uint64_t gid) {
-    assert(parent_checks==2 && mode==0644 && uid==1001 && gid==1002);
+    assert(uid==credentials.uid && gid==credentials.gid);
+    assert(parent_checks==(uid?2:0));
+    assert(mode==(node.metadata.mode&0750));
     return fs_write_file(path,data,length);
 }
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) { (void)length;(void)writable;return address && (const void *)address!=invalid; }
@@ -74,6 +76,9 @@ bool fs_rename(const char *old,const char *next) {
     return !fail;
 }
 bool fs_delete_file(const char *path) { assert(!strcmp(path,"/fat/source/old"));calls++;operation=2;return !fail; }
+int64_t process_unlink_file(const char *path) {
+    assert(!strcmp(path,"/fat/source/old"));calls++;operation=5;return 0;
+}
 bool fs_delete_directory(const char *path) { assert(!strcmp(path,"/fat/source/old"));calls++;operation=4;return !fail; }
 bool fs_write_file(const char *path,const uint8_t *data,uint64_t length) {
     assert(!strcmp(path,"/fat/target/new") && length==node.size);
@@ -91,6 +96,7 @@ void vfs_release_data(const struct vfs_node *n,const uint8_t *data) { assert(n==
 static void test_unprivileged_file_change(struct srv_file_change request) {
     credentials=(struct process_credentials){.uid=1001,.gid=1002};
     node.size=request.expected_size;
+    node.metadata.mode=VFS_MODE_IFREG|07777; /* executable, special bits and a different owner */
     int before_calls=calls, before_reads=reads;
 
     source_parent_result=SRV_ERR_ACCES;
@@ -106,6 +112,12 @@ static void test_unprivileged_file_change(struct srv_file_change request) {
     assert(syscall_file_change(&request)==0);
     assert(parent_checks==2 && calls==before_calls+1 && operation==1);
 
+    struct srv_file_change cleanup=request;
+    cleanup.operation=SRV_FILE_UNLINK;cleanup.destination=NULL;
+    parent_checks=0;source_parent_result=SRV_ERR_ACCES;
+    assert(syscall_file_change(&cleanup)==SRV_ERR_ACCES && parent_checks==1 && calls==before_calls+1);
+    parent_checks=0;source_parent_result=0;
+    assert(!syscall_file_change(&cleanup) && parent_checks==1 && operation==5 && calls==before_calls+2);
     parent_checks=0;
     before_calls=calls;
     request.operation=SRV_FILE_DELETE;
@@ -142,14 +154,95 @@ static void test_unprivileged_file_change(struct srv_file_change request) {
 }
 
 int main(void) {
-    struct srv_file_change q={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(q),.operation=SRV_FILE_RENAME,.expected_inode=71,.expected_size=3,.expected_mtime=123,.path="/fat/source/old",.destination="/fat/target/new"};
+    struct srv_file_change publish={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(publish),
+        .operation=SRV_FILE_PUBLISH,.path="/fat/target/new",.data=(const uint8_t *)"abc",.length=3};
+    assert(!syscall_file_change(&publish) && calls==1);
+    exists=1;
+    assert(syscall_file_change(&publish)==SRV_FILE_EXISTS);
+    publish.expected_inode=71;publish.expected_size=3;publish.expected_mtime=123;
+    assert(syscall_file_change(&publish)==SRV_FILE_INVALID);
+    publish.expected_device=2;
+    assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);
+    publish.expected_device=1;
+    /* Mutations between selection and overwrite confirmation. */
+    exists=0;assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);exists=1;
+    node.metadata.inode++;assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);node.metadata.inode--;
+    node.size++;assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);node.size--;
+    node.metadata.mtime++;assert(syscall_file_change(&publish)==SRV_FILE_CHANGED);node.metadata.mtime--;
+    assert(calls==1);
+    publish.length=MAX_DOCUMENT_PUBLISH+1;
+    assert(syscall_file_change(&publish)==SRV_FILE_LIMIT && calls==1);
+    publish.length=3;
+    assert(!syscall_file_change(&publish) && calls==2);
+    static uint8_t large[MAX_DOCUMENT_PUBLISH];
+    for(size_t i=0;i<sizeof(large);i++)large[i]=(uint8_t)(i*29);
+    publish.data=large;publish.length=publish.expected_size=node.size=sizeof(large);
+    assert(!syscall_file_change(&publish) && calls==3);
+    node.size=3;
+    /* Ctrl+S compares the raw bytes under the same gate as publication
+     * and returns a snapshot of the committed file to its editor. */
+    struct srv_document_snapshot receipt={0};
+    struct srv_document_commit commit={.change=publish,.original="abd",.receipt=&receipt};
+    commit.change.struct_size=sizeof(commit);
+    commit.change.length=commit.change.expected_size=3;
+    commit.change.data="abc";
+    assert(syscall_file_change(&commit.change)==SRV_FILE_CHANGED && calls==3 && !receipt.identity.device);
+    assert(reads==1 && releases==1);
+    commit.original="abc";
+    invalid=commit.original;
+    assert(syscall_file_change(&commit.change)==SRV_ERR_FAULT && calls==3 && releases==2);
+    invalid=&receipt;
+    assert(syscall_file_change(&commit.change)==SRV_FILE_INVALID && calls==3 && reads==2);
+    invalid=NULL;read_fail=1;
+    assert(syscall_file_change(&commit.change)<0 && calls==3 && !receipt.identity.device);
+    read_fail=0;
+    assert(!syscall_file_change(&commit.change) && calls==4);
+    assert(receipt.identity.device==1 && receipt.identity.inode==71 && receipt.modified==123 && receipt.size==3);
+    assert(releases==3);
+    credentials.uid=1001;credentials.gid=1002;
+    source_parent_result=SRV_ERR_ACCES;
+    commit.change.path="/fat/source/old";
+    int before_denied=reads;
+    assert(syscall_file_change(&commit.change)==SRV_ERR_ACCES && reads==before_denied && calls==4);
+    assert(parent_checks==1);
+    credentials=(struct process_credentials){0};
+    parent_checks=source_parent_result=0;
+    commit.change.path=publish.path;
+    commit.original=large;
+    node.size=commit.change.expected_size=sizeof(large);
+    large[sizeof(large)-1]^=1;
+    assert(syscall_file_change(&commit.change)==SRV_FILE_CHANGED && releases==4 && calls==4);
+    large[sizeof(large)-1]^=1;
+    node.size=commit.change.expected_size=3;
+    commit.original="abc";
+    commit.change.operation=SRV_FILE_DELETE;
+    assert(syscall_file_change(&commit.change)==SRV_FILE_INVALID && calls==4);
+    commit.change.operation=SRV_FILE_PUBLISH;
+    commit.change.struct_size--;
+    assert(syscall_file_change(&commit.change)==SRV_FILE_INVALID && calls==4);
+    reads=releases=0;
+    exists=calls=operation=0;
+    struct srv_file_change q={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(q),.operation=SRV_FILE_RENAME,.expected_device=1,.expected_inode=71,.expected_size=3,.expected_mtime=123,.path="/fat/source/old",.destination="/fat/target/new"};
     const struct srv_file_change rename=q;
     assert(!syscall_file_change(&q) && calls==1 && operation==1);
+    q.expected_device=0;assert(syscall_file_change(&q)==SRV_FILE_INVALID && calls==1);
+    q.expected_device=2;
+    for(unsigned op=SRV_FILE_RENAME;op<=SRV_FILE_UNLINK;op++) {
+        struct srv_file_change stale=q;stale.operation=op;
+        if(op==SRV_FILE_PUBLISH || op==SRV_FILE_UNLINK) stale.destination=NULL;
+        if(op==SRV_FILE_COPY) {stale.data="abc";stale.length=3;}
+        assert(syscall_file_change(&stale)==SRV_FILE_CHANGED && calls==1);
+    }
+    q.expected_device=1;
     q.expected_inode++;assert(syscall_file_change(&q)==SRV_FILE_CHANGED && calls==1);q.expected_inode--;
     q.expected_size++;assert(syscall_file_change(&q)==SRV_FILE_CHANGED);q.expected_size--;
     q.expected_mtime++;assert(syscall_file_change(&q)==SRV_FILE_CHANGED);q.expected_mtime--;
     exists=1;assert(syscall_file_change(&q)==SRV_FILE_EXISTS && calls==1);exists=0;
     busy=1;assert(syscall_file_change(&q)==SRV_FILE_BUSY && calls==1);busy=0;
+    struct srv_file_change unlink_request=q;
+    unlink_request.operation=SRV_FILE_UNLINK;unlink_request.destination=NULL;
+    busy=1;assert(!syscall_file_change(&unlink_request) && operation==5);
+    q.operation=SRV_FILE_DELETE;assert(syscall_file_change(&q)==SRV_FILE_BUSY);busy=0;
     q.operation=SRV_FILE_DELETE;assert(!syscall_file_change(&q) && operation==2);
     node.type=VFS_NODE_DIRECTORY;assert(syscall_file_change(&q)==SRV_FILE_CHANGED);q.expected_type=VFS_NODE_DIRECTORY;
     assert(!syscall_file_change(&q) && operation==4);q.operation=SRV_FILE_COPY;assert(syscall_file_change(&q)==SRV_FILE_LIMIT);
@@ -165,14 +258,16 @@ int main(void) {
     read_fail=1;previous=calls;assert(syscall_file_change(&q)<0 && calls==previous && releases==1);read_fail=0;
     read_mismatch=1;assert(syscall_file_change(&q)<0 && calls==previous && releases==2);read_mismatch=0;
     fail=1;assert(syscall_file_change(&q)<0 && releases==3);fail=0;
+    node.metadata.mode=VFS_MODE_IFREG|04775;
     node.size=q.expected_size=2*1024*1024+17;assert(!syscall_file_change(&q) && releases==4);
     node.size=q.expected_size=SRV_FILE_DUPLICATE_MAX;assert(!syscall_file_change(&q) && releases==5);
     q.expected_size=SRV_FILE_DUPLICATE_MAX+1;previous=reads;assert(syscall_file_change(&q)==SRV_FILE_LIMIT && reads==previous);
+    node.metadata.mode=VFS_MODE_IFREG;
     node.size=q.expected_size=0;assert(!syscall_file_change(&q) && releases==6);
     q.expected_type=VFS_NODE_DIRECTORY;assert(syscall_file_change(&q)==SRV_FILE_LIMIT);
     assert(parent_checks==0);
     test_unprivileged_file_change(rename);
     puts("file-change: PASS copied ABI, stale identity/size/date/type, destination collision, "
          "open-file gate, cross-folder rename/delete/directory/copy, guarded max-size/empty snapshots, "
-         "cleanup and bounds, and non-root parent checks and operation refusals");
+         "caller ownership, masked source access, cleanup and bounds, and non-root parent checks and operation refusals");
 }

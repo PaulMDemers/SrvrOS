@@ -87,7 +87,7 @@ static void reset(uint64_t length) {
     assert(!outstanding && length<=SRV_FILE_VERIFY_MAX);
     strcpy(path,"/Home/Screenshots/proof.bmp");
     node=(struct vfs_node){.used=true,.path=storage_path,.type=VFS_NODE_FILE,.size=length,.metadata={.inode=71,.mtime=123}};
-    q=(struct srv_file_verify_request){.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(q),.path=path,.data=expected,.length=length,.expected_inode=71,.expected_mtime=123};
+    q=(struct srv_file_verify_request){.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(q),.path=path,.data=expected,.length=length,.expected_device=1,.expected_inode=71,.expected_mtime=123};
     lookups=reads=releases=copies=path_resolutions=0;
     mapped_length=SRV_FILE_VERIFY_MAX;revoke_offset=corrupt_offset=UINT64_MAX;
     read_failure=read_null=read_size_delta=mutate_metadata=mutate_request=0;
@@ -117,7 +117,8 @@ int main(void) {
     reset(3);q.abi_version++;no_read_failure();
     reset(3);q.struct_size--;no_read_failure();
     reset(3);q.struct_size++;no_read_failure();
-    reset(3);q.reserved=1;no_read_failure();
+    reset(3);q.expected_device=0;no_read_failure();
+    reset(3);q.expected_device=2;no_read_failure();
     reset(3);q.length=SRV_FILE_VERIFY_MAX+1;no_read_failure();
     reset(3);q.data=NULL;no_read_failure();
     reset(3);q.data=(const void *)(uintptr_t)(UINT64_MAX-1);no_read_failure();

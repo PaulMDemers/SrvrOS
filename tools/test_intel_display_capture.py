@@ -12,6 +12,35 @@ class CaptureTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]
         cls.text=subprocess.check_output([str(root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))),'--report'],text=True)
 
+    def test_air71_hotplug(self):
+        root=Path(__file__).resolve().parents[1]
+        exe=root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))
+        command=('srvros.storage=ram srvros.workspace-volume=6ada85bb '
+                 'srvros.desktop-release=0123456789abcdef srvros.capture=intel-display '
+                 'srvros.intel-hpd=read-only srvros.capture-failure=reboot')
+        def run(case, line=command):
+            return subprocess.check_output([str(exe),'--air71-hpd',case,line],text=True)
+        report='laptop-capture: boot options='+command+'\n'+run('observe')
+        proof=capture_result(report)['hotplug']
+        self.assertEqual([(e['port'],e['high']) for e in proof['events']],[('B',True),('B',False)])
+        for bad in [report.replace('changed=1','changed=0'), report.replace('sample=100','sample=101'),
+                    report.replace('srvros.intel-hpd=read-only ', ''),report.replace('sample=9 ', 'sample=1 ')]:
+            with self.assertRaises(ValueError):
+                capture_result(bad)
+        self.assertIn('intel-hpd: v=1 status=observed samples=101 retained=0',report)
+        edges=[line.split() for line in report.splitlines()
+               if line.startswith('intel-hpd-level:') and not line.endswith('changed=0')]
+        self.assertEqual([(row[1],row[-2],row[-1]) for row in edges],
+                         [('sample=9','high=5','changed=1'),('sample=20','high=4','changed=1')])
+        for case,status in [('map','map-failed'),('float','register-invalid'),
+                            ('read','register-invalid'),('clock','clock-invalid'),
+                            ('drift','unstable'),('retain','mapping-retained')]:
+            text=run(case)
+            self.assertIn('intel-hpd: v=1 status='+status+' ',text)
+            self.assertNotIn('intel-hpd-level:',text)
+        for bad in [command+' extra',command.replace('read-only','enable')]:
+            self.assertNotIn('intel-hpd:',run('refuse',bad))
+
     def test_pro121_observer_only(self):
         root=Path(__file__).resolve().parents[1]
         exe=root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))
@@ -35,6 +64,8 @@ class CaptureTests(unittest.TestCase):
             text=subprocess.check_output([str(exe),'--pro121-fence'+suffix],text=True)
             return text,pro121_backing(text,capture_result(text,pro121=True)['inherited_layout'])
         text,b=fixture('s')
+        self.assertIn('intel-connector: v=1 transcoder=3 port=A pipe=0 link=edp source=2560x1600',text)
+        self.assertNotIn('intel-connector:',self.text)
         report=pro121_fences(text,b)
         self.assertEqual(report['windows'],{0:dict(first=0,end=8192,pitch=10240,y=0)})
         self.assertEqual(report['candidate_page'],8192)

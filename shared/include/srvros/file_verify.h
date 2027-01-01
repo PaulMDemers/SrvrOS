@@ -11,7 +11,7 @@ struct srv_file_verify_request {
     uint64_t abi_version,struct_size;
     const char *path;
     const void *data;
-    uint64_t length,expected_inode,expected_mtime,reserved;
+    uint64_t length,expected_inode,expected_mtime,expected_device;
 };
 #ifdef __cplusplus
 static_assert(sizeof(struct srv_file_verify_request)==64,"file verify ABI");

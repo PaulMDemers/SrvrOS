@@ -231,11 +231,10 @@ guest-built live system.
 
 Keep the mount point at `/devkit`. The initial `.srvros/meta` file
 assigns inode numbers starting at 268435457 to the root and every
-visible file and directory. The default VFS allocator advances past
-these numbers on import. This prevents the first workspace inode from
-overlapping a new boot log inode if startup crosses a clock tick.
-Use one such disk per session. Each image reserves the same range and
-stores absolute paths. Before shutdown, check `fsck /devkit` and `sync`.
+visible file and directory. The workspace allocator advances past these
+numbers on import. Other mounted volumes have independent inode ranges.
+The sidecar stores absolute paths rooted at `/devkit`, so use one such
+disk at that mount point. Before shutdown, check `fsck /devkit` and `sync`.
 Confirm the next mount reports `mode=rw` before doing more work.
 
 ## Optional GNU tools
@@ -291,10 +290,11 @@ output file on the developer volume. That fallback uses temporary disk space
 and remains subject to file-size limits. Rebuild statically linked programs
 against the updated libc to pick up native device handling.
 
-Ordinary writes now buffer up to 128 MiB per file, subject to available
-contiguous memory. Growth can temporarily require both the old and new
-allocation. At the final growth step that can total 249.5 MiB.
-Large copies can delay interrupts. The heap can reuse freed blocks and
-retains its backing pages. Prefer streaming I/O for large sequential outputs. The development
+Large buffered files grow in page-backed kernel windows. Each window
+has a stride based on installed RAM. Available frames and filesystem
+capacity limit actual growth. Prefer streaming I/O for large sequential
+outputs. Processes have a 4 GiB mmap arena above the executable and
+stack area, with a separate 64 MiB TLS range. Sparse mappings can span
+the arena without committing all the pages. The development
 compiler uses append streams for large ELF links. The linker produces a
 private temporary file and only publishes it after a successful close.

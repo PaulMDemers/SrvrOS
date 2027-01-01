@@ -46,6 +46,9 @@ int main(void) {
     color_action((struct desk_action){DESK_COLOR_COPY,DESK_WIDGET_ACTIVATED});assert(!strcmp(copied,"#123456"));app.clipboard.mode=0;
     color_action((struct desk_action){DESK_COLOR_CANCEL,DESK_WIDGET_ACTIVATED});assert(!app.color_open && app.paint.color==0x292e2b);
     action((struct desk_action){SK_COLOR,DESK_WIDGET_ACTIVATED});desk_color_panel_open(&app.colors,0x123456);color_action((struct desk_action){DESK_COLOR_ACCEPT,DESK_WIDGET_ACTIVATED});assert(app.paint.color==0x123456);
+    load_image("/fat/source.png",(struct desk_file_identity){12,11});
+    assert(app.image_job.request.file.device==12 && app.image_job.request.file.inode==11);
+    app.image_job.busy=0;
     void *old=app.arena;app.image_job.response.status=DESK_IMAGE_FORMAT;image_finish(1);assert(app.arena==old);
     app.image_job.response=(struct desk_image_response){.width=2,.height=1};app.image_job.pixels=mmap(NULL,8,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);assert(app.image_job.pixels!=MAP_FAILED);app.image_job.pixels[0]=0;app.image_job.pixels[1]=0xff38644f;strcpy(app.pending_path,"/fat/source.png");image_finish(1);
     assert(app.bitmap.width==2 && app.bitmap.height==1 && app.bitmap.pixels[0]==0xffffffff && app.bitmap.pixels[1]==0xff38644f && !desk_bitmap_dirty(&app.bitmap));

@@ -1,5 +1,168 @@
 # MacBookAir6,1 — local bring-up
 
+## GCC 14.4 from TinyCC
+
+On December 31, 2026, SrvrOS `c4a7d7d29`, Ports `328a539`, Apps
+`ad5f2b9` and Widgets `7ddcbd3` passed the [empty-volume
+bootstrap](../developer-usb.md#bootstrap-gcc-144-from-empty-storage).
+The Q35/KVM guest booted the plain December 29 USB with 4 GiB RAM and
+an empty 4 GiB exFAT volume. TinyCC built GCC 4.2.4, which built GCC
+4.9.4. That compiler built the SDK runtime and the first GCC 14.4.0.
+GCC 14 then built libgcc, static hosted libstdc++ and itself. The second
+GCC 14 built the complete UEFI USB. Neither USB contained a C++ seed.
+
+The run took 7 h 48 min including both verification boots. The harness
+checked 12,799 source blobs, 3,712 onboard inputs and 14 app bundles.
+The 208 MiB image had SHA-256
+`14d0ed7a14a07f52be250295188051007a62c58ba9d8e56d621a10e8b0e22f6b`.
+The offline boot remounted the workspace read/write, passed the hosted
+C++ checks and fsck, and opened Terminal and Sketch. A USB-only boot
+cloned cJSON from GitHub and verified curl TLS. These were VM tests.
+
+## GCC bootstrap from empty storage
+
+December 29, 2026. The merged GCC pair (SrvrOS `90b3ae707` and Ports
+`95b16b6`) passed the network checkout and offline replay in Q35/KVM.
+Both 208 MiB images had SHA-256
+`ad2bd59aa3af8bc17fa4c31b1632c7c736a6b5f5817c60c0efbb95fcaac96ea6`.
+The replay still required an installed GCC toolchain.
+
+On December 30, the [empty-volume bootstrap](../developer-usb.md#bootstrap-gcc-144-from-empty-storage)
+passed on SrvrOS `3d6fbfd41` (base `885ef1724`), Ports `2aed31c`, Apps
+`ad5f2b9` and Widgets `7ddcbd3`. The 4 GiB Q35/KVM session started with
+a Clang-enabled copy of the December 29 USB and an empty 4 GiB exFAT
+work volume. SrvrOS cloned the required checkouts, fetched the GNU
+archives, built nine prerequisites, verified the GCC release, compiled
+the SDK runtime and bootstrapped both front ends. The first GCC built
+libgcc, static hosted libstdc++ and the second GCC. The second GCC
+built the complete USB in the same session. The image retains the local
+Clang archive for another bootstrap. No binaries were published.
+
+The 6 h 18 min run verified 12,778 checked-out blobs, 3,712 onboard
+inputs, 255 kernel units, 133 userspace commands and 14 application
+bundles. The 208 MiB output SHA-256 was
+`e643f734e056765389b5795199b8881c426417fc864adce3eda6863e4729e70f`.
+The offline boot remounted the workspace read/write, passed the
+compiler and hosted runtime checks, opened Terminal and Sketch and
+passed fsck. Another boot with no data disk cloned cJSON and verified
+curl TLS. This is VM evidence only.
+
+The diagnostic run exposed an inode collision between files on the
+volatile boot volumes and saved workspace metadata. The private RAM
+copies now use the reserved boot inode range with clean admission.
+The exFAT regression covers both the original refusal and writable
+remount with exact metadata. Ordinary disk collision checks still apply.
+
+## GCC integration after the December 27 rebase
+
+SrvrOS `2eb46d41b` on `214e6c7ac` pins merged Ports `95b16b6`, Apps
+`3077f72a7` and Widgets `7ddcbd3e6`. The rebase retained the preferred
+8 MiB heap below the stack and the expanded mmap and TLS layout. Both
+compiler profiles now insert their kernel marker at the boot message
+so unrelated line shifts in main.c do not break TinyCC preparation.
+
+Host preparation produced 3,689 TinyCC inputs and 3,703 GCC inputs.
+Host GCC compiled 380 runtime and userspace units and linked all 255
+kernel units from the prepared GCC tree. That kernel booted in QEMU
+with the matched development disk, ran uname and passed exFAT fsck.
+The standard `smoke-native-sketch` guest separately built, launched,
+edited and saved Sketch and passed the drawing comparison. Driver,
+native compiler, portkit, memory, process loader, developer cache,
+USB installation and documentation checks passed. The two-generation
+GCC image comparison below applies to the earlier revisions.
+
+## Native GCC system builds and persistent workstation
+
+On December 27, 2026, Q35/KVM with 4 GiB of RAM booted a previous
+GCC-built UEFI image, fetched SrvrOS `ebcc60604` from GitHub with
+Ports `5de5953`, Apps `4ffe2abfd`, Widgets `7ddcbd3e6` and their
+selected dependencies, then built two generations of SrvrOS. The
+second build ran offline after booting the first output. Both 208 MiB
+images had SHA-256
+`ebf4e87fd4c3297a187c8da7a672f9c79c1b30951206c8861d1045479d4938e2`.
+The separate developer selectors were also byte-identical.
+
+The [workstation procedure](../developer-usb.md#persistent-gcc-144-profile)
+starts with the verified GCC 14.4 rebuild below and receipt-checked
+packages. The [Binutils profile](../../ports/srvros/binutils245/PORT.md)
+uses release configuration and generators on Linux. SrvrOS compiled
+145 units plus the heap for GNU as and ld 2.45.1 and used the new linker
+to relink the assembler. The host staged the persistent toolchain and
+copied the exported images between boots. The guest fetched and staged
+the system sources, compiled and linked them, built Limine and wrote
+the UEFI images. GCC remains on the development volume.
+
+The [replay](../../tools/gcc_system_smoke.py) checked 12,692 Git blobs,
+3,697 SDK inputs, 255 kernel units, 133 userspace commands, 92 linked
+programs and 14 application bundles. All bundled apps had read/write,
+non-executable stacks. The new kernel passed a sparse 4 GiB mapping
+test and a write, reopen and readback of 128 MiB plus 64 KiB on exFAT.
+The onboard TinyCC test, GCC C17 and C++17, hosted C++ and C++23 tests
+passed. The system archives keep a single zero-initialized TLS section
+and use the bootstrap sibling loader for compatibility with TinyCC.
+
+The first final desktop check stopped when a client log message split
+the launch marker's CR and LF. After fixing the host parser, a repeat
+boot of the same second image launched Terminal and Sketch, checked the
+welcome resource and closed both cleanly. The guest and host filesystem
+checks passed.
+
+The [single-drive test](../../tools/developer_usb_smoke.py) with
+`--gcc --catalog` cold-booted a disposable copy twice. It checked 33
+package receipts, built Sketch with the installed GCC, ran the older
+G++ vector test, Ninja, CMake, GDB and Python, and recovered the saved
+program, marker and bundle after reboot. The boot partitions were
+unchanged. This was a virtual USB trial. No physical machine boot,
+BIOS image or hardware acceptance is claimed.
+
+## GCC 14 self-rebuild and hosted C++
+
+On December 25, 2026, one offline Q35/KVM session with 4 GiB of RAM
+built GCC 14.4.0, then used it to build static hosted libstdc++, its
+exception runtime and both GCC front ends again. Use the
+[rebuild profile](../../ports/srvros/gcc14/PORT.md) and
+[guest harness](../../tools/gcc14_smoke.py) with `--rebuild`. The run
+started at 22:17 EST on December 24 and finished at 01:48 EST on
+December 25, including application checks after a second boot.
+
+The harness and SDK changes are at SrvrOS `8954cc0ce` on `f2174866f`,
+with Ports `2196241` (tested recipes `902ea9b`), Apps `6815962d0` and
+Widgets `290014624`. The boot fixture retained the earlier self-hosted
+initramfs and host-built `a7f16849e` kernel described below, relinked
+with the page-table tracking fix from `69a50f5d8`. The initial Clang
+compiler, SDK, math libraries, Binutils inputs and source selections
+were staged before boot. No GCC executable, generated compiler tables
+or GNU C++ binary archive was supplied. There were 957 GCC compilations
+and no Clang launches during the rebuild.
+
+After the December 26 rebase, SrvrOS `5db235be5` pins the merged
+Ports revision `58e17c7`. The harness, compiler recipes, SDK changes
+and page-table fix match the tested files above.
+
+The original per-process limit of 256 page tables caused faults in
+the compiler and linker. Earlier GCC garbage collection let the large
+generated sources compile. Linking the 174 MB C compiler object set
+still hit the limit. With capacity for 1,024 tables, the same link
+completed. The new host check covers the user address range,
+rejection at capacity and cleanup on unregister.
+
+The guest produced a 10,663,754-byte libstdc++.a (192 members), a
+15-member libgcc.a, a 49,911,032-byte second cc1 and a 53,318,960-byte
+second cc1plus. The rebuilt launchers in `/out/sdk/stage2` compiled
+and ran the C17, C++17, hosted C++ and C++23 tests on both boots.
+Coverage includes RTTI, unwinding with destructor cleanup, filesystem
+and stream I/O, regex, thread-local state, futures, wide formatting,
+ranges and std::format. Both guest checks had zero leaks and errors.
+The offline exFAT check found 310 directories and 9,044 files.
+
+| Local evidence | SHA-256 |
+| --- | --- |
+| Read-only boot image | `8ed40bef48a1980b132bc47c588f993a5348625a664978ea3c7fda3e29247ea1` |
+| Development disk after reboot | `ed3d31d0c0b434ac83a2e1765211cafafa15a156ebbaecb4f02f1e25dab3c3eb` |
+
+This is a static C and C++ profile with SrvrOS drivers and C locale
+support. No physical drive, firmware or installed system was changed.
+
 ## Modern GCC
 
 On December 24, 2026 the clean offline Q35/KVM run built GCC 14.4.0

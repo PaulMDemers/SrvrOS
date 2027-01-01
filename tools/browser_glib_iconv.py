@@ -143,13 +143,29 @@ def main():
     parser.add_argument('--zlib-archive', type=Path, help='also build and expose the pinned zlib port')
     parser.add_argument('--proxy-intl-archive', type=Path, help='build and supply the pinned GLib intl fallback')
     parser.add_argument('--meson', type=Path, required=True)
-    args = parser.parse_args()
+    return configure(parser.parse_args(), new_run())
+
+
+def new_run():
     base = ROOT / 'build/browser-glib-iconv'
     base.mkdir(parents=True, exist_ok=True)
     StorageGuard(base).preflight()
     out = Path(tempfile.mkdtemp(prefix='run-', dir=base))
     print(f'GLib/iconv evidence: {out}', flush=True)
+    return out
 
+
+def build_env():
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(('PKG_CONFIG', 'MESON', 'ac_cv_', 'gl_cv_', 'ZIG_'))
+           and key not in ('CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS',
+                           'LIBS', 'CPATH', 'C_INCLUDE_PATH', 'LIBRARY_PATH', 'SDKROOT',
+                           'CONFIG_SITE', 'MAKEFLAGS', 'MFLAGS')}
+    env.update({'CONFIG_SITE': '/dev/null', 'LC_ALL': 'C', 'PYTHONUNBUFFERED': '1'})
+    return env
+
+
+def configure(args, out):
     compiler = ROOT / 'ports/srvros/webkit/cc'
     zig = ROOT / 'build/tooling/zig/zig'
     sdk = ROOT / 'build/sysroot/srvros'
@@ -165,12 +181,7 @@ def main():
         (ROOT / 'tools/glib-srvros-mounts.patch', 'glib-mounts-patch.log'),
     )
     meson = args.meson.resolve()
-    env = {key: value for key, value in os.environ.items()
-           if not key.startswith(('PKG_CONFIG', 'MESON', 'ac_cv_', 'gl_cv_', 'ZIG_'))
-           and key not in ('CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS',
-                           'LIBS', 'CPATH', 'C_INCLUDE_PATH', 'LIBRARY_PATH', 'SDKROOT',
-                           'CONFIG_SITE', 'MAKEFLAGS', 'MFLAGS')}
-    env.update({'CONFIG_SITE': '/dev/null', 'LC_ALL': 'C', 'PYTHONUNBUFFERED': '1'})
+    env = build_env()
     dependencies = [(PCRE2, args.pcre2_archive), (LIBFFI, args.libffi_archive),
                     (ZLIB, args.zlib_archive), (PROXY_INTL, args.proxy_intl_archive)]
     pins = [ICONV, GLIB, *(name for name, archive in dependencies if archive)]

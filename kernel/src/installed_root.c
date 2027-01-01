@@ -44,6 +44,13 @@ static bool exfat(struct block_device *d) {
         fatlen*sector/4<clusters+2) return false;
     return true;
 }
+/* The driver validates the full geometry, journal, checksums and tree
+ * under its mount claim. Only select journaled ext4 with extents here. */
+static bool ext4(struct block_device *d) {
+    uint8_t s[104];
+    return block_read(d,1024,s,sizeof(s)) && s[56]==0x53 && s[57]==0xef &&
+        (le32(s+92)&4) && (le32(s+96)&0x42)==0x42;
+}
 static bool system_name(const uint16_t *name) {
     static const char expected[]="srvros-system-v1";
     unsigned i=0; for (; expected[i]; i++) if (name[i]!=(uint8_t)expected[i]) return false;
@@ -55,10 +62,12 @@ static enum installed_root_result fail(const char **reason, const char *s) {
     return INSTALLED_ROOT_INVALID;
 }
 enum installed_root_result installed_root_select(const char *cmdline,
-    struct block_device **out, const char **reason) {
+    struct block_device **out, const char **driver, const char **reason) {
     if (out) *out=NULL;
     if (reason) *reason=NULL;
-    if (!out) return fail(reason,"bad-options");
+    if (driver) *driver=NULL;
+    bool use_ext4=false;
+    if (!out || !driver) return fail(reason,"bad-options");
     uint8_t wanted[16]; unsigned fields=0;
     const char *p=cmdline ? cmdline : "";
     while (*p) {
@@ -72,13 +81,15 @@ enum installed_root_result installed_root_select(const char *cmdline,
         if (!bit) continue;
         if (key==n || (fields&bit)) return fail(reason,"bad-options");
         fields |= bit; const char *value=s+key+1; unsigned len=n-key-1;
+        if (bit==2) use_ext4=literal(value,len,"ext4-v1");
         if ((bit==1 && !uuid(value,len,wanted)) ||
-            (bit==2 && !literal(value,len,"exfat-v1")) ||
+            (bit==2 && !use_ext4 && !literal(value,len,"exfat-v1")) ||
             (bit==4 && !literal(value,len,"system"))) return fail(reason,"bad-options");
     }
     if (!fields) return INSTALLED_ROOT_LEGACY;
     if (fields!=7) return fail(reason,"bad-options");
     static const uint8_t basic[16]={0xa2,0xa0,0xd0,0xeb,0xe5,0xb9,0x33,0x44,0x87,0xc0,0x68,0xb6,0xb7,0x26,0x99,0xc7};
+    static const uint8_t linux_fs[16]={0xaf,0x3d,0xc6,0x0f,0x83,0x84,0x72,0x47,0x8e,0x79,0x3d,0x69,0xd8,0x47,0x7d,0xe4};
     uint8_t disks[BLOCK_MAX_DEVICES][16], parts[BLOCK_MAX_DEVICES][16];
     unsigned nd=0,np=0,matches=0; struct block_device *candidate=NULL;
     bool badrole=false;
@@ -99,13 +110,14 @@ enum installed_root_result installed_root_select(const char *cmdline,
             np++;
             if (eq(part->guid,wanted,16)) {
                 matches++; candidate=part->view;
-                badrole=!eq(part->type,basic,16) || !system_name(part->name);
+                badrole=!eq(part->type,use_ext4?linux_fs:basic,16) || !system_name(part->name);
             }
         }
     }
     if (!matches) return fail(reason,"missing");
     if (matches!=1) return fail(reason,"ambiguous");
     if (badrole) return fail(reason,"role");
-    if (!exfat(candidate)) return fail(reason,"format");
+    if (!(use_ext4?ext4(candidate):exfat(candidate))) return fail(reason,"format");
+    *driver=use_ext4?"ext4":"exfat";
     *out=candidate; return INSTALLED_ROOT_SELECTED;
 }

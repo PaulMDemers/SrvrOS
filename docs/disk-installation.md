@@ -1,5 +1,216 @@
 # Disk installation and recovery
 
+## Fresh ext4 installation
+
+Fresh installations use a journaled ext4 system partition by default.
+On Linux, install `e2fsprogs` and `fakeroot` alongside the usual build tools.
+From the repository root, replace `STAGE` with a path that does not yet
+exist. The parent directory must exist. Run the following commands in order.
+
+```sh
+make -j2 install-image
+python3 tools/installation_image.py prepare STAGE \
+  --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
+  --init build/userspace/init.elf
+python3 tools/installation_image.py apply STAGE
+python3 tools/installation_image.py inspect STAGE
+```
+
+Use `STAGE/image.img` after `inspect` reports `ready`. Inspection verifies
+publication before first boot. Booting changes the system volume. All steps
+operate on regular files without mounting or formatting a host device.
+
+The builder packages a fresh copy of the live system payload with native
+Unix permissions in `build/srvros.ext4`. The base image is 128 MiB.
+Payloads over 96 MiB, including the [toolkit editors](wayland.md#desktop-image),
+use 160 MiB to leave writable space after filesystem overhead. It never imports
+changes from a previously booted `build/srvros.exfat`. To supply your own
+matching image, add `--ext4 PATH` to `prepare`.
+The FAT32 EFI partition still carries Limine, the kernel
+and an init-only bootstrap. Version 3 plans bind the Linux filesystem
+partition to its GPT GUID, `srvros-system-v1` name and `ext4-v1` format.
+The writable system remains available through `/bin`, `/usr`, `/home`, `/var`
+and the compatibility path `/fat`.
+
+The selector checks the GPT of every disk it scans. An invalid map on
+another disk or duplicate disk or partition GUIDs can stop boot even
+when the intended system is present. Check attached disks and compare
+`srvros.root` with `selection.partition_guid` in `STAGE/ready.json`.
+A missing or mismatched root stops boot before init. The selector never
+chooses a different root. Ext4 still requires a clean filesystem and
+journal. Keep a dirty ext4 image offline for repair.
+
+## Fresh exFAT installation
+
+Offline profile provisioning, used-image profile inspection and export
+require exFAT. For this path install `exfatprogs`, build
+`make -j2 build/srvros.exfat build/tests/exfat-driver` alongside the boot
+artifacts above, then add `--exfat build/srvros.exfat --identity-bound`
+to the prepare command. Use a clean standalone image with 512-byte sectors
+and exclusive access. Existing installations and live media stay unchanged.
+
+With unused OEM parameters, prepare makes a private `STAGE/system.exfat`
+with an [8 MiB undo journal](testing.md#testing-exfat-replacement-recovery).
+The system partition grows by 8 MiB. Allow space for a temporary snapshot
+of the input and the enlarged copy in addition to the final disk and any
+profile image. The installer checks both layouts using `fsck.exfat -n` and
+the host driver at `/fat`. Keep the template and the private copy unchanged
+through publication. The plan records both identities and hashes. Keep the
+staged copy for subsequent installed-image inspection.
+
+A valid existing 1 MiB or 8 MiB journal is reused. Unknown OEM data,
+a dirty source or failed validation stops automatic provisioning. To
+deliberately preserve an old layout, add `--keep-exfat-layout` to
+`prepare --exfat PATH`. This skips journal provisioning and its extra
+checks. Existing plans still use the layout they recorded.
+
+### Automatic recovery at boot
+
+**Booting a dirty journaled exFAT installation can modify the disk.**
+Preserve a copy first if the interrupted state matters. After validating
+the GPT maps, identity, role and format, SrvrOS claims the selected
+partition and checks the previous filesystem through the undo log. It
+checks allocation ownership and the committed metadata before writing.
+Console and desktop sign-in also require complete metadata coverage.
+A pending metadata sidecar blocks recovery.
+
+A valid log rolls back the interrupted filesystem update before the
+root becomes available to startup services. An invalid log, failed check
+or I/O error stops boot before init. A failed write can leave a partially
+restored partition. While the dirty flag remains set the journal is
+available for retry. There is no fallback root. GPT identities and journal
+checksums do not authenticate the contents of a disk.
+
+For offline recovery extract a standalone copy of the system partition
+and use the [offline recovery procedure](testing.md#testing-exfat-replacement-recovery)
+with `--mountpoint /fat`. For an exFAT recovery entry add
+`--filesystem exfat` to `console-recovery-config`.
+
+## Testing installed disks
+
+To test using disposable QEMU disks, set `OVMF_CODE` and `OVMF_VARS` to
+matching firmware templates and run
+
+```sh
+make -j2 install-image build/srvros.exfat build/tests/exfat-driver
+python3 tools/installed_ext4_smoke.py --ovmf "$OVMF_CODE" --ovmf-vars "$OVMF_VARS"
+```
+
+The test uses a separate exFAT workspace, reverses disk order between
+desktop boots and checks recovery refusals and console sign-in. It prints
+a directory under `build/review/installed-ext4` containing `receipt.json`.
+The default emulator is QEMU TCG. Add `--accel kvm` to request KVM.
+To repeat just publication and the two desktop boots with an exFAT root,
+add `--legacy` to the smoke test. Add `--legacy --replay` to interrupt an
+update between boots. This also checks that a changed root identity and
+a corrupted log leave both disks unchanged.
+
+Use `--legacy --offline-additions` to add two files to the system
+partition after the first boot has saved the workspace metadata. The
+second boot must mount `/work` writable, reopen the saved document and
+preserve the workspace inode numbers, modes and ownership. Append
+`--replay` to interrupt a replacement of one of the added files as well.
+
+The [MacBookAir7,2 hardware trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
+used a separately prepared external USB disk with USB writes enabled and
+AHCI disabled. It verified persistence across two boots. The commands
+above create image files only. Internal SSD installation remains untested.
+
+## MacBookAir7,2 read-only Ubuntu volume
+
+The [reference Air7,2](machines/macbookair7-2-current.md#december-24-read-only-internal-ssd)
+passed both a standalone read-only check of its Samsung SM0256G and an
+automated Files and Text browsing test in Home on physical hardware.
+
+On this Air, ordinary RAM Home with internal Wi-Fi or offline Ethernet
+checks the SSD before starting desktop clients. Open **Files → Internal SSD**
+to browse the read-only Ubuntu volume. Home and its logs stay on USB.
+A clean refusal leaves the sidebar entry hidden. Closing Files keeps the
+SSD available until Home exits. Exiting Home unmounts the volume and stops
+the controller. The SSD is available for one session per boot.
+
+The separate RAM console accepts exactly `srvros.storage=ram` or
+`srvros.log=debug srvros.storage=ram` and leaves AHCI idle until requested.
+Installed systems keep their own storage policy.
+
+| Console command | Effect |
+| --- | --- |
+| `ssd mount` | Check the controller, identify the disk, verify both GPT copies and mount the matched clean ext4 partition at `/ssd`. |
+| `ssd mount rw` | Mount [Ubuntu read-write](#macbookair72-ubuntu-write-access) at `/internal` in place of the read-only browser. |
+| `ssd health` | Show the mount-time SMART snapshot and current read counters. |
+| `ls /ssd` | List supported public entries on the mounted volume. |
+| `desktop ssd` | Mount if needed and open the desktop with the SSD in Files. Exit to return to the console. |
+| `ssd close` | Unmount and stop the port. Another session requires a new RAM boot. |
+
+The registered block device exposes only the Linux partition. It has no write or flush
+callback and cannot replay a journal. A change of disk, partition layout or
+filesystem identity can prevent access. The Files view excludes private
+entries, unsupported inode types and files over 512 MiB. It resolves
+supported links inside the volume. Reboot and poweroff also close the SSD.
+If a file is busy, close its application and retry. Uncertain DMA ownership
+blocks the power transition. Record any such message for investigation.
+
+## MacBookAir7,2 Ubuntu write access
+
+The experimental write mode edits the **existing Ubuntu ext4 partition**
+directly. It can change Ubuntu system files and private user data. Use only
+with a current backup and a clean shutdown of Ubuntu. Do not use with a
+hibernated system. The [QEMU checks](testing.md#air72-ubuntu-writes-in-qemu)
+use disposable disks. A [physical write test](machines/macbookair7-2-current.md#december-25-physical-ssd-write-test)
+verified creation, replacement and persistence across a clean reboot on
+the reference Air. A [desktop trial](machines/macbookair7-2-current.md#december-26-files-write-trial)
+verified Duplicate, Rename and Open in Files and the resulting contents
+after reboot. A [physical permission trial](machines/macbookair7-2-current.md#december-26-physical-permission-trial)
+verified a private `0600` duplicate, masked creation, explicit ownership
+preservation and overwrite on the same SSD. In a [physical Text trial](machines/macbookair7-2-current.md#december-26-physical-text-saves),
+Text edited and saved a private Ubuntu document twice, closing and
+reopening it between saves. Ubuntu verified the final bytes and unchanged
+inode, owner, group and permissions. Power-loss recovery remains untested
+on this SSD.
+
+On writable ext4, Files Duplicate, Copy To and ordinary `cp` create
+a new inode owned by the calling UID and GID. The caller’s creation
+mask removes bits from the source’s read, write and execute permissions.
+In the privileged RAM desktop a user-owned `0600` file therefore yields
+a `root:root` copy with mode `0600`. The Ubuntu user may need root to
+read that copy. Renaming within the same filesystem keeps the inode,
+ownership and permissions. Ordinary `cp` over an existing file keeps the
+destination’s ownership and access permissions. Only a cross-filesystem
+move can use the `mv` copy-and-remove fallback. Its new file uses the
+caller’s credentials and masked source access bits.
+
+Use `cp -p source destination` to request the source’s numeric UID, GID
+and access permissions, or `cp -a` for a tree of regular files and
+directories. `--preserve=mode` and `--preserve=ownership` select either
+attribute separately. A caller who cannot assign the requested ownership
+gets an error. These options cover the nine access bits and numeric
+ownership only. They do not copy timestamps, special mode bits, ACLs,
+extended attributes or link relationships.
+
+Choose one mode per RAM boot. In the console, use `ssd mount rw` and
+wait for the ownership scan and `mounted /internal type=ext4 mode=rw`.
+The Ubuntu root is now `/internal`. For example, `/home/paul` in Ubuntu
+is `/internal/home/paul` in SrvrOS. Use `desktop ssd` to open Files there.
+Save changes and close applications before `sync` and `ssd close`.
+For Home, stage the Air7,2 profile with `--air-bcm4360-desktop-ssd-rw`.
+Files opens at `/internal`. Home and its logs still use USB. Without
+this option, normal Home continues to browse Ubuntu read-only.
+
+Write admission requires the reference SSD and GPT, healthy SMART, cache
+flush support, a clean journaled ext4 volume and exclusive access. SrvrOS
+checks the whole tree, allocation maps and link counts before enabling
+writes. It refuses a volume needing recovery. No automatic journal replay
+or repair occurs. The driver confines each write to an aligned 4 KiB page
+of the Linux partition, flushes it and compares a fresh readback. A failed
+commit takes the volume offline. EFI and GPT stay outside the write window.
+
+The desktop loads supported names and block maps on demand. The existing
+file size, directory and open-session limits still apply. In particular,
+special files, files over 512 MiB and external attribute blocks are excluded
+from editing. Existing multiply linked files, protected attributes and
+set-ID files have extra write restrictions. If admission or verification
+fails, stop and inspect the filesystem offline before another write trial.
+
 ## MacBookAir6,2 read-only desktop
 
 The [regular Air6,2 desktop](machines/macbookair6-2.md#regular-desktop-2026-12-22)
@@ -208,14 +419,13 @@ sign-in, select `--console-auth` when preparing the image.
 ```sh
 python3 tools/installation_image.py prepare CONSOLE-STAGE \
   --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
-  --init build/userspace/init.elf --exfat build/srvros.exfat \
-  --identity-bound --console-auth
+  --init build/userspace/init.elf --console-auth
 python3 tools/installation_image.py apply CONSOLE-STAGE
 ```
 
 The installer records the policy in the plan and selects console sign-in in
 the normal EFI entry. Administrator enrollment takes place in an explicit
-recovery boot. Use the installed exFAT partition GUID from the plan to
+recovery boot. Use the installed system partition GUID from the plan to
 generate a Limine configuration for administrator-controlled recovery media.
 
 ```sh
@@ -240,8 +450,7 @@ commands, and recovery boot as console sign-in.
 ```sh
 python3 tools/installation_image.py prepare DESKTOP-STAGE \
   --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
-  --init build/userspace/init.elf --exfat build/srvros.exfat \
-  --identity-bound --desktop-auth
+  --init build/userspace/init.elf --desktop-auth
 python3 tools/installation_image.py apply DESKTOP-STAGE
 ```
 
@@ -882,8 +1091,9 @@ The new `inspect-installed` path is separate from strict publication `inspect`
 and `reconcile`; guest-modified output remains ineligible for publication recovery.
 It uses retained plan/journal/ready/bootstrap records. Used v2 images also need
 the unchanged retained `profile.exfat`; other original provisioning sources may
-be absent. Used legacy v1 images need the exact original exFAT source as their
-data baseline, otherwise inspection refuses with a baseline diagnostic. The
+be absent. Used v1 images need the exact exFAT source recorded in the plan. This is
+`system.exfat` for automatically provisioned plans and the supplied source
+for unchanged layouts. The
 current protected image bytes are combined with that verified original partition
 and checked against the original whole-image hash; all GPT/ESP/padding bytes
 remain bound while current user data may differ. The original private directory and candidate inode still
@@ -1901,6 +2111,9 @@ next interface is an unambiguous stable volume identity plus format/version and
 role, with recovery on mismatch instead of discovery-order fallback.
 
 ## Boot and storage contract
+
+This section records the original single-disk exFAT proof. See
+[fresh ext4 installation](#fresh-ext4-installation) for the current default.
 
 The existing kernel loads `/init` from a Limine bootstrap tar, discovers
 `ahci0` then `virtio0`, and tries GPT partition 2 first for `/fat`. It can

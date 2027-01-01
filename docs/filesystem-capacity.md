@@ -8,7 +8,7 @@ its older limits.
 | Resource | Budget | Allocation |
 | --- | ---: | --- |
 | exFAT files and directories, including mount roots | Shared VFS node pool | Stable blocks of 64 records of each type |
-| Mounted exFAT volumes | 4 | Independent tables and metadata scratch |
+| Mounted or pending volumes | 10 shared across drivers | [Mount slots](filesystem-drivers.md) include the system and workspace, leaving up to eight removable volumes |
 | VFS nodes across all filesystems | 32,768 | Bootstrap block of 256, then stable blocks of 256 |
 | exFAT path | 1,023 bytes plus terminator | Unchanged |
 

@@ -11,8 +11,6 @@ class LaunchLogTest(unittest.TestCase):
     def test_interrupted(self):
         log = self.marker + self.child
         for i in range(len(log)):
-            if log[i:i+1] == b"\n":
-                continue
             raw = log[:i] + b"deskterm: starting\r\n" + log[i:]
             self.assertEqual(app_exit(raw, b"terminal"), b"deskd: child-exit pid=21 status=0 ")
 

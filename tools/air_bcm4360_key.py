@@ -14,16 +14,20 @@ import sys
 MARKER = b'SRVBCM4360-WRAP1'
 
 
-def profile_key(directory, *, air71=False, air62=False):
-    """Keep a stable wrapping key outside the checkout for private Air builds."""
+def profile_key(directory, *, air71=False, air62=False, pro112=False):
+    """Keep a stable wrapping key outside the checkout for private BCM4360 builds."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Expected private SrvrOS key directory")
-    if air71 and air62:
-        raise ValueError("Choose a single Air profile")
-    board = "air62" if air62 else "air71" if air71 else "air72"
+    if sum((air71, air62, pro112)) > 1:
+        raise ValueError("Choose a single BCM4360 profile")
+    board = "pro112" if pro112 else "air62" if air62 else "air71" if air71 else "air72"
     path = directory / f"{board}-wifi-v1.key"
+    # An enabled installation may already have a saved profile on USB.
+    # A new key would make that profile unreadable on the next update.
+    if pro112 and (directory / "pro112-home").is_dir() and not path.exists():
+        raise ValueError("Restore the existing pro112-wifi-v1.key before updating Home")
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -37,10 +41,10 @@ def profile_key(directory, *, air71=False, air62=False):
         st = os.fstat(src.fileno())
         if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or
                 st.st_mode & 0o077 or st.st_nlink != 1 or st.st_size != 16):
-            raise ValueError("Invalid private Air Wi-Fi key file")
+            raise ValueError("Invalid private BCM4360 Wi-Fi key file")
         key = src.read(17)
         if len(key) != 16 or not any(key):
-            raise ValueError("Invalid Air Wi-Fi key")
+            raise ValueError("Invalid BCM4360 Wi-Fi key")
         return key
 
 
@@ -118,11 +122,12 @@ if __name__ == '__main__':
     # not access the Desktop or any network configuration.
     air71 = sys.argv[1:] == ['--air71-compiler-input']
     air62 = sys.argv[1:] == ['--air62-compiler-input']
-    if (not air71 and not air62 and sys.argv[1:] != ['--compiler-input']) or sys.stdout.isatty():
-        raise SystemExit('Build through the air72-bcm4360 target')
-    persistent = profile_key(Path.home() / '.local' / 'share' / 'srvros' / 'private', air71=air71, air62=air62)
+    pro112 = sys.argv[1:] == ['--pro112-compiler-input']
+    if (not air71 and not air62 and not pro112 and sys.argv[1:] != ['--compiler-input']) or sys.stdout.isatty():
+        raise SystemExit('Build through a private BCM4360 target')
+    persistent = profile_key(Path.home() / '.local' / 'share' / 'srvros' / 'private', air71=air71, air62=air62, pro112=pro112)
     print('const unsigned char bcm_home_wrap[16]={' + ','.join(map(str, persistent)) + '};')
-    if air71 or air62:
+    if air71 or air62 or pro112:
         sys.exit(0)
     data = MARKER + secrets.token_bytes(16)
     print('const unsigned char bcm_trial_wrap[32]={' + ','.join(map(str, data)) + '};')

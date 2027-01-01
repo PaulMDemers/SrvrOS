@@ -24,6 +24,13 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 static const struct air_layout { uint32_t ram,regs; }
     air71={0xc1000000u,0xc1200000u}, air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
 static const struct air_layout *layout;
+#ifdef SRVROS_PRO112_WIFI
+/* Captured 02:00.0, independently of the Air layout on bus 3. */
+static const struct air_layout pro112={0xa0400000u,0xa0600000u};
+static bool pro_home(void) { return layout==&pro112; }
+#else
+static bool pro_home(void) { return false; }
+#endif
 /* Air6,1 permissions are tied to the exact boot recipe. The attach
  * profile has no second claim. Ordinary desktop has no entry. */
 static const struct air61_profile {
@@ -66,6 +73,7 @@ static uint64_t elapsed;
 /* Only the BAR window registers can change. Never forward a write to PCI
  * command, interrupt routing, resources, link controls or power management. */
 static const unsigned windows[]={ WINDOW,0x70,0x74,0x78,0x84 };
+static uint16_t air72_control;
 static uint32_t original[sizeof windows/sizeof *windows];
 static bool changed[sizeof windows/sizeof *windows];
 
@@ -138,7 +146,16 @@ static bool cfg_write(unsigned offset,unsigned value) {
         offset=0x70;
         translated++;
     }
-    if(cfg_read(offset)==value)return true;
+    uint32_t current=cfg_read(offset);
+    if(current==value)return true;
+    if(layout==&air72 && offset==0xb4 && !rejected)
+        console_printf("air72-radio-refused: live=%x saved=%x requested=%x\n",
+            (uint64_t)current,(uint64_t)air72_control,(uint64_t)value);
+    /* During wlc_init the Pro STA asks to route the D11 interrupt.
+     * This owner polls. Consume just that request while fenced and
+     * leave PCI_INT_MASK and the host interrupt configuration intact. */
+    if(pro_home() && preparing && offset==0x94 && current!=UINT32_MAX &&
+       value==(current|0x200u) && pci_read_config16(card,4)==(MEM|INTX_OFF))return true;
     for(unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
         if(offset!=windows[i] || original[i]==UINT32_MAX)continue;
         if((value<COMMON || value>=0x18200000 || (value&4095)) && value!=original[i])break;
@@ -151,13 +168,13 @@ static bool cfg_write(unsigned offset,unsigned value) {
 }
 
 static bool identity(const struct pci_device *p) {
-    return p && p->bus==3 && !p->device && !p->function && !p->header_type && !p->prog_if &&
+    return p && p->bus==(pro_home()?2:3) && !p->device && !p->function && !p->header_type && !p->prog_if &&
         p->bar[0]==(layout->regs|4) && !p->bar[1] && p->bar[2]==(layout->ram|4) && !p->bar[3] &&
         !pci_read_config8(p,0x0e) &&
         p->vendor_id==0x14e4 && p->device_id==0x43a0 && p->revision==3 &&
         p->class_code==2 && p->subclass==0x80 &&
         pci_read_config32(p,0)==0x43a014e4 && pci_read_config32(p,8)==0x02800003 &&
-        pci_read_config32(p,0x2c)==0x0117106b &&
+        pci_read_config32(p,0x2c)==(pro_home()?0x0134106b:0x0117106b) &&
         pci_read_config32(p,0x10)==(layout->regs|4) && !pci_read_config32(p,0x14) &&
         pci_read_config32(p,0x18)==(layout->ram|4) && !pci_read_config32(p,0x1c);
 }
@@ -240,14 +257,14 @@ static bool dma_admitted(void) {
     return dma_owner.passes==1 && home_dma_valid();
 }
 
-/* Only a one-shot Air6,1 DMA trial may acknowledge a nonfatal
+/* The Haswell DMA profiles may acknowledge a nonfatal
  * latch already present before ownership. Do not clear a new error or
  * retry a failed write. Device Status is W1C, adjacent to Device Control. */
 static struct {
     unsigned entry, isolated, ack, baseline, detached, reclaim, listen, final;
 } air61_pcie;
 static bool air61_dma_trial(void) {
-    return layout==&air61 && air61_trial && air61_trial->dma;
+    return (layout==&air61 || pro_home()) && air61_trial && air61_trial->dma;
 }
 static unsigned device_status(void) { return pci_read_config16(card,cap_pcie+10); }
 static bool air61_baseline(void) {
@@ -363,7 +380,7 @@ static bool receive_master(bool enable) {
        !air71_receive_scope() ||
        !preparing || !receiving || !probe_passed || exposed || !retired ||
        radio_result.rx_gate!=4 || !radio_result.attempted || !air71_before_listen()))return false;
-    if(layout==&air61 && (!air61_dma_trial() || !passive ||
+    if((layout==&air61 || pro_home()) && (!air61_dma_trial() || !passive ||
        association_mode!=air61_trial->associate || probe_once_mode!=air61_trial->probe ||
        tx_hold!=air61_trial->hold))return false;
     if(!receiving || !preparing || !probe_passed || exposed || !retired ||
@@ -468,6 +485,44 @@ static bool verify_protected(const uint8_t *frame,size_t size) {
 
 #include "bcm4360_profiles.inc"
 #include "bcm4360_home.inc"
+/* Armed only by the attended Air7,2 foreground before the controller
+ * starts. A Settings disconnect or link loss never becomes a sleep request. */
+static struct {
+    bool (*park)(void);
+    bool parked;
+    unsigned limit;
+    uint64_t requested,restored,confirmed,awaiting;
+    enum { SLEEP_OFF, SLEEP_READY, SLEEP_QUEUED } menu;
+} sleep_link;
+
+/* Only this word crosses from the station to the desktop. Publish it
+ * for each eligible saved lease and withdraw it before worker teardown. */
+bool air_bcm4360_sleep_request(bool request) {
+    if(!request)return __atomic_load_n(&sleep_link.menu,__ATOMIC_ACQUIRE)==SLEEP_READY;
+    unsigned expected=SLEEP_READY;
+    return __atomic_compare_exchange_n(&sleep_link.menu,&expected,SLEEP_QUEUED,false,
+                                       __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+}
+
+/* Each successful checkpoint unlocks only the following lease. A late
+ * or repeated acknowledgement cannot skip an unrecorded transition. */
+bool air_bcm4360_confirm_sleep_link(uint64_t token) {
+    if(token<2 || token>sleep_link.limit ||
+       __atomic_load_n(&sleep_link.awaiting,__ATOMIC_ACQUIRE)!=token)return false;
+    uint64_t previous=token-1;
+    return __atomic_compare_exchange_n(&sleep_link.confirmed,&previous,token,false,
+                                       __ATOMIC_RELEASE,__ATOMIC_RELAXED);
+}
+
+bool air_bcm4360_arm_sleep(bool (*park)(void),unsigned limit) {
+    if(!park || !limit || limit>=UINT32_MAX || sleep_link.park || layout!=&air72 || !probe_passed || preparing ||
+       !retired || exposed || epoch!=1 || !air_bcm4360_interactive())return false;
+    sleep_link.limit=limit;
+    sleep_link.confirmed=1;
+    sleep_link.park=park;
+    return true;
+}
+
 #include "bcm4360_dhcp.inc"
 
 static void clear_proof(void) {
@@ -699,7 +754,9 @@ static void run_stage(void) {
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
     if(!matched || !layout)return;
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    if(!preparing)console_write("pro112-wifi: BCM4360 02:00.0 mode=profiles\n");
+#elif defined(SRVROS_AIR62_WIFI)
     if(!preparing)console_write("air-bcm4360: board=air62 mode=session\n");
 #else
     if(layout==&air61 && !preparing)console_printf("air-bcm4360: board=air61 mode=%s\n",air61_trial->name);
@@ -713,6 +770,10 @@ static void run_stage(void) {
         }
     }
     if(!card || !capabilities())return;
+    /* The Pro's vendor capability spans the selector registers. Require
+     * the measured Gen2 endpoint and masked MSI before using polled I/O. */
+    if(pro_home() && (cap_header!=0x00020010 || cfg_read(0x68)!=0x0044ac09 ||
+       cfg_read(0x58)!=0x00806805 || cfg_read(0x48)!=0xfe035801))return;
     if(layout==&air71)
         console_printf("air71-wifi: %s 03:00.0 id=%x revision=%u subsystem=%x regs=%x ram=%x\n",
             receiving?"receive":preparing?"prepare":"attach-only",(uint64_t)pci_read_config32(card,0),(uint64_t)card->revision,
@@ -723,6 +784,7 @@ static void run_stage(void) {
     phase="admission";
     if(command==0xffff || (power&3) || !timer_reference_ready() ||
        !vmm_diagnostic_sole_kernel_root(root))return;
+    if(pro_home() && command!=(preparing?(MEM|INTX_OFF):(MEM|MASTER)))return;
     if(preparing && (command&(MASTER|INTX_OFF))!=INTX_OFF) {
         if(layout==&air71)retired=false;
         return;
@@ -747,13 +809,15 @@ static void run_stage(void) {
     if(count==PAGES) {
         progress(1,"Reading chip and PCIe layout");
         for(unsigned i=0;i<sizeof windows/sizeof *windows;i++)original[i]=cfg_read(windows[i]);
+        if(layout==&air72 && preparing && cap_pcie==0xac)
+            air72_control=pci_read_config16(card,cap_pcie+8);
         phase="selector";
         if(original[0]!=UINT32_MAX && cfg_write(WINDOW,COMMON)) {
             volatile uint32_t *cc=(void *)(aperture+layout->regs-layout->ram);
             chip=cc[0];erom=cc[0xfc/4];
             phase="silicon";
             if(chip==0x15034360 && erom==0x1810a000 && cfg_write(WINDOW,erom) &&
-               read_layout(cc,256) &&
+               read_layout(cc,256) && (!pro_home() || pcie2==1) &&
                cfg_write(WINDOW,original[0]) && identity(card) &&
                pci_read_config16(card,4)==(leave|INTX_OFF|MEM) && drained())attach(root);
         }
@@ -792,7 +856,11 @@ static void run_stage(void) {
 bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    if(scope!=AIR_BCM_PROFILES || !display_profile_is_pro112_board())return false;
+    layout=&pro112;
+    air61_trial=&air61_profiles[AIR_BCM_PROFILES];
+#elif defined(SRVROS_AIR62_WIFI)
     /* Same Haswell BAR layout, independently qualified board and recipe.
      * No diagnostic or pre-provisioned network grants on this kernel. */
     if(scope!=AIR_BCM_PROFILES || !display_profile_is_air62_wifi_board() ||
@@ -1193,6 +1261,23 @@ static void park_survey(uint64_t root) {
     connect_generation(root);
 }
 
+/* finish_generation has stopped the worker, cleared the address, removed
+ * session keys, verified mapping balance and scrubbed the pinned pool. */
+static bool sleep_lease_idle(void) {
+    const struct net_device_ops id={.context=&secret.wire.data,.send=lease_send};
+    return sleep_link.requested==epoch && sleep_link.park && sleep_link.restored+1==epoch &&
+        epoch<=sleep_link.limit && profiles.autojoin==epoch && !profiles.losses &&
+        __atomic_load_n(&sleep_link.confirmed,__ATOMIC_ACQUIRE)==epoch && home.started && home.connected && home.disconnect && !home.exit_connected &&
+        home.owner && !home.scanning && !home.rejections && !profiles.lost &&
+        rejoin.first && rejoin.surveyed && !rejoin.surveying && rejoin.worker==lease.service &&
+        lease.worker && lease.stopped && lease.cleared && !lease.dispatch && !deferred.size &&
+        provider_live && net_device_sole_selected_idle(&id) && proof_erased &&
+        retired && exposed && radio_result.stopped && radio_result.fenced && !radio_result.active &&
+        radio_result.rx_maps+radio_result.tx_maps==radio_result.unmaps &&
+        dma_owner.passes==2 && !dma_owner.root && !dma_owner.pool &&
+        pool_owned(rejoin.root) && pool_blank();
+}
+
 /* Home owns the number of connections. A completed Disconnect first
  * exposes a fresh selectable generation, including on the final lease.
  * The foreground owner verifies the actual desktop exit status later. */
@@ -1208,10 +1293,21 @@ static void restart_radio(uint64_t root) {
             passed=rejoin.ended;
             return;
         }
+        bool sleeping=sleep_link.requested==epoch && sleep_link.restored!=epoch;
+        if(sleeping) {
+            if(!sleep_lease_idle() || root!=rejoin.root || sleep_link.parked)return;
+            /* Reload the saved catalog from the verified mount after wake. */
+            erase_private(&profiles.list,sizeof profiles.list);
+            sleep_link.parked=true;
+            console_printf("air72-wifi-park: epoch=%u worker_idle=1 dma_idle=1 pool_blank=1\n",epoch);
+            if(!sleep_link.park() || sleep_link.restored!=epoch || !pool_owned(root) || !pool_blank())return;
+            sleep_link.parked=false;
+        }
         phase="rearm";
         if(epoch>=UINT32_MAX || !wifi_service_rearm_connection(home.owner,&home,&home.command,epoch+home.rejections+1))return;
         if(personal.enabled && !personal.automatic) {
-            profiles.paused=!profiles.lost;
+            profiles.paused=!(profiles.lost || sleeping);
+            if(sleeping && !profile_rescan(2*epoch+home.rejections+1))return;
             if(profiles.lost && !session_only) {
                 profiles.lost=false;
                 profiles.retry_at=timer_monotonic_us()+2000000;
@@ -1321,7 +1417,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     }
     return;
 #endif
-    if(layout==&air61) {
+    if(layout==&air61 || pro_home()) {
         bool profiles_mode=air61_trial==&air61_profiles[AIR_BCM_PROFILES];
         if(!air61_trial || personal.enabled!=profiles_mode || prove_mode!=air61_trial->wpa ||
            (profiles_mode || air61_trial==&air61_profiles[AIR_BCM_HOME])!=air_bcm4360_interactive() ||
@@ -1406,7 +1502,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
 void air_bcm4360_personal(bool automatic) {
     /* Only the private Settings profile may load saved peers on Air6,1.
      * The automatic fixture uses a pre-provisioned peer, not saved networks. */
-    bool settings=layout==&air61 && air61_trial==&air61_profiles[AIR_BCM_PROFILES] &&
+    bool settings=(layout==&air61 || pro_home()) && air61_trial==&air61_profiles[AIR_BCM_PROFILES] &&
         !automatic && air_bcm4360_interactive();
     if(air71_home && layout==&air71)
         settings=!automatic && air_bcm4360_interactive() && retired && !exposed;
@@ -1450,6 +1546,12 @@ void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_
 }
 
 bool air_bcm4360_retired(void) { return retired; }
+#ifdef SRVROS_PRO112_WIFI
+bool pro112_wifi_idle(void) {
+    return retired && !provider_live && (!lease.worker || lease.stopped) &&
+        (!lease.admitted || lease.cleared);
+}
+#endif
 
 #define U(x) ((uint64_t)(x))
 static void report_step(const char *session,const struct sta_result *r) {
@@ -1653,6 +1755,116 @@ void air_bcm4360_result(void) {
     }
     console_printf("air-bcm4360-result: match=%u phase=%s retired=%u ready=%u\n",
         U(matched),phase,U(retired),U(passed && retired));
+}
+
+static bool resume_stop(const char *gate,unsigned offset,unsigned live,unsigned saved) {
+    console_printf("air72-radio-stop: gate=%s offset=%x observed=%x expected=%x\n",
+        gate,(uint64_t)offset,(uint64_t)live,(uint64_t)saved);
+    return false;
+}
+
+/* A reset can leave the primary selector at ChipCommon or the EROM
+ * instead of zero. WIN2 can select a wrapper from the pre-sleep ROM.
+ * Never replay a nonzero change to an unrelated config register. */
+static bool resume_selector(unsigned offset,uint32_t value) {
+    if (!value) return true;
+    if (offset==WINDOW) {
+        /* Air7,2 S3 returned this exact primary-window transition.
+         * Only overwrite it with the saved selector. Never access
+         * the BAR through the inherited selection. */
+        return value==COMMON || value==erom ||
+            (original[0]==0x18001000 && value==0x18003000);
+    }
+    return offset==0x70 && value>=0x18100000 && value<0x18120000 &&
+        !(value&4095) && (wrapper_pages&(1u<<((value-0x18100000)/4096)));
+}
+
+/* Accept either the initial pre-DMA rendezvous or the blocked
+ * controller between leases. Never grant bus mastering here. */
+bool air_bcm4360_resume_card(void) {
+    bool parked=sleep_link.parked;
+    if (layout!=&air72 || !probe_passed || !preparing || !home.attempted ||
+        (parked ? !sleep_lease_idle() :
+         (sleep_link.park || home.started || !rejoin.surveying || epoch!=1 ||
+          !retired || exposed || dma_owner.passes)))
+        return resume_stop("owner",0,epoch,1);
+    uint64_t root=parked?rejoin.root:dma_owner.root;
+    if (!card || !identity(card)) return resume_stop("identity",0,0,1);
+    unsigned cmd=pci_read_config16(card,4);
+    if (cmd!=(INTX_OFF|MEM)) return resume_stop("command",4,cmd,INTX_OFF|MEM);
+    unsigned pm=pci_read_config16(card,cap_pm+4);
+    if (pm&3) return resume_stop("power",cap_pm+4,pm,0);
+    unsigned header=cfg_read(cap_pcie);
+    if (header!=cap_header) return resume_stop("express",cap_pcie,header,cap_header);
+    if (!drained()) return resume_stop("drain",cap_pcie+10,1,0);
+    if (!vmm_kernel_root_current(root)) return resume_stop("root",0,0,1);
+    for (unsigned i=0;i<PAGES;i++)
+        if (!vmm_kernel_mmio_pat3_matches(root,aperture+i*4096,layout->ram+i*4096,39,true))
+            return resume_stop("mapping",i,0,1);
+
+    /* Only restore read request size, relaxed ordering, auxiliary power
+     * and no-snoop policy from the same fenced device. Never replay the
+     * adjacent W1C status or a function reset. */
+    unsigned control=cap_pcie+8, before=pci_read_config16(card,control);
+    /* MRRS encodings 6 and 7 are reserved. Bit 15 can initiate FLR. */
+    if (cap_pcie!=0xac || before>=0x6000 || air72_control>=0x6000 ||
+        ((before^air72_control)&~0x7c10u) || (device_status()&0x2e))
+        return resume_stop("control",control,before,air72_control);
+
+    /* Admit every change before making the first write. */
+    unsigned reset=0,primary=0;
+    bool admitted=true;
+    for (unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
+        uint32_t value=cfg_read(windows[i]);
+        if (windows[i]==WINDOW) primary=value;
+        if (value==original[i]) continue;
+        if (original[i]==UINT32_MAX || !resume_selector(windows[i],value))
+            admitted=resume_stop("selector",windows[i],value,original[i]);
+        reset|=1u<<i;
+    }
+    if (!admitted) return false;
+    console_printf("air72-radio-window: primary=%x saved=%x\n",
+        (uint64_t)primary,(uint64_t)original[0]);
+    for (unsigned i=0;i<sizeof windows/sizeof *windows;i++)
+        if ((reset&(1u<<i)) && !cfg_write(windows[i],original[i]))
+            return resume_stop("restore",windows[i],cfg_read(windows[i]),original[i]);
+
+    /* Re-read the interconnect just as on cold attach. An identical PCI
+     * function alone does not prove the wrapper map survived. */
+    if (!cfg_write(WINDOW,COMMON)) return resume_stop("common",WINDOW,cfg_read(WINDOW),COMMON);
+    volatile uint32_t *cc=(void *)(aperture+layout->regs-layout->ram);
+    unsigned id=cc[0],table=cc[0xfc/4],gen=pcie2,pages=wrapper_pages,words=rom_words;
+    bool match=id==chip && table==erom;
+    bool layout_ok=match && cfg_write(WINDOW,erom) && read_layout(cc,256) &&
+        pcie2==gen && wrapper_pages==pages && rom_words==words;
+    /* A rejected scan must not replace the worker's trusted wrapper set. */
+    pcie2=gen;
+    wrapper_pages=pages;
+    rom_words=words;
+    if (!restore_windows()) return resume_stop("handback",WINDOW,cfg_read(WINDOW),original[0]);
+    if (id!=chip) return resume_stop("chip",0,id,chip);
+    if (table!=erom) return resume_stop("erom",0xfc,table,erom);
+    if (!layout_ok) return resume_stop("layout",0,0,1);
+    for (unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
+        unsigned live=cfg_read(windows[i]);
+        if (live!=original[i]) return resume_stop("readback",windows[i],live,original[i]);
+    }
+    if (!identity(card) || !drained() || pci_read_config16(card,4)!=(INTX_OFF|MEM))
+        return resume_stop("fence",4,pci_read_config16(card,4),INTX_OFF|MEM);
+    if (cfg_read(cap_pcie)!=cap_header || pci_read_config16(card,control)!=before ||
+        (device_status()&0x2e))
+        return resume_stop("control-drift",control,pci_read_config16(card,control),before);
+    if (before!=air72_control) pci_write_config16(card,control,air72_control);
+    unsigned after=pci_read_config16(card,control);
+    console_printf("air72-radio-control: before=%x saved=%x after=%x\n",
+        (uint64_t)before,(uint64_t)air72_control,(uint64_t)after);
+    if (after!=air72_control || !drained() || (device_status()&0x2e) ||
+        pci_read_config16(card,4)!=(INTX_OFF|MEM))
+        return resume_stop("control-readback",control,after,air72_control);
+    if (parked) sleep_link.restored=epoch;
+    console_printf("air72-radio: pages=%u reset=%x chip=%x erom=%x layout=1\n",
+        (uint64_t)PAGES,(uint64_t)reset,(uint64_t)id,(uint64_t)table);
+    return true;
 }
 
 #ifdef SRVROS_AIR62_WIFI

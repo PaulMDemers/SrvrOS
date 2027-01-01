@@ -22,6 +22,51 @@ receives/configures the new canvas. A successful `DESK_CONFIGURE` event means th
 canvas and surface exist. A refused open produces a closed record that can be
 disposed; it does not close sibling windows.
 
+A managed window can set `DESK_OPEN_OUTPUT_VIEW` in its queued open request
+before the first poll. The server sends `DESK_OUTPUT_VIEW` with a
+`desk_output_view` in the packet text. This describes only that window's
+content bounds and the canvas size in logical pixels. A move can update
+the bounds without changing the surface generation. Under queue pressure
+the server retries the latest position. Other windows receive no extra
+traffic. This optional extension needs a matching kernel, desktop and
+client library.
+
+A managed window can also opt in with `DESK_OPEN_WINDOW_STATE`. The open
+request's `surface` field holds initial mode bits. The compositor reports
+the applied state in `DESK_CONFIGURE.serial` on resize or in
+`DESK_WINDOW_STATE.value` at the existing generation. With
+`DESK_WINDOW_REQUEST`, use `width` as a mask and `value` for the requested
+modes. For interactive resize use a zero mask, an xdg edge in `height`,
+the current generation and the captured press serial. Cursor changes use
+`DESK_WINDOW_CURSOR` in `width` and the native shape in `value`. See the
+[Wayland bridge](wayland.md#window-controls) for the client behavior.
+
+For pointer images, send `DESK_WINDOW_REQUEST` with `width` set to
+`DESK_WINDOW_BITMAP`. Each [chunk](../shared/include/srvros/desktop_pointer.h)
+contains dimensions and up to 20 premultiplied ARGB pixels in row order.
+The serial identifies the image, `height` gives the pixel offset and
+`x` and `y` locate the top-left corner relative to the pointer. A new
+offset-zero packet replaces any incomplete upload. The desktop accepts
+only contiguous data for the same window generation, serial, shape and
+geometry. It switches images after the final pixel and releases both
+buffers on window retirement. A native cursor request cancels the upload.
+Only the capture owner supplies the drag image.
+
+Applications with a persistent canvas may use `desk_app_present_rect`
+for one changed logical rectangle. The caller keeps all pixels current
+and includes every change since the last successful submission. The library
+uploads the scaled rectangle with full canvas stride and sends a tagged
+`desk_commit_rect` in `DESK_COMMIT.text`. Full dimensions, generation,
+input serial and seal/release ownership are unchanged. A first frame,
+new generation, invalid bounds or a retry after cache pressure uses a full
+upload. A receiver that ignores the hint can still copy the entire surface.
+
+The compositor validates the hint against the current front and copies
+the rectangle to a spare before patching the front. A failed copy leaves
+the old image intact. Successful patches damage the corresponding region
+of the desktop in logical coordinates. Existing scene damage, clipping
+and output scaling still apply.
+
 Window IDs increase for the process lifetime, including refused requests. A new
 window never reuses an old ID, even if its application record or compositor slot
 is reused. Kernel-authenticated PID and window ID form the routing identity.
@@ -79,8 +124,7 @@ termination policy. This can affect all windows in that process.
 
 `desk_connection_wait` checks every registered window before waiting on the one
 GUI queue. The caller must also exclude active jobs, service transfers and its
-own timer deadlines. For worker readiness use the combined wait below;
-parented dialogs remain later work. Window registries grow under explicit
+own timer deadlines. For worker readiness use the combined wait below. Window registries grow under explicit
 metadata budgets.
 
 ## Validation

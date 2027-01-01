@@ -133,7 +133,10 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
        le32(s+36)!=bpg || ipg<11 || ipg%8 || ipg>8*unit || isize<128 || isize>unit ||
        unit%isize || ipg*isize%unit) return FS_NO_MATCH;
     unsigned groups=1+(blocks-first-1)/bpg;
-    if(groups>GROUP_LIMIT || groups*ipg!=le32(s) || le32(s+224)!=((compat&4)?8u:0u) ||
+    /* The Air7,2 root has 1,862 groups. Only selected read-only views
+     * and the full large-volume audit may use the larger bitmap budget. */
+    unsigned limit=v && ((v->selected && !writable) || v->large) && unit==4096 ? 2048u : GROUP_LIMIT;
+    if(groups>limit || groups*ipg!=le32(s) || le32(s+224)!=((compat&4)?8u:0u) ||
        le32(s+228) || ((compat&4096) && (le32(s+640)<11 || le32(s+640)>le32(s))))
         return FS_NO_MATCH;
     for(unsigned k=208;k<224;k++) if(s[k]) return FS_NO_MATCH;
@@ -235,7 +238,7 @@ static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned
         if(depth) {
             unsigned block=le32(e+4),end=i+1<n?le32(e+12):high;
             if(end<=logical || end>high || le16(e+8) || !claim(v,block)) return false;
-            if(logical>=f->count?!drop_block(f,block):!ext4_retain(f,block)) return false;
+            if(!f->account_only && (logical>=f->count?!drop_block(f,block):!ext4_retain(f,block))) return false;
             /* The root directory can also grow an external extent tree. */
             if(f->number==2 || (f->number>=11 && f->number!=v->orphan)) tree_target(v,block);
             (*used)++;
@@ -260,6 +263,7 @@ static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned
                 return false;
             for(unsigned k=0;k<len;k++) {
                 if(!claim(v,b+k)) return false;
+                if(f->account_only) continue;
                 if(logical+k>=f->count) {
                     if(!drop_block(f,b+k)) return false;
                 } else if(!unwritten) f->map[logical+k]=b+k;
@@ -302,11 +306,12 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden,unsign
     } else if(!links || le32(raw+20)) goto done;
     if((link && (hidden || !size || size>=SRV_PATH_MAX || (fast && size>=60))) ||
        ((flags&0x1000) && (!dir || !v->dir_index)) ||
-       (!dir && !link && mode!=VFS_MODE_IFREG) || le32(raw+104) ||
+       (!dir && !link && mode!=VFS_MODE_IFREG) ||
+       (le32(raw+104) && (!v->audit || !audit_attr(v,le32(raw+104)))) ||
        le32(raw+108) || le32(raw+116) || (!fast && !(flags&EXT4_EXTENTS)) || (flags&~0x950f8u) ||
        (!hidden && size>STREAM_LIMIT) || (hidden && (dir || links!=1 || !size || size%v->unit)) ||
        (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) goto done;
-    unsigned count=size/v->unit+(size%v->unit!=0),used=0;
+    unsigned count=size/v->unit+(size%v->unit!=0),used=le32(raw+104)!=0;
     if(fast) count=0;
     /* Recovery also needs the physical address of each unwritten block.
      * Keep those addresses outside the zero-filled logical read map. */
@@ -446,7 +451,7 @@ static const char *ext4_follow(struct volume *v,const char *path,bool follow_fin
         if(!e && v->desktop) e=browse_component(v,dir,name,len);
         /* Namespace lookup copies the result before releasing admission.
          * Preserve the physical parent for O_CREAT and dangling links. */
-        if(!e && followed && !pending && !*p && v->writable && !v->desktop &&
+        if(!e && followed && !pending && !*p && v->writable && (!v->desktop || v->large) &&
            dir->inode->directory && offset+len<sizeof(v->resolved_leaf)) {
             copy(v->resolved_leaf,dir->path);
             v->resolved_leaf[offset-1]='/';
@@ -454,7 +459,7 @@ static const char *ext4_follow(struct volume *v,const char *path,bool follow_fin
             v->resolved_leaf[offset+len]=0;
             return v->resolved_leaf;
         }
-        if(!e) return followed || v->desktop?NULL:path;
+        if(!e) return followed || (v->desktop && !v->large)?NULL:path;
         if(!e->inode->link) { dir=e;continue; }
         if(!follow_final && !*p && !pending) return e->path;
         if(++followed>40) return "";

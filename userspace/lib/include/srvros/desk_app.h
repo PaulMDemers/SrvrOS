@@ -1,6 +1,7 @@
 #ifndef SRVROS_DESK_APP_H
 #define SRVROS_DESK_APP_H
 #include <srvros/desktop.h>
+#include <srvros/document_identity.h>
 #include <srvros/gui_wait.h>
 #include <srvros/desktop_preferences.h>
 #include <srvros/desktop_menu.h>
@@ -44,6 +45,9 @@ int desk_app_wait_io(struct desk_app *app,struct srv_gui_wait *request);
 /* 1 caller may draw into canvas; 0 waiting/clean, -1 failure. */
 int desk_app_canvas(struct desk_app *app,struct desk_canvas *canvas);
 int desk_app_present(struct desk_app *app);
+/* A logical rectangle changed since the previous published frame. Keep
+ * the whole canvas current for initial publication, retries and resizing. */
+int desk_app_present_rect(struct desk_app *app,struct desk_rect damage);
 /* Transfer an exact desk_pixels_alloc(width,height) mapping to a fresh window
  * before CONFIGURE. Success owns it through normal resize/disposal; refusal
  * leaves ownership with the caller. Matching first geometry avoids allocation.
@@ -51,9 +55,14 @@ int desk_app_present(struct desk_app *app);
 int desk_app_adopt_pixels(struct desk_app *app,uint32_t *pixels,uint32_t width,uint32_t height);
 int desk_app_title(struct desk_app *app,const char *title);
 int desk_app_cancel_close(struct desk_app *app);
+int desk_app_launch_file(struct desk_app *app,unsigned application,const char *path,struct desk_file_identity identity);
 int desk_app_launch(struct desk_app *app,unsigned application,const char *path);
 int desk_app_launch_bundle(struct desk_app *app,const char *path);
+int desk_app_drop_document(struct desk_app *app,const char *path,unsigned serial);
 int desk_app_open_document(struct desk_app *app,const char *path,int choose_handler);
+/* For a listed file, keep the original device/inode through the handoff. */
+int desk_app_drop_selection(struct desk_app *app,const char *path,unsigned serial,struct desk_file_identity identity);
+int desk_app_open_selection(struct desk_app *app,const char *path,int choose_handler,struct desk_file_identity identity);
 int desk_app_preferences(struct desk_app *app,const struct desk_preferences *preferences,unsigned mask);
 int desk_app_text_size(struct desk_app *app,unsigned size);
 /* Copy a menu snapshot. Identical snapshots do not restart publication.

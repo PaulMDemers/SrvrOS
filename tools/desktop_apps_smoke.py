@@ -43,9 +43,12 @@ def main():
     guides.add_argument("--air72-guide",action="store_true",help="Check the attended Home guide in Text")
     guides.add_argument("--air72-usb-guide",action="store_true",help="Check the USB guide in Text")
     guides.add_argument("--air72-usb-writes",action="store_true",help="Check the write trial guide in Text")
+    guides.add_argument("--air72-sleep",action="store_true",help="Check the attended lid guide in Text")
+    guides.add_argument("--air72-lid",action="store_true",help="Check the short AC lid guide in Text")
     args=parser.parse_args()
-    guide=args.air72_guide or args.air72_usb_guide or args.air72_usb_writes
-    out=root/"build/review"/("air72-usb-writes" if args.air72_usb_writes else "air72-usb-guide" if args.air72_usb_guide else "air72-guide" if guide else "desktop-apps")
+    sleep_guide=args.air72_lid or args.air72_sleep
+    guide=sleep_guide or args.air72_guide or args.air72_usb_guide or args.air72_usb_writes
+    out=root/"build/review"/("air72-lid" if args.air72_lid else "air72-sleep" if args.air72_sleep else "air72-usb-writes" if args.air72_usb_writes else "air72-usb-guide" if args.air72_usb_guide else "air72-guide" if guide else "desktop-apps")
     out.mkdir(parents=True,exist_ok=True)
     output=b"";consumed=0
     port=choose_port(30001,38000)
@@ -54,14 +57,17 @@ def main():
         shutil.copyfile(root/"build/srvros.exfat",tmp/"disk.exfat")
         ram=None
         if guide:
-            from hardware_boot import add_home_guide, AIR72_HOME_GUIDE, AIR72_USB_GUIDE
-            content=AIR72_USB_GUIDE if args.air72_usb_guide else AIR72_HOME_GUIDE
+            from hardware_boot import add_home_guide, AIR72_HOME_GUIDE, AIR72_USB_GUIDE, AIR72_SLEEP_GUIDE
+            content=AIR72_SLEEP_GUIDE if args.air72_sleep else AIR72_USB_GUIDE if args.air72_usb_guide else AIR72_HOME_GUIDE
+            if args.air72_lid:
+                from hardware_boot import AIR72_LID_GUIDE
+                content=AIR72_LID_GUIDE
             if args.air72_usb_writes:
                 from hardware_boot import AIR72_USB_WRITE_GUIDE
                 content=AIR72_USB_WRITE_GUIDE % b"SR123456.TXT"
             ram=tmp/"guide.tar"
             shutil.copyfile(root/"build/initramfs.tar",ram)
-            add_home_guide(ram,content)
+            add_home_guide(ram,content,sleep=sleep_guide)
         iso=build_iso(str(root),str(tmp),1280,800,os.environ.copy(),initramfs_path=ram)
         command=["qemu-system-x86_64","-M","q35","-m","512M","-cdrom",str(iso),"-boot","d",
             "-drive",f"if=none,id=disk,file={tmp/'disk.exfat'},format=raw",
@@ -90,16 +96,18 @@ def main():
                             output+=chunk
                         except socket.timeout: pass
                     consumed=position
-                def ready_modal(marker):
+                def wait_all(markers):
                     nonlocal consumed
-                    start=consumed
-                    wait(marker)
-                    reported=consumed
+                    start=end=consumed
+                    for marker in markers:
+                        consumed=start
+                        wait(marker)
+                        end=max(end,consumed)
+                    consumed=end
+                def ready_modal(marker):
                     # Enumeration and conflict replies can arrive before the
                     # compositor admits and displays the owned modal window.
-                    consumed=start
-                    wait(b"deskd: commit pid="+text_pid+b" generation=1 ")
-                    consumed=max(consumed,reported)
+                    wait_all([marker,b"deskd: commit pid="+text_pid+b" generation=1 "])
                 def modal_closed():
                     wait(b"deskd: retired pid="+text_pid)
                     wait(b"deskd: focused pid="+text_pid+b" window="+text_window+b" ")
@@ -122,7 +130,7 @@ def main():
                 wait(b"srv> ",100)
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 if guide:
-                    wait(b"deskd: opening Home hardware checklist")
+                    wait(b"deskd: opening Home sleep checklist" if sleep_guide else b"deskd: opening Home hardware checklist")
                     wait(b"desktools: starting role=text")
                     # The first window commit can precede the asynchronous read.
                     wait(b"file-result role=text op=1 status=0 bytes="+str(len(content)).encode())
@@ -172,12 +180,13 @@ def main():
                 wait(b"file-result role=files op=3 status=0");shot("new-folder")
                 shortcut("alt-up");wait(b"file-result role=files op=3 status=0")
                 type_text("desktop-smoke");qmp.key("ret")
-                wait(b"deskd: document-route reply pid="+text_pid+b" accepted=1")
-                wait(b"text-runtime: admitted window=");wait(b"\n")
-                routed=re.findall(rb"text-runtime: admitted window=(\d+)",output)[-1]
+                # Text can admit and load the document before deskd logs the reply.
+                route_start=consumed
+                wait_all([b"deskd: document-route reply pid="+text_pid+b" accepted=1",
+                          b"text-runtime: admitted window=",b"file-result role=text op=1 status=0"])
+                routed=re.findall(rb"text-runtime: admitted window=(\d+)",output[route_start:])[-1]
                 assert routed!=text_window, "Routed document must have its own window"
                 assert re.search(rb"deskd: opened pid="+text_pid+rb" window=\d+ id="+routed+rb" parent=0(?:\r?\n)",output), "Routed window must belong to the existing Text process"
-                wait(b"file-result role=text op=1 status=0")
                 shot("opened-from-files");output+=read_for(serial,.1)
                 shortcut("ctrl-w");wait(b"text-runtime: closed window="+routed+b" ")
                 assert b"deskd: child-exit pid="+text_pid+b" " not in output, "Closing the routed window must preserve the original Text process"

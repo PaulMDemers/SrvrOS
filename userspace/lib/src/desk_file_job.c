@@ -171,7 +171,8 @@ int desk_file_job_start(struct desk_file_job *j,unsigned operation,const char *p
 }
 int desk_file_job_cancel_unsubmitted(struct desk_file_job *j) {
     if(!j || !j->busy || !j->pool || j->pool->closing || j->channel || j->sent || j->received ||
-       (j->request.operation!=DESK_FILE_READ && j->request.operation!=DESK_FILE_LIST && j->request.operation!=DESK_FILE_STAT))return 0;
+       (j->request.operation!=DESK_FILE_READ && j->request.operation!=DESK_FILE_LIST && j->request.operation!=DESK_FILE_STAT &&
+        j->request.operation!=DESK_FILE_IDENTIFY))return 0;
     struct desk_file_pool *p=j->pool;struct desk_file_job **link=&p->head,*previous=NULL;
     for(unsigned n=0;n<p->bound && *link && *link!=j;n++){previous=*link;link=&previous->queued_next;}
     if(*link!=j)return 0;
@@ -209,6 +210,12 @@ int desk_file_job_poll(struct desk_file_job *j) {
         if(!bytes) {
             if(j->sent!=sizeof(j->request)+j->request.length) goto failed;
             if(desk_file_crc(j->incoming,j->response.length)!=j->response.crc) goto failed;
+            if(j->request.operation==DESK_FILE_STAT && !j->response.status) {
+                struct desk_file_probe probe;struct desk_file_info info;
+                memcpy(&probe,j->outgoing,sizeof(probe));memcpy(&info,j->incoming,sizeof(info));
+                if(!info.device || !info.inode || ((probe.device || probe.inode) &&
+                   (probe.device!=info.device || probe.inode!=info.inode)))goto failed;
+            }
             j->busy=0;release(j,0);return 1;
         }
         if(bytes>4096) bytes=4096;
@@ -217,10 +224,21 @@ int desk_file_job_poll(struct desk_file_job *j) {
         if(n<=0 || (size_t)n>bytes) goto failed;
         j->received+=n;
         if(j->received==sizeof(j->response)) {
+            if((j->request.operation==DESK_FILE_READ && !j->response.status) ||
+               (j->request.operation==DESK_FILE_WRITE &&
+                (!j->response.status || j->response.status==DESK_FILE_EXISTS))) {
+                struct desk_file_identity id=j->response.identity,expected=j->request.expected;
+                if(!id.device || !id.inode)goto failed;
+                if((expected.device || expected.inode) &&
+                   (id.device!=expected.device || id.inode!=expected.inode))goto failed;
+            }
             if(j->response.magic!=DESK_FILE_MAGIC || j->response.id!=j->request.id ||
                j->response.length>DESK_FILE_BYTES || j->response.count>DESK_FILE_ENTRIES ||
                j->response.status>DESK_FILE_BUSY || j->response.truncated>1 ||
                (j->request.operation==DESK_FILE_LIST && j->response.length!=j->response.count*sizeof(struct desk_file_entry)) ||
+               (j->request.operation==DESK_FILE_IDENTIFY && (j->response.truncated ||
+                j->response.count!=(j->response.status?0:j->request.length/sizeof(struct desk_file_entry)) ||
+                j->response.length!=j->response.count*sizeof(struct desk_file_type))) ||
                (j->request.operation==DESK_FILE_STAT && (j->response.count || j->response.truncated || j->response.length!=(j->response.status?0:sizeof(struct desk_file_info))))) goto failed;
         }
     }

@@ -82,7 +82,10 @@ def record_plan(target):
     require(set(plan) == keys and plan['target_directory'] == str(target) and (st.st_dev, st.st_ino) == (plan['target_device'], plan['target_inode']), 'target or plan identity mismatch')
     require(type(plan['target_device']) is int and type(plan['target_inode']) is int and str(uuid.UUID(plan['target_uuid'])) == plan['target_uuid'], 'invalid target identity')
     sources = plan['sources']
-    require(type(sources) is dict and set(sources) == ({'kernel','bootx64','exfat','init'} | ({'profile_bundle','profile_driver'} if plan['version'] == 2 else set())), 'invalid sources')
+    expected = {'kernel', 'bootx64', 'exfat', 'init'}
+    if plan['version'] == 2:
+        expected.update(('profile_bundle', 'profile_driver'))
+    require(type(sources) is dict and set(sources) - {'exfat_template'} == expected, 'invalid sources')
     for source in sources.values():
         require(type(source) is dict and set(source) == {'path','device','inode','size','sha256'}, 'invalid source record')
         require(type(source['path']) is str and os.path.isabs(source['path']) and os.path.normpath(source['path']) == source['path'] and all(type(source[k]) is int and source[k] > 0 for k in ('device','inode','size')) and type(source['sha256']) is str and HASH.fullmatch(source['sha256']), 'invalid source metadata')
@@ -215,7 +218,7 @@ def inspect_installed(stage, driver):
 
 def _inspect(target, driver, reader=None):
     plan, plan_hash = record_plan(target)
-    names = {'plan.json','plan.sha256','in-progress.json','bootstrap.tar','limine.conf','publication.json','image.img','ready.json'}
+    names = image.prepared_files(target, plan) | {'in-progress.json','bootstrap.tar','limine.conf','publication.json','image.img','ready.json'}
     actual_names = set(os.listdir(target))
     if plan.get('profile') is not None and 'profile.exfat' in actual_names: names.add('profile.exfat')
     require(actual_names == names, 'stage is not a complete settled publication')
@@ -224,6 +227,8 @@ def _inspect(target, driver, reader=None):
     snapshots = {}
     for name in names:
         st = image.regular(target/name); snapshots[name] = (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+    if 'system.exfat' in names:
+        require(image.source(target / 'system.exfat') == plan['sources']['exfat'], 'staged system image changed')
     require(json_read(target/'in-progress.json') == {'target_uuid':plan['target_uuid']}, 'invalid in-progress record')
     journal = json_read(target/'publication.json')
     require(type(journal) is dict and set(journal) == {'version','target_uuid','target_device','target_inode','plan_sha256','sources','candidate','data_sha256','ready'} and type(journal['version']) is int and journal['version'] == 1 and journal['target_uuid'] == plan['target_uuid'] and journal['target_device'] == plan['target_device'] and journal['target_inode'] == plan['target_inode'] and journal['plan_sha256'] == plan_hash and journal['sources'] == plan['sources'], 'publication mismatch')

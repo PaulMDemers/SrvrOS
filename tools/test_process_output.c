@@ -788,7 +788,7 @@ static void null_device_regression(void) {
     assert(process_file_poll(&child,2,SRV_POLLIN|SRV_POLLOUT)==(SRV_POLLIN|SRV_POLLOUT));
     assert(process_file_truncate(&child,2,5)<0);
     struct vfs_metadata metadata;uint64_t size,type;
-    assert(!process_file_stat(&child,2,&metadata,&size,&type));
+    assert(!process_file_stat(&child,2,NULL,&metadata,&size,&type));
     assert(!size && metadata.inode==9 && metadata.mode==(VFS_MODE_IFCHR|0666) && type==VFS_NODE_NULL);
     assert(!content_find("/dev/null") && !finish_process_files(&child,0) && !saves);
     for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) assert(!read_slot(i) || !read_slot(i)->used);
@@ -883,13 +883,18 @@ static void inheritance_exit_regression(void) {
 }
 static void orphan_io_failure_regression(void) {
     clear_process(&subject);opening=fixture_exists=true;
+    struct vfs_inode_space space={.device=77};
+    fixture_node.space=&space;
     fixture_node.metadata=(struct vfs_metadata){.inode=41,.mode=VFS_MODE_IFREG|0600,.nlink=1};
     memcpy(saved,"seed",4);saved_size=4;
     int reader=process_file_alloc(&subject,&fixture_node,saved,saved_size);assert(reader>=0);
     fail_delete_after=true;assert(process_unlink_file("/test/output")==SRV_ERR_IO);fail_delete_after=false;
     assert(!fixture_exists && !content_find("/test/output"));
     struct vfs_metadata metadata;uint64_t size,type;
-    assert(!process_file_stat(&subject,reader,&metadata,&size,&type) && metadata.inode==41 && !metadata.nlink && size==4);
+    fixture_node.space=NULL;
+    uint64_t device;
+    assert(!process_file_stat(&subject,reader,&device,&metadata,&size,&type) &&
+           device==77 && metadata.inode==41 && !metadata.nlink && size==4);
     assert(!process_file_close(&subject,reader));opening=false;
     puts("process-unlink: PASS post-removal I/O failure retains orphan identity");
 }
@@ -914,7 +919,7 @@ static void orphan_lock_regression(void) {
     assert(!process_file_get_lock(&other,reader,&lock) && lock.start==60 && lock.len==40);
     assert(!process_unlink_file("/test/output") && deletes==1 && !content_find("/test/output"));
     struct vfs_metadata metadata;uint64_t size,type;
-    assert(!process_file_stat(&subject,reader,&metadata,&size,&type) && metadata.inode==42 && !metadata.nlink && size==4);
+    assert(!process_file_stat(&subject,reader,NULL,&metadata,&size,&type) && metadata.inode==42 && !metadata.nlink && size==4);
     int replacement=process_file_open_write(&subject,"/test/output",SRV_OPEN_CREATE|SRV_OPEN_WRITE);
     assert(replacement>=0 && process_file_write(&subject,replacement,(const uint8_t *)"new",3)==3);
     lock=(struct srv_flock){.type=SRV_F_WRLCK,.start=0,.len=1};
@@ -994,6 +999,7 @@ static void path_context_regression(void) {
     path_nodes[3].size=123;path_nodes[3].metadata.mtime=789;
     struct process_file_content *snapshot_live=content_acquire(&path_nodes[3],path_nodes[3].path,NULL,456);assert(snapshot_live);
     assert(process_directory_try_read_info(fd,admitted,sizeof(admitted),&result) && result==2);
+    assert(admitted[0].device==vfs_node_device(&path_nodes[3]) && admitted[0].device);
     assert(!strcmp(admitted[0].entry.name,"a") && admitted[0].size==456 && admitted[0].modified==789);
     assert(!content_release(snapshot_live));path_nodes[3].size=path_nodes[3].metadata.mtime=0;
     assert(process_directory_try_read_info(fd,admitted,sizeof(admitted),&result) && result==0);
@@ -1058,7 +1064,7 @@ static void path_context_regression(void) {
     assert(process_directory(SRV_DIRECTORY_CHDIR,fd,NULL,0)==SRV_ERR_NOENT);
     struct vfs_metadata orphan;
     uint64_t orphan_size,orphan_type;
-    assert(!process_file_stat(&subject,fd,&orphan,&orphan_size,&orphan_type));
+    assert(!process_file_stat(&subject,fd,NULL,&orphan,&orphan_size,&orphan_type));
     assert(orphan.inode==7 && !orphan.nlink && orphan_type==VFS_NODE_DIRECTORY);
     assert(!process_file_close(&subject,fd));
     empty->type=VFS_NODE_FILE;

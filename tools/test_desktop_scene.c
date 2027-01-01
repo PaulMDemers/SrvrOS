@@ -100,7 +100,8 @@ static void dynamic_damage(void) {
         desk_damage_init(&damage,W,H);desktop_snap_damage(&damage,s.snap_frame);s.snap_preview=0;
         draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);assert(!memcmp(full,tiles,sizeof(full)));
         /* Redraw the old and new footprints across cursor sizes and hotspots. */
-        const int shapes[]={1,2,4,8,5,6,9,10,0};
+        const int shapes[]={1,2,4,8,5,6,9,10,0,DESK_SHAPE_TEXT,DESK_SHAPE_LINK,
+            DESK_SHAPE_CROSS,DESK_SHAPE_COPY,DESK_SHAPE_MOVE,DESK_SHAPE_FORBIDDEN};
         for(unsigned k=0;k<sizeof(shapes)/sizeof(shapes[0]);k++) {
             desk_damage_init(&damage,W,H);
             desk_damage_add(&damage,desktop_cursor_bounds(&s));
@@ -110,6 +111,20 @@ static void dynamic_damage(void) {
             draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);
             assert(!memcmp(full,tiles,sizeof(full)));
         }
+        uint32_t image[]={0xffff00ee,0x80102040,0,0xff102030,0xff000000,0xff112233};
+        struct desktop_bitmap bitmap={image,-2,-1,3,2};
+        for(int k=0;k<3;k++) {
+            desk_damage_init(&damage,W,H);
+            desk_damage_add(&damage,desktop_cursor_bounds(&s));
+            s.pointer_image=k==2?NULL:&bitmap;
+            s.cursor_shape=k==0?DESK_SHAPE_BITMAP:k==1?DESK_SHAPE_COPY:DESK_SHAPE_HIDDEN;
+            s.cursor_x=k==0?150:1;s.cursor_y=k==0?125:0;
+            desk_damage_add(&damage,desktop_cursor_bounds(&s));
+            draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);
+            if(!k)assert(full[124*S+148]==0xff00ee);
+            assert(!memcmp(full,tiles,sizeof(full)));
+        }
+        s.cursor_shape=0;
         for(unsigned icon=0;icon<DESK_CURSOR_ICON_COUNT;icon++) {
             desk_damage_init(&damage,W,H);
             desk_damage_add(&damage,desktop_cursor_bounds(&s));
@@ -309,6 +324,30 @@ int main(void) {
         assert(desktop_window_placement(width,height,original,DESKTOP_CENTER,&center));
         assert(center.x>=8 && center.y>=52 && center.x+center.w<=width-8 && center.y+center.h<=height-80);
     }
+    struct srv_display_layout physical={.outputs={
+        [0]={0,0,1600,400}, [7]={200,600,1400,600}, [9]={1599,0,2,1}}};
+    struct desktop_layout layout;
+    desktop_project(&layout,&physical,1600,1200,800,600);
+    assert(layout.views[0].h==200 && layout.views[7].x==100 && layout.views[7].y==300);
+    assert(layout.views[7].w==700 && !layout.views[9].w);
+    assert(desktop_nearest(&layout,120,249)==0 && desktop_nearest(&layout,120,250)==7);
+    int gap_x=30,gap_y=290;
+    desktop_project_point(&layout,&gap_x,&gap_y);
+    assert(gap_x==100 && gap_y==300);
+    assert(desktop_nearest(&layout,INT32_MIN,INT32_MIN)==0);
+    assert(desktop_nearest(&layout,INT32_MAX,INT32_MAX)==7);
+    struct desk_rect left_view=desktop_viewport(1280,800,1,639),right_view=desktop_viewport(1280,800,1,640);
+    assert(left_view.x==0 && left_view.w==640 && right_view.x==640 && right_view.w==640);
+    assert(desktop_place_in(right_view,original,DESKTOP_MAXIMIZE_PLACEMENT,&center));
+    assert(center.x==648 && center.w==624 && center.y==52 && center.h==668);
+    assert(desktop_place_in(left_view,original,DESKTOP_TILE_RIGHT,&right));
+    assert(desktop_place_in(right_view,original,DESKTOP_TILE_LEFT,&left));
+    assert(right.x+right.w==632 && left.x==648 && left.w==right.w);
+    assert(desktop_place_in(right_view,original,DESKTOP_CENTER,&center) && center.x>=648 && center.x+center.w<=1272);
+    assert(desktop_snap_trigger(left_view.w,left_view.h,639,100)==DESKTOP_TILE_RIGHT);
+    assert(desktop_snap_trigger(right_view.w,right_view.h,640-right_view.x,100)==DESKTOP_TILE_LEFT);
+    assert(desktop_viewport(1280,800,0,640).w==1280);
+    assert(desktop_viewport(1001,800,1,501).w==500);
     assert(!desktop_window_placement(20000,800,original,DESKTOP_CENTER,&center));
     assert(!desktop_window_placement(800,400,original,DESKTOP_TILE_LEFT,&center));
     assert(!desktop_window_placement(800,600,original,0,&center));

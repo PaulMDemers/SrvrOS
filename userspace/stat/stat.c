@@ -23,6 +23,8 @@ static int stat_path(const char *target) {
         print_mode(info.mode);
         cli_puts(" inode ");
         cli_putn(info.inode);
+        cli_puts(" device ");
+        cli_putn(info.device);
         cli_puts("\n");
         return 0;
     }

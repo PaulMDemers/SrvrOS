@@ -385,6 +385,10 @@ Choose one bounded consumer/backend after the POSIX prerequisites are reliable
 port it end to end. Evaluate SDL/Wayland/large-toolkit integration from measured
 needs; do not commit to a full Qt/GTK/browser port based on symbol availability.
 
+The [private Wayland bridge](wayland.md) exercises this gate with a native
+bundle, the upstream Weston simple-shm client, and a pointer-driven sample
+running alongside Text. Its scope is one software-rendered toplevel.
+
 ## Dependencies and coordination
 
 D0 and the POSIX audit's first correctness fixes can land independently. D1 must

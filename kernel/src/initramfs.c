@@ -1,5 +1,6 @@
 #include <srvros/console.h>
 #include <srvros/initramfs.h>
+#include "boot_image.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -108,7 +109,35 @@ static void build_path(char *dst, uint64_t dst_size, const struct tar_header *he
     dst[offset] = '\0';
 }
 
+/* Only accept the desktop packer's old GNU sparse record. A single
+ * stored prefix starts at zero and the second entry marks EOF. Never
+ * treat the GNU sparse map as a ustar path prefix. */
+static bool octal_field(const char *field, uint64_t value) {
+    for (unsigned i = 0; i < 11; ++i)
+        if (field[i] != '0' + (int)((value >> (30 - i * 3)) & 7)) return false;
+    return field[11] == 0;
+}
+
+static bool sparse_image(const struct tar_header *header, uint64_t stored) {
+    const char *raw = (const char *)header;
+    uint64_t sum = 0;
+    for (unsigned i = 0; i < TAR_BLOCK_SIZE; ++i)
+        sum += i >= 148 && i < 156 ? ' ' : (uint8_t)raw[i];
+    return stored && stored < BOOT_IMAGE_BYTES && !(stored % TAR_BLOCK_SIZE) &&
+        header->name[14] == 0 && streq(header->name, "./srvros.exfat") &&
+        raw[264] == 0 && streq(raw + 257, "ustar  ") &&
+        parse_octal(header->checksum, sizeof(header->checksum)) == sum &&
+        octal_field(header->size, stored) && octal_field(raw + 386, 0) &&
+        octal_field(raw + 398, stored) && octal_field(raw + 410, BOOT_IMAGE_BYTES) &&
+        octal_field(raw + 422, 0) && memory_is_zero((const uint8_t *)raw + 434, 49) &&
+        octal_field(raw + 483, BOOT_IMAGE_BYTES);
+}
+
 void initramfs_init(const void *address, uint64_t size) {
+    initramfs_init_mapped(address, size, NULL);
+}
+
+void initramfs_init_mapped(const void *address, uint64_t size, boot_image_mapper *map) {
     const uint8_t *archive = address;
     uint64_t offset = 0;
     uint64_t skipped = 0;
@@ -135,13 +164,25 @@ void initramfs_init(const void *address, uint64_t size) {
         }
         const uint8_t *file_data = archive + offset + TAR_BLOCK_SIZE;
 
-        if (header->typeflag == '0' || header->typeflag == '\0') {
+        bool sparse = header->typeflag == 'S';
+        if (sparse && (!map || !sparse_image(header, file_size))) {
+            console_write("initramfs: unsupported sparse image\n");
+            break;
+        }
+        if (sparse || header->typeflag == '0' || header->typeflag == '\0') {
             if (file_count < INITRAMFS_MAX_FILES) {
-                build_path(paths[file_count], sizeof(paths[file_count]), header);
+                if (sparse) {
+                    file_data = map(file_data, file_size);
+                    if (!file_data) {
+                        console_write("initramfs: cannot map sparse boot image\n");
+                        break;
+                    }
+                    console_printf("initramfs: sparse srvros.exfat stored=%u size=%u\n", file_size, BOOT_IMAGE_BYTES);
+                } else build_path(paths[file_count], sizeof(paths[file_count]), header);
                 files[file_count] = (struct initramfs_file) {
-                    .path = paths[file_count],
+                    .path = sparse ? "/srvros.exfat" : paths[file_count],
                     .data = file_data,
-                    .size = file_size,
+                    .size = sparse ? BOOT_IMAGE_BYTES : file_size,
                     .mode = parse_octal(header->mode,sizeof(header->mode)) & 07777,
                 };
                 file_count++;

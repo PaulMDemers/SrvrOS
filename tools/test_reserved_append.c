@@ -51,6 +51,7 @@ static uint64_t fresh(unsigned limit) {
     reserved_entry_ok=reserved_actual_ok=true;reserved_gate_admit=true;reserved_gate_depth=0;
     int64_t fd=process_file_open_write_raw(&subject,"/test/output",SRV_OPEN_WRITE|SRV_OPEN_CREATE|SRV_OPEN_EXCL);
     assert(fd==3 && write_files[0].fresh_exclusive && write_files[0].content->node==&fixture_node);
+    assert(write_files[0].content->device==vfs_node_device(&fixture_node));
     struct process_file_content before=*write_files[0].content;
     uint64_t cursor=write_files[0].offset,media=saves;
     assert(process_file_reserve_append_ram(&subject,3,limit)==0);

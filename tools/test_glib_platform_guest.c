@@ -136,7 +136,10 @@ int main(void) {
     CHECK(refuse_gui_interest(socket_fd));
     CHECK(close(socket_fd) == 0);
 
-    CHECK(dlopen(NULL, RTLD_NOW) == NULL && errno == ENOSYS && dlerror());
+    void *self = dlopen(NULL, RTLD_NOW);
+    CHECK(self && !dlerror());
+    CHECK(!dlsym(self, "glib_probe_missing_symbol") && errno == ENOENT && dlerror() && !dlerror());
+    CHECK(dlclose(self) == 0);
     CHECK(gui_wait_capture() == 0);
     printf("glib-platform: ok\n");
     return 0;

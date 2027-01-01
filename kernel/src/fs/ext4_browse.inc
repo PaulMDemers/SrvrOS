@@ -1,4 +1,4 @@
-/* Opt-in extension of a verified read-only mount. Directory contents are
+/* On-demand namespace for verified mounts. Directory contents are
  * parsed one level at a time. Only metadata is retained for new names.
  * The existing extent walker validates and pins the map on first use. */
 static struct entry *browse_find(struct volume *v,const char *path) {
@@ -6,8 +6,8 @@ static struct entry *browse_find(struct volume *v,const char *path) {
     return NULL;
 }
 
-/* Unsupported or non-public names are omitted. I/O and integrity failures
- * abort the request. Only the desktop profile permits links. */
+/* Unsupported names are omitted. Only read-only browsing filters out
+ * private names. Only desktop profiles permit links. */
 static bool browse_child(struct volume *v,struct entry *parent,const struct ext4_dirent *d,
                          uint8_t *raw,struct entry **out) {
     *out=NULL;
@@ -32,7 +32,7 @@ static bool browse_child(struct volume *v,struct entry *parent,const struct ext4
     if((mode&0170000)!=(dir?VFS_MODE_IFDIR:link?VFS_MODE_IFLNK:VFS_MODE_IFREG) ||
        !le16(raw+26) || le32(raw+20)) return false;
     unsigned required=dir?5:4;
-    if((mode&required)!=required || le32(raw+104) || le32(raw+108) || le32(raw+116) ||
+    if((!v->large && (mode&required)!=required) || le32(raw+104) || le32(raw+108) || le32(raw+116) ||
        (!link && !(flags&EXT4_EXTENTS)) || (flags&~0x950f8u) || size>STREAM_LIMIT ||
        (link && (!size || size>=SRV_PATH_MAX)) ||
        (dir && size>DIRECTORY_LIMIT)) return true;
@@ -43,7 +43,7 @@ static bool browse_child(struct volume *v,struct entry *parent,const struct ext4
         if(dir || f->directory || !!f->link!=link || f->size!=size || f->refs>=f->links) return false;
         break;
     }
-    e=kcalloc(1,sizeof(*e)+n+1);
+    e=kcalloc(1,sizeof(*e)+(v->writable?SRV_PATH_MAX:n+1));
     if(!e) return false;
     if(!f && link) {
         v->inspect_mode=VFS_MODE_IFLNK;
@@ -59,6 +59,9 @@ static bool browse_child(struct volume *v,struct entry *parent,const struct ext4
         f->number=d->inode;f->directory=dir;f->links=le16(raw+26);
         f->deferred=true;f->size=size;
     }
+    if(v->large && ((flags&0x30) || (!dir && f->links>1) || (dir && f->links==1) ||
+       (mode&06000) || (v->isize>132 && le16(raw+128)<=v->isize-132 &&
+                       le32(raw+128+le16(raw+128))==0xea020000))) f->protected=true;
     e->inode=f;e->volume=v;e->parent=parent->inode->number;
     copy(e->path,path);
     if(!publish_entry(e)) {
@@ -99,7 +102,7 @@ static bool browse_walk(struct volume *v,const char *rest,bool children,
                         struct dir_scan *scan,uint8_t *buf) {
     struct entry *parent=v->head;
     /* Resume at the deepest cached parent. The device is exclusively
-     * claimed for the mount lifetime and cached names cannot be changed. */
+     * claimed and the writer updates cached paths on rename and removal. */
     for(struct entry *e=parent->next;e;e=e->next) {
         const char *suffix=e->path+length(v->path);
         if(e->inode->directory && under(rest,suffix) && length(e->path)>length(parent->path))
@@ -107,7 +110,7 @@ static bool browse_walk(struct volume *v,const char *rest,bool children,
     }
     rest+=length(parent->path)-length(v->path);
     while(true) {
-        if(!parent->inode->directory || (parent->inode->metadata.mode&5)!=5) return false;
+        if(!parent->inode->directory || (!v->large && (parent->inode->metadata.mode&5)!=5)) return false;
         if(!*rest && (!children || parent->inode->listed)) return true;
         if(!materialize(parent)) return false;
         struct inode *f=parent->inode;
@@ -197,3 +200,43 @@ static bool enable_browsing(const char *path,bool desktop) {
 
 bool ext4_enable_browsing(const char *path) { return enable_browsing(path,false); }
 bool ext4_enable_desktop(const char *path) { return enable_browsing(path,true); }
+
+/* A cache miss cannot establish that a name is free. Check the actual
+ * parent, including names the desktop cannot represent. Likewise never
+ * remove an apparently empty directory based on cached children alone. */
+static bool large_listing(struct volume *v,struct entry *e,struct dir_scan *scan,uint8_t *buf) {
+    if(!e || !e->inode->directory || !materialize(e)) return false;
+    struct inode *f=e->inode;
+    uint8_t *roles=f->indexed?ext4_index(v,f,buf):NULL;
+    scan->count=0;
+    bool ok=(!f->indexed || roles) && directory_entries(v,e,buf,roles,scan) && browse_sort(scan);
+    kfree(roles);
+    return ok;
+}
+
+static bool large_prepare(struct volume *v,const char *path,bool replacing) {
+    if(!v->large) return true;
+    unsigned n=length(path),p=n;
+    while(p && path[p-1]!='/') p--;
+    if(!p || p<=length(v->path) || p==n || n>=SRV_PATH_MAX) return false;
+    char base[SRV_PATH_MAX];
+    for(unsigned i=0;i<p-1;i++) base[i]=path[i];
+    base[p-1]=0;
+    struct dir_scan scan={.entries=kcalloc(DESKTOP_NODE_LIMIT,sizeof(struct ext4_dirent))};
+    uint8_t *buf=kmalloc(v->unit);
+    bool ok=buf && scan.entries && browse_walk(v,base+length(v->path),false,&scan,buf);
+    struct entry *parent=ok?browse_find(v,base):NULL;
+    ok=ok && large_listing(v,parent,&scan,buf) && !parent->inode->protected;
+    if(ok) {
+        const struct ext4_dirent *d=scan_find(&scan,path+p,n-p);
+        struct entry *e=NULL;
+        if(!d) ok=!browse_find(v,path);
+        else {
+            ok=browse_child(v,parent,d,buf,&e) && e && materialize(e) && !e->inode->protected;
+            if(ok && replacing && e->inode->directory)
+                ok=large_listing(v,e,&scan,buf) && !scan.count;
+        }
+    }
+    kfree(scan.entries);kfree(buf);
+    return ok;
+}

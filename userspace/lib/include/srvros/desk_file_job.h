@@ -69,10 +69,17 @@ int desk_file_pool_interests(const struct desk_file_pool *pool,struct srv_gui_wa
 int desk_file_job_init(struct desk_file_job *job);
 int desk_file_job_start(struct desk_file_job *job,unsigned operation,const char *path,
     const void *data,size_t length,unsigned flags,uint32_t expected_crc);
+/* Starting a job only queues it. Bind the saved identity before submission. */
+static inline int desk_file_job_save(struct desk_file_job *job,const char *path,
+    const void *data,size_t length,unsigned flags,uint32_t crc,struct desk_file_identity expected) {
+    if(desk_file_job_start(job,DESK_FILE_WRITE,path,data,length,flags,crc)) return -1;
+    if(flags&DESK_FILE_EXPECT_EXISTING) job->request.expected=expected;
+    return 0;
+}
 /* Advance request transmission without consuming a reply. 1 fully sent,
  * 0 pending/idle, -1 failure. The job stays busy until poll accepts its reply. */
 int desk_file_job_submit(struct desk_file_job *job);
-/* 1 removed an unsubmitted queued READ/LIST/STAT, 0 unchanged/refused. Never
+/* 1 removed an unsubmitted queued read-only job, 0 unchanged/refused. Never
  * cancels mutations, leased/partial requests, legacy jobs or accepted work.
  * No response is fabricated; ID/payload stay owned and are not reused. */
 int desk_file_job_cancel_unsubmitted(struct desk_file_job *job);

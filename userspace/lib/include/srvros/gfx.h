@@ -2,6 +2,7 @@
 #define SRVROS_USER_GFX_H
 
 #include <stdint.h>
+#include <srvros/display_layout.h>
 
 #define GFX_ACCEL_NONE 0
 #define GFX_ACCEL_INTEL_GEN8 1
@@ -16,6 +17,8 @@
 #define GFX_FLAG_PRO112_DESKTOP 0x00000080ull
 /* Positive pre-write delay replies require an explicit desktop declaration. */
 #define GFX_FLAG_SCANLINE_HINT 0x00000100ull
+#define GFX_FLAG_SIDE_BY_SIDE 0x00000200ull
+#define GFX_FLAG_LIVE_OUTPUTS 0x00000400ull
 #define GFX_MODE_MAX 7
 
 /* Index 0 is inherited geometry; other entries are QEMU guest presets, not
@@ -51,6 +54,7 @@ struct gfx_info {
     uint64_t scale_den;
     uint64_t accel_backend;
     uint64_t reserved;
+    struct srv_display_layout layout; /* Valid with GFX_FLAG_LIVE_OUTPUTS. */
 };
 
 int gfx_info(struct gfx_info *info);

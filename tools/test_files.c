@@ -5,21 +5,41 @@
 
 void tool_text_search_close(struct tool *t) { (void)t;assert(0); }
 void tool_text_request(struct tool *t,int pending) { (void)t;(void)pending;assert(0); }
-void tool_text_save_path(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
-void tool_text_open_path(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
-void tool_settings_import_wallpaper(struct tool *t,const char *path,int apply) { (void)t;(void)path;(void)apply;assert(0); }
+void tool_text_save_path(struct tool *t,const char *path,struct desk_file_identity identity) { (void)identity; (void)t;(void)path;assert(0); }
+void tool_text_open_path(struct tool *t,const char *path,struct desk_file_identity identity) { (void)identity; (void)t;(void)path;assert(0); }
+void tool_settings_import_wallpaper(struct tool *t,const char *path,int apply,struct desk_file_identity identity) { (void)identity;(void)t;(void)path;(void)apply;assert(0); }
 int desk_file_job_init(struct desk_file_job *job) { (void)job;assert(0);return -1; }
 void tool_files_info_open(struct tool *t) { (void)t;assert(0); }
 void tool_files_info_finish(struct tool *t,int result) { (void)t;(void)result;assert(0); }
 void tool_files_copy_path(struct tool *t) { (void)t;assert(0); }
 static struct tool t;
+static int remounted;
+long srv_stat(const char *path,struct srv_stat *st) {
+    const char *leaf=strrchr(path,'/');
+    for(int i=0;leaf && i<t.file_count;i++) if(!strcmp(leaf+1,t.entries[i].name)) {
+        const struct desk_file_entry *e=&t.entries[i];
+        *st=(struct srv_stat){.device=e->device+remounted,.inode=e->inode,.type=e->directory};
+        return 0;
+    }
+    return -1;
+}
 static unsigned started,launched,clipboard_id,cancels;
-static unsigned bundle_launches;
+static unsigned bundle_launches,document_requests,drop_requests;
+static const char *requested_path="/fat/notes.txt";
+int desk_app_drop_selection(struct desk_app *app,const char *path,unsigned serial,struct desk_file_identity identity) {
+    assert(identity.device==12 && identity.inode==(drop_requests==2?8:5));
+    assert(app==&t.window && (serial&DESK_DROP_SERIAL)==42);
+    assert(!strcmp(path,drop_requests==2?"/fat/Alpha":"/fat/notes.txt"));
+    assert((serial>>DESK_DROP_SHIFT)==(drop_requests==1));
+    drop_requests++;return 0;
+}
 int desk_app_launch_bundle(struct desk_app *app,const char *path) {
     assert(app==&t.window && !strcmp(path,"/fat/Sketch.app"));bundle_launches++;return 0;
 }
-int desk_app_open_document(struct desk_app *app,const char *path,int choose_handler) {
-    (void)app;(void)path;(void)choose_handler;assert(0);return -1;
+int desk_app_open_selection(struct desk_app *app,const char *path,int choose_handler,struct desk_file_identity identity) {
+    assert(identity.device==12 && identity.inode);
+    assert(app==&t.window && choose_handler && !strcmp(path,requested_path));
+    assert(!t.modal);document_requests++;return 0;
 }
 int desk_app_cancel_close(struct desk_app *app) { (void)app;cancels++;return 0; }
 static int refuse_start;
@@ -48,6 +68,10 @@ void tool_layout(struct tool *p) {
     if(p->modal) desk_dialog_configure(&p->dialog,(struct desk_rect){0,0,720,480});
     desk_ui_layout_changed(&p->ui);
 }
+int desk_app_launch_file(struct desk_app *window,unsigned application,const char *path,struct desk_file_identity identity) {
+    assert(window==&t.window && identity.device==12 && identity.inode);
+    tool_launch(&t,application,path);return 0;
+}
 void tool_launch(struct tool *p,int application,const char *path) { (void)p;assert((unsigned)application==expected_app && !strcmp(path,expected_path));launched++; }
 void tool_clipboard_action(struct tool *p,struct desk_action a) { (void)p;clipboard_id=a.id; }
 int desk_file_job_start(struct desk_file_job *j,unsigned op,const char *path,const void *data,size_t length,unsigned flags,uint32_t crc) {
@@ -57,10 +81,10 @@ int desk_file_job_start(struct desk_file_job *j,unsigned op,const char *path,con
 }
 static void listing(int copied) {
     const struct desk_file_entry entries[]={
-        {.name="notes.txt",.inode=5,.size=7,.modified=1792326840},
-        {.name="Folder",.inode=12,.directory=1},
-        {.name="Alpha",.inode=8,.size=50,.modified=1792326900},
-        {.name="notes copy.txt",.inode=19,.size=7,.modified=1792326840}};
+        {.name="notes.txt",.device=12,.inode=5,.size=7,.modified=1792326840},
+        {.name="Folder",.device=12,.inode=12,.directory=1},
+        {.name="Alpha",.device=12,.inode=8,.size=50,.modified=1792326900},
+        {.name="notes copy.txt",.device=12,.inode=19,.size=7,.modified=1792326840}};
     int count=copied?4:3;memcpy(t.job.incoming,entries,count*sizeof(*entries));
     t.job.response=(struct desk_file_response){.count=count,.length=count*sizeof(*entries)};t.job.busy=0;tool_files_finish(&t,1);
 }
@@ -91,10 +115,11 @@ static void init(void) {
 }
 static void bundle_actions(void) {
     init();
-    t.entries[0]=(struct desk_file_entry){.name="Sketch.app",.inode=72,.directory=1};
+    t.entries[0]=(struct desk_file_entry){.name="Sketch.app",.device=12,.inode=72,.directory=1};
     t.file_count=1;file_rows(&t);
     assert(!strcmp(t.table_rows[0].cells[1],"App"));
-    bundle_launches=0;choose(72);activate(TOOL_OPEN);
+    bundle_launches=0;choose(72);remounted=1;activate(TOOL_OPEN);
+    assert(!bundle_launches && strstr(t.status,"changed"));remounted=0;activate(TOOL_OPEN);
     assert(bundle_launches==1 && !t.job.busy);
     activate(TOOL_SHOW_CONTENTS);
     assert(bundle_launches==1 && t.job.busy && t.job.request.operation==DESK_FILE_LIST &&
@@ -102,7 +127,7 @@ static void bundle_actions(void) {
 }
 static void package_actions(void) {
     init();
-    t.entries[0]=(struct desk_file_entry){.name="Sketch.SRVPKG",.inode=72};
+    t.entries[0]=(struct desk_file_entry){.name="Sketch.SRVPKG",.device=12,.inode=72};
     t.file_count=1;file_rows(&t);
     expected_app=DESK_APP_PACKAGES;expected_path="/fat/Sketch.SRVPKG";
     choose(72);activate(TOOL_OPEN);
@@ -114,7 +139,7 @@ static void wallpaper_actions(void) {
     init();choose(5);
     assert(!tool_files_wallpaper_enabled(&t));
     activate(TOOL_SET_WALLPAPER);assert(!launched);
-    t.entries[0]=(struct desk_file_entry){.name="My photo.PNG",.inode=72};
+    t.entries[0]=(struct desk_file_entry){.name="My photo.PNG",.device=12,.inode=72};
     t.file_count=1;file_rows(&t);choose(72);
     assert(tool_files_wallpaper_enabled(&t));
     expected_app=DESK_APP_SETTINGS;expected_path="/fat/My photo.PNG";
@@ -135,8 +160,8 @@ static void close_failure_tests(void) {
 }
 static void alias_listing(void) {
     const struct desk_file_entry entries[]={
-        {.name="fat",.inode=77,.directory=1},{.name="usr",.inode=77,.directory=1},
-        {.name="note",.inode=9,.size=3}};
+        {.name="fat",.device=12,.inode=77,.directory=1},{.name="usr",.device=12,.inode=77,.directory=1},
+        {.name="note",.device=12,.inode=9,.size=3}};
     memcpy(t.job.incoming,entries,sizeof(entries));
     t.job.response=(struct desk_file_response){.count=3,.length=sizeof(entries)};t.job.busy=0;tool_files_finish(&t,1);
 }
@@ -154,7 +179,7 @@ static void alias_tests(void) {
     assert(!strcmp(t.entries[t.table.body.selected].name,"usr"));
     alias_select("fat");assert(t.table_rows[t.table.body.selected].id!=usr);
     activate(TOOL_RENAME);assert(t.file_selected.inode==77);desk_text_buffer_set(&t.prompt.text,"renamed",7);accept();
-    struct desk_file_change change;memcpy(&change,t.job.outgoing,sizeof(change));assert(change.inode==77);
+    struct desk_file_change change;memcpy(&change,t.job.outgoing,sizeof(change));assert(change.device==12 && change.inode==77);
 }
 static void open_recovered(const char *path) {
     unsigned before=launched;int selected=t.table.body.selected;
@@ -170,12 +195,12 @@ static void open_recovered(const char *path) {
 static void recovery_selection(int navigate,unsigned operation) {
     init();choose(5);activate(operation==DESK_FILE_COPY?TOOL_DUPLICATE:TOOL_RENAME);
     desk_text_buffer_set(&t.prompt.text,"Alpha",5);accept();finish_status(DESK_FILE_EXISTS);
-    assert(strstr(t.status,"already exists") && t.table_rows[t.table.body.selected].id==5);
+    assert(strstr(t.status,"already exists") && t.entries[t.table.body.selected].inode==5);
     activate(navigate?TOOL_HOME:TOOL_REFRESH);listing(0);
-    if(navigate) assert(t.table.body.selected<0 || t.table_rows[t.table.body.selected].id!=8);
-    else assert(t.table_rows[t.table.body.selected].id==5);
+    if(navigate) assert(t.table.body.selected<0 || t.entries[t.table.body.selected].inode!=8);
+    else assert(t.entries[t.table.body.selected].inode==5);
     assert(!strstr(t.status,"renamed") && !strstr(t.status,"Copy verified"));
-    if(navigate) {activate(TOOL_BACK);listing(0);assert(t.table_rows[t.table.body.selected].id==5);}
+    if(navigate) {activate(TOOL_BACK);listing(0);assert(t.entries[t.table.body.selected].inode==5);}
     open_recovered("/fat/notes.txt");
 }
 static void recovery_notice(int failure) {
@@ -193,18 +218,18 @@ static void recovery_notice(int failure) {
     assert(!strstr(t.status,"Copy verified"));
     assert(strstr(failure_message,"Copy verified") && strstr(failure_message,"refresh"));
     if(failure==3)assert(strstr(failure_message,"worker stopped"));
-    assert(t.table.body.selected<0 || t.table_rows[t.table.body.selected].id!=19);
-    activate(TOOL_BACK);listing(1);assert(t.table_rows[t.table.body.selected].id==5);
+    assert(t.table.body.selected<0 || t.entries[t.table.body.selected].inode!=19);
+    activate(TOOL_BACK);listing(1);assert(t.entries[t.table.body.selected].inode==5);
     open_recovered("/fat/notes.txt");
 }
 static void recovery_worker(void) {
     init();choose(5);activate(TOOL_RENAME);desk_text_buffer_set(&t.prompt.text,"Alpha",5);accept();
     t.job.busy=0;tool_files_finish(&t,-1);assert(strstr(t.status,"worker stopped"));
-    activate(TOOL_REFRESH);listing(0);assert(t.table_rows[t.table.body.selected].id==5);
+    activate(TOOL_REFRESH);listing(0);assert(t.entries[t.table.body.selected].inode==5);
 }
 static void picker_listing(void) {
     const struct desk_file_entry entries[]={
-        {.name="Folder",.inode=12,.directory=1}, {.name="notes.txt",.inode=5,.size=7}};
+        {.name="Folder",.device=12,.inode=12,.directory=1}, {.name="notes.txt",.device=12,.inode=5,.size=7}};
     memcpy(t.job.incoming,entries,sizeof(entries));
     t.job.response=(struct desk_file_response){.count=2,.length=sizeof(entries)};
     t.job.busy=0;tool_picker_finish(&t,1);
@@ -249,7 +274,7 @@ static void transfer_tests(void) {
         assert(change.inode==5 && change.size==7 && change.modified==1792326840);
         t.table.body.selected=selected;t.entries[selected].inode=5;t.entries[selected].size=7;
         finish_status(0);assert(t.job.busy && !strcmp(t.job.request.path,"/fat/dest"));listing(0);
-        assert(!strcmp(t.saved_path,"/fat/dest") && t.table_rows[t.table.body.selected].id==5);
+        assert(!strcmp(t.saved_path,"/fat/dest") && t.entries[t.table.body.selected].inode==5);
         assert(strstr(t.status,action==TOOL_COPY_TO?"File copied":"File moved"));
         activate(TOOL_BACK);listing(0);assert(!strcmp(t.saved_path,"/fat"));
     }
@@ -270,7 +295,7 @@ static void transfer_tests(void) {
     assert(started==over_before+1 && t.picker_mode && strstr(t.picker.status,"too long"));
     picker_browse("/fat/dest");picker_listing();refuse_start=1;picker_accept();
     assert(!t.picker_mode && !t.job.busy && !t.transfer_folder[0] && !t.transfer_action && strstr(t.status,"worker"));
-    assert(t.table_rows[t.table.body.selected].id==5);refuse_start=0;
+    assert(t.entries[t.table.body.selected].inode==5);refuse_start=0;
     for(unsigned action=TOOL_COPY_TO;action<=TOOL_MOVE_TO;action++) {
         init();choose(5);t.entries[t.table.body.selected].size=DESK_FILE_COPY_BYTES;
         picker_open(action);destination();
@@ -287,7 +312,7 @@ static void transfer_tests(void) {
         if(status==4) finish_status(DESK_FILE_INVALID);
         assert(!t.transfer_action && !t.transfer_folder[0] && !t.file_select_name[0]);
         assert(strstr(t.status,status==0?"destination already contains":status==1?"changed":status==2?"open":status==3?"outcome is unknown":"transfer path is unavailable"));
-        activate(TOOL_REFRESH);listing(0);assert(t.table_rows[t.table.body.selected].id==5 && !strstr(t.status,"File copied"));
+        activate(TOOL_REFRESH);listing(0);assert(t.entries[t.table.body.selected].inode==5 && !strstr(t.status,"File copied"));
     }
     init();choose(5);picker_open(TOOL_MOVE_TO);destination();
     finish_status(0);finish_status(DESK_FILE_IO);assert(strstr(t.status,"File moved") && strstr(t.status,"refresh"));
@@ -385,7 +410,7 @@ static void ssd_listing(const char *path,const char *item,int folder,int more) {
     struct desk_file_entry entries[DESK_FILE_ENTRIES]={0};
     unsigned count=more?DESK_FILE_ENTRIES:1;
     for(unsigned i=0;i<count;i++) {
-        entries[i].inode=20+i;entries[i].directory=folder;
+        entries[i].device=12;entries[i].inode=20+i;entries[i].directory=folder;
         snprintf(entries[i].name,sizeof(entries[i].name),"doc%u",i);
     }
     if(item)strcpy(entries[0].name,item);
@@ -438,6 +463,29 @@ int main(int argc,char **argv) {
     assert(t.dialog.choices[1].id==TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_TEXT);
     tool_files_dialog(&t,TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_CALCULATOR);assert(t.modal==4 && launched==1);
     tool_files_dialog(&t,1003);assert(!t.modal && launched==1 && !t.job.busy);
+    t.table.body.pressed=t.table.body.selected;
+    tool_files_drop(&t,0);assert(!drop_requests);
+    t.job.busy=1;tool_files_drop(&t,42);t.job.busy=0;assert(!drop_requests);
+    tool_files_drop(&t,42);assert(drop_requests==1);
+    t.table.body.pressed=-1;tool_files_drop(&t,42);assert(drop_requests==1);
+    choose(12);tool_files_mark(&t,0);assert(t.mark_count==0);
+    choose(8);tool_files_mark(&t,0);choose(5);tool_files_mark(&t,0);
+    assert(t.mark_count==2 && !strcmp(t.table_rows[t.table.body.selected].cells[1],"Marked"));
+    t.table.body.pressed=t.table.body.selected;
+    tool_files_drop(&t,42);assert(drop_requests==3);
+    tool_files_mark(&t,1);assert(!t.mark_count);
+    t.table.body.pressed=-1;
+    strcpy(t.window.configure.text," txt md ");
+    activate(TOOL_OPEN_WITH);assert(t.modal==4 && t.dialog.count==3);
+    assert(t.dialog.choices[2].id==FILES_MORE_APPS);
+    desk_dialog_configure(&t.dialog,(struct desk_rect){0,0,320,240});
+    struct desk_rect more=t.dialog.buttons[2].frame,text=t.dialog.buttons[1].frame;
+    assert(t.dialog.buttons[2].enabled && more.w>0 && more.h>0);
+    assert(more.x>=text.x+text.w && more.x+more.w<=320 && more.y+more.h<=240);
+    tool_files_dialog(&t,FILES_MORE_APPS);assert(!t.modal && document_requests==1 && launched==1);
+    strcpy(t.window.configure.text," txtx md ");
+    activate(TOOL_OPEN_WITH);assert(t.dialog.count==2);tool_files_dialog(&t,1003);
+    t.window.configure.text[0]=0;
     activate(TOOL_OPEN_WITH);int saved_selection=t.table.body.selected;t.table.body.selected=0;
     tool_files_dialog(&t,TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_TEXT);assert(!t.modal && launched==2);
     t.table.body.selected=saved_selection;
@@ -446,12 +494,17 @@ int main(int argc,char **argv) {
     expected_app=DESK_APP_PREVIEW;tool_files_dialog(&t,TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_PREVIEW);assert(!t.modal && launched==3);
     activate(TOOL_OPEN_WITH);expected_app=DESK_APP_TEXT;
     tool_files_dialog(&t,TOOL_OPEN_WITH_CHOICE_BASE+DESK_APP_TEXT);assert(!t.modal && launched==4);
+    strcpy(t.window.configure.text," txt png ");
+    requested_path="/fat/Photo.PNG";
+    activate(TOOL_OPEN_WITH);
+    assert(!t.modal && document_requests==2 && launched==4);
+    t.window.configure.text[0]=0;
     expected_path="/fat/notes.txt";strcpy(t.entries[saved_selection].name,"notes.txt");
     t.job.busy=1;activate(TOOL_OPEN_WITH);assert(!t.modal && launched==4);t.job.busy=0;
     t.table.body.selected=0;activate(TOOL_OPEN_WITH);assert(!t.modal && launched==4);
     t.table.body.selected=saved_selection;
     desk_table_sort_indicator(&t.table,2,1);tool_files_action(&t,(struct desk_action){TOOL_LIST,DESK_TABLE_SORT});
-    assert(t.entries[0].directory && t.table.navigation[t.table.body.selected].id==5);
+    assert(t.entries[0].directory && t.entries[t.table.body.selected].inode==5);
     activate(TOOL_RENAME);assert(t.prompt_mode==DESK_FILE_RENAME && t.file_selected.inode==5 && !strcmp(t.prompt.text.data,"notes.txt"));
     tool_files_prompt(&t,(struct desk_action){DESK_PROMPT_FIELD,DESK_EDIT_COPY});assert(clipboard_id==TOOL_PROMPT);
     unsigned before=started;desk_text_buffer_set(&t.prompt.text,"bad/name",8);accept();assert(started==before && t.prompt_mode && strstr(t.status,"ASCII"));
@@ -462,7 +515,7 @@ int main(int argc,char **argv) {
     t.job.busy=0;t.job.response.status=DESK_FILE_EXISTS;tool_files_finish(&t,1);assert(strstr(t.status,"already exists"));
     activate(TOOL_DUPLICATE);assert(!strcmp(t.prompt.text.data,"notes copy.txt"));accept();assert(t.job.request.operation==DESK_FILE_COPY);
     t.job.busy=0;t.job.response.status=0;tool_files_finish(&t,1);assert(t.job.busy && t.job.request.operation==DESK_FILE_LIST);listing(1);
-    assert(t.table.navigation[t.table.body.selected].id==19 && strstr(t.status,"Copy verified"));
+    assert(t.entries[t.table.body.selected].inode==19 && strstr(t.status,"Copy verified"));
     open_recovered("/fat/notes copy.txt");
     activate(TOOL_DELETE);assert(t.modal==3 && t.dialog.buttons[0].focused && t.dialog.cancel==1003);
     tool_files_dialog(&t,1003);assert(!t.modal && !t.job.busy);
@@ -477,14 +530,14 @@ int main(int argc,char **argv) {
     assert(!t.prompt_mode && started==before && strstr(t.status,"16 MiB"));t.entries[selected].size=7;
     t.entries[0].modified=INT64_MAX;file_rows(&t);
     for(int i=0;i<t.file_count;i++) if(t.entries[i].modified==INT64_MAX) assert(!strcmp(t.file_dates[i],"—"));
-    struct desk_file_entry bad[2]={{.name="a",.inode=1},{.name="a",.inode=2}};memcpy(t.job.incoming,bad,sizeof(bad));t.job.response.count=2;t.job.response.length=sizeof(bad);
+    struct desk_file_entry bad[2]={{.name="a",.device=12,.inode=1},{.name="a",.device=12,.inode=2}};memcpy(t.job.incoming,bad,sizeof(bad));t.job.response.count=2;t.job.response.length=sizeof(bad);
     assert(tool_listing_decode(&t)<0);
     /* Successful navigation is the only operation that moves history. */
     assert(t.location_count==1 && t.location_index==0 && !strcmp(t.locations[0].path,"/fat"));
     choose(5);activate(TOOL_HOME);assert(t.job.busy && t.location_count==1);listing(0);
     assert(!strcmp(t.saved_path,"/fat/home") && t.location_index==1 && t.location_count==2);
     activate(TOOL_BACK);assert(t.location_index==1 && t.location_pending==0);listing(0);
-    assert(t.location_index==0 && !strcmp(t.saved_path,"/fat") && t.table_rows[t.table.body.selected].id==5);
+    assert(t.location_index==0 && !strcmp(t.saved_path,"/fat") && t.entries[t.table.body.selected].inode==5);
     activate(TOOL_FORWARD);t.job.busy=0;t.job.response.status=DESK_FILE_IO;tool_files_finish(&t,1);
     assert(t.location_index==0 && t.location_count==2 && !strcmp(t.saved_path,"/fat"));
     activate(TOOL_FORWARD);listing(0);assert(t.location_index==1);

@@ -1,7 +1,1557 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-31 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## Sleep and wake on Air7,2
+
+**December 31, both desktop lid cycles passed.** The operator confirmed
+normal operation after both openings in [ordinary Wi-Fi Home](../testing.md#air-bcm4360-in-ordinary-home).
+Release `1a8afb3de1fe19db` from `2afd8923d` used the regular desktop
+kernel with the short Text checklist. With AC and the workspace attached,
+the lid stayed closed for 4.28 and 5.69 seconds. Fresh sensor samples
+triggered both display restores without Escape. Home PID 2 repainted
+twice, Text stayed open and Wi-Fi kept one DHCP lease with zero losses
+or drops. The trackpad delivered 887 reports with no malformed reports
+or errors. This verifies short connected idle on AC.
+
+Session `000663f612bbf82e-00` exited cleanly. The first host report
+omitted the two display park and restore pairs from its expected totals.
+Replay of the same logs verified 328 frames, 333 retired flips, six
+invalidations, 17,808 page table writes and a clean display release.
+All six archive hashes, the Ubuntu return and recovery `ae7b5048c0683033`
+verified. No further boot is queued.
+
+**December 31, two S3 wakes passed on each of two boots.** The operator
+confirmed all four wakes on release `cdbf89dcbb60f039` from `5488ed0dc`.
+Both boots used the same image and profile, AC power, an open lid,
+the direct workspace on port 13 and an empty SD slot.
+
+| Session | Home PID 2 frames | DHCP leases | Clean exit |
+| --- | --- | --- | --- |
+| `000663f5233119eb-00` | 5 → 10 → 14 | 3 | Yes |
+| `000663f583370d4a-00` | 5 → 9 → 13 | 3 | Yes |
+
+Each session has a distinct EFI trace, 17 continuous snapshots and
+12 recovery checkpoints. All four wakes recorded power-button status
+`0x8100`, lid status zero and zero 10 ms reset waits. The panel CRCs
+passed, the same task remounted the workspace and Wi-Fi reconnected
+after each wake. Both second wakes [repeated the PCI withdrawals](../air72-sleep.md#same-build-repeat)
+for MEI memory decode and bus mastering and SMBus I/O decode
+(`0x4040`). All 40 archive hashes, both Ubuntu returns, the installed
+release and recovery `ae7b5048c0683033` verified.
+
+**S3 coverage.** Typing, trackpad motion and audible playback after
+each firmware wake remain open. The input workers and audio codec
+resumed in both trials. Longer sequences in one boot remain untested. Ordinary lid
+closure uses connected idle. Battery S3 and lid-triggered S3 wake remain open.
+
+**December 31 retained MEI permission change.** Release
+`fb7cc545a8ad6387` from `9611c5836` saved session `000663f4d352634e-00`.
+Wake one recorded power 3, reader `0x1263`, zero reset waits and
+13 root images. Home PID 2 advanced from 16 to 20 frames and Wi-Fi
+reconnected. Port 14 changed from `0x201343` to `0x1343` at the
+second park. The operator reported **5–2–5–3**. The second xHCI reset
+passed. [PCI planning](../air72-sleep.md#retained-pci-access-refusal)
+stopped on Intel MEI at `00:16.0`, index 6. Firmware returned command
+6 and the same six BAR words as wake one. Memory decode and bus
+mastering were new relative to park. No second receipt or exit was
+saved. All 12 hashes, Ubuntu return and recovery `ae7b5048c0683033`
+verified.
+
+This signal identified only the first refusal. The subsequent
+[withdrawal trial](../air72-sleep.md#repeated-firmware-permission-withdrawal)
+checked MEI and SMBus independently with the reader policy and
+desktop pins unchanged.
+
+**December 31 second controller reset completed.** On release
+`7d0677361c610acd` from `1a758e93f`, session `000663f484686974-00`
+recorded a stable first pre-reset sample (power 3, reader `0x1263`)
+and zero polling waits. Home PID 2 advanced from five to nine frames
+and reconnected. The [reader test](../air72-sleep.md#reader-reset-change-and-pre-reset-samples)
+cleared both CSC and PRC on port 14 (`0x220340` to `0x340`). All
+retained checks passed with EC status `0x20`.
+
+The operator saw **2–1–4–4** on wake two. Under `pci-detail=3` this
+requires successful xHCI reset and a refusal in PCI root planning.
+At least one device with a displaced BAR or bridge window had gained
+decode or bus mastering since park. The device and bits are unknown.
+One return cannot establish what made reset succeed. No second USB
+receipt or exit survived. All 12 hashes, Ubuntu return and recovery
+`ae7b5048c0683033` verified.
+
+**December 30 reader acknowledgement.** Release `e518e389a5d9ac73`
+from `e962c172b` saved session `000663e5d81eac69-00`. The first reset
+cleared before polling delays. Home PID 2 advanced from six frames
+to ten and Wi-Fi reconnected. On the second park, EC status was
+`0x20` and all retained checks passed. The kernel issued the port 14
+CSC acknowledgement. CSC was already clear. The verified readback
+matched `0x201343`, with PRC still set. The operator reported
+**2–1–4–1** under `pci-detail=2`. HCRST remained set through 1000
+waits on wake two. No second receipt or exit survived. All 12 hashes,
+Ubuntu return and fallback `ae7b5048c0683033` verified.
+
+Initial discovery on this run cleared port 14 PRC before sleep one.
+This motivated adding PRC to the guarded acknowledgement.
+
+**December 30 reset still asserted.** Release `2e918f955e2edb63` from
+`2cb932896` saved session `000663e09c076877-00`. The first wake read
+HCRST clear immediately after the 1 ms quiet period. USB port 13,
+Home PID 2 (five to nine frames), input and Wi-Fi recovered. The
+second park recorded EC status zero and all retained checks passing.
+The operator reported **2–1–4–1**. Under `pci-detail=2` that means
+HCRST alone on all 1001 reads, including the last after 1000 successful
+10 ms waits. Increasing the wait did not restore the second wake.
+The second wake receipt and exit are absent. All 12 hashes, Ubuntu
+return and fallback `ae7b5048c0683033` verified.
+
+The empty reader's port 14 showed Compliance mode after wake one in
+all three runs with the four-count failure up to that point. This
+motivated the [CSC trial](../air72-sleep.md#retained-reader-connection-change).
+
+**December 29 repeated xHCI reset failure.** Release `9fd7ec52df59ffea`
+from `8daf1c5bc` saved sessions `000663d1af7d531d-00` and
+`000663d1b77a2f2e-00`. Both first wakes reopened port 13, restored
+Home PID 2, advanced four frames and reconnected Wi-Fi. Both second
+park snapshots report EC status zero and all retained checks passing.
+Neither session has a second wake receipt or an exit. All 21 archive
+hashes, Ubuntu return and recovery `ae7b5048c0683033` verified.
+
+The operator reported **2–1–4–1 on both runs**. With `pci-detail=1`
+this places the second failure after issuing xHCI HCRST and before PCI
+root repair. A delay failure, an unexpected command register or reset
+still asserted at the last poll all give that code. The logs cannot
+distinguish them.
+
+The [xHCI reset wait](../air72-sleep.md#second-wake-controller-reset-wait)
+was extended only on a retained firmware return with HCRST alone still
+asserted. The updated build records successful waits and separates
+command, timing and reset failures.
+
+**December 29 second firmware return.** Release `2ef7d8b64a398faf`
+from `0ddad206e`, session `000663cc4b585f6e-00`, advanced past the
+repeat entry refusal. The first power-button wake reopened the workspace
+on port 13. Home PID 2 advanced from six frames to ten, reconnected
+and requested sleep again. All six recovery checkpoints and the second
+park snapshot survived. The last lines show EC status `0x20`, retained
+checks passing and rearm ready. No second wake receipt or exit survived.
+
+The operator reported **2–1** on cycle two. On that image the code
+requires a firmware return, power-button wake status, CPU and vector
+checks, and successful ACPI cleanup. The kernel then signals failure
+during xHCI reset or PCI root repair and deliberately resets. The repeat
+of the light pattern was not reported. The EC reply and exact failing
+check are unknown. All 12 archive hashes, Ubuntu return and recovery
+`ae7b5048c0683033` verified. Two-cycle resume remains incomplete.
+
+**December 29 repeat entry.** Release `ed149dd3bb0d2223` from
+`152351f05` returned twice. Session `000663cbc0e1e023-00` saved startup
+only. The keyboard flashed before the power tap, but the pattern was
+incomplete. All four archive hashes checked out. Sleep and wake remain
+unknown for that attempt.
+
+The retry, session `000663cbe8a3aee3-00`, recorded a power-button wake
+and six recovery checkpoints. Home PID 2 advanced from five frames to
+nine and reconnected. The second attempt saved its park checkpoint.
+EC status was `0x20` at rearm, event setup and the first `before-fields`
+check. This last check refused entry before timed sampling. The driver
+disarmed the lid, restored the event enables and recovered USB. The
+exit snapshot, all 13 hashes, Ubuntu return and recovery verified.
+There was no second sleep. The pending event's identity is unknown.
+
+The [retained notification change](../air72-sleep.md#retained-ec-notification-on-the-second-request)
+passed host replay with the Air tables, all 256 EC replies, loss of
+AC, a power button event, a vanished request, repeated SCI, stale output
+and timeout. The receipt tests require a single passive reply and 25
+fresh samples. Desktop, power, USB, Wi-Fi and 447 boot tests passed.
+Generic Q35 suspended and resumed in one boot. Those Air attempts
+lacked a second receipt. The December 31 two-wake run later recorded
+the early query and reply `0x40`.
+
+**December 29 wake-source diagnostics.** Repeat the attended revision 47
+trial on the December 26 integration baseline (`7a0b472bf`, Apps
+`16bacfa4`, UI `7ddcbd3e`, Ports `f50e279e`). The Air event handler
+now records the [first failed check](../air72-sleep.md#early-wake-source-diagnostics)
+before timed sampling, using the existing reads. Preserve all sleep vetoes
+and rollback. If the second attempt stops again, check the USB exit log
+for the failing phase and whether the EC notification reached the first
+idle check. Require both wake receipts for a two-cycle pass.
+
+The host model passed with an EC notification pending from event setup
+and with one arriving at each idle check before sampling. It rejected
+entry, issued no EC query and restored the borrowed enables. Air firmware
+replay, power, USB, Wi-Fi and all 447 boot image tests passed. The generic
+Q35 fixture suspended and resumed in the same boot.
+
+**December 27 physical regression.** Release `f8075f2e626cb672` from
+`ad5dc43f0` completed one of two requested S3 cycles in session
+`000663973952e49c-00`. Home PID 2 resumed, drew four more frames and
+reconnected to Wi-Fi. The second attempt stopped during wake-source
+checks before S3 entry. SrvrOS restored the USB workspace, saved
+`exit.log` and restarted automatically. All 13 hashes and recovery
+`ae7b5048c0683033` verified. Ubuntu returned with no pending one-shot.
+The [second attempt](../air72-sleep.md#december-27-merged-regression)
+reproduced the December 23 refusal. The specific check is still unknown.
+
+**December 26 integration.** Merged main through `7a0b472bf` into
+`device/macbookair7-2/sleep-wake` with Apps `16bacfa4`, UI `7ddcbd3e`
+and Ports `f50e279e`. The S3 entry trial keeps the USB workspace as its
+only disk and skips automatic SSD startup. Ordinary Home retains USB
+discovery and SSD access. After a controller reset the workspace probe
+keeps the original cache sync policy and rejects write access during
+verification.
+
+Host tests passed for the recorded Air firmware tables and PCI layout,
+USB reset and rollback, and two simulated Wi-Fi handoffs with three
+leases. The desktop suite and all 447 boot image tests passed. Q35
+suspended and resumed in the same boot with the generic S3 fixture.
+Both AIRBOOT and direct Limine correctly refused the Air-specific S3
+image on Q35 and saved USB reports. Home opened the lid checklist in
+Text. The SSD edit and collision checks and the Files USB hotplug
+test also passed in QEMU.
+
+**December 23 baseline.** The sleep branch was rebased on main `3f191f990`
+(#687) with Apps `6815962d0`, UI `4c05fc09c` and Ports `9ee416270`.
+The Air7,1 Wi-Fi profiles share the radio code and use their own battery
+and desktop services. Keep the Air7,2 lid handler out of those builds.
+Only the Air7,2 S3 Home image reads the trial markers, switches USB to
+workspace-only mode for the trial and calls the Air7,2 AML probe.
+
+Revision 40, release `1f82509c2c4c211b` from `054d358cb`, passed connected
+S3 in session `000663515f848ad3-00`. The prior session `000663514af7dec1-00`
+refused before sleep with the Thunderbolt switch disabled. The retry
+retired the saved connection, resumed Home PID 2, reconnected automatically
+and got a second DHCP lease. All 12 hashes verified. The operator confirmed
+the keyboard, trackpad, Wi-Fi and tone. Home drew 763 more frames and
+exited cleanly. The corrected checker accepts an idle packet worker after
+both DHCP responses, as observed on the first lease.
+
+Revision 41, release `d3a982ab98957dcd` from `667f5573a`, stopped before
+Home in session `00066351c285a0cc-00`. The USB Ethernet adapter added a
+fifth device outside the sleep topology. Thunderbolt passed. The workspace
+saved the refusal and Ubuntu recovered.
+
+Revision 42, release `da32212ecfa10b1b` from `d52b977dd`, passed menu S3
+in session `00066351fce0d950-00`. All 12 hashes verified. The AX88179
+remained attached but unconfigured on port 12. Ubuntu recognized it
+again. Home PID 2 presented 786 more frames, reconnected to saved Wi-Fi
+and exited cleanly. The operator confirmed that unsaved Text content
+survived, typing continued and the Settings tone sounded normal.
+
+Revision 43, release `4e7764601c008a36` from `ba233fa64`, resumed in
+session `00066352fe03ad29-00`. The 12 verified records show level 112
+before and after S3, four F5 and five F6 changes after wake and zero
+light errors. LKSB is write-only. Visual brightness is unconfirmed.
+Home PID 2 drew 95 new frames, rejoined Wi-Fi and exited cleanly. Ubuntu
+recognized Ethernet and Wi-Fi.
+
+Revision 44, release `199fccf851dbcab4` from `d46ac7b22`, passed one
+automatic Sleep request, power-button wake and reconnection. In session
+`0006635356e144d9-00` all 12 hashes verified. Home drew 80 frames after
+wake. The operator exited manually. Automatic exit was waiting on the
+original Wi-Fi provider, which the post-wake rescan replaces.
+
+Revision 45, release `5467dd80d51a9c9e` from `94ac2a793`, saved session
+`000663548d4dbfaf-00`. All 12 hashes verified. Home resumed and requested
+a second sleep. USB, DMA, ACPI and PCI passed the second preparation.
+The display driver rejected its own retained power request before S3
+entry. The workspace reopened and saved the refusal before restart.
+
+Revision 46, release `a9c5c6ffc80786ec` from `8be686a21`, verified all
+11 hashes in session `000663553f76856b-00`. Home PID 2 resumed through
+Wi-Fi. On the second dark screen a power tap produced no visible response
+and the operator forced shutdown. There is no second wake or exit log.
+
+**December 23 revision 47.** Release `e4ad450a4ea51579`
+from `2bf35cad6` saved session `000663558902fdbb-00`. All 13 hashes,
+the changed Ubuntu boot ID and recovery `ae7b5048c0683033` verified.
+Home PID 2 returned through Wi-Fi and saved the second preparation.
+The second wake-source check refused sleep before the timer and wake
+vector steps. The [USB rollback](../air72-sleep.md#revision-47-handles-a-rejected-second-sleep)
+restored the workspace and saved the exit log. Ubuntu restarted.
+
+The EC reported `0x20` at rearm and at the start of event setup.
+That run could not identify the failed source check or establish
+whether the notification persisted into the first idle check.
+
+Follow the [device bringup standard](../device-bringup.md) and use the
+Air7,2 S3 entry profile with AC and the workspace attached. Reserve
+[latency capture](../device-latency.md) for desktop input measurements
+after resume. Earlier source IDs below describe the original trials.
+
+### Batch 9 history
+
+Batch 9 starts from `4eaaa7dbf` on `device/macbookair7-2/sleep-wake`
+with Apps `0f24b0a`, UI `4c05fc09c` and Ports `d1868d112`. Use the
+accepted connected Home session as the baseline. Start with physical
+lid evidence, then test reversible display and keyboard blanking,
+quiet device operation and session continuity. Distinguish awake
+display blanking, software idle and firmware S3 in every result.
+Check wake, Wi-Fi, input, audio and workspace integrity across repeated
+cycles. Scope includes the SMC owner, Broadwell presentation, desktop
+and driver lifecycle, boot tools and return checks. Preserve the Pro8,1
+sleep implementation and keep its board-specific firmware gates.
+Coordinate independently of USB Wi-Fi #590, login #550 and Pro graphics
+#616. No Apps, UI or Ports pin changes planned.
+
+**Two short connected idle cycles verified on the reference Air.**
+The attended release built from `1e46eec82` kept the same Home process
+and a connected Wi-Fi snapshot through two lid opens. The waits lasted
+3.750 and 6.650 seconds. Both restored the panel and keyboard level 16.
+The session recorded 1,361 frames, 83 drag frames, a completed test tone,
+55 battery samples without rejection and clean media, audio, graphics
+and radio handback. The first automatic report flagged event ordering.
+Replay verified all six saved hashes and the original logs after allowing
+the kernel to re-arm before the queued repaint message. One CPU0 HLT
+return can cross the end of the audit (375/374 and 665/665).
+
+On the reference board the one-byte `MSLD` key agreed with ACPI on
+open, closed, open, closed, open, with values 0, 1, 0, 1, 0. Ubuntu
+offers both s2idle and deep sleep. Its ACPI tables and sleep settings
+were left unchanged.
+
+The operator confirmed that the lights, trackpad and sound worked on
+both returns. That first image used a 30-second recovery limit.
+
+**Sustained connected idle verified in ordinary Wi-Fi Home.**
+On release `2521eee6347b15fd` from `fb5aa74f0` the same Home process
+resumed after 8.150 seconds on AC and 64.698 seconds on battery.
+Both lid opens restored the panel and keyboard level 96 without Escape.
+Wi-Fi remained connected at both wake checks. The desktop saw both
+power changes. The battery worker accepted 96 of 97 samples and reported
+no fault. The operator confirmed normal operation. A test tone completed,
+898 frames were presented, and the workspace, radio, audio and graphics
+shut down cleanly. Ubuntu returned with its original radio driver.
+The [battery reading](../power-telemetry.md#air72-connected-idle-with-the-lid-closed)
+remains near awake power. Do not rely on this for closed-bag use.
+
+The same lid policy runs with or without the optional
+`--air-bcm4360-desktop-sleep` checklist in RAM. The shared SMC service checks the key's
+type and samples between battery transactions. A stable open arms one
+stable close. With audio and namespace I/O quiet, the compositor holds
+the desktop in its syscall and the CPU0 scheduler excludes other user
+threads. The idle worker and kernel services stay runnable. The display
+owner saves its current PWM duty, blanks and verifies it, then restores
+the same duty. Keyboard light restoration requires a known F5 baseline.
+The compositor retries busy admission while the lid remains closed.
+A stable open ends the wait. Lost sensor data or a fresh Escape press
+also restores the display and releases clients. Only an open counts
+as a successful lid wake. Wake clears drag capture, queued pointer
+input and stale modifiers. No fixed timeout ends a healthy closure.
+
+The trial leaves the GPU, radio and USB powered. It neither enters
+firmware S3 nor measures deep sleep residency. Keep the Air on a desk.
+Default staging omits the guide. See the
+[testing guide](../testing.md) for checks and return evidence.
+
+### Firmware suspend inventory
+
+The observed Air tables differ from the Pro8,1 resource profile. This
+branch adds an opt-in, awake inventory with `--air72-s3-preflight`.
+It reuses the exact Wi-Fi Home image and exits before STA attachment,
+SMC startup or desktop launch. No native S3 transition is authorized
+by a successful inventory. See the [Air sleep audit](../air72-sleep.md).
+The test prints progress and returns automatically after saving the
+USB log. Preserve the existing Pro and Q35 gates.
+
+**Awake inventory verified on the reference Air.** Release
+`90633a32718113b3` from `89cf688af` saved one session. The five
+collected hashes matched. SrvrOS found the expected 64-byte FACS at
+`0x8ad06000` in ACPI NVS with both vectors clear, free low page
+`0x1000`, and sole kernel root `0x8af32000`. PM1 control, lid status,
+lid wake enable and EC query enable all read zero. Ubuntu returned
+with the recovery entry intact. Wake sources still need arming.
+
+**Private wake page verified while awake.** Release `19d72ac7eb6ee523`
+from `1d45680f9` used a private root at `0x205a000`, read back the
+398-byte image and padding at `0x1000` and returned to kernel root
+`0x8af32000`. All temporary frames retired, the 64-byte FACS was
+unchanged and all five collected hashes matched. Ubuntu and the
+recovery entry checked out. Only Q35 exercised the new S3 return stub.
+
+**ACPI entry and rollback verified while awake.** Release
+`e65f2ee69276e999` from `3f3c8b770` passed the checks above, read
+the open lid and AC supply twice, and temporarily enabled lid GPE
+`0x70` while SCI delivery stayed masked. The EC lid-open wake bit
+was clear. Both GPE enable banks remained unchanged after rollback.
+Firmware left PWRBTN_EN set on mode exit. SrvrOS restored the original
+zero halfword and verified the route and FACS. All five hashes and
+Ubuntu recovery verified. No sleep request was issued.
+
+Release `7f1c748014319447` passed two awake lid arming and disarming
+cycles on the reference Air with no retry. The USB workspace stayed
+unmounted with writes revoked. Reopening the same volume, saving the
+report and returning to Ubuntu passed. The controller kept running.
+
+Release `328d7a11eadf2ec8` failed to reopen the workspace. The screen
+showed both lid checks and a successful xHCI restart, then a bulk OUT
+transaction error (slot 1, DCI 4, CC 4). The device was quarantined
+with writes revoked. Only the startup snapshot survived.
+
+Release `d9783c31574e21c2` stopped with writes revoked before link
+suspend or either lid check. Port 13 showed `PORTSC=0x281203` with
+both reset completion flags set. Only the startup snapshot survived.
+
+Release `658dae8cbcfadc4f` passed the awake storage test. Ports 13
+and 14 went from `0x281203` and `0x201203` to `0x1203` before device
+addressing. The drive entered U3. Both lid checks passed without retry.
+The controller restarted, U0 returned, sector zero matched and the same
+workspace reopened. The exit log and Ubuntu recovery were verified.
+
+Release `73a37021490bee03` stopped after controller restore and both
+awake lid checks. The workspace link returned to U0, but the internal
+SD reader on port 14 reported `0x202e0` (connection change, Polling).
+No sector comparison or reopen occurred. Only the startup log survived.
+
+Release `d0c7d88b1bdb091a` from `9864df45a` passed the powered
+controller test. All six endpoints stopped, CSS and CRS completed and
+all four links resumed. Both lid checks passed without retry. Sector
+zero matched and the same workspace reopened. All five hashes and
+Ubuntu recovery verified. The reader resumed normally. Readdressing
+after a disconnect has only been exercised by the host model.
+
+Release `4ac398324bd946e6` stopped with USB writes revoked before
+controller halt or timer rehearsal. The Air addressed the workspace
+drive (13fe:6700) on USB 2 root port 2. The test required SuperSpeed.
+The zero in the failure message came from an unset register offset.
+Only the startup log and photo survived. The negotiated USB 2 speed
+was not logged. Ubuntu saw the drive at 5000 Mb/s after the restart.
+
+Release `d75295cfa9d70e1e` from `f705f31c9` passed on port 13 at
+SuperSpeed with 1024-byte bulk packets. The timer delivered three
+ticks after restoration. Both lid cycles passed, all four USB links
+resumed, the sector matched and the workspace reopened. All five
+hashes and Ubuntu recovery verified. GNVS reported OSYS and PWRS
+zero, LIDS one and TCNT four. The old graphics check used a relative PCI offset, so
+this result says nothing about the graphics lid field.
+
+This branch includes main `db4e238eb` (#680) with Apps `c831f78`, UI
+`4c05fc09c` and Ports `d1868d112`.
+
+Release `fd0f2a44705e72c2` from `c8664b8f7`
+verified the direct high-speed workspace on port 2 with 512-byte bulk
+packets. All four USB links resumed, the physical sector matched, the
+workspace reopened and all five hashes and Ubuntu recovery verified.
+The overall run failed before lid arming. ECSS read 5 on entry. The
+reported 255 was an unread placeholder. ACPI rollback passed. Neither
+the wake vector nor the timer test ran.
+
+The storage-only EC test checks the ECSS initialization performed
+by the captured EC `_REG` method before lid arming. Scope is the Air
+event code, the isolated image marker, return checker and AML model.
+Keep `--air72-s3-state` as the read-only ECSS comparison. Use the
+separate `--air72-s3-connect` image to initialize only stable 5 to
+zero and verify it. No change to Home, Pro8,1 or companion pins.
+The Air remains awake.
+
+Release `4ff146cf4b0d0717` from `20a8915c5` passed the EC startup
+and awake wake address test. Both initial reads returned 5. One zero
+write completed and ECSS stayed zero through both lid cycles. The
+vector at 0x1000 was verified and withdrawn with the full FACS
+restored. Three timer ticks arrived, all four USB links resumed and
+the high-speed workspace on port 2 reopened. The offline replay used
+the two captured GPIO bytes and the inherited ECSS value. Five
+saved hashes and Ubuntu recovery verified. No physical S3 request.
+
+The shared SMC worker checks the Air lid sampling deadline before
+selecting the transaction. Pro11,2 battery metadata and values retain
+their separate stage checks. The isolated USB boot exercises neither
+desktop worker. Keep physical Home acceptance separate.
+
+Release `31bca1a1b569dc84` from `c1c7b7acd` passed the awake
+controller reset in `session-00066308cd2dd984-00`. SrvrOS stopped six
+endpoints, rebuilt all four USB devices and reopened the same high-speed
+workspace on port 2. Serial, configuration, geometry, first sector,
+timer delivery, the five receipt hashes and Ubuntu recovery verified.
+The integrated Q35 guest now carries a previously mounted workspace
+across S3. Its evidence is independent of the Air boot.
+
+Release `62c108b99ceeb5ab` from `dfb9a0882` produced a startup
+snapshot in `session-00066309850f5b17-00`. All four saved hashes and
+Ubuntu recovery verified. The console photo showed close, arm, reopen
+and rollback with unchanged status `0x8001`. It showed USB rebuild
+stopped on the internal reader (port 14, `0x2002e0`). The USB workspace
+on port 2 remained unmounted. There was no exit log or sleep request.
+
+Release `c115a6bd6c12b0ac` from `53a6a8160` recorded startup in
+`session-00066309deb87fe8-00`. All four saved hashes and Ubuntu recovery
+verified. The console showed all five samples. The EC SCI flag rose
+on close. The lid GPE stayed clear through the half-second sample
+after reopen. Arming, rollback and the timer check completed. USB
+rebuild stopped on port 14 again, with the workspace on port 13
+at SuperSpeed. There was no exit log or physical sleep request.
+
+Enlarged photos of both post-reset failures show `0x2002e0` (PRC).
+The previous transcription omitted a zero. Release `2cfb4f48a7a7735f` at `c3bb41d99` completed the awake survey
+in `session-0006630a22132748-00`. All four USB devices came back
+without the reader fallback. The port 13 SuperSpeed workspace matched
+its serial, configuration, geometry and first sector, then reopened.
+Both snapshots, five receipt hashes, Ubuntu recovery and the offline
+firmware replay with the captured GPIO bytes verified.
+
+Across five samples PM1 stayed at `0x8001`. The EC SCI flag rose on
+close and stayed high while GPE 0x70 remained clear. The timer and
+wake vector checks passed. This is a completed observation with no
+fresh lid wake signal. It does not establish physical S3.
+
+Release `a4f383b314e838b7` at `49bcf0368` saved startup only in
+`session-0006630a99b37f57-00`. Four saved hashes and Ubuntu recovery
+verified. The console photo showed PM1 changing from `0x8001` to
+`0x0001`, all 25 paired samples, rollback, vector withdrawal, timer
+delivery and 26 PCI entries. The SD reader on port 14 failed the
+rebuild with one reset attempt, reset sample `0x12f1` and later
+`PORTSC=0x2202e0`. The SuperSpeed workspace on port 13 remained
+unmounted. No exit log or sleep request. This is incomplete evidence.
+
+Release `d3e511adf3ee05cc` at `830154801` passed the [awake check](../air72-sleep.md#isolated-wake-sources-while-awake)
+in `session-0006630ad1ca240f-00`. Five hashes, both snapshots, disk
+identity, workspace reopening, firmware replay and Ubuntu recovery
+verified. Port 14 read `0x201203` with zero reset attempts and no
+slot. All three required devices returned. The disk stayed on USB 3
+port 13. PM1 changed from 0x8001 to 1 with 25 paired samples,
+three timer ticks and all 26 PCI command words unchanged. No S3.
+
+Release `f4220e3259697d09` at `50af7bcb7` saved only startup in
+`session-0006631409a46f29-00`. Four hashes and Ubuntu recovery
+verified. The photo shows three timer ticks, PCIe held=1 checked=3
+restored=1 and 26 PCI functions. USB stopped at `reset-reader-status`.
+The workspace was on USB 2 port 2 at high speed. That stop covers
+the disk link as well as the reader. No live port sample, exit log,
+workspace reopening or physical S3 was established.
+
+Release `52ddb18911dd821f` at `9b782789a` passed the awake PCIe and
+USB rehearsal in `session-000663147d2bb0ad-00`. Verified five hashes,
+both snapshots, three timer ticks, PCIe rollback, all 25 wake samples,
+disk identity, workspace reopening, firmware replay and Ubuntu recovery.
+Both USB samples showed port 13 at 0x1203 and the unassigned reader at
+0x2202e0 for five polls without a reset. The earlier USB 2 failure
+remains unexplained. The vector and timer tests ran after ACPI rollback.
+
+Next scope on `86f982578` with unchanged companion pins combines the
+awake Air7,2 PCIe, USB, interrupt, ACPI and firmware vector checks
+in one interval. Update the opt-in peers profile and verification.
+No physical sleep request or change to ordinary Home or Pro8,1.
+
+Release `f1506c64f39803a9` at `cfc79f7a5` saved only startup in
+`session-00066314c1002cde-00`. Four hashes, the USB 3 workspace on port
+13 and Ubuntu recovery verified. No exit report or last phase is
+available. Combined arming, rollback and USB return are unverified.
+The captured XHC1._PS0 loops while any SuperSpeed port reports
+powered Polling. The offline replay reached its access limit on
+0x202e0 and 0x2202e0. This method did not run in that trial.
+
+Next scope on `86f982578` with unchanged companion revisions covers
+the Air S3 rehearsal, progress recording across the USB outage,
+separation of preparation from the timer stop, and offline firmware
+and reader checks. Use the Pro8,1 code as a reference. Keep its
+hardware policy and the ordinary desktop unchanged. Verify the
+revised path on this Air before relying on it for physical sleep.
+
+Release `fb0dc43809fd6f07` at `893783fdb` recorded both snapshots in
+`session-00066316477b5919-00`. All five hashes, the workspace on USB 3
+port 13 and Ubuntu recovery verified. Private Darwin selection, the S3,
+lid and XHC1 packages and interpreter cleanup passed. Preparation
+refused before USB shutdown. The logs cannot separate a physical OSYS
+change from alarm admission failure. Ubuntu reported a different alarm
+after reboot despite no checkpoint writes. Neither the combined wake
+interval nor hardware S3 was reached.
+
+Next scope on `86f982578` with the same companion revisions covers
+the Air7,2 peers profile, console checkpoints, preflight and observer
+validation. Remove the RTC dependency, retain physical OSYS and PM1
+checks, and distinguish refusal reasons before the USB outage.
+The Pro and Q35 RTC users and ordinary Home are unchanged.
+
+Release `674f86f2e3f829c5` at `b728e3eb6` completed all nine console
+steps in `session-00066316b119fefa-00`. Both snapshots and five hashes
+verified. The second lid arm held across 25 samples, timer pause and
+live vector checks. All 26 PCI command words matched on return, with
+five PCIe checks and three timer ticks. The disk on USB 3 port 13
+returned at 0x1203. The empty reader remained unassigned at 0x2202e0.
+The original sector matched, the workspace reopened and Ubuntu recovery
+verified. No physical sleep request was issued.
+
+Next scope on `86f982578` with unchanged pins covers the Air7,2 kernel
+interpreter, private operation regions, firmware transition testing and
+return verification in the peers profile. Exercise the pinned Apple
+methods with interrupts enabled before USB shutdown. Preserve the
+physical event checks and ordinary Home. No live AML writes, flash
+changes or hardware S3 request in this rehearsal.
+
+Release `44f6a08a1b1a28ae` at `25937b702` passed the private firmware
+transition in `session-00066316e1645def-00`. The native interpreter
+reported 120750 us for _PTS, 13 EC accesses, ten port accesses and
+28 private stores. _WAK returned two zeros. Physical OSYS, GPIO, NVS
+mirrors and graphics CLID matched. All nine awake steps passed, with
+USB 3 port 13 reopened, both snapshots, five hashes and recovery verified.
+No physical S3 was requested.
+
+Release `4fd47057e8b4f2c6` at `5e826dac0` passed the controller
+rehearsal in `session-0006631715aa5e36-00`. GN46 was held through
+a 100048 us delay. ECSS read 3 on both sides of vector publication,
+then zero without retry. Both pads, wake sources, timer, PCI commands
+and USB 3 workspace on port 13 recovered. Both logs, five hashes and
+the recovery image verified. This was an awake test.
+
+Release `a6e9f79c9109f90a` at `a5f8d4625` passed the awake return
+in `session-00066317a46b3c4f-00`. The copied 64-bit branch reported
+the expected root 0x205a000. All 26 PCI functions and 11 bridge windows
+matched. ECSS cleared without retry, both pads recovered and the disk
+sector matched on port 13. Both logs, five hashes and recovery verified.
+
+Release `54f9b68982bf6f8d` at `152a26ae0` saved the startup snapshot
+in `session-00066317e03563ec-00`. The reset register and readiness
+light passed validation. The operator saw a black screen with a blinking
+keyboard. All four hashes, the installed payload and recovery verified.
+There is no exit snapshot. Neither the sleep transition nor a CPU
+return is established by that evidence.
+
+**Physical S3 CPU return observed.** Release `cceb17adcd709dbf` at
+`4d4c1afac` saved the revision 2 readiness record in
+`session-0006632713bc87d7-00`. The operator reported darkness until
+a power tap, three short keyboard flashes and the long end marker.
+That code requires the private and kernel roots, PAT, FACS withdrawal,
+fresh WAK_STS and power button status with the lid bit clear. Startup
+hashes (four), installed image and recovery verified. The Air failed
+to restart automatically. The operator restarted it manually after
+about a minute. Device recovery and Home resume remain unverified.
+
+**Wake context retirement and automatic restart observed.** Release
+`47d74868324441e9` at `65144eab3` saved revision 3 startup in
+`session-000663275ccfdafb-00`. All four hashes, installed image and
+recovery verified. The operator reported two short flashes followed by
+the long light and automatic restart. Button wake, FACS withdrawal,
+TSS selector and page retirement passed. Controller cleanup stopped
+before the runtime events and PCI comparison. The signal does not
+identify which controller check failed.
+
+**Wake controller cleanup observed.** Release `a6e179a72ef79abb`
+at `1b4d70eb4` saved revision 4 startup in
+`session-00066327b778917d-00`. The four hashes, installed payload and
+recovery verified. The operator reported 3 then 3 and automatic restart.
+The PM1 control, embedded controller and GPIO checks passed. The
+runtime enable check stopped before acknowledgement and PCI comparison.
+The signal cannot distinguish a lost fixed enable from GPE state or
+a pending event.
+
+**Early wake event handoff observed twice.** Release
+`33a6f21e8d9aaca3` at `100cb94aa` saved revision 5 startup in
+`session-000663280124770e-00` and `session-0006632804c779ab-00`.
+The one-session collector flagged the second startup. Both receipts,
+five hashes, installed image and recovery verified separately. The
+operator reported 4 then 4 twice and automatic restart. Event cleanup
+passed. PCI layout or access failed. This result does not identify the
+device, and neither boot resumed Home.
+
+**Integrated USB identity and D0 verified after wake.** Revision 6
+`7204fd96e164f0e3` at `f8c7c88a4` saved startup in
+`session-0006632866c4c18e-00`. All four hashes, installed image and
+recovery verified. The operator observed 2 then 2 and automatic
+restart. The PCI command check stopped before BAR or controller
+access. The signal does not identify which bit caused the refusal.
+
+**USB command accepted, register address unresolved.** Revision 7
+`bfb2947f3cd07439` at `04fdce9cc` saved startup in
+`session-00066329dfb58821-00`. All four hashes, installed image and
+recovery verified. The operator observed 2 then 1. The saved address
+was unavailable under the original rules or assignment failed.
+The signal does not establish whether bus mastering was withdrawn.
+The operator was holding the power button when the machine restarted
+before its usual timeout. Automatic reset remains unconfirmed.
+
+**Active PCI endpoint drift observed.** Revision 8
+`d419114d89fbf6ec` at `0e91be69c` saved startup in
+`session-0006632a2c7ab1c3-00`. The two adjacent Ubuntu boot IDs for
+launch and collection matched the journal on replay after another
+Ubuntu boot. All four hashes, installed image and recovery verified.
+The operator observed 2 then 2 and automatic restart. This establishes
+a change on a memory-enabled root endpoint. It cannot identify that
+device or establish an overlap with the USB window.
+
+**USB PCI window verified after S3.** Revision 9 at `ea4577666`,
+release `bb24c5d99d8b35ee`, saved `session-0006632a9b399875-00`.
+All four hashes, installed image and recovery verified. The operator
+observed 3 then 3 and automatic restart. The saved USB address, memory decode, master
+disable and root checks passed. The layout gate refused the owner
+or capability check. This does not establish a halted controller.
+
+**USB halt and capabilities verified after S3.** Revision 10
+`7f031f5c30ea1d4a` at `186f06454` saved `session-0006632b811ec8de-00`.
+All four hashes, USB baseline, installed image and recovery verified.
+The operator observed 4 then 3 and automatic restart. The controller
+matched and was halted with bus mastering off. The subsequent root
+PCI comparison failed. No USB transfers were attempted after wake.
+
+Next scope on `86f982578` with unchanged pins covers the Air xHCI
+legacy handoff, halted controller reset, cleared DMA registers and
+a root-only PCI resource comparison. Include host fixtures, signal
+decoder and observer. Keep DMA disabled, USB unmounted and interrupts
+paused after wake. The Air6,1
+Home update on `ed685b4dd` overlaps boot tooling and deskd. Keep this
+hardware comparison on the existing base pending integration.
+
+**Wake preparation refused before S3.** Release `b234547a8ea09a19`
+at `891eca5a9` saved startup session `session-0006632c0430c041-00`.
+Four hashes, the installed release and recovery verified. The legacy
+capability at `0x8460` reported ID `0x0801` with OS ownership and
+SMI enables clear. The operator photo shows the second wake check
+stopping after 14 of 25 samples. The source and peer settings were
+restored. During rollback the workspace on port 13 reported `0x1203`
+while the unassigned reader timed out after 251 polls with no reset
+attempts. No exit log was saved. This run did not test a wake reset.
+
+Next scope on `86f982578` with unchanged pins covers Air wake check
+diagnostics and bounded USB reader settling during rollback, with host
+fault tests and receipt verification. Keep the revision 11 signal map
+and the full set of entry and disk checks. Recheck the same controller
+reset after physical wake. Shared USB work in #590 and camera work in
+#574 remain separate. No change to ordinary Home or its dependencies.
+
+**First verified physical xHCI reset after wake.** Revision 11
+`c64a7d96d62245c5` at `1d07a7e16` produced three startup receipts
+on USB 3 port 13. The original collection covered one. A separate
+read-only collection verified all six hashes and the other two starts
+against the same release and marker. No exit snapshots. The operator
+reported 4 then 4 and automatic restart for the series. This confirms
+one halted controller reset with DMA disabled and cleared bindings.
+Both endpoint BARs and bridge resources differed. The three individual
+outcomes are unknown. No USB transfer or Home resume was attempted.
+
+Next scope on `86f982578` with unchanged pins covers the Air root PCI
+resource restore after xHCI reset, SMC signal repetition, host fixtures
+and return checks. Restore saved resources only on disabled functions.
+Never touch the SSD, enable downstream traffic or cross a changed bus
+route. Keep the Air6,1 integration separate pending the hardware check.
+The Pro11,2 PCI survey in #681 and USB work in #590 remain independent.
+
+**Root bus recovery refused before any peer writes.** Revision 12
+`19fcd7fdff752013` at `f9675e2ca` saved two distinct startup receipts
+on port 13, `session-0006632cf8bfb8ce-00` and
+`session-0006632cfcaf066f-00`. Both verified against the installed
+image and recovery. Neither had an exit snapshot. The operator consistently
+observed 2 then 3. The xHCI reset passed. The bus check refused a
+saved or live route or an associated bridge window before root repair.
+The signal does not identify the port or distinguish these conditions.
+
+Next scope on `86f982578` with the same pins covers the Air root bus
+planner, a pre-sleep route receipt, host fault injection and signal
+decoder. Separate the latency byte from the routing fields and separate
+bus restoration from window restoration. Keep PCI commands unchanged,
+require nonoverlapping targets, and leave active routes, downstream
+devices and ordinary Home untouched. Main remains at `ed685b4dd`.
+The separate PCI survey in #681 and USB work in #590 do not change
+this hardware checkpoint.
+
+**Bus validation passed with both resource classes outstanding.**
+Revision 13 b09eb8be56543f69 from 73b34fe79 recorded
+session-0006632e63eba59b-00 on port 13. Verified all four hashes, the
+installed image, recovery and startup with no exit snapshot. The five
+ports had command 7 and ranges 1, 2, 3, 5 through 155 and 4. The operator
+reported 3 then 3 and automatic restart. USB reset, bus planning and
+readback of any attempted repairs passed. Both endpoint BAR and bridge
+window differences remained. No evidence identifies the live commands
+or the specific functions involved.
+
+Next scope on the same matched pins covers revoking decode and mastering
+on eligible changed root resources, validating relocated BARs, testing
+interrupted command writes and reporting remaining layout failures.
+Keep the SSD itself, downstream configuration, Home and sibling machine
+paths untouched. The shared integration point remains ed685b4dd with
+the Air6,1 integration pending. PRs #681 and #590 remain independent.
+
+**Endpoint comparison passed with a bridge window outstanding.**
+Revision 14 85fdf5319bdaf973 from 9748a7d71 recorded
+session-0006632eda97ebac-00 on port 13. All four hashes, the installed
+payload, recovery and the five route receipts verified. No exit snapshot.
+The operator saw 3 then 2 with automatic restart. USB reset and the
+endpoint resource comparison passed. At least one root bridge failed
+layout validation. The code does not locate the port or field.
+
+Next scope covers the upper address registers, Intel prefetch restore
+sequence and readback on disabled root bridges. Bind the startup receipt
+to the parked window snapshot and test failures at each write. Keep the
+existing peer hold, no downstream access on wake and no DMA restart.
+The matched pins, integration point ed685b4dd and separate scope of
+PRs #681 and #590 are unchanged.
+
+**Two preparation refusals before S3.** Revision 15 f9386e73425a0025
+from 5b5cff8a5 produced session-0006632f25b04a20-00 and
+session-0006632f27000b09-00 on port 13. Verified all seven hashes,
+the installed image, recovery and both startup and exit snapshots.
+Both passed USB ownership, stopped before the first bridge receipt with
+signal=0 and kept USB online. The rapid automatic returns give no wake
+result. The exact failed register is unknown.
+
+Next scope covers validation of disabled 64-bit bridge windows, stable
+identity and field-specific preparation diagnostics. Keep all other
+device and activity gates. No change to the matched pins, integration
+point ed685b4dd or the scope of PRs #681 and #590.
+
+**Root PCI restoration verified twice on the Air.** Release
+046b362b1d0b9804 from 82890c0d4 saved three valid starts with the
+disabled prefetch encoding on functions 0, 2 and 5. All seven hashes,
+installation and recovery verified. The operator observed 4 then 4
+after Ubuntu (session-0006632f75afa3f0-00) and cold startup
+(session-0006632f7d417079-00). Both reached physical return, USB reset,
+and endpoint and bridge repair with complete root resource readback.
+
+Manual GRUB reselection between them (session-0006632f799ed49d-00)
+refused before sleep. The switch on bus 5 had command zero. Buses
+6 and 7 returned inaccessible commands. The peer hold stopped on
+Thunderbolt without attempting any writes. USB recovered with a sector
+match and the workspace reopened. Do not count this as a failed wake.
+
+Next scope covers a parked CPU0 timer delivery check with no console,
+device callbacks or USB transfers and a bounded read-only Thunderbolt
+check before parking USB. Test the same isolated interrupt path on Q35.
+Keep the normal scheduler parked to reset on the Air. Shared scope is
+clock, interrupt gates and the S3 fixture. No pin change or ordinary
+Home change. Main ed685b4dd, #681 and #590 remain independent.
+
+**Isolated timer delivery verified on the Air.** Release
+94b96c95c7413ebb from 448edbf21 saved session-000663300b5aac8b-00.
+All four hashes, startup, installed payload and recovery verified.
+Thunderbolt was ready on the first sample. The reported 4 then 4
+requires the PCI comparison, three timer deliveries with CPU0 parked
+and the original interrupt table restored. No repeated pair or reset
+method was reported. The disk stayed offline through wake.
+
+Next scope covers the Air-only xHCI command path after timer recovery.
+Check DMA translation and protection, bind fresh rings with no active
+slots, request one No Op, halt and clear mastering. Keep storage,
+device callbacks and display offline until reset. Shared scope is
+the xHCI driver, S3 fixture and receipts. No pin or Home changes.
+Main ed685b4dd, #681 and #590 remain independent.
+
+**First isolated USB command verified after S3.** Release
+a0bfe5cfc40bc332 from d0fdff2f2 saved session-000663307ba609f5-00.
+Four hashes, startup, installation and recovery verified. Thunderbolt
+was ready at the first check and the USB reservation passed. The
+reported 4 then 4 confirms command completion on fresh rings, halt,
+withdrawal of mastering and final checks. Neither a repeat nor the
+reset method was reported. No media transfer was attempted on wake.
+
+Next scope covers a private read on the same physical workspace
+port after reset. Match descriptors, serial, geometry and sector zero.
+Keep the old transport offline and writes revoked. No publication to
+Home. Shared scope is xHCI, USB storage, the S3 fixture and reports.
+No pin changes. Main 86cca508e adds the independent Air6,2 input
+include. PRs #681 and #590 remain separate.
+
+**First physical workspace sector matched after S3.** Release
+0f10c679f85843ab from cd478dfbc saved session-00066330d27e1ded-00.
+All four hashes, the installed payload, port 13 at SuperSpeed and
+recovery verified. The operator's 4–4 confirms private enumeration,
+matching identity, geometry and sector zero, controller halt and DMA
+withdrawal. No repeat or reset method was reported. The startup log
+does not cover wake. No partition or filesystem was opened on wake.
+
+Next scope covers temporary read-only exFAT admission of the parked
+workspace, fresh UUID and marker reads, unmount and transport retirement.
+Keep CPU0 parked and the screen dark. Test the same check before normal
+reopen on disposable Q35 media. Shared scope includes the scheduler I/O
+gate, xHCI, storage, workspace, exFAT and return checks. No ordinary
+Home or pin changes. Main 86cca508e, #681 and #590 remain independent.
+
+**Read-only workspace recovery verified after S3.** Release
+9b6aa5bb850ba6d6 from 3e9a3f174 saved session-000663317c3f5c91-00.
+The port 13 startup, installed image, recovery and all four hashes
+verified. The operator reported 4–4 and automatic return to Ubuntu.
+This confirms a fresh read-only exFAT mount, marker comparison,
+unmount, transport retirement and USB halt. No post-wake disk write
+was enabled. Only one copy of the signal was reported.
+
+### Batch 9 kernel continuation and display parking
+
+Revisions 17 through 20 all signaled 4–4 on success. The checks covered
+the isolated timer, a command on new USB rings, sector zero and a
+read-only mount respectively. Skip the standalone revision 21 boot.
+
+[Revision 22](../air72-sleep.md#revision-22-kernel-continuation) returns
+through the kernel stack after physical wake. It keeps the new xHCI
+generation, restores ordinary timer delivery, queues keyboard and
+trackpad input and wakes the same task to reopen the workspace. The
+dedicated session still ends after saving its report. Its physical
+return remains unverified. The Q35 guest delivered a keypress and
+release, resumed the same workspace task and saved the report with
+one kernel start. The guest used a keyboard added after wake.
+
+Home continues to use connected idle. The Air7,2 presenter now withdraws
+both private mappings while blanked and restores the saved front on a
+validated original pipe. Host tests exercised three cycles, a changed
+reader, table drift, an invalidation failure, an uncertain flip and a
+backlight retry. The December 31 desktop lid check verified two
+physical park and restore pairs.
+
+Shared scope includes x86 S3, xHCI, the Broadwell presenter, workspace
+logging and the Q35 fixture. Reviewed against main 86cca508e with the
+same companion pins. Air6,1, Air6,2 and Pro11,2 work remains separate.
+No post-S3 Home desktop, lid wake or downstream PCI recovery is claimed.
+
+### Attended Home resume on Air7,2
+
+[Revision 23](../air72-sleep.md#revision-23-first-home-transition)
+moves the single power-button transition into the first running Home
+session. The compositor keeps its process and private front. The driver
+recovers the original pipe and verifies CRCs before the front becomes
+visible again. BCM4360 waits at the initial survey rendezvous through
+sleep. HDA and SMC start after wake. Normal lid closure remains connected
+idle. A busy network or playback session, external USB and repeated
+sleep are outside this transition.
+
+Shared changes touch kernel scheduling, x86 S3, SMC, Broadwell and the
+BCM4360 controller. The extra panel register access requires the private
+Air7,2 S3 marker. Host tests cover cleared translations and fences,
+changed PCI assignments, a parked radio and interrupted recovery. Q35
+verified guest suspend, HID and remount. Physical Home resume remains
+unverified. The last Air result is revision 20.
+
+The first revision 23 boot returned before S3 because a repeated
+console mute released the presenter. [Revision 24](../air72-sleep.md#revision-24-preserves-the-home-display-lease)
+kept Home's display lease through the workspace handoff. Two physical
+boots saved power-button wake receipts with the workspace restored.
+Neither reached normal dispatch. [Revision 25](../air72-sleep.md#revision-25-restores-the-interrupt-route-and-records-the-cpu-handoff)
+uses the Pro8,1 masked SCI restore helper, checks normal timer delivery
+before and after USB recovery and records the first check on disk.
+Scope covers the Air wake path, shared Q35 CPU recovery fixture and
+report verifier. No companion pin changes.
+
+Revision 25 found GSI 9 masked and idle after S3 with a high word of
+`0x96dd0000`. A legacy destination check refused that discarded word
+before CPU restoration. [Revision 26](../air72-sleep.md#revision-26-replaces-the-masked-sci-entry)
+checks stability and replaces the route with the original masked pair.
+The shared masked restore helper also serves Air7,1 and Pro8,1. It no
+longer echoes the stale low word. Both the exact register replay and
+Q35 S3 passed. Revision 26 restored the masked route on the physical
+Air and delivered two normal timer ticks. The USB wake receipt passed.
+The screen remained dark and there was no exit log.
+
+[Revision 27](../air72-sleep.md#revision-27-brings-the-panel-back-before-starting-input)
+reopens the disk in the original foreground and records the remount,
+PCI, panel and input results separately. It restores the display before
+starting input and the radio survey. Shared work covers xHCI attachment
+with a pinned workspace, the log writer and Q35 fixture. Companion pins
+are unchanged. Physical return to Home, Wi-Fi and audio remains open.
+
+### S3 panel timing on the reference Air
+
+Revision 27 (`2dcc754ef`, release `a588fdc06c371b17`, session
+`0006633e3a78d148-00`) recovered the original task, workspace generation
+2 and PCI devices. All nine archived hashes matched. PID 2 remained
+parked. The panel stopped at step 6 with SOUTH_CHICKEN2 at `0x04`
+and no verified frames. The exit snapshot survived. Input, Wi-Fi and
+audio recovery were never reached.
+
+Revision 28 targets the Air7,2 S3 panel adapter and shared Broadwell
+PWM helper, their tests and the power log verifier. Preserve the captured
+PWM clock selection through S3 and verify the existing desktop, then
+exercise input, Wi-Fi and audio. Companion pins stay unchanged.
+Revision 28 (`69cec0139`, release `f183c9b7423c6dfb`) saved
+`0006633ea20184c6-00` with all nine hashes verified. The power button
+woke the Air. Five PWM stores restored `0x04` to `0x24` and the driver
+verified the framebuffer mappings. DDI A read `0x81` at step 8. The
+source rejected that reset word before training. The screen stayed dark
+and the trial rebooted automatically.
+
+Revision 29 targets the Air S3 handoff, Broadwell eDP source, display
+fixtures and power log verifier. Restore the captured DDI lane settings
+at the first training pattern under the same display owner. Companion
+pins stay unchanged. Physical return to Home remains open.
+
+### S3 notification during the wake-source check
+
+Revision 29 (`1102ee18e`, release `f8c44f3908d61a70`) saved
+`0006633eff1b02fb-00` with all five hashes verified. Sample 15 saw
+SCI_EVT alone (`0x20`). The EC event code is unknown. The Air restored
+the enables and EWLO, rebuilt USB, matched the disk and rebooted
+before the operator pressed power. There was no sleep or wake receipt.
+The DDI change still needs a hardware result.
+
+Revision 30 targets the Air event owner and host evidence checks. Use
+the existing EC transport only during the desktop trial's isolated
+observation window. Handle a bounded notification before requesting
+sleep. The display, device and companion pins remain unchanged.
+
+Release `0f02f269fe80f5ac` from `36dc246a7` saved session
+`0006633f75f38c5d-00`. All ten archive hashes, Ubuntu return and
+recovery verified. The EC window completed without interruption.
+The original task reopened the workspace at generation 2. Both frame
+CRCs matched, Home PID 2 retained the front buffer and the operator
+saw the desktop. Keyboard and trackpad reattached. The radio check
+stopped before the compositor could run again. Audio, a new desktop
+frame and network service remain unverified after S3.
+
+Revision 31 (`7ac929937`, release `f0757b22e0247b62`) saved session
+`00066340360f87f1-00`. All ten archive hashes, the installed payload
+and recovery verified. Both panel CRCs matched `0xcddceb97`. The
+keyboard and trackpad reattached. At PCI offset `0x80`, the BCM4360
+returned `0x18003000` instead of `0x18001000`. The driver refused the
+change before writing selectors or starting DMA. The host reproduced
+the refusal and passed the same transition through saved-profile
+startup with the revision 32 change.
+
+Revision 32 (`e75b8ceaf`, release `fadc53735e0b656c`) saved two sessions.
+All 16 archive hashes verified. Both restored the display and input.
+The operator restarted `00066340e8c0f12f-00` because Home was slow or
+unresponsive. The last checkpoint was input attachment. Session
+`00066340f1933a79-00` restored the primary selector and WIN2, validated
+520 mappings and presented 448 new frames under the original Home PID 2.
+It exited cleanly but did not pass the device checks. The BCM4360 driver
+refused a change at PCI offset `0xb4`, and the CS4208 returned subsystem
+`0x10134208`. Revision 33 addressed both checks.
+
+Revision 33 (`76b23f09f`, release `4d8818faaaf27f1b`) saved session
+`00066341ed94e29d-00`. Nine archive hashes and recovery verified.
+Home PID 2 retained its front buffer and input reattached. The operator
+estimated 10–15 fps, saw Wi-Fi link and then a freeze. The last durable
+snapshot ends before radio and audio startup. There is no exit log.
+The same arithmetic loop took 47 µs before sleep and 1,009 µs on wake.
+The memory loop took 3 µs and 142 µs. The fresh CPU cache sample changed
+from `0xc06` to `0xc00` in IA32_MTRR_DEF_TYPE.
+
+Revision 34 (`f1bf7de14`, release `c4aaa2af7082ca64`) saved session
+`000663424d5dcce9-00`. All 12 hashes and the recovery image verified.
+The Air restored five variable and six fixed MTRRs and the default
+write-back type. Arithmetic took 48 µs before and 71 µs after sleep.
+Memory took 3 µs and 6 µs. Home PID 2 presented 960 more frames and
+exited cleanly. The radio reached the connected worker loop after DHCP.
+The codec came back ready with zero errors. No test tone was requested.
+
+All 1,765 trackpad reports decoded without error. The oldest queued
+event averaged 8.88 ms and peaked at 81.64 ms. Contact dispatch gaps
+averaged 10.44 ms and peaked at 50.01 ms. Neither measure establishes
+physical pointer latency. Ubuntu and SrvrOS agree on the direct port 5
+Apple 05ac:0291 rev 0171 top case. The USB configuration matches the
+0291 fixture. Air7,2 previously omitted the bounded Type 3 service even
+on a fresh boot. Revision 35 enables it in offline and Wi-Fi Home,
+including the S3 trial.
+
+Revision 35 (`09ccbdce7`, release `58c9cdff4c957680`) saved session
+`000663430605b810-00`. All 12 hashes and recovery verified. Home PID 2
+presented another 1,482 frames with no display faults. The link checkpoint
+confirmed Wi-Fi after DHCP. One test tone completed without error.
+The operator reported success. Scrolling and a 510-movement drag were
+recorded. Six of 508 adjacent drag intervals exceeded 25 ms. Tracking
+movement across polls while the button was down caught one more long
+gap. The longest took 99.07 ms
+with 96.44 ms after submission.
+
+All 3,506 reports decoded cleanly. The bounded service rearmed all 2,928
+transfers it processed, including 2,311 in display waits. Contact dispatch
+gaps averaged 8.03 ms. Mean age of the newest queued event fell from
+5.18 to 3.27 ms. Mean age of the oldest rose from 8.88 to 10.13 ms.
+The two sessions had different workloads. This accepts functional input
+after wake without establishing a whole-session frame or latency bound.
+
+Revision 36 retains the idle audio service across S3. The Air7,2
+controller must be in polling mode with DMA disabled at PCI capture.
+The worker stays paused through controller reset and muted route discovery.
+Release `577e63fd7a461765` at `9a9673a51` saved session
+`00066343f584cc90-00`. All 12 hashes and recovery verified. The Air
+parked the audio worker, restored it and completed two tests with
+zero errors. Home PID 2 presented 895 more frames and exited cleanly.
+Wi-Fi reached the connected worker loop. All 2,227 trackpad reports
+decoded cleanly. The 31 adjacent drag intervals peaked at 19.09 ms.
+The operator reported that everything worked nicely.
+
+Revision 37 starts the Air7,2 SMC worker before S3. Hold it between
+complete samples and rediscover the sensor keys on wake. Require a
+new battery cache epoch, a later generation, AC, a fan sample, matching
+keyboard light metadata and two consistent open lid readings before
+Home runs again. Release `ba52c34134b35868` at `968358a2c` saved session
+`00066344aed33cb9-00`. All 12 hashes and recovery verified. The battery
+epoch advanced from 1 to 2 and generation from 2 to 3. The Air recorded
+36 AC samples without error. Home PID 2 presented 966 more frames with
+no display fault, completed one test tone and exited cleanly. Wi-Fi
+connected and all 2,499 trackpad reports decoded cleanly.
+
+The operator reported that the hotkeys failed. The keyboard delivered
+56 reports without errors, but Home recorded zero panel or keyboard
+brightness presses. The USB counts alone cannot identify the keys.
+Revision 38 starts desktop services before launching Home so it sees
+the light profile when it selects its hotkeys.
+
+Revision 38 release `07d50e64d916359c` at `6753c59a8` saved session
+`000663450d0f8389-00`. All 12 hashes and recovery verified. The operator
+confirmed success. Home accepted 15 panel, 17 keyboard light and 11
+volume requests after wake. The SMC established the off baseline,
+raised the keyboard light ten times, lowered it six times and switched
+it off at exit without error. Home PID 2 presented 766 more frames.
+All 1,849 trackpad reports decoded cleanly, Wi-Fi connected, one test
+tone completed and Home exited cleanly.
+
+Revision 39 tests one S3 cycle with active built-in input. The scope
+is the Air7,2 startup path, the xHCI poll worker and its two internal
+HID endpoints, with return checks for both device lifetimes. The USB
+controller still uses the existing reset and read-only disk checks.
+Release `2b01d878806cec32` at `e7832a33d` saved session
+`000663504484ea9a-00`. All 12 hashes and recovery verified. The operator
+reported success. The keyboard and trackpad delivered 2 and 297 reports
+before sleep. Both endpoints stopped. After wake the fresh slot delivered
+66 and 1,549 reports without error. Home PID 2 drew 654 additional frames
+with no display fault. All three hotkey groups worked. Wi-Fi connected,
+one test tone completed and Home exited cleanly.
+
+Revision 40 moves the Air7,2 S3 request from the initial survey to a
+completed BCM4360 disconnect. It depends on automatic saved-network join,
+normal worker and PCI retirement, profile reload from the verified
+workspace and fresh DHCP. The controller and foreground synchronize
+between leases. The radio stays blocked until Home services recover.
+A failed fence must prevent sleep. The physical check is pending.
+
+## December 26 physical Text saves
+
+**Both Text saves and connected Home passed.** Release `ea9f5b963a1b246e`
+used `device/macbookair7-2/ssd-write` at `7ae087aaa` (main through
+`11206fad6`) plus the trial changes in `tested.patch` (SHA-256
+`50c2f558b6b832e8e25f034496400fdeef83192d25f3a68edad9ccf2cf10bbb8`).
+The pins were Apps `4ffe2abfd`, UI `7ddcbd3e` and Ports `f50e279e`.
+
+In the [automated Text trial](../testing.md#air72-text-save-trial),
+Files opened a private 35-byte document on the Samsung SM0256G's Ubuntu
+ext4 partition at `/internal`. Text appended `edited` and a newline,
+saved with Ctrl-S and exited. Files reopened the 42-byte result in
+a second Text process, which appended `again` and a newline and saved.
+Both reads and both writes succeeded. All three clients exited cleanly.
+
+Ubuntu verified the exact 48 bytes, the original directory and file
+inodes, one link, owner and group `1000:1000`, mode `0600` and no other
+directory entries. The guest file ID stayed stable across both processes.
+SrvrOS verified all 44 page writes, issued 60 flushes and stopped the SSD
+port with zero read errors. Ubuntu reported zero ext4 errors. The Air
+joined Wi-Fi, acquired a DHCP lease and retired the connection cleanly.
+
+The EFI trace and USB session `session-000663946ad89de8-00` matched.
+Ubuntu returned with no pending one-shot and recovery `ae7b5048c0683033`
+intact. Evidence is under `evidence/ssd-air72/20261226/text/` in the
+Ubuntu workspace. The disposable Q35 collision case refused an extra
+file with zero writes and flushes. Ordinary Home still mounts the SSD
+read-only. Power-loss recovery remains untested on this SSD.
+
+## December 26 physical permission trial
+
+**SSD and Files passed.** Release `a15d1fb6b0e4021f` used `34f5b08de`
+plus the working tree patch recorded in `tested.patch` (SHA-256
+`01fd96e434cf7c11f1619c4c139448f375b62d54ac3bedc45f809b2614a650a6`).
+The companion pins match the SSD integration below. The newer main
+at `a7c42cb01` was outside this trial.
+
+The [two-file trial](../testing.md#air72-files-write-trial) ran on the
+Samsung SM0256G with Ubuntu ext4 mounted at `/internal`. Files duplicated
+the private document, renamed the copy without changing its inode and
+opened all 36 bytes in Text. The command-line tests used mask `0077`.
+
+| Operation | Result after reboot | UID and GID | Mode |
+| --- | --- | --- | --- |
+| Duplicate and Rename | `verified.txt` | `0:0` | `0600` |
+| Ordinary copy of a `0751` file | `masked.txt` | `0:0` | `0700` |
+| Explicit `cp -p` | `preserved.txt` | `1000:1000` | `0751` |
+| Overwrite of a preserved private copy | `replaced.txt` | `1000:1000` | `0600` |
+
+SrvrOS verified the contents of all six files and the overwrite kept
+the destination inode while changing its length from 36 to 32 bytes.
+Ubuntu confirmed six distinct inodes, unchanged inputs and no temporary
+copy. The ordinary Ubuntu account read the four user-owned files and
+was denied access to both private root-owned files. All 235 page writes
+verified, with 328 flushes, zero SSD read errors, a clean port stop and
+zero ext4 errors reported by Ubuntu.
+
+**Combined check incomplete.** Home exited while the BCM4360 scan was
+incomplete. The worker retired at `phase=receive retired=1 ready=0`
+without joining a network or obtaining a DHCP lease. The EFI trace and
+USB session `session-00066392082c0e65-00` matched. Recovery
+`ae7b5048c0683033` remained installed with no pending one-shot boot.
+The original combined receipt and independent storage check are under
+`evidence/ssd-air72/20261226/permissions/` in the Ubuntu workspace.
+
+## December 26 copy permissions
+
+The follow-up on `device/macbookair7-2/ssd-write` covers the kernel’s
+guarded copy operation, `cp` and QEMU regression fixtures in SrvrOS.
+It uses the existing process credentials, creation mask and filesystem
+metadata operations with the same companion pins. The [copy rules](../disk-installation.md#macbookair72-ubuntu-write-access)
+leave the SSD mount policy unchanged. The earlier merged Files trial
+below predates this change.
+
+In QEMU, Files created a separate root-owned `0600` inode from a
+`1001:1002` source with mode `0600`. The original retained its identity
+and access bits. Explicit ownership and permission preservation, rename,
+recursive copying and overwrite passed offline ext4 checks. The two-user
+test verified masked copies and refused ownership changes across reboot.
+Moving a private file between two writable ext2 USB images also preserved
+mode `0600`. Evidence is in `evidence/ssd-air72/20261226/unix-copy/`
+in the Ubuntu workspace.
+
+## December 26 SSD integration
+
+On `device/macbookair7-2/ssd-write`, merge `1af8b5b8d` combines
+`18482e39b` with main `9dfd36033`. The matched pins are Ports
+`a319b1007`, Apps `4ffe2abfd` and UI `7ddcbd3e6`.
+
+The merged build passed 25 Air7,2 SSD QEMU cases, including read-only
+access, opt-in writes, Files, unattended reboot and refusal paths. Both
+AHCI persistence modes, nine installed ext4 and three legacy exFAT
+checks passed. Host coverage included storage, leases, ext2/3/4,
+desktop, display and 447 hardware-boot tests. The Broadwell DisplayPort
+model passed on the host and in QEMU.
+
+The primary VirtIO display test timed out twice when an entry message
+interrupted the background launch receipt. Test-only commit `5c45cfcf8`
+recognizes a complete intervening deskd record with the same PID. Both
+saved traces replayed correctly. The primary, mirrored and extended
+display checks passed. Logs and the original failures are under
+`evidence/ssd-air72/20261226/integration/` in the Ubuntu workspace.
+
+## December 26 Files write trial
+
+**Merged physical regression passed.** Release `702a267ca2bf805f` used
+clean commit `34f5b08de` with the integration pins above. Home audited
+472,182 inodes in 1,862 groups and mounted Ubuntu ext4 read-write at
+`/internal`. Files duplicated `source.txt`, renamed the copy to
+`verified.txt` and opened it in Text. Text read all 36 bytes. Both
+clients and the desktop exited cleanly. The Samsung SM0256G reported
+SMART OK. All 39 page writes matched on readback, with 55 flushes,
+346,140 reads, zero read errors and a clean controller stop.
+
+Ubuntu verified two distinct files with the expected bytes, unchanged
+source and directory inodes, no temporary copy and zero ext4 errors.
+The duplicate was owned by root with mode `0644`. The source retained
+the Ubuntu user's ownership and mode `0600`. The test establishes content
+persistence. It does not establish permission preservation or a save
+from Text. Ordinary Home still defaults to read-only SSD access.
+
+The BCM4360 connected, acquired a DHCP lease and shut down cleanly
+with `phase=home-complete retired=1 ready=1`. The EFI trace and USB
+session `session-000663903ca511ff-00` matched the run. Ubuntu returned
+with recovery `ae7b5048c0683033` intact and no pending boot. The
+combined and independent storage receipts are in the Ubuntu workspace
+under `evidence/ssd-air72/20261226/files-merged/`.
+
+### Before the merge
+
+**Files and SSD passed on retry.** Release `bceeac1c41e2ccc1` used the
+uncommitted SSD write branch at `d9b8b9907` and the companion pins below.
+The [Files trial](../testing.md#air72-files-write-trial) waited for the
+parent menu to disable the next action before accepting each dialog.
+The six inputs used menu revisions 2, 3, 4, 6, 7 and 9. After auditing
+469,294 inodes across 1,862 groups, Home mounted the Samsung SM0256G's
+Ubuntu partition at `/internal` read-write. Files duplicated `source.txt`,
+renamed the copy to `verified.txt` and opened it in Text. Text read all
+36 bytes. Both clients and the desktop exited successfully. All 39 page
+writes verified with 55 flushes, zero SSD read errors and a clean port stop.
+
+Ubuntu verified the original directory and source inodes, a distinct copy,
+identical expected contents, no temporary file and zero ext4 errors. The
+same Ubuntu partition moved from `/dev/sdd2` to `/dev/sda2`. Both the EFI
+trace and workspace logs matched the run. Recovery `ae7b5048c0683033`
+remained installed with no pending boot. Ordinary Home remains read-only.
+
+**Combined check incomplete.** Home exited with the BCM4360 scan incomplete
+and no connection. The Wi-Fi result was `phase=receive retired=1 ready=0`,
+so the collector's required `home-complete` marker was absent. The original
+`return.json` and separate `storage-result.json` are in the Ubuntu workspace
+under `evidence/ssd-air72/20261226/files-retry/`. This trial does not
+establish connected Wi-Fi operation during desktop writes.
+
+**First attempt.** Release `89083c7b7dbf3afc` on the uncommitted SSD write
+branch at `d9b8b9907` audited 469,230 inodes and mounted Ubuntu read-write.
+Files duplicated the private 36-byte document. The desktop began shutting
+down before the worker reported success and refreshed the folder. Files
+exited with status 143. Rename and Open did not run. All 23 page writes
+verified, with 31 flushes, zero SSD read errors and a clean port stop.
+Ubuntu confirmed identical contents, the original file's inode and zero
+ext4 errors. The USB exit snapshot matches the archive in
+`evidence/ssd-air72/20261225/files-write/`. Recovery `ae7b5048c0683033`
+remains installed and the one-shot was consumed.
+
+## December 25 physical SSD write test
+
+**Passed on the reference Samsung SM0256G.** Release `8dcf9c8256c50f7d`
+ran the [unattended Ubuntu write check](../testing.md#unattended-air72-ubuntu-write-check)
+from RAM. This build used the uncommitted write branch on `d9b8b9907` and
+the companion pins below. Main's later display change at `6c34c8236`
+was outside this run.
+
+SrvrOS verified the controller, both GPT copies and the filesystem
+identity. It audited 468,938 inodes across 1,862 block groups and mounted
+the existing Ubuntu ext4 partition at `/internal` read-write. After checking
+a reference file and the trial marker, it exclusively created `proof.txt`,
+read it back, replaced its contents and checked both files. SMART reported
+OK. All 60 page writes matched on readback, with 83 cache flushes and
+a clean controller stop.
+
+The driver recorded 341,130 reads (1,397,268,480 bytes) with zero errors.
+Read commands took 148.27 seconds in aggregate across the session. The
+report has no separate timer for the ownership scan. Profile the scan
+before considering automatic write admission during ordinary Home startup.
+
+On the next Ubuntu boot the USB receipt matched the archived copy. The
+33-byte proof matched exactly. The directory and marker retained their
+inode numbers, the marker was unchanged and both reference hashes matched.
+Ubuntu mounted its root read-write and reported zero ext4 errors. The
+one-shot selection was consumed and recovery `ae7b5048c0683033` remained
+intact. Local evidence is under
+`evidence/ssd-air72/20261225/physical-write/` in the Ubuntu workspace.
+
+This covers a controlled write and a clean reboot. Long sessions and
+power loss remain untested on the physical Air. The
+offline filesystem checks ran on the QEMU replicas only.
+
+## December 25 internal SSD writes
+
+Branch `device/macbookair7-2/ssd-write` starts at `d9b8b9907` with
+Ports `d2be59c13`, Apps `4ffe2abfd` and UI `7ddcbd3e6`.
+The [write profile](../disk-installation.md#macbookair72-ubuntu-write-access)
+mounts the existing Ubuntu ext4 partition at `/internal` on explicit
+request. Ordinary Home and `ssd mount` retain read-only `/ssd`. There is
+no new partition, container file or provisioning step. The driver holds
+an exclusive lease, checks disk identity and SMART, and enables writes
+only after a clean full ownership walk. File maps load on demand.
+It flushes and reads back each aligned 4 KiB write.
+
+The [QEMU write regression](../testing.md#air72-ubuntu-writes-in-qemu)
+audited 4,613 synthetic inodes in 1,862 block groups on the first boot.
+The console edited an existing mode 0600 file in a private home directory,
+created files there and under `/usr/share`, rebooted, read them and
+overwrote one. All 65 first-boot and 19 second-boot page writes matched
+on readback. Both `e2fsck -fn` checks passed. EFI and GPT stayed unchanged.
+The dirty and inconsistent-link fixtures each had zero writes, flushes
+and discards. A fifth boot opened Files in the opt-in Home profile and
+closed without writing. This was a navigation check. The console performed
+the writes.
+
+All 18 Air SSD QEMU cases passed, including the 13 existing read-only
+cases. The shared AHCI persistence tests passed in both modes, along
+with nine installed ext4 cases, three legacy exFAT cases and the single,
+mirrored and extended displays. Host checks passed for storage, leases,
+fault injection, desktop, display and 447 hardware-boot tests.
+
+## December 25 read-only SSD integration
+
+Commit `2ae5dbe8a` included main `471eb6ec4`, Ports `d2be59c13`,
+Apps `4ffe2abfd` and UI `7ddcbd3e6`. All 13 Air SSD QEMU cases passed,
+including Files navigation, safe refusal and controller shutdown.
+Both AHCI persistence modes, three legacy exFAT cases and the single,
+mirrored and extended display tests passed. The first ext4 run detected
+an older desktop binary in the install image. After `make install-image`
+and binary verification, all nine ext4 cases passed.
+
+Commit `430382552` integrated main `556ac562c` with the same companion
+revisions. Targeted host checks passed for storage, Files, display
+presentation, VirtIO GPU, desktop scenes, sessions and overdraw.
+The physical retest was deferred. The December 24 results below apply
+to the named releases. Home still exposes the internal SSD read-only.
+
+## December 24 read-only internal SSD
+
+Branch `device/macbookair7-2/ssd-readonly` uses base `505f425fc`,
+Ports `8bd6f3997`, Apps `4ffe2abfd` and UI `7ddcbd3e6`.
+[RAM console commands](../disk-installation.md#macbookair72-read-only-ubuntu-volume)
+provide opt-in read-only browsing.
+
+**Physical Home browsing passed** on the reference 2017 Air with
+release `367438c28a18baab` built from this base plus local changes.
+The automated BCM4360 Home session mounted the Ubuntu partition at
+`/ssd` read-only. Files selected **Internal SSD**, showed 256 entries
+on each of the first two pages of `/ssd/usr/share/doc`, went back and
+opened `common-licenses/LGPL`. Text read 7,652 bytes. Both clients
+exited cleanly.
+
+SMART reported OK. The controller recorded 1,296 reads totaling
+5,308,416 bytes with zero errors and a maximum latency of 10,239 µs.
+Home unmounted the SSD and stopped AHCI before saving the exit log.
+The EFI trace matched the armed release and nonce. Ubuntu returned with
+a new boot ID, no pending one-shot and verified fallback `ae7b5048c0683033`.
+The three archived logs matched the sole new USB session byte for byte.
+The two xHCI descriptor failures on slots 3 and 4 recurred. Both storage
+devices were discovered. This run exercised automated navigation and
+reads only. Write counters and full image comparisons were checked in QEMU.
+
+**Normal use.** Ordinary BCM4360
+and offline RAM Home check the matched Samsung volume before launching
+desktop clients. Files shows **Internal SSD** for a successful read-only
+mount. USB remains the Home workspace. An ordinary refusal allows Home
+to run without the SSD. Closing Home retires the port after clients
+exit. The driver allows one SSD session per boot.
+
+The [Home rehearsal](../testing.md#air72-home-browsing) passed on Q35.
+Files navigated from the sidebar, paged through 300 entries, returned to
+the parent and opened the LGPL link. Text read 7,652 bytes. Both clients
+exited, AHCI stopped with zero read errors and the USB exit log survived.
+A wrong-model disk stayed detached while Home ran and shut down. Both
+disposable SSD images retained their hashes with zero writes, flushes
+or discards. Evidence lives in `evidence/ssd-air72/20261224/home` in
+the parent workspace.
+
+**Physical read-only check passed** on the reference 2017 Air with
+release `e9b5a2818644e12e` built from this base plus local changes.
+SrvrOS verified the Samsung identity and both GPT copies, mounted the
+Ubuntu partition at `/ssd` read-only and confirmed that its block view
+had no write or flush callback. Both SHA-256 digests matched Ubuntu
+before and after the trial. The regular GPL-3 file supplied 35,149 bytes
+and the LGPL symbolic link resolved to 7,652 bytes.
+
+SMART returned OK with 12 attributes. The live read counters recorded
+1,044 reads, 4,276,224 bytes, zero errors and a maximum of 1,107 µs.
+The filesystem unmounted and the AHCI port stopped before the USB report
+was saved. The new Ubuntu boot ID, consumed one-shot, verified fallback
+`ae7b5048c0683033` and matching USB and archived reports confirm the return.
+Two xHCI descriptor requests failed on slots 3 and 4 during enumeration.
+Both USB storage devices were discovered and the report was readable.
+
+That standalone trial used an empty RAM archive. It never opened Files,
+attempted an SSD write or measured full-disk hashes on hardware.
+
+* Ubuntu identified board `Mac-937CB26E2E02BB01` and Samsung AHCI
+  `144d:a801` revision 01 at `04:00.0`, with the matching subsystem
+  and an 8 KiB BAR5 at `c1300000`. Linux's cached ATA IDENTIFY words
+  confirm APPLE SSD SM0256G, LBA48, 490,234,752 logical sectors,
+  512-byte logical and 4 KiB physical sectors, and enabled SMART.
+* GPT has an EFI partition starting at LBA 2,048 and the Ubuntu ext4
+  partition at LBA 2,203,648 for 488,028,160 sectors. The driver checks
+  the mirrored GPT, volume fingerprint and clean filesystem. The native
+  mount verified 61,003,520 ext4 blocks of 4 KiB each.
+* The implementation shares Air6,2 controller setup, SMART sampling,
+  bounded reads and Files browsing. The Samsung path uses its own ATA
+  command filter and skips Marvell-specific shutdown recovery. Ordinary
+  discovery cannot register this controller for writes on the matched board.
+  The lazy read-only ext4 view allows up to 2,048 groups for 4 KiB blocks.
+  The disposable image uses 1,862. Writable mount limits are unchanged.
+
+[QEMU regression](../testing.md#air72-read-only-ssd-in-qemu) passed
+all eight cases. The Q35 fixture mounted at `/ssd`, reported SMART,
+opened Files from `desktop ssd`, paged through a 300-entry directory
+and opened a linked document in Text. A write failed. Explicit close
+and reboot stopped the controller. The wrong model, changed UUID,
+damaged backup GPT, bad superblock checksum and recovery-required
+volume all stayed unmounted. The production kernel ignored the surrogate.
+All eight sparse images retained their hashes with zero guest writes,
+flushes and discards during the console sessions.
+
+Both QEMU AHCI persistence modes, nine installed ext4 cases and three
+legacy exFAT cases passed. Host coverage included storage leases, AHCI,
+Air6,1 discovery, Air6,2 EFI and ext4, ext2 through ext4, links and VFS.
+Updated the stale authenticated mount expectation for journaled ext4 and
+checked that read-only devices still refuse installed-system mounts.
+The compact Air6,2 desktop image exceeded its capacity, so the SSD
+regression uses the ordinary RAM image. A Limine countdown stalled in
+one preliminary boot. The full rerun used immediate boot. Repeated the
+verified-write run after a source change invalidated its first receipt.
+
+Evidence in the parent workspace at `evidence/ssd-air72/20261224`
+includes `images.sha256`, `host-final.log`, `ssd-repeat.log`, the
+`ssd-repeat/` serial logs and QEMU receipts. The `native/` directory holds
+the staged manifest, source patch, handoff, `receipt.log` and `return.json`.
+
+The [automatic rehearsal](../testing.md#unattended-air72-ssd-check)
+verified 35,149 bytes from GPL-3 and 7,652 bytes via the LGPL link,
+stopped AHCI, saved the USB report and reset. Existing-report and
+missing-USB runs skipped AHCI. All three preserved the disposable SSD
+and passed the offline exFAT check. The exact production stage booted
+under Ubuntu shim and GRUB in Q35 and refused the foreign board before
+storage access.
+
+## December 24 installer integration through #752
+
+Merged main `a3f66ef40` into the ext4 installer branch as `8d1128c11`
+with Ports `8bd6f3997`, Apps `4ffe2abfd` and UI `7ddcbd3e6`. Only
+documentation was edited during verification. The kernel, initramfs,
+ext4 and exFAT image hashes matched the earlier #748 regression.
+
+All nine ext4 and three legacy exFAT cases passed in QEMU TCG.
+The documented image build, preparation, publication and inspection
+commands passed, as did recovery configuration for both formats.
+The 26 focused installer tests, normal and sanitized root selection,
+exFAT admission and VFS time checks passed. See
+`evidence/ext4-install/final-20261224` in the parent workspace.
+Physical results below apply to `de3e680d2`. No new reboot is armed.
+
+## December 24 installed ext4 system on external USB
+
+The 29.3 GiB ProductCode drive passed two physical EFI boots on
+`de3e680d27e5b640e3b12456af1006e165ccff6f`. The operator confirmed
+PASS 1, reboot, then PASS 2. The first boot wrote and synced
+`/home/air-proof`. The second read it and synced `/home/air-return`.
+The saved native log showed six GPT partitions, writable USB storage,
+AHCI disabled and `usb0p2` selected as the `ext4-v1` system.
+
+Ubuntu verified both files, the three trial scripts, both GPT copies,
+the EFI partition and all 12 prior files on the four data volumes.
+Offline filesystem checks passed. Ubuntu remained the default with no
+one-shot pending. Both recovery copies verified. This covers external
+installed-system persistence. Internal installation remains untested.
+See `evidence/ext4-install/usb29-20261224/return.md` in the parent workspace.
+
+## December 24 physical USB regression on the merged installer branch
+
+MacBookAir7,2 booted Home release `6318c2ca75e53dba` built from
+`de3e680d27e5b640e3b12456af1006e165ccff6f`. Session
+`0006636a572e5cd9-00` recorded six writable mounts on three drives.
+The four partitions of one drive mounted together at `/usb2` through
+`/usb5`. FAT16, ext2, ext3 and ext4 each passed write, flush, remount
+and readback of `SR7FA123.TXT`. All six paths closed cleanly.
+
+Ubuntu verified the four hashes against QEMU, both older sets of files,
+the FAT12 and exFAT markers and the workspace check. The EFI trace,
+all six archived hashes, Ubuntu default and both recovery copies passed
+verification. No one-shot remained. See
+`evidence/usb-hotplug/ext4-merged-20261224/return.md` in the parent workspace.
+
+This run used the RAM system. The separate physical installed-system
+trial on a 480 MiB UDisk stopped with `recovery reason=missing` before
+init. Ubuntu saw the expected system GUID. Both GPT copies matched and
+offline e2fsck passed. Neither proof file nor the guest boot log existed.
+Ubuntu had mounted the ext4 partition before collection. The photo and
+disk copy are under `evidence/ext4-install/native-20261224` in the parent workspace.
+
+The earlier hardware log also showed `udisk barrier=unavailable`.
+The checked FAT12 exception does not provide ext4 write durability.
+This independently rules out this stick for the writable system trial.
+The missing-device cause remains open. The 29.3 GiB retry above used
+the same kernel and passed two QEMU boots before the physical trial.
+
+## December 24 ext4 installer after merging main through #748
+
+**Host and QEMU only.** Tested `9b2d3daf097517a39e42f28203e7e044b12ed538`
+on `device/macbookair7-2/ext4-install-default` with main `cc7b0298d`,
+Ports `c17707b05`, Apps `4ffe2abfd` and UI `7ddcbd3e6`. Both branches
+aligned application read-only data to a page boundary. The merge kept
+main's linker script comment.
+
+All nine ext4 and three legacy exFAT installer cases passed in QEMU TCG.
+Both formats saved and reopened a document across reversed disk order.
+The first legacy run timed out after interleaved serial output split the
+Settings geometry line. The test used the previous file picker position.
+An unchanged rerun passed on a fresh image. The harness can still miss
+that click.
+
+All 14 volume cases, desktop apps, widgets, 26 focused installer tests,
+normal and sanitized root selection, exFAT admission, VFS time, process
+loading and services, futex contracts, 16 package tests, six system pin
+tests and documentation checks passed. The full profile export suite was
+outside this run. See `evidence/ext4-install/merged-748-20261224` in the
+parent workspace for both legacy attempts, disk receipts and test logs.
+
+## December 24 default installed system
+
+**Host and QEMU only.** Tested `b4eb49fa6e595dc29fe35d691dbf1e96667a4baa`
+on `device/macbookair7-2/ext4-install-default` from `daa8ce5c3` with Ports
+`6dceca0e9`, Apps `6815962d0` and UI `290014624`. The new installer defaults
+to a clean journaled ext4 system partition. Existing exFAT installations
+remain bootable. Offline profile provisioning and export still use exFAT.
+
+Both formats passed desktop save, reboot and reopen with reversed disk
+order in QEMU TCG. The exFAT workspace stayed writable as the ext4 system
+grew. All five ext4 refusal cases preserved both disk hashes. Enrollment,
+sign-in and a second login preserved a private user file with mode 0600.
+All three offline ext4 checks passed. A KVM run stalled in firmware on
+the wrong-ID fixture. TCG passed the entire sequence. No hardware trial.
+
+All 14 volume cases, 26 focused installer and build-record tests, normal
+and sanitized root selection, VFS time and exFAT admission checks passed.
+The larger host suite was interrupted during profile export. See
+`evidence/ext4-install/20261224` in the parent workspace for `tcg.log`,
+`final-legacy.log`, `volumes.log`, `targeted.log` and the matching receipts.
 
 ## December 24 simultaneous removable partitions
 

@@ -134,6 +134,14 @@ def main():
                     marker=('files-transfer-picker action='+('copy' if action=='c' else 'move')+' source=').encode()
                     wait(marker);wait(b'picker ready mode=3 items=')
                     if not args.refuse_dialogs: wait(b'deskd: commit')
+                def cancel_picker(button=False):
+                    if button: prompt_button(0)
+                    else: qmp.key('esc')
+                    # The next shortcut belongs to Files. A separate picker
+                    # can still own keyboard focus after Escape is sent.
+                    if not args.refuse_dialogs:
+                        wait(f'deskd: retired pid={files_pid}'.encode())
+                        wait(f'deskd: focused pid={files_pid} window={original} '.encode())
                 def target(path,error=False):
                     shortcut('ctrl-l');text(path);qmp.key('ret')
                     if error:
@@ -153,12 +161,12 @@ def main():
                 navigate('/fat/transfer-collision')
                 launch('transfer-source window')
                 # Both cancel mechanisms must leave the same selected item usable.
-                prompt('c');shot('copy-prompt');qmp.key('esc')
-                prompt('m');shot('move-prompt');prompt_button(0)
+                prompt('c');shot('copy-prompt');cancel_picker()
+                prompt('m');shot('move-prompt');cancel_picker(button=True)
                 # Refusals leave the source selected; refresh and prompt again to prove it.
                 prompt('c');target('/fat/transfer-collision');choose_folder();wait(b'file-result role=files op=7 status=2')
                 shortcut('ctrl-r');wait(b'file-result role=files op=3 status=0')
-                prompt('c');target('/fat/no-such-transfer-folder',error=True);shot('unavailable-folder');qmp.key('esc')
+                prompt('c');target('/fat/no-such-transfer-folder',error=True);shot('unavailable-folder');cancel_picker()
                 shortcut('ctrl-r');wait(b'file-result role=files op=3 status=0')
                 prompt('c');target('/');text('usr');qmp.key('ret');wait(b'picker ready mode=3 items=');wait(b'path=/usr');shot('root-alias')
                 target('/fat/transfer-dest');qmp.key('home');qmp.key('ret');wait(b'picker ready mode=3 items=');wait(b'path=/fat/transfer-dest/nested');shot('nested-folder');prompt_button(1)
@@ -176,7 +184,7 @@ def main():
                 shortcut('alt-left');wait(b'files-location path=/fat/transfer-source ')
                 shortcut('ctrl-r');wait(b'file-result role=files op=3 status=0')
                 # Source still exists after copy and collision. Move it to a fresh folder.
-                text('payload');prompt('m');target('/fat/transfer-dest-moved',error=True);qmp.key('esc')
+                text('payload');prompt('m');target('/fat/transfer-dest-moved',error=True);cancel_picker()
                 # Return to destination and move the selected copy into the collision-free source
                 # after deleting neither file: use a second empty folder created by fixture.
                 shortcut('alt-right');wait(b'files-location path=/fat/transfer-dest/nested ')

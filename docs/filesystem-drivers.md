@@ -312,8 +312,10 @@ readback, error cleanup and unchanged read-only disk hashes. Writable tests
 also use `debugfs`, check remounts and inject failures, torn writes and
 power cuts during both mutation and replay.
 With a staged ISO tree, run the following to exercise the rename syscall
-and a write-enabled USB device with an exFAT system in QEMU. The smoke
-test adds its guest program to a temporary copy of the initramfs.
+and two write-enabled USB devices with an exFAT system in QEMU. The
+smoke test adds its guest program to a temporary copy of the initramfs.
+It moves a private file between ext2 volumes, checks source removal and
+destination contents and mode `0600`, then checks both volumes offline.
 
 ```sh
 tools/host-env.sh make build/userspace/test_ext2_rename_guest.elf build/tests/ext2-write-host
@@ -497,7 +499,17 @@ unmount /vol
 Automatic USB writes require a clean internal journal and successful
 validation. Supported ext4 volumes without a journal stay read-only.
 Read-only mounts report zero available blocks and refuse media requiring
-recovery. Boot image and authenticated workspace admission remain unsupported.
+recovery. The live boot image and the selected exFAT workspace use
+separate admission paths.
+
+### Installed ext4 system
+
+For a [fresh installation](disk-installation.md#fresh-ext4-installation),
+the boot selector passes the matching GPT partition to the ext4 driver
+with `FS_CLEAN` or `FS_AUTHENTICATED`. Both require a writable, clean
+journaled volume. Pending replay or orphan cleanup stops boot. The driver
+allows native credentials on an ext4 volume only when it was admitted as
+the installed system at `/fat`. Mounting a data volume does not grant that role.
 
 ### Writable ext4 and recovery
 
@@ -937,7 +949,8 @@ and controllers that lose previously flushed data remain outside the guarantee.
 
 ## Mounting a volume
 
-1. Select a driver. Boot, installation, workspace and diagnostic paths that
+1. Select a driver. Identity-bound boot uses the driver selected by
+   `installed_root_select`. Live image, workspace and diagnostic paths that
    require exFAT use `fs_driver_named("exfat")`. USB discovery uses `fs_probe`.
    Probes only read. An I/O error, no match or multiple matches stops discovery.
    A signature match does not validate the filesystem or authorize writes.

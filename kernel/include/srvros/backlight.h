@@ -38,5 +38,8 @@ struct backlight_trial backlight_air62_finish(void);
 struct backlight_trial backlight_pro121_finish(void);
 int backlight_air62_percent(const struct display_access_token *,unsigned);
 int backlight_pro112_percent(const struct display_access_token *,unsigned);
+bool backlight_pro112_idle(const struct display_access_token *,bool dim);
+bool backlight_pro112_sleep(const struct display_access_token *,bool dark);
+int backlight_pro121_percent(const struct display_access_token *,unsigned);
 struct backlight_trial backlight_pro112_finish(void);
 #endif

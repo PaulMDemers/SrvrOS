@@ -68,7 +68,12 @@ static bool fixed_frame(const void *address, uint64_t pitch) {
     return ok;
 }
 
-static unsigned dim_calls;
+static unsigned dim_calls,early_calls;
+static bool fixed_idle(void) {
+    assert(cr3==11 && !interrupts && active);
+    ++early_calls;
+    return true;
+}
 static bool fixed_dim(bool dim) {
     assert(cr3==11 && !interrupts && active && dim==(dim_calls==0));
     ++dim_calls;
@@ -80,7 +85,7 @@ static int fixed_brightness(unsigned percent) {
 }
 static const struct display_present_backend fixed_backend = {
     .brightness = fixed_brightness,
-    .idle_dim = fixed_dim,
+    .idle_dim = fixed_dim,.blank = fixed_dim,
     .prepare = virtio_gpu_present_prepare,
     .available = virtio_gpu_present_available,
     .active = virtio_gpu_present_active,
@@ -151,16 +156,23 @@ static void test_pinned_staging(struct limine_framebuffer *fb) {
     assert(!display_present_prepare(fb,&fixed_backend));
     struct display_present_backend retina=fixed_backend;
     retina.pro112_desktop=true;
+    retina.idle_begin=fixed_idle;
     assert(!display_present_pro112_desktop());
     assert(display_present_prepare_owned(fb,&retina,&token));
     assert(display_present_pro112_desktop());
     assert(display_present_available() && !display_present_handoff_idle());
     assert(!display_present_can_write(7) && display_present_can_mute(7));
+    assert(!display_present_idle_begin(7) && !early_calls);
     assert(!display_present_idle_dim(7,true));
     assert(display_present_begin(7) && !graphics && !display_access_allowed());
+    assert(!display_present_idle_begin(8) && !early_calls);
+    assert(display_present_idle_begin(7) && early_calls==1 && cr3==23 && interrupts);
     assert(!display_present_idle_dim(8,true) && !dim_calls);
     assert(display_present_brightness(8,50)<0 && display_present_brightness(7,101)<0);
     assert(display_present_brightness(7,0)==14 && display_present_brightness(7,50)==50 && cr3==23 && interrupts);
+    assert(!display_present_blank(8,true) && !dim_calls);
+    assert(display_present_blank(7,true) && display_present_blank(7,false) && dim_calls==2 && cr3==23 && interrupts);
+    dim_calls=0;
     assert(display_present_idle_dim(7,true) && cr3==23 && interrupts);
     assert(display_present_idle_dim(7,false) && dim_calls==2 && cr3==23 && interrupts);
     assert(!display_present_can_mute(8));

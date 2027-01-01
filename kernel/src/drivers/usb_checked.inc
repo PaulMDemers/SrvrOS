@@ -79,7 +79,7 @@ bool usb_storage_checked_open(struct block_device *d,struct block_device *v) {
        !block_device_online(d) || d->write || d->flush ||
        d->block_size!=512 || d->block_count!=983040)return false;
     struct usb_storage *s=d->private_data;
-    if(!s || s->block!=d || s->failed || s->retiring || s->busy || !s->check_udisk_sync ||
+    if(!s || s->block!=d || s->probe_only || s->failed || s->retiring || s->busy || !s->check_udisk_sync ||
        s->sync_method!=USB_SYNC_UNAVAILABLE)return false;
     /* The observed 1.44 MiB superfloppy repeats its size in both BPB
      * fields. Leave other layouts read-only even on this same firmware. */

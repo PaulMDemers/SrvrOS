@@ -1,5 +1,17 @@
 # Release Notes
 
+## 2026-12-24 installation and USB storage
+
+[New installations](disk-installation.md#fresh-ext4-installation) default to
+journaled ext4. Existing exFAT installations, live images and USB workspaces
+keep their formats. Offline profile provisioning and export still require
+exFAT. There is no automatic conversion of existing disks.
+
+On the [reference Air](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb),
+an external ext4 system preserved files across reboot. A separate Home
+trial verified FAT16, ext2, ext3 and ext4 writes on four partitions of
+one USB drive. Internal installation remains untested.
+
 ## 2026-11-02 audit draft checkpoint
 
 [Draft PR252](https://github.com/PaulMDemers/SrvrOS/pull/252) adds checked blocked-I/O

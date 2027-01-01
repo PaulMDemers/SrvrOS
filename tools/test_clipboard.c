@@ -105,6 +105,56 @@ static void many_clients(void) {
     assert(!store.writer);multi=0;
     puts("clipboard-many: PASS 32 owners, full-size concurrent reads, independent queue retry, focus refusal, writer timeout and slot reuse");
 }
+static void format_tests(void) {
+    static unsigned char wire[DESK_CLIP_WIRE+1];
+    struct desk_clip_formats sizes = {.size = {[DESK_CLIP_TEXT]=3, [DESK_CLIP_PNG]=DESK_CLIP_PAYLOAD-3}};
+    desk_clipboard_init(&client,wire);
+    memcpy(wire,"abc",3);
+    for(unsigned i=3;i<DESK_CLIP_PAYLOAD;i++) wire[i]=(unsigned char)i;
+    completed=0;
+    assert(!desk_clipboard_copy_formats(&client,42,&sizes,tick));
+    pump();
+    assert(completed==1 && store.wire_length==DESK_CLIP_WIRE && store.length==3);
+    memset(wire,0,sizeof(wire));
+    assert(!desk_clipboard_paste(&client,42,tick));
+    pump();
+    assert(!client.formats && client.length==3 && !strcmp((char *)wire,"abc"));
+    assert(!desk_clipboard_paste_formats(&client,42,tick));
+    pump();
+    assert(client.formats && client.length==DESK_CLIP_WIRE);
+    for(unsigned i=3;i<DESK_CLIP_PAYLOAD;i++) assert(wire[i]==(unsigned char)i);
+    sizes.size[DESK_CLIP_HTML]=1;
+    assert(desk_clipboard_copy_formats(&client,42,&sizes,tick)<0);
+    uint64_t before=store.version;
+    struct desk_packet bad=desk_packet_new(DESK_CLIPBOARD_SET);
+    bad.value=DESK_CLIPBOARD_FORMATS|1;bad.serial=44;
+    bad.width=bad.height=sizeof(sizes)+1;
+    memcpy(bad.text+1,&sizes,sizeof(sizes));
+    desk_clipboard_request(&store,&peer,1,&bad,tick);
+    assert(store.version==before && peer.reply.value && !store.writer);
+    desk_clipboard_service(&store,&peer,tick);
+    /* A text-only client must reject data carrying a format trailer, even
+     * if the packet fits in a normal text buffer. */
+    struct desk_clipboard_client legacy;
+    desk_clipboard_init(&legacy,buffer);
+    assert(!desk_clipboard_paste(&legacy,42,tick));
+    legacy.sent=1;
+    bad.type=DESK_CLIPBOARD_DATA;bad.serial=legacy.request;
+    assert(desk_clipboard_receive(&legacy,&bad)<0 && !legacy.mode);
+    assert(!desk_clipboard_paste_formats(&client,42,tick));
+    assert(!desk_clipboard_tick(&client,tick));
+    desk_clipboard_service(&store,&peer,tick);
+    assert(client.offset && client.mode==2);
+    assert(!desk_clipboard_write_local(&store,"local",5));
+    completed=0;
+    pump();
+    assert(completed==-1 && !client.mode);
+    assert(!desk_clipboard_paste_formats(&client,42,tick));
+    pump();
+    assert(!client.formats && client.length==5 && !strcmp((char *)wire,"local"));
+    desk_clipboard_init(&client,buffer);
+}
+
 int main(void) {
     desk_clipboard_init(&client,buffer);
     for(unsigned i=0;i<sizeof(document);i++) document[i]='a'+i%26;
@@ -161,6 +211,7 @@ int main(void) {
     assert(!desk_clipboard_copy(&client,42,buffer,13,tick));pump();assert(completed==1 && store.length==13 && !memcmp(store.data,"shared buffer",13));
     completed=0;assert(!desk_clipboard_copy(&client,42,buffer+7,6,tick));pump();
     assert(completed==1 && store.length==6 && !memcmp(store.data,"buffer",6));
+    format_tests();
     many_clients();
     puts("clipboard: PASS 64 KiB chunking, retry, focused access, staged publication, interrupted copy, revision-consistent paste, empty data, bounds and timeout");
 }

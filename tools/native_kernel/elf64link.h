@@ -114,7 +114,11 @@ static void layout(const char *name, size_t minimum) {
         current=o->source;
         for (int j=1;j<o->header->e_shnum;j++) {
             Elf64_Shdr *s=section(o,j);
-            if (strcmp(string_at(o,o->names,s->sh_name),name)) continue;
+            /* GCC splits section families by function, string width and
+             * relocation requirements (e.g. .data.rel.ro.local). */
+            const char *label=string_at(o,o->names,s->sh_name);
+            size_t len=strlen(name);
+            if (strncmp(label,name,len) || (label[len] && label[len]!='.')) continue;
             if (!s->sh_size) { s->sh_addr=address(cursor); continue; }
             cursor=align_up(cursor,s->sh_addralign>minimum ? s->sh_addralign : minimum);
             s->sh_addr=address(cursor);

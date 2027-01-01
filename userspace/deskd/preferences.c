@@ -57,7 +57,7 @@ static int profile_poll(struct desktop_preferences_store *s,uint64_t now) {
             if(result<0 || (s->job.response.status!=DESK_FILE_NOT_FOUND &&
                 (s->job.response.status!=DESK_FILE_OK || desk_preferences_decode(&machine,s->job.incoming,s->job.response.length))))
                 return profile_fail(s,0);
-            s->machine_value=machine;s->existing=s->job.response.status==DESK_FILE_OK;s->disk_crc=s->job.response.crc;
+            s->machine_value=machine;s->existing=s->job.response.status==DESK_FILE_OK;s->disk_identity=s->job.response.identity;s->disk_crc=s->job.response.crc;
             struct desk_preferences old=s->value;
             unsigned mask=(s->account_portable?DESK_PREF_ALL:SRV_PROFILE_LOCAL_MASK) & ~s->dirty_mask;
             if(mask && desk_preferences_merge(&s->value,&machine,mask)) return profile_fail(s,0);
@@ -70,7 +70,7 @@ static int profile_poll(struct desktop_preferences_store *s,uint64_t now) {
             struct desk_preferences portable;
             if(result<0 || s->job.response.status!=DESK_FILE_OK ||
                 srv_profile_preferences_decode(&portable,s->job.incoming,s->job.response.length)) return profile_fail(s,0);
-            s->portable_existing=1;s->portable_crc=s->job.response.crc;
+            s->portable_existing=1;s->portable_identity=s->job.response.identity;s->portable_crc=s->job.response.crc;
             struct desk_preferences old=s->value;
             unsigned supplied=s->account_portable?srv_profile_preferences_supplied(s->job.incoming,s->job.response.length):SRV_PROFILE_PREF_MASK;
             unsigned mask=supplied & ~s->dirty_mask;
@@ -82,10 +82,10 @@ static int profile_poll(struct desktop_preferences_store *s,uint64_t now) {
             if(result<0 || s->job.response.status!=DESK_FILE_OK)
                 return profile_fail(s,result>0 && (s->job.response.status==DESK_FILE_EXISTS || s->job.response.status==DESK_FILE_CHANGED));
             if(s->profile_phase==4) {
-                s->existing=1;s->disk_crc=desk_file_crc(s->job.outgoing,s->job.request.length);
+                s->existing=1;s->disk_identity=s->job.response.identity;s->disk_crc=desk_file_crc(s->job.outgoing,s->job.request.length);
                 desk_preferences_merge(&s->machine_value,&s->snapshot,SRV_PROFILE_LOCAL_MASK);
             } else {
-                s->portable_existing=1;s->portable_crc=desk_file_crc(s->job.outgoing,s->job.request.length);
+                s->portable_existing=1;s->portable_identity=s->job.response.identity;s->portable_crc=desk_file_crc(s->job.outgoing,s->job.request.length);
             }
             s->dirty_mask &= ~s->write_mask;
             s->dirty_mask |= profile_differences(&s->snapshot,&s->value,s->write_mask);
@@ -106,8 +106,8 @@ static int profile_poll(struct desktop_preferences_store *s,uint64_t now) {
             existing=s->portable_existing;crc=s->portable_crc;
             s->write_mask=s->dirty_mask & SRV_PROFILE_PREF_MASK;s->profile_phase=5;
         }
-        if(length<0 || desk_file_job_start(&s->job,DESK_FILE_WRITE,path,data,(size_t)length,
-            existing?DESK_FILE_EXPECT_EXISTING:0,crc)) return profile_fail(s,0);
+        if(length<0 || desk_file_job_save(&s->job,path,data,(size_t)length,
+            existing?DESK_FILE_EXPECT_EXISTING:0,crc,s->profile_phase==4?s->disk_identity:s->portable_identity)) return profile_fail(s,0);
         s->snapshot=s->value;s->status=DESK_PREF_SAVING;
     }
     return changed;
@@ -157,7 +157,7 @@ int desktop_preferences_poll(struct desktop_preferences_store *s,uint64_t now) {
                 s->status=DESK_PREF_SESSION_ONLY;s->writable=0;return 1;
             }
             s->existing=s->job.response.status==DESK_FILE_OK;
-            s->disk_crc=s->job.response.crc;s->writable=1;s->baseline_known=1;
+            s->disk_identity=s->job.response.identity;s->disk_crc=s->job.response.crc;s->writable=1;s->baseline_known=1;
             /* A slow initial read cannot undo settings already changed by the user. */
             if(s->dirty_mask) desk_preferences_merge(&loaded,&s->value,s->dirty_mask);
             if(memcmp(&loaded,&s->value,sizeof(loaded))) { s->value=loaded;s->revision++; }
@@ -169,7 +169,7 @@ int desktop_preferences_poll(struct desktop_preferences_store *s,uint64_t now) {
                 /* A failed write may have changed disk state. Do not retry blindly. */
                 s->writable=0;return 1;
             }
-            s->existing=1;s->disk_crc=desk_file_crc(s->job.outgoing,s->job.request.length);
+            s->existing=1;s->disk_identity=s->job.response.identity;s->disk_crc=desk_file_crc(s->job.outgoing,s->job.request.length);
             s->dirty=memcmp(&s->value,&s->snapshot,sizeof(s->value))!=0;
             s->status=s->dirty?DESK_PREF_SAVING:DESK_PREF_SAVED;
         }
@@ -177,8 +177,8 @@ int desktop_preferences_poll(struct desktop_preferences_store *s,uint64_t now) {
     if(!s->loading && s->writable && s->dirty && !s->job.busy &&
        (s->finish_requested || now-s->changed_at>=30)) {
         char data[512];int length=desk_preferences_encode(&s->value,data,sizeof(data));
-        if(length<0 || desk_file_job_start(&s->job,DESK_FILE_WRITE,s->path,data,(size_t)length,
-            s->existing?DESK_FILE_EXPECT_EXISTING:0,s->disk_crc)) {
+        if(length<0 || desk_file_job_save(&s->job,s->path,data,(size_t)length,
+            s->existing?DESK_FILE_EXPECT_EXISTING:0,s->disk_crc,s->disk_identity)) {
             s->status=DESK_PREF_SESSION_ONLY;s->writable=0;return 1;
         }
         s->snapshot=s->value;s->status=DESK_PREF_SAVING;

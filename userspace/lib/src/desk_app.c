@@ -1,4 +1,5 @@
 #include <srvros/desk_app.h>
+#include <srvros/desk_handoff.h>
 #include <srvros/app_bundle.h>
 #include <srvros/desk_preferences.h>
 #include <srvros/desk_connection.h>
@@ -149,11 +150,24 @@ int desk_app_canvas(struct desk_app *a,struct desk_canvas *canvas) {
     return desk_canvas_init_scaled(canvas,a->pixels,a->width,a->height,a->width*app_scale(a),app_scale(a))?-1:1;
 }
 int desk_app_present(struct desk_app *a) {
+    return desk_app_present_rect(a,(struct desk_rect){0});
+}
+int desk_app_present_rect(struct desk_app *a,struct desk_rect damage) {
     if(a->failed || a->closed || a->closing || a->opening || a->pending || !a->surface) return -1;
     struct desk_packet p=desk_packet_new(DESK_COMMIT);p.window=a->window;
     p.surface=a->surface;p.serial=a->serial+1;p.generation=a->generation;
     p.width=a->width;p.height=a->height;p.value=app_scale(a);p.input_serial=a->input_serial;
-    if(gui_surface_blit(a->surface,0,0,a->width*app_scale(a),a->height*app_scale(a),a->pixels,a->width*app_scale(a))) { a->failed=1;return -1; }
+    unsigned scale=app_scale(a),stride=a->width*scale;
+    unsigned x=0,y=0,width=stride,height=a->height*scale;
+    if(a->serial && a->pending_generation==a->generation && !a->retry_after &&
+       damage.x>=0 && damage.y>=0 && damage.w>0 && damage.h>0 &&
+       (uint64_t)damage.x+damage.w<=a->width && (uint64_t)damage.y+damage.h<=a->height &&
+       ((unsigned)damage.w<a->width || (unsigned)damage.h<a->height)) {
+        struct desk_commit_rect rect={DESK_COMMIT_RECT_V1,damage.x,damage.y,damage.w,damage.h};
+        memcpy(p.text,&rect,sizeof(rect));
+        x=rect.x*scale;y=rect.y*scale;width=rect.width*scale;height=rect.height*scale;
+    }
+    if(gui_surface_blit(a->surface,x,y,width,height,a->pixels+y*stride+x,stride)) { a->failed=1;return -1; }
     if(desk_send(a->server,&p)) {
         if(!a->send_since) a->send_since=srv_ticks();
         if((uint64_t)srv_ticks()-a->send_since>500) { a->failed=1;return -1; }
@@ -171,12 +185,14 @@ int desk_app_cancel_close(struct desk_app *a) {
     if(a->opening || a->closing || a->closed)return -1;
     struct desk_packet p=desk_packet_new(DESK_CANCEL_CLOSE);p.window=a->window;return desk_send(a->server,&p);
 }
-static int launch_request(struct desk_app *a,unsigned application,unsigned intent,const char *path) {
+static int launch_request(struct desk_app *a,unsigned application,unsigned intent,const char *path,struct desk_file_identity identity) {
+    if(!path || !desk_identity_valid(identity) || (identity.device && path[0]!='/'))return -1;
     size_t length=strlen(path)+1;
     if(!a->server || a->opening || a->closing || a->closed || length>160) return -1;
     for(size_t offset=0;offset<length;) {
         struct desk_packet p=desk_packet_new(DESK_LAUNCH);p.window=a->window;
         size_t n=length-offset;if(n>sizeof(p.text)) n=sizeof(p.text);
+        desk_handoff_set(&p,identity);
         p.value=application;p.surface=intent;p.serial=offset;p.height=n;p.width=offset+n==length;
         memcpy(p.text,path+offset,n);
         if(desk_send(a->server,&p)) return -1;
@@ -185,16 +201,29 @@ static int launch_request(struct desk_app *a,unsigned application,unsigned inten
     return 0;
 }
 int desk_app_launch(struct desk_app *a,unsigned application,const char *path) {
+    return desk_app_launch_file(a,application,path,(struct desk_file_identity){0});
+}
+int desk_app_launch_file(struct desk_app *a,unsigned application,const char *path,struct desk_file_identity identity) {
     if(application<1 || application>DESK_APP_COUNT) return -1;
-    return launch_request(a,application,0,path);
+    return launch_request(a,application,0,path,identity);
 }
 int desk_app_launch_bundle(struct desk_app *a,const char *path) {
     if(path[0]!='/' || !srv_bundle_named(path)) return -1;
-    return launch_request(a,0,0,path);
+    return launch_request(a,0,0,path,(struct desk_file_identity){0});
+}
+int desk_app_drop_document(struct desk_app *a,const char *path,unsigned serial) {
+    return desk_app_drop_selection(a,path,serial,(struct desk_file_identity){0});
 }
 int desk_app_open_document(struct desk_app *a,const char *path,int choose_handler) {
+    return desk_app_open_selection(a,path,choose_handler,(struct desk_file_identity){0});
+}
+int desk_app_drop_selection(struct desk_app *a,const char *path,unsigned serial,struct desk_file_identity identity) {
+    if(!serial || !path || path[0]!='/')return -1;
+    return launch_request(a,serial,DESK_LAUNCH_DOCUMENT_DROP,path,identity);
+}
+int desk_app_open_selection(struct desk_app *a,const char *path,int choose_handler,struct desk_file_identity identity) {
     if(!path || path[0]!='/')return -1;
-    return launch_request(a,0,choose_handler?DESK_LAUNCH_DOCUMENT_CHOOSE:DESK_LAUNCH_DOCUMENT_OPEN,path);
+    return launch_request(a,0,choose_handler?DESK_LAUNCH_DOCUMENT_CHOOSE:DESK_LAUNCH_DOCUMENT_OPEN,path,identity);
 }
 int desk_app_preferences(struct desk_app *a,const struct desk_preferences *preferences,unsigned mask) {
     if(!a->server || a->opening || a->closing || a->closed || !preferences || !mask || (mask&~DESK_PREF_ALL)) return -1;
@@ -253,12 +282,18 @@ int desk_window_open(struct desk_connection *c,struct desk_app *a,const char *ti
 }
 int desk_window_open_dialog(struct desk_connection *c,struct desk_app *a,struct desk_app *parent,
     const char *title,uint32_t width,uint32_t height) {
-    if(!c || !parent || parent->connection!=c || parent->parent_window || parent->opening ||
+    if(!c || !parent || parent->connection!=c || parent->opening ||
        parent->closing || parent->closed || parent->failed)return -1;
+    if(parent->parent_window) {
+        struct desk_app *root=c->windows;
+        while(root && root->window!=parent->parent_window)root=root->next;
+        if(!root || root->closing || root->closed || root->parent_window ||
+           !(root->open_request.value&parent->open_request.value&DESK_OPEN_WINDOW_STATE))return -1;
+    }
     for(struct desk_app *w=c->windows;w;w=w->next)if(w->parent_window==parent->window)return -1;
     if(desk_window_open(c,a,title,width,height))return -1;
     a->parent_window=parent->window;a->open_request.generation=parent->window;
-    a->open_request.value|=DESK_OPEN_MODAL;return 0;
+    a->open_request.value|=DESK_OPEN_MODAL|(parent->open_request.value&DESK_OPEN_WINDOW_STATE);return 0;
 }
 static int live_dialog(struct desk_app *parent) {
     for(struct desk_app *w=parent->connection->windows;w;w=w->next)
@@ -304,6 +339,7 @@ int desk_connection_poll(struct desk_connection *c,struct desk_app **target,stru
     *target=0;
     if(c->failed)return -1;
     /* Rotate maintenance even when incoming traffic never empties. */
+    int expired=0;
     struct desk_app *a=c->cursor?c->cursor:c->windows;
     if(a) {
         c->cursor=a->next?a->next:c->windows;
@@ -325,11 +361,17 @@ int desk_connection_poll(struct desk_connection *c,struct desk_app **target,stru
                 }
                 if(r) { *target=a;return r; }
             }
-            if((a->opening || a->closing || a->pending || a->configure.generation>a->generation) &&
-               (uint64_t)srv_ticks()-a->last>500) return connection_failure(c,0);
+            expired=(a->opening || a->closing || a->pending || a->configure.generation>a->generation) &&
+                    (uint64_t)srv_ticks()-a->last>500;
         }
     }
     struct desk_packet p;uint64_t source;int r=desk_receive(&source,&p);
+    /* A second application can stall dispatch while its executable loads.
+     * Honor an already queued frame release, but never let unrelated
+     * traffic or stale serials extend a deadline. */
+    if(expired && !(r==1 && source==c->server && a->pending && p.type==DESK_RELEASE &&
+        p.window==a->window && p.surface==a->surface && p.serial==a->pending &&
+        p.generation==a->pending_generation))return connection_failure(c,0);
     if(r<0)return connection_failure(c,0);
     if(!r && c->server && !desk_process_alive(c->server))return connection_failure(c,1);
     if(r!=1)return r;
@@ -427,10 +469,12 @@ int desk_open_document_receive(struct desk_open_document *r,const struct desk_pa
     if(!r || !p || p->type!=DESK_OPEN_DOCUMENT || !p->input_serial || r->reply_pending || r->ready)return 0;
     if(!p->serial) {
         if(p->input_serial<=r->last_request || r->request)return 0;
+        r->identity=desk_handoff_get(p);
         r->request=p->input_serial;r->length=0;r->reply.window=p->window;
     }
     if(p->input_serial!=r->request)return 0;
-    if(p->window!=r->reply.window || p->serial!=r->length || !p->height || p->height>sizeof(p->text) ||
+    if(!desk_identity_valid(r->identity) || !desk_identity_equal(r->identity,desk_handoff_get(p)) ||
+       p->window!=r->reply.window || p->serial!=r->length || !p->height || p->height>sizeof(p->text) ||
        p->height>sizeof(r->path)-r->length || p->width>1) {
         desk_open_document_finish(r,0);return -1;
     }

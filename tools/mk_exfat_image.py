@@ -12,6 +12,9 @@ SECTOR_SIZE = 512
 # allocation bitmap within one cluster, including on the compiler disks
 # which need room for Clang, headers and npm build products alongside Node.
 PROFILE = sys.argv[2] if __name__ == "__main__" and len(sys.argv) > 2 else ""
+# The standard live disk uses 8 KiB clusters so its 256 MiB volume still
+# fits the single allocation bitmap and existing 256-sector FAT.
+LIVE_IMAGE = PROFILE == "--live"
 CACHE_IMAGE = PROFILE == "--node-cache"
 NODE_IMAGE = PROFILE in ("--node-cxx", "--node-npm") or (
     PROFILE and any(arg.startswith(("node=", "v8probe=")) for arg in sys.argv[2:]))
@@ -26,12 +29,12 @@ if SYSTEM_BUILD:
         WORK_SCALE = 3
     elif "--work-disk-1g" in sys.argv[2:]:
         WORK_SCALE = 2
-SECTORS_PER_CLUSTER = 32 if SYSTEM_BUILD else 128 if CACHE_IMAGE else 16 if NODE_IMAGE else 8
+SECTORS_PER_CLUSTER = 32 if SYSTEM_BUILD else 128 if CACHE_IMAGE else 16 if NODE_IMAGE or LIVE_IMAGE else 8
 CLUSTER_SIZE = SECTOR_SIZE * SECTORS_PER_CLUSTER
 # Keep enough room for the growing base userspace and early ports. The builder
 # validates cluster usage below so future growth fails loudly instead of writing
 # data past the declared exFAT volume.
-TOTAL_SECTORS = WORK_SCALE * 1048576 if SYSTEM_BUILD else 524288 if NODE_IMAGE else 262144
+TOTAL_SECTORS = WORK_SCALE * 1048576 if SYSTEM_BUILD else 524288 if NODE_IMAGE or LIVE_IMAGE else 262144
 FAT_OFFSET = 24
 FAT_LENGTH = 512 if CACHE_IMAGE or PROFILE == "--node-cxx" else WORK_SCALE * 256
 CLUSTER_HEAP_OFFSET = FAT_OFFSET + FAT_LENGTH
@@ -238,9 +241,11 @@ def extra_entries(children, allocate, payloads, label):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--node-npm|--node-cxx|--node-cache|--compact-desktop|--pro121-home|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--live|--capture-only|--node-npm|--node-cxx|--node-cache|--compact-desktop|--pro121-home|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--local=DIR] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--toolkit-fonts] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
+    if LIVE_IMAGE and (SYSTEM_BUILD or NODE_IMAGE):
+        raise ValueError("--live is a separate profile from work and Node images")
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
     capture_only = sys.argv[2:] == ["--capture-only"]
     sizes = {"--node-cache": 3072 * 2048, "--node-cxx": 384 * 2048, "--node-npm": TOTAL_SECTORS, "--probe-userspace": 28 * 2048, "--trackpad-desktop": 32 * 2048, "--compact-desktop": 40 * 2048, "--pro121-home": 44 * 2048, "--air61-home": 56 * 2048, "--air62-home": 36 * 2048}
@@ -286,13 +291,15 @@ def main():
     schedule_ca = False
     app_names = []
     app_data = {}
+    local = None
     sdk = None
     bundles = []
     system_store, system_keys = None, []
     wallpapers = []
+    toolkit_fonts = False
     air62_checklist = False
     ssd_checklist = False
-    for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
+    for arg in ([] if capture_only else sys.argv[3:] if compact or LIVE_IMAGE else sys.argv[2:]):
         if arg.startswith("--system-store="):
             if system_store is not None or not arg.split("=", 1)[1]:
                 raise ValueError("provide one system package store")
@@ -312,6 +319,11 @@ def main():
             continue
         if arg in ("--work-disk", "--work-disk-1g", "--work-disk-1536m"):
             continue
+        if arg.startswith("--local="):
+            if local is not None or not SYSTEM_BUILD:
+                raise ValueError("--local requires one work disk")
+            local = bundle_files(Path(arg.split("=", 1)[1]))
+            continue
         if arg.startswith("--sdk="):
             sdk = bundle_files(Path(arg.split("=", 1)[1]))
             continue
@@ -320,6 +332,9 @@ def main():
             if sdk is None:
                 raise ValueError(f"--{name}-src requires --sdk first")
             sdk.append((name, bundle_files(Path(arg.split("=", 1)[1]))))
+            continue
+        if arg == "--toolkit-fonts":
+            toolkit_fonts = True
             continue
         if arg.startswith("--wallpapers="):
             wallpapers = bundle_files(Path(arg.split("=", 1)[1]))
@@ -352,6 +367,13 @@ def main():
     if bool(system_store) != bool(system_keys):
         raise ValueError("specify --system-store and --system-key together")
     extra = system_files(system_store, system_keys, app_names, bundles) if system_store else {}
+    if toolkit_fonts:
+        share = extra.setdefault("share", [])
+        if any(name.lower() == "fonts" for name, _ in share):
+            raise ValueError("system data conflicts with desktop share/fonts")
+        source = Path(__file__).resolve().parents[1] / "userspace/lib/assets/fonts"
+        names = ("DejaVuSans.ttf", "DejaVuSansMono.ttf", "LICENSE-DejaVu.txt")
+        share.append(("fonts", [(name, (source / name).read_bytes()) for name in names]))
     bundles.extend(extra.pop("apps", []))
     for name, data in extra.pop("bin", []):
         app_names.append(name)
@@ -813,6 +835,8 @@ def main():
         if data:
             bin_files.append((name, allocate_clusters(len(data)), data))
     bundle_payloads = []
+    if local:
+        local_cluster, local_size = bundle_directory(local, allocate_clusters, bundle_payloads, "local")
     if sdk:
         sdk_cluster, sdk_size = bundle_directory(sdk, allocate_clusters, bundle_payloads, "sdk")
     wallpapers_cluster, wallpapers_size = (0, 0)
@@ -870,6 +894,10 @@ def main():
         file_entry("bin", bin_dir_cluster, b"", attributes=0x10, data_length=BIN_DIRECTORY_SIZE),
         "root",
     )
+    if local:
+        offset = append_directory_entry(
+            root, offset, file_entry("local", local_cluster, b"", attributes=0x10, data_length=local_size), "root"
+        )
     if sdk:
         offset = append_directory_entry(
             root, offset, file_entry("sdk", sdk_cluster, b"", attributes=0x10, data_length=sdk_size), "root"

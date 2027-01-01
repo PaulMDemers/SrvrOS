@@ -277,6 +277,19 @@ SMC cycle, verified GPU limits and a clean handback. A rejected sample
 across a source transition may temporarily show stale status. A stale
 sample cannot advance the test.
 
+### Air7,2 connected idle with the lid closed
+
+On December 19, 2026, release `2521eee6347b15fd` recorded 41 fresh battery
+generations in 64.698 seconds of lid-closed connected idle. The 38
+discharging samples starting at least five seconds after blanking averaged
+**9.052 W** at the battery. Each sample uses pack voltage times discharge
+current rounded to milliwatts. This is an arithmetic mean across samples,
+whereas the earlier awake comparison used time-weighted integration.
+It is near the previous 9.127 W awake result. These were separate runs
+with different activity, so no paired savings or runtime estimate follows.
+The 6,470 CPU0 halt entries and 6,470 returns show continued periodic
+wakeups. They cannot establish package residency or firmware S3.
+
 ### Battery idle dimming on Air7,2
 
 In ordinary Home with the internal radio, 60 seconds without keyboard

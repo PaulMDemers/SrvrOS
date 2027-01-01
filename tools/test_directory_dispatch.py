@@ -29,6 +29,7 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
 prefix=r'''
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -104,6 +105,10 @@ int main(void) {
     assert((int64_t)f.rax==SRV_ERR_INVAL && !attempts && !reads && !waits && !begins);
     reset();mapped=false;f=request(SRV_DIRECTORY_READ_INFO,&out,sizeof(out));syscall_dispatch(&f);
     assert((int64_t)f.rax==SRV_ERR_FAULT && !attempts && !reads && !waits && !begins);
+    reset();out.device=123;
+    f=request(SRV_DIRECTORY_READ_INFO_LEGACY,&out,offsetof(struct srv_dirent_info,device));
+    syscall_dispatch(&f);
+    assert(f.rax==1 && out.size==88 && out.device==123 && !attempts && waits==1 && begins==1 && ends==1 && reads==1);
     const uint64_t operations[]={SRV_DIRECTORY_READ,SRV_DIRECTORY_PATH,SRV_DIRECTORY_CHDIR};
     for(unsigned i=0;i<3;i++) {
         union {char path[MAX_PATH_LENGTH];struct srv_dirent entry;} buffer={0};uint64_t cap=i==0?sizeof(buffer.entry):sizeof(buffer.path);

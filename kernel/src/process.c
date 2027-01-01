@@ -2,6 +2,7 @@
 #include "arch/x86_64/pro121_order.h"
 #endif
 #include <srvros/file_buffer.h>
+#include "memory/pressure.h"
 #include <srvros/filesystem.h>
 #include <srvros/session_scope.h>
 #include <srvros/sync_timing.h>
@@ -59,12 +60,9 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define USER_STACK_TOP 0x1000000ull
 #define USER_STACK_PAGES 512
 #define USER_STACK_GUARD_PAGES 1
-#define USER_HEAP_LIMIT (USER_STACK_TOP - (USER_STACK_PAGES * PAGE_SIZE) - PAGE_SIZE)
-#define USER_MMAP_BASE 0x10000000ull
-#define USER_MMAP_LIMIT 0x70000000ull
+#define USER_PREFERRED_HEAP_SIZE (8ull << 20)
+#include "memory/user_layout.h"
 #define USER_DYNAMIC_STACK_TOP (USER_MMAP_BASE - PAGE_SIZE)
-#define USER_TLS_BASE 0x70000000ull
-#define USER_TLS_LIMIT 0x74000000ull
 #define USER_TLS_TCB_SIZE 16
 #define PROCESS_TLS_TEMPLATE_MAX 4096
 /* Keep the existing initial tracking allocation. Further records grow
@@ -79,7 +77,6 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define PROCESS_NAME_MAX 64
 #define PROCESS_KERNEL_STACK_SIZE 131072
 #define PROCESS_KERNEL_STACK_MIN_PHYSICAL 0x100000ull
-#define PROCESS_USER_PAGE_MIN_PHYSICAL 0x4000000ull
 #include <srvros/exec_limits.h>
 #include <srvros/thread_limits.h>
 #include <srvros/spawn_actions.h>
@@ -223,6 +220,7 @@ struct process_file_content {
         uint64_t size,generation,append_calls,append_bytes;
     } writeback;
     bool owned,dirty,failed,unlinked;
+    uint64_t device; /* Retained even when the last name is unlinked. */
     struct vfs_metadata orphan_metadata;
     char path[PROCESS_PATH_MAX];
 };
@@ -401,7 +399,27 @@ void process_context_restore(struct process_context *context, uint64_t value) __
 uint64_t gdt_default_kernel_stack_top(void);
 void gdt_set_kernel_stack(uint64_t stack_top);
 
+#ifdef SRVROS_PRO112_WIFI
+/* The Retina preflight walks every boot page table three times per pass.
+ * Keep the full process table in existing direct-mapped RAM instead of
+ * adding ~25 MiB of 4 KiB kernel mappings to that timed walk. */
+static struct process *processes;
+bool process_bootstrap_table(void) {
+    const uint64_t bytes=sizeof(*processes)*PROCESS_MAX_PROCESSES;
+    const uint64_t pages=(bytes+PMM_FRAME_SIZE-1)/PMM_FRAME_SIZE;
+    if (processes) return false;
+    /* Leave low memory for the display buffers. These pages live until reset. */
+    uint64_t pa=pmm_alloc_frames_above_tagged(pages,128ull<<20,PMM_FRAME_GENERAL);
+    if (!pa) return false;
+    uint8_t *base=pmm_phys_to_virt(pa);
+    if (!base) return false;
+    for (uint64_t i=0;i<bytes;i++) base[i]=0;
+    processes=(struct process *)base;
+    return true;
+}
+#else
 static struct process processes[PROCESS_MAX_PROCESSES];
+#endif
 static uint64_t system_reaper_pid;
 
 static bool job_stop_signal(uint64_t signal) {
@@ -2221,6 +2239,7 @@ static bool validate_elf(const uint8_t *data, uint64_t size, const struct elf64_
     return true;
 }
 
+#include "process_pressure.inc"
 #include "process_executable.inc"
 
 static bool map_image_frame(struct process *process, uint64_t virtual_page,
@@ -2258,6 +2277,13 @@ static bool map_image_frame(struct process *process, uint64_t virtual_page,
     uint64_t physical = shared_frame ? shared_frame : pmm_alloc_frames_above_tagged(1,
         PROCESS_USER_PAGE_MIN_PHYSICAL,
         PMM_FRAME_USER);
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRESSURE_HOST_TEST)
+    /* No cache I/O or scheduling on the anonymous fault path. */
+    if (!physical && !shared_frame && heap_trim(PROCESS_USER_PAGE_MIN_PHYSICAL, 4)) {
+        ++pressure_retries;
+        physical = pmm_alloc_frames_above_tagged(1, PROCESS_USER_PAGE_MIN_PHYSICAL, PMM_FRAME_USER);
+    }
+#endif
     if (physical == 0) {
         if(service && (!process || !process->private_build))console_printf("run: map page pmm exhausted virt=%x\n", virtual_page);
         return false;
@@ -2532,7 +2558,12 @@ static bool choose_process_stack_top(uint64_t image_end, uint64_t requested_stac
     }
 
     uint64_t stack_bottom = stack_top - stack_size;
-    if (page_up(image_end) + guard_size <= stack_bottom) {
+    /* libc uses brk for allocations below 8 MiB. A large static image
+     * can fit below the low stack but leave almost no heap. Prefer the
+     * high stack in that case. This reserves address space only. */
+    uint64_t heap_base = page_up(image_end);
+    if (heap_base <= stack_bottom - guard_size &&
+        stack_bottom - guard_size - heap_base >= USER_PREFERRED_HEAP_SIZE) {
         *stack_top_out = stack_top;
         return true;
     }
@@ -2542,7 +2573,7 @@ static bool choose_process_stack_top(uint64_t image_end, uint64_t requested_stac
         return false;
     }
     stack_bottom = stack_top - stack_size;
-    if (page_up(image_end) + guard_size > stack_bottom) {
+    if (heap_base > stack_bottom - guard_size) {
         if(!quiet)console_printf("run: image too large for user stack image_end=%x stack_bottom=%x\n",
             image_end,
             stack_bottom);
@@ -2727,6 +2758,7 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
     const struct elf64_program_header *programs =
         (const struct elf64_program_header *)(data + header->phoff);
 
+    const uint64_t entry = header->entry;
     uint64_t image_end = 0;
     uint64_t tls_program = UINT64_MAX;
     for (uint64_t i = 0; i < header->phnum; i++) {
@@ -2740,6 +2772,19 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
         }
     }
 
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRESSURE_HOST_TEST)
+    /* Reclaim before allocating the private stack and writable segments.
+     * The final decision waits for actual sharing and release of file data. */
+    if (!view) {
+        uint64_t goal = USER_STACK_PAGES + launch_margin(path);
+        for (uint64_t i = 0; i < header->phnum; ++i) {
+            const struct elf64_program_header *p = &programs[i];
+            if (p->type != PT_LOAD || (!(p->flags & PF_W) && size >= 1024 * 1024)) continue;
+            goal += (page_up(p->vaddr + p->memsz) - page_down(p->vaddr)) / PAGE_SIZE;
+        }
+        (void)pressure_supply(goal, false);
+    }
+#endif
     if (!choose_process_stack_top(image_end, stack_top, &stack_top,view!=NULL)) {
         if(!view)vfs_release_data(node, data);
         vmm_destroy_address_space(process->address_space);
@@ -2785,14 +2830,22 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
         return SRV_ERR_NOMEM;
     }
 
-    *entry_out = header->entry;
-    process->entry = header->entry;
+    if(!view)vfs_release_data(node, data);
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PRESSURE_HOST_TEST)
+    if (!launch_memory_ok(path, view != NULL)) {
+        cleanup_process_mappings(process);
+        vmm_destroy_address_space(process->address_space);
+        process->address_space = 0;
+        return SRV_ERR_NOMEM;
+    }
+#endif
+    *entry_out = entry;
+    process->entry = entry;
     process->stack_top = stack_top;
     process->heap_base = page_up(image_end);
     process->program_break = process->heap_base;
     process->mapped_break = process->heap_base;
     process->heap_limit = stack_top - (USER_STACK_PAGES * PAGE_SIZE) - (USER_STACK_GUARD_PAGES * PAGE_SIZE);
-    if(!view)vfs_release_data(node, data);
     return 0;
 }
 
@@ -5682,7 +5735,7 @@ static struct process_file_content *content_acquire(const struct vfs_node *node,
             extra_contents[i-FILE_RESERVE]=content;
         }
         first_content=i;
-        *content=(struct process_file_content){.slot=i,.refs=1,.node=node,.data=data,.size=size,
+        *content=(struct process_file_content){.slot=i,.refs=1,.device=vfs_node_device(node),.node=node,.data=data,.size=size,
             .dirty_generation=1,.committed_size=size,.cached=!data && size>CACHE_THRESHOLD};
         if(copy_process_path(content->path,sizeof(content->path),path)) {
             content->diagnostic_identity=sync_timing_content_identity();return content;
@@ -5977,7 +6030,8 @@ static int64_t directory_next(struct process_read_file *read,struct srv_dirent_i
             copy_process_path(entry.name,sizeof(entry.name),name);break;
         }
     }
-    *out=(struct srv_dirent_info){.entry=entry,.size=selected->size,.modified=selected->metadata.mtime};
+    *out=(struct srv_dirent_info){.entry=entry,.size=selected->size,.modified=selected->metadata.mtime,
+        .device=vfs_node_device(selected)};
     if(metadata)(void)process_open_file_size(selected->path,&out->size);
     return 1;
 }
@@ -6829,7 +6883,10 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         (void)content_release(write->content);write_file_free(handle);return SRV_ERR_IO;
     }
     if(ensure_empty) {
-        if(!write->content->node) write->content->node=vfs_lookup(path);
+        if(!write->content->node) {
+            write->content->node=vfs_lookup(path);
+            write->content->device=vfs_node_device(write->content->node);
+        }
         if(write->content->cached) cache_drop(write->content);
         content_revoke_append(write->content);write->content->size=0;
         /* fs_write_file_owned already reported the create or truncation. */
@@ -9398,12 +9455,14 @@ int64_t process_file_seek(struct process *process, uint64_t fd, int64_t offset, 
 
 int64_t process_file_stat(struct process *process,
     uint64_t fd,
+    uint64_t *device_out,
     struct vfs_metadata *metadata_out,
     uint64_t *size_out,
     uint64_t *type_out) {
     if (process == NULL || size_out == NULL || type_out == NULL) {
         return -1;
     }
+    if(device_out) *device_out=1;
     struct process_file *file=process_file_at(process,fd);
     if(!file) return SRV_ERR_BADF;
     if(file->type==PROCESS_FILE_INOTIFY) {
@@ -9430,7 +9489,8 @@ int64_t process_file_stat(struct process *process,
     }
 
     struct process_file_content *content=NULL;
-    if(file_content_for_fd(file,&content) && content->unlinked) {
+    if(file_content_for_fd(file,&content) && device_out) *device_out=content->device;
+    if(content && content->unlinked) {
         *size_out=content->size;
         *type_out=(content->orphan_metadata.mode&VFS_MODE_IFMT)==VFS_MODE_IFDIR?VFS_NODE_DIRECTORY:VFS_NODE_FILE;
         if(metadata_out) *metadata_out=content->orphan_metadata;

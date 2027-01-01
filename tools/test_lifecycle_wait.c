@@ -89,7 +89,8 @@ static atomic_uint owner_starts,owner_finishes;
 static int test_owner_start(struct desk_launch_owner *o) {
     *o=(struct desk_launch_owner){.pid=100,.reader=-1,.writer=-1};atomic_fetch_add(&owner_starts,1);return 0;
 }
-static long test_owner_launch(struct desk_launch_owner *o,const char *program,const char *role,const char *path,const char *bundle,const struct srv_profile_session *profile) {
+static long test_owner_launch(struct desk_launch_owner *o,const char *program,const char *role,const char *path,const char *bundle,const struct srv_profile_session *profile,struct desk_file_identity identity) {
+    assert(!identity.device && !identity.inode);
     assert(o->pid==100 && !strcmp(program,"/fat/bin/desktools") && !strcmp(role,"files") && !*bundle && !strcmp(path,"test") && !strcmp(profile->home,"/fat/home"));
     assert(!pthread_equal(pthread_self(),ui_thread));atomic_fetch_add(&launches,1);return 42;
 }
@@ -104,6 +105,7 @@ static int test_owner_finish(struct desk_launch_owner *o) {
 #define desk_launch_owner_wait test_owner_wait
 #define desk_launch_owner_finish test_owner_finish
 #define pthread_create test_create
+long srv_stat(const char *path,struct srv_stat *st) { (void)path;(void)st;assert(0);return -1; }
 #include "../userspace/deskd/lifecycle_worker.h"
 #undef pthread_create
 #undef desk_launch_owner_start
@@ -134,20 +136,30 @@ static void default_documents(struct lifecycle_worker *worker) {
     struct srv_profile_session profile;
     assert(srv_profile_session_init(&profile,home,"12345678-1234-4234-8234-123456789abc"));
     struct life_document *job=&worker->document[0];
-    assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.TXT","srvros.text"));
+    assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.TXT","srvros.text",(struct desk_file_identity){23,99}));
     await_state(&job->state,LIFE_DONE);assert(job->result);life_publish(&job->state,LIFE_IDLE);
-    assert(life_document_submit(worker,DOCUMENT_OPEN,0,&profile,"/different.txt",""));
-    await_state(&job->state,LIFE_DONE);assert(job->result && job->preferred.application==DESK_APP_TEXT);
+    assert(life_document_submit(worker,DOCUMENT_OPEN,0,&profile,"/different.txt","",(struct desk_file_identity){23,99}));
+    await_state(&job->state,LIFE_DONE);assert(job->identity.device==23 && job->identity.inode==99 && job->result && job->preferred.application==DESK_APP_TEXT);
     life_publish(&job->state,LIFE_IDLE);
-    assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.txt","srvros.preview"));
+    assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.txt","srvros.preview",(struct desk_file_identity){23,99}));
     await_state(&job->state,LIFE_DONE);assert(!job->result);life_publish(&job->state,LIFE_IDLE);
     assert(srv_bundle_document_default(home,"/file.TXT",id) && !strcmp(id,"srvros.text"));
     assert(!srv_bundle_document_default(home,"/other.bmp",id));
-    assert(life_document_submit(worker,DOCUMENT_CHOOSE,7,&profile,"/file.txt",""));
+    assert(life_document_submit(worker,DOCUMENT_CHOOSE,7,&profile,"/file.txt","",(struct desk_file_identity){23,99}));
     await_state(&job->state,LIFE_DONE);
     assert(job->origin==7 && job->options.count==1 && job->options.preferred==0 && job->options.saved);
     life_publish(&job->state,LIFE_IDLE);
-    assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.txt",""));
+    /* A profile carried to a base image can still clear the missing editor. */
+    assert(srv_bundle_set_document_default(home,"/file.txt","srvros.gtkeditor"));
+    assert(life_document_submit(worker,DOCUMENT_OPEN,0,&profile,"/file.TXT","",(struct desk_file_identity){23,99}));
+    await_state(&job->state,LIFE_DONE);assert(!job->result && !*job->preferred.id);
+    life_publish(&job->state,LIFE_IDLE);
+    assert(life_document_submit(worker,DOCUMENT_CHOOSE,7,&profile,"/file.txt","",(struct desk_file_identity){23,99}));
+    await_state(&job->state,LIFE_DONE);
+    assert(job->options.count==1 && job->options.preferred==-1 && job->options.saved);
+    assert(job->options.items[0].application==DESK_APP_TEXT);
+    life_publish(&job->state,LIFE_IDLE);
+    assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.txt","",(struct desk_file_identity){23,99}));
     await_state(&job->state,LIFE_DONE);assert(job->result);life_publish(&job->state,LIFE_IDLE);
     assert(!srv_bundle_document_default(home,"/file.txt",id));
     static const char *const directories[]={"/.config/srvros/handlers","/.config/srvros","/.config",""};

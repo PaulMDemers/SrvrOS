@@ -62,6 +62,8 @@ def main():
             for i in range(end,fixture.cluster-32,32):
                 fixture.data[start+i:start+i+32]=b'\xa0'+bytes(31)
             baseline=bytes(fixture.data)
+            image.write_bytes(baseline)
+            print(run('pressure-'+operation).strip(), flush=True)
         image.write_bytes(baseline)
         text=run(operation)
         writes, flushes=map(int,re.findall(r'complete writes=(\d+) flushes=(\d+)',text)[0])

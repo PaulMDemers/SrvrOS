@@ -88,6 +88,7 @@
 #include <srvros/fpu.h>
 #include <srvros/halt.h>
 #include <srvros/initramfs.h>
+#include "boot_image.h"
 #include <srvros/installed_root.h>
 #include <srvros/usb_storage.h>
 #include <srvros/usb_media.h>
@@ -744,13 +745,13 @@ static void load_initramfs(void) {
     for (uint64_t i = 0; i < module_request.response->module_count; i++) {
         struct limine_file *module = module_request.response->modules[i];
         if (module->string != NULL && module->string[0] == 'i') {
-            initramfs_init(module->address, module->size);
+            initramfs_init_mapped(module->address, module->size, vmm_boot_image);
             return;
         }
     }
 
     struct limine_file *module = module_request.response->modules[0];
-    initramfs_init(module->address, module->size);
+    initramfs_init_mapped(module->address, module->size, vmm_boot_image);
 }
 
 static void partition_name(char *out, uint64_t out_size, const char *base, uint64_t number) {
@@ -776,7 +777,7 @@ static void partition_name(char *out, uint64_t out_size, const char *base, uint6
     out[pos] = '\0';
 }
 
-static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only, bool clean) {
+static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only, bool clean, bool ram_fallback) {
     bool copy_ram = diagnostic_ram || live_ram;
     struct block_device *disk = (copy_ram || boot_image_only) ? NULL : block_find("ahci0");
     if (!disk && !copy_ram && !boot_image_only) disk=block_find("virtio0");
@@ -812,14 +813,17 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_ima
     }
 
     console_printf("exfat: fallback image size=%u bytes\n", size);
-    if (copy_ram) {
-        struct block_device *ram = block_register_ram_copy(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
+    /* Desktop applications need a writable temporary directory. Only
+     * allow a volatile fallback on diskless boots, never after a failed
+     * disk mount or during a read-only storage trial. */
+    if (copy_ram || (ram_fallback && !disk && !boot_image_only)) {
+        struct block_device *ram = block_register_boot_ram(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
         if (diagnostic_ram) {
             console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n", ram ? "ready" : "FAILED", size);
             if (!ram || !fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_NORMAL)) console_write("exfat: fallback block mount failed\n");
             return;
         }
-        if (ram && fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_CLEAN)) {
+        if (ram && fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_VOLATILE_BOOT)) {
             console_write("storage: writable RAM system volume; changes are volatile\n");
             return;
         }
@@ -996,12 +1000,17 @@ static void report_virtio_present_end(bool restored) {
         stats.transferred_bytes, restored ? "ok" : "failed");
 }
 
-static const struct display_present_backend virtio_present_backend = {
+static enum virtio_gpu_layout virtio_layout;
+static bool begin_virtio_present(void) {
+    return virtio_gpu_present_begin_layout(virtio_layout);
+}
+
+static struct display_present_backend virtio_present_backend = {
     .use_inherited_staging = true,
     .prepare = virtio_gpu_present_prepare,
     .available = virtio_gpu_present_available,
     .active = virtio_gpu_present_active,
-    .begin = virtio_gpu_present_begin,
+    .begin = begin_virtio_present,
     .frame = virtio_gpu_present_frame,
     .end = virtio_gpu_present_end,
     .configure = virtio_gpu_present_configure,
@@ -1050,8 +1059,28 @@ extern void intel_air_desktop_report(void);
 #ifdef SRVROS_AIR_DESKTOP
 static bool home_attached;
 static const char *home_options;
+/* Only the two ordinary Air7,2 RAM Home recipes. The controller still
+ * validates the board, disk, GPT and filesystem before publishing /ssd. */
+static bool home_ssd_requested(const char *options) {
+    /* The S3 trial uses the ordinary desktop command line, but only the
+     * parked USB workspace has a suspend and resume path. Leave AHCI off. */
+    if (initramfs_find("/Air72-S3.entry")) return false;
+    return cmdline_has_token(options,"srvros.storage=ram") &&
+        cmdline_has_token(options,"srvros.desktop=session") &&
+        cmdline_has_token(options,"srvros.smc=read-only") &&
+        !cmdline_has_token(options,"srvros.aml=probe") &&
+        (cmdline_has_token(options,"srvros.bcm4360=desktop") ||
+         cmdline_has_token(options,"srvros.usb-network=ecm")) &&
+        ahci_air72_platform();
+}
+
 static bool home_open(void) {
     if (home_attached) return false;
+    if (home_ssd_requested(home_options) && !initramfs_find("/cfg/usb-write-trial.bin") &&
+        !monitor_air72_home_open()) {
+        console_sync();
+        halt_forever();
+    }
     home_attached=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
     bool clean=home_attached || (display_access_allowed() && display_present_handoff_idle());
 #ifdef SRVROS_AIR71_HOME
@@ -1069,11 +1098,12 @@ static bool home_open(void) {
 #endif
     console_printf("desktop-home: display=%s early=%s\n",
         home_attached?backend:clean?"framebuffer":"blocked",early_stop);
+    if (!clean && !monitor_air72_home_close()) halt_forever();
     return clean;
 }
 
 static bool home_close(void) {
-    bool finished=true;
+    bool finished=monitor_air72_home_close();
 #ifdef SRVROS_AIR71_SERVICES
     struct gui_light_stats keys=gui_light_stop();
     if(cmdline_has_token(home_options,"srvros.smc=air71-keys") ||
@@ -1193,6 +1223,57 @@ static bool scratch_take(const char **cursor, const char *literal) {
     while (*literal) if (*next++ != *literal++) return false;
     *cursor = next;
     return true;
+}
+
+static void air72_ssd_trial(const char *p) {
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    char volume[9]={0}, release[17]={0};
+    char receipt[]="/work/srvros-work/air72-ssd-0000000000000000.log";
+    char *digits=receipt+sizeof(receipt)-sizeof("0000000000000000.log");
+    if (!ahci_air72_platform() ||
+        !scratch_take(&p,"srvros.storage=ram srvros.capture=air72-ssd-")) goto refuse;
+    bool write=scratch_take(&p,"write");
+    if ((!write && !scratch_take(&p,"read-only")) ||
+        !scratch_take(&p," srvros.workspace-volume=")) goto refuse;
+    for (unsigned i=0;i<8;i++) {
+        if (scratch_hex(*p)>=16) goto refuse;
+        volume[i]=*p++;
+    }
+    if (!scratch_take(&p," srvros.ssd-release=")) goto refuse;
+    for (unsigned i=0;i<16;i++) {
+        if (scratch_hex(*p)>=16) goto refuse;
+        digits[i]=release[i]=*p++;
+    }
+    if (*p) goto refuse;
+    console_write(write ? "Air7,2 Ubuntu SSD write trial. Keep AC and the USB connected.\n" :
+                  "Air7,2 automatic read-only SSD test. Keep the USB connected.\n");
+    xhci_init();
+    arch_enable_interrupts();
+    if (!workspace_mount(volume) || vfs_lookup(receipt)) {
+        if (workspace_active() && !workspace_unmount()) goto unsafe;
+        console_write("air72-check: USB unavailable or receipt already exists. SSD untouched.\n");
+    } else {
+        console_printf("air72-check: release=%s workspace=%s\n",release,volume);
+        console_write("Checking Ubuntu files and SSD shutdown.\n");
+        bool passed=false;
+        if (!monitor_air72_check(&passed,write ? release : NULL)) goto unsafe;
+        console_printf("air72-check: release=%s result=%s\n",release,passed ? "PASS" : "FAIL");
+        bool saved=bootlog_persist(receipt);
+        if (!workspace_unmount() || !saved) goto unsafe;
+        console_write("air72-check: report saved, USB unmounted\n");
+    }
+    console_write("Returning to Ubuntu.\n");
+    console_sync();
+    arch_reboot_unattended();
+refuse:
+    console_write("air72-check: REFUSED platform or invalid profile\n");
+    console_sync();
+    halt_forever();
+unsafe:
+    console_write("air72-check: HALTED. Stop or report unverified. Photograph this screen and power off.\n");
+    console_sync();
+    halt_forever();
 }
 
 static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4, bool walk,
@@ -1379,6 +1460,9 @@ static void startup_checkpoint(uint32_t phase,uint64_t flags) {
 #ifdef SRVROS_PRO112_BROKER
 #include "../diagnostics/pro112_broker.inc"
 #endif
+#ifdef SRVROS_PRO112_INTERACTIVE
+static bool home112_logged;
+#endif
 static void retina_desktop_trial(const char *cmdline) {
 #ifdef SRVROS_PRO112_BROKER
     broker112_report();
@@ -1413,7 +1497,9 @@ static void retina_desktop_trial(const char *cmdline) {
         console_write("retina-trial: workspace unavailable; desktop skipped\n");
 #ifdef SRVROS_PRO112_ECAM
     } else if (!(display_profile_is_pro112_board() && !sound_trial ?
-#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
+#ifdef SRVROS_PRO112_INTERACTIVE
+                 (home112_logged || workspace_log_start_extended_capture()) : workspace_log_start())) {
+#elif defined(SRVROS_PRO112_APPS)
                  workspace_log_start_extended_capture() : workspace_log_start())) {
 #elif defined(SRVROS_PRO112_ALIAS)
                  workspace_log_start_large_capture() : workspace_log_start())) {
@@ -2344,7 +2430,30 @@ static int desktop_lid_transition(bool regular, bool *did_wake) {
     return desktop_lid.resumed ? 1 : -1;
 }
 
+#if defined(SRVROS_AIR_BCM4360) && !defined(SRVROS_AIR71_WIFI_HOME)
+static int air72_desktop_lid_poll(void);
+#endif
+
+#ifdef SRVROS_PRO112_INTERACTIVE
+static void sleep112_halt(void) {
+    __asm__ volatile ("sti; hlt; cli" ::: "memory");
+}
+#include "../diagnostics/pro112_sleep.inc"
+#endif
+
 int s3_desktop_lid_poll(void) {
+#if defined(SRVROS_AIR_BCM4360) && !defined(SRVROS_AIR71_WIFI_HOME)
+    if(display_profile_is_air72_board())return air72_desktop_lid_poll();
+#endif
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (unified112) {
+        uint64_t saved;
+        __asm__ volatile ("pushfq; popq %0; cli" : "=r"(saved) : : "memory");
+        int result=sleep112_poll();
+        if (saved & (1ull<<9)) __asm__ volatile ("sti" ::: "memory");
+        return result;
+    }
+#endif
     bool regular = desktop_lid.regular;
     if (!desktop_lid.enabled || (!regular && desktop_lid.attempted)) return -1;
     uint64_t flags;
@@ -2771,6 +2880,126 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 #include "air_bcm4360_home.inc"
 #endif
 
+#ifdef SRVROS_AIR72_S3_HOME
+static void air72_arm_with_usb_halted(void) {
+    s3_air72_progress(2);
+    s3_air72_preflight(memmap_request.response,
+        initramfs_find("/Air72-S3.entry") ? AIR72_ENTRY :
+        initramfs_find("/Air72-S3.return") ? AIR72_RETURN :
+        initramfs_find("/Air72-S3.controller") ? AIR72_CONTROLLER :
+        initramfs_find("/Air72-S3.peers") ? AIR72_PEERS :
+        initramfs_find("/Air72-S3.wake") ? AIR72_WAKE :
+        initramfs_find("/Air72-S3.route") ? AIR72_ROUTE :
+        initramfs_find("/Air72-S3.lid") ? AIR72_LID :
+        (initramfs_find("/Air72-S3.connect") || initramfs_find("/Air72-S3.reset")) ? AIR72_CONNECT :
+        initramfs_find("/Air72-S3.state") ? AIR72_IRQ : AIR72_ARM);
+}
+#endif
+
+/* The task opening the recovered volume starts before the disk is
+ * parked. Never expose a mount to the boot caller until the same task
+ * has consumed the new ticket and finished all filesystem activity. */
+static struct {
+    struct scheduler_wait_queue gate;
+    uint64_t ticket, worker;
+    bool done, mounted;
+} resume_work;
+
+static bool resume_requested(void *arg) {
+    (void)arg;
+    return resume_work.ticket!=0;
+}
+
+static void resume_workspace(void *arg) {
+    (void)arg;
+    uint64_t id=scheduler_current_thread_id();
+    resume_work.worker=id;
+    while (!resume_requested(NULL))
+        if (!scheduler_wait(&resume_work.gate,resume_requested,NULL)) return;
+    uint64_t ticket=resume_work.ticket;
+    bool same=id && id==scheduler_current_thread_id() && !scheduler_s3_parked() && !scheduler_io_active();
+    resume_work.mounted=same && workspace_sleep_parked(ticket) && workspace_sleep_reopen(ticket) &&
+        workspace_active() && !workspace_sleep_parked(ticket);
+    console_printf("s3-workspace: same_task=%u generation=%u mounted=%u\n",
+        (uint64_t)same,ticket,(uint64_t)resume_work.mounted);
+    __atomic_store_n(&resume_work.done,true,__ATOMIC_RELEASE);
+}
+
+static bool prepare_workspace_resume(void) {
+    if (resume_work.worker || !scheduler_spawn("resume-workspace",resume_workspace,NULL)) return false;
+    for (unsigned i=0;i<128 && !resume_work.gate.waiters;i++) scheduler_yield();
+    return resume_work.worker && resume_work.gate.waiters==1 && !resume_work.ticket;
+}
+
+static bool finish_workspace_resume(uint64_t old,uint64_t ticket) {
+    if (!old || ticket<=old || !workspace_sleep_parked(ticket) || scheduler_s3_parked() ||
+        resume_work.ticket || resume_work.gate.waiters!=1) return false;
+    resume_work.ticket=ticket;
+    if (scheduler_wake_count(&resume_work.gate,1)!=1) return false;
+    for (unsigned i=0;i<100000;i++) {
+        if (__atomic_load_n(&resume_work.done,__ATOMIC_ACQUIRE)) return resume_work.mounted;
+        scheduler_yield();
+    }
+    return false;
+}
+
+/* The pinned mount and keyboard share a controller. Keep the same
+ * volume generation while attaching the top case on a different port. */
+static bool s3_attach_input(struct block_device *parent) {
+    if (!parent || !workspace_suspend_ready() || !workspace_references_disk(parent)) return false;
+    uint64_t hold=workspace_mount_hold_acquire();
+    if (!hold) return false;
+    bool input=xhci_resume_home_input(parent);
+    bool held=workspace_mount_hold_valid(hold) && workspace_references_disk(parent);
+    return workspace_mount_hold_release(hold) && held && input;
+}
+
+#ifdef SRVROS_AIR72_S3_HOME
+#include "air72_home_s3.inc"
+#endif
+
+bool s3_desktop_sleep(uint64_t owner, bool request) {
+#ifdef SRVROS_AIR72_S3_HOME
+    if (!home_sleep_requested || !bcm_home_ready || !owner || owner!=(uint64_t)bcm_home_pid ||
+        bcm_state()!=BCM_RUNNING || !bcm_battery_started) return false;
+    if (request) {
+        struct srv_audio_status audio;
+        audio_status(&audio);
+        if (audio.pending || audio.state==SRV_AUDIO_PLAYING || (audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY) ||
+            !smc_air72_sleep_ready() || !workspace_suspend_ready()) return false;
+    }
+    return air_bcm4360_sleep_request(request);
+#else
+    (void)owner;
+    (void)request;
+    return false;
+#endif
+}
+
+static uint64_t q35_receipt_ticket;
+static bool q35_inspect_workspace(struct block_device *parent) {
+    if (!scheduler_s3_park()) return false;
+    bool ok = workspace_log_s3_check(parent) && scheduler_s3_parked() && !scheduler_io_active();
+    scheduler_s3_unpark();
+    console_printf("q35-s3-usb: parked_inspection=%u\n", (uint64_t)ok);
+    return ok;
+}
+
+static bool q35_record_workspace(struct block_device *parent) {
+    if (!scheduler_s3_park()) return false;
+    q35_receipt_ticket = workspace_log_s3_save(parent);
+    bool ok = workspace_sleep_parked(q35_receipt_ticket) && scheduler_s3_parked() && !scheduler_io_active();
+    scheduler_s3_unpark();
+    console_printf("q35-s3-usb: receipt_readback=%u\n", (uint64_t)ok);
+    return ok;
+}
+
+static bool q35_sleep_while_halted(void) {
+    s3_interrupts_rehearse();
+    return s3_q35_fixture(rsdp_request.response ? rsdp_request.response->address : NULL,
+                          memmap_request.response);
+}
+
 void kmain(void) {
     serial_init();
     console_write("\n\nsrvros: entering kernel\n");
@@ -3074,10 +3303,18 @@ void kmain(void) {
     arch_test_breakpoint();
     pmm_init(memmap_request.response,
         hhdm_request.response != NULL ? hhdm_request.response->offset : 0);
+#ifdef SRVROS_PRO112_WIFI
+    extern bool process_bootstrap_table(void);
+    if (!process_bootstrap_table()) {
+        console_write("process: cannot allocate process table\n");
+        halt_forever();
+    }
+#endif
     acpi_init(rsdp_request.response != NULL ? rsdp_request.response->address : NULL);
 #ifdef SRVROS_AIR71_SAVED
     air71_battery_tables("discovery");
 #endif
+    vmm_init();
     load_initramfs();
     test_pmm();
     heap_init();
@@ -3093,7 +3330,6 @@ void kmain(void) {
     if (!scheduler_start_idle_worker()) {
         console_write("scheduler: idle worker failed\n");
     }
-    vmm_init();
     timer_reference_init();
 #ifdef SRVROS_AIR71_AP_TIMER
     extern bool air_timer_early(const char *,bool *);
@@ -3499,6 +3735,10 @@ void kmain(void) {
         selected=selected && pro112_wake_recipe(cmdline);
 #endif
         bool sampled=selected && haswell_air61_register_sample();
+#ifdef SRVROS_PRO112_WIFI
+        wifi_fb112=selected && !sampled && cmdline_has_token(cmdline,"srvros.pro112-interactive=full") &&
+            pro112_wifi_use_framebuffer(vmm_air61_read_window_result(),vmm_air61_read_window_pass(0));
+#endif
 #if defined(SRVROS_PRO112_REHEARSE) || defined(SRVROS_PRO112_PAIR)
         bool qualified=sampled;
 #endif
@@ -3731,9 +3971,8 @@ void kmain(void) {
     if (regular_lid_profile) desktop_lid_capture_pci();
     if (ehci_s3_regular) bootlog_extend_capture_to(BOOTLOG_FULL_CAPTURE_CAPACITY);
     if (cmdline_has_token(cmdline, "srvros.s3=q35-fixture")) {
-        if (s3_q35_fixture(rsdp_request.response ? rsdp_request.response->address : NULL,
-                memmap_request.response)) {
-            xhci_init();
+        if (s3_q35_ready()) {
+            xhci_init_workspace_only();
             bool mounted = workspace_mount("53525733");
             console_printf("q35-s3-usb: mounted=%u\n", (uint64_t)mounted);
             const char *release = "0000000000000033";
@@ -3742,8 +3981,21 @@ void kmain(void) {
             bool rejected = checkpoint && !ehci_lid_desktop_report(release, &unowned) && !unowned;
             console_printf("q35-s3-usb: checkpoint=%u unowned_replace_refused=%u\n",
                 (uint64_t)checkpoint, (uint64_t)rejected);
-            bool saved = rejected && ehci_lid_desktop_report(release, &owned);
-            bool retired = ehci_desktop_workspace_stop() && xhci_stop();
+            uint64_t ticket = rejected && prepare_workspace_resume() && workspace_log_s3_prepare(true) ? workspace_sleep_park() : 0;
+            bool revoked = workspace_sleep_parked(ticket);
+            struct block_device *disk=revoked ? block_parent(workspace_parked_device()) : NULL;
+            bool restarted = disk && xhci_sleep_q35(disk,
+                q35_sleep_while_halted, (struct xhci_sleep_ops){q35_inspect_workspace,q35_record_workspace});
+            if(!restarted)halt_forever();
+            /* All platform restoration and polling-only I/O are complete.
+             * The HID service sleeps on ordinary scheduler ticks. */
+            __asm__ volatile ("sti" ::: "memory");
+            bool reopened = finish_workspace_resume(ticket,q35_receipt_ticket);
+            bool input = reopened && s3_attach_input(disk);
+            console_printf("q35-s3-input: delivered=%u\n",(uint64_t)input);
+            console_printf("q35-s3-usb: revoked=%u reopened=%u\n", (uint64_t)revoked, (uint64_t)reopened);
+            bool saved = input && ehci_lid_desktop_report(release, &owned);
+            bool retired = workspace_unmount() && xhci_stop();
             console_printf("q35-s3-usb: saved=%u retired=%u\n", (uint64_t)saved, (uint64_t)retired);
             if (saved && retired) arch_reboot_unattended();
         }
@@ -3771,6 +4023,11 @@ void kmain(void) {
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
     if (ehci_s3_desktop) ehci_desktop_lid_trial(trial_release, ehci_log_volume);
     if (ehci_s3_regular && !display_profile_is_pro81()) ehci_lid_trial(trial_release, ehci_log_volume, false, true);
+    if (cmdline_has_token(cmdline,"srvros.capture=air72-ssd-read-only") ||
+        cmdline_has_token(cmdline,"srvros.capture=air72-ssd-write")) {
+        air72_ssd_trial(cmdline);
+        halt_forever();
+    }
     bool ssd_work = cmdline_has_token(cmdline, "srvros.capture=air61-ssd-work");
     if (ssd_work || cmdline_has_token(cmdline, "srvros.capture=air61-ssd-scratch")) {
         air61_scratch_trial(cmdline, ssd_work);
@@ -3878,7 +4135,25 @@ void kmain(void) {
             virtio_rng_stop();
         }
     }
-    if (cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
+    if (cmdline_has_token(cmdline, "srvros.virtio-gpu=extend")) {
+        virtio_layout = VGPU_EXTENDED;
+        static const char key[] = "srvros.virtio-layout=";
+        for (const char *p = cmdline; *p;) {
+            while (*p && char_is_separator(*p)) ++p;
+            const char *start = p;
+            while (!char_is_separator(*p)) ++p;
+            size_t i = 0;
+            while (i < sizeof(key) - 1 && start + i < p && start[i] == key[i]) ++i;
+            if (i != sizeof(key) - 1) continue;
+            if (!virtio_gpu_set_geometry(start + i, p))
+                console_write("virtio-gpu: invalid layout, using device suggestions\n");
+            break;
+        }
+    } else if (cmdline_has_token(cmdline, "srvros.virtio-gpu=mirror")) {
+        virtio_layout = VGPU_MIRROR;
+    }
+    if (virtio_layout != VGPU_PRIMARY) virtio_present_backend.viewports = virtio_gpu_present_viewports;
+    if (virtio_layout != VGPU_PRIMARY || cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
         struct limine_framebuffer_response *r = framebuffer_request.response;
         bool ready = r && r->framebuffer_count && r->framebuffers &&
             display_present_prepare(r->framebuffers[0], &virtio_present_backend);
@@ -3920,7 +4195,34 @@ void kmain(void) {
     xhci_set_wifi_firmware_enabled(air_wifi || cmdline_has_token(cmdline,"srvros.capture=wifi-firmware"));
     if (cmdline_has_token(cmdline, "srvros.usb-camera=probe"))
         (void)xhci_uvc_probe_enable();
-    xhci_init();
+    bool storage_only=false;
+#ifdef SRVROS_AIR72_S3_HOME
+    const struct initramfs_file *usb_link=initramfs_find("/Air72-S3.xhci");
+    const struct initramfs_file *state_only=initramfs_find("/Air72-S3.state");
+    const struct initramfs_file *connect=initramfs_find("/Air72-S3.connect");
+    const struct initramfs_file *wake_trial=initramfs_find("/Air72-S3.wake");
+    const struct initramfs_file *reset_only=initramfs_find("/Air72-S3.reset");
+    const struct initramfs_file *entry_trial=initramfs_find("/Air72-S3.entry");
+    const struct initramfs_file *return_only=initramfs_find("/Air72-S3.return");
+    const struct initramfs_file *return_trial=entry_trial ? entry_trial : return_only;
+    const struct initramfs_file *controller_only=initramfs_find("/Air72-S3.controller");
+    const struct initramfs_file *controller_trial=return_trial ? return_trial : controller_only;
+    const struct initramfs_file *peers_only=initramfs_find("/Air72-S3.peers");
+    const struct initramfs_file *peer_trial=controller_trial ? controller_trial : peers_only;
+    const struct initramfs_file *usb_reset=peer_trial ? peer_trial : wake_trial ? wake_trial : reset_only;
+    const struct initramfs_file *route_trial=initramfs_find("/Air72-S3.route");
+    const struct initramfs_file *lid_only=initramfs_find("/Air72-S3.lid");
+    const struct initramfs_file *lid_trial=route_trial ? route_trial : lid_only;
+    const struct initramfs_file *usb_state=lid_trial ? lid_trial : usb_reset ? usb_reset : connect ? connect : state_only;
+    unsigned usb_markers=!!usb_link + !!state_only + !!connect + !!reset_only + !!entry_trial + !!return_only + !!controller_only + !!peers_only + !!wake_trial + !!route_trial + !!lid_only;
+    const struct initramfs_file *usb_sleep=usb_state ? usb_state : usb_link;
+    storage_only=bcm_ordinary && !bcm_power && usb_markers==1 && usb_sleep->size==1 &&
+        usb_sleep->data[0]=='1' && !initramfs_find("/Air72-S3.readonly") &&
+        !initramfs_find("/Air72-S3.rehearse") && !initramfs_find("/Air72-S3.events") &&
+        !initramfs_find("/Air72-S3.arm");
+#endif
+    if(storage_only)xhci_init_workspace_only();
+    else xhci_init();
     if(air_wifi) {
         air_wifi=xhci_wifi_home_ready();
         console_printf("air-edimax: adapter=%s\n",air_wifi?"ready":"unavailable");
@@ -3984,7 +4286,7 @@ void kmain(void) {
         xhci_device_count(),
         xhci_hub_count());
     keyboard_print_status();
-    if (xhci_device_count() == 0 || (!keyboard_ready && xhci_keyboard_count() == 0)) {
+    if (!storage_only && (xhci_device_count() == 0 || (!keyboard_ready && xhci_keyboard_count() == 0))) {
         console_write("input: no ps2/usb keyboard path; pci input/xhci diagnostics follow\n");
         console_write("input: lpss spi/topcase diagnostics follow\n");
         lpss_spi_print_status();
@@ -4006,7 +4308,11 @@ void kmain(void) {
     if (trial_flash) {
         console_write("storage: EHCI system disk trial; AHCI disabled\n");
     } else if (cmdline_has_token(cmdline, "srvros.storage=ram")) {
-        console_write(ssd_browse ? "storage: RAM system, SSD check deferred\n" : "storage: RAM-only mode; AHCI disabled\n");
+        bool deferred=ssd_browse || monitor_air72_console(cmdline);
+#ifdef SRVROS_AIR_DESKTOP
+        deferred=deferred || home_ssd_requested(cmdline);
+#endif
+        console_write(deferred ? "storage: RAM system, SSD check deferred\n" : "storage: RAM-only mode; AHCI disabled\n");
     } else {
         ahci_init();
         if(virtio_baseline) {
@@ -4034,17 +4340,17 @@ void kmain(void) {
             halt_forever();
         }
     }
+    const char *installed_driver = NULL;
     enum installed_root_result installed = installed_root_select(cmdline,
-        &installed_volume, &installed_reason);
+        &installed_volume, &installed_driver, &installed_reason);
     if(trial_flash && (installed!=INSTALLED_ROOT_SELECTED || block_parent(installed_volume)!=trial_disk ||
         !usb_storage_enable_volume_writes(installed_volume))) {
         installed=INSTALLED_ROOT_INVALID;
         installed_reason="trial-flash-selection";
     }
     if (installed == INSTALLED_ROOT_SELECTED) {
-        bool mounted = authenticated_boot
-            ? fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_AUTHENTICATED)
-            : fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_CLEAN);
+        bool mounted = fs_mount_block(fs_driver_named(installed_driver), "/fat", installed_volume,
+            authenticated_boot ? FS_INSTALLED_AUTH : FS_INSTALLED);
         if (!mounted) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
@@ -4052,8 +4358,8 @@ void kmain(void) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
         } else {
-            console_printf("installed-root: selected device=%s format=exfat-v1 role=system\n",
-                installed_volume->name);
+            console_printf("installed-root: selected device=%s format=%s-v1 role=system\n",
+                installed_volume->name, installed_driver);
         }
     }
     if (installed == INSTALLED_ROOT_INVALID) {
@@ -4074,7 +4380,8 @@ void kmain(void) {
          * Keep /fat in the reserved boot inode range during this trial. */
         mount_exfat_volume(ram_boot && cmdline_has_token(cmdline,"srvros.capture=posix"),
             ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse,
-            cmdline_has_token(cmdline,"srvros.exfat=clean"));
+            cmdline_has_token(cmdline,"srvros.exfat=clean"),
+            !ram_boot && cmdline_has_token(cmdline,"srvros.ram-fallback=on"));
     }
 #ifdef SRVROS_SELFHOST
     if (cmdline_has_token(cmdline,"srvros.storage=ram") &&
@@ -4085,7 +4392,7 @@ void kmain(void) {
         struct block_device *work = NULL;
         if (sources && vfs_read_all(sources,&prefix,&length))
             work = block_register_build_ram(prefix,length);
-        if (work && fs_mount_block(fs_driver_named("exfat"),"/build",work,FS_CLEAN))
+        if (work && fs_mount_block(fs_driver_named("exfat"),"/build",work,FS_VOLATILE_BOOT))
             console_write("selfhost: volatile build workspace ready at /build\n");
         else
             console_write("selfhost: build workspace unavailable\n");
@@ -4108,7 +4415,10 @@ void kmain(void) {
     bool ordinary_bcm_wifi = !ehci_display && !ehci_trackpad_desktop_trial && (!ehci_s3_regular || wifi_resume_check) &&
         !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured();
     bool bcm_wifi_desktop = ehci_s3_wifi || ehci_wifi_desktop || ordinary_bcm_wifi;
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    const bool defer_radio = display_profile_is_pro112_board() && (qualified112 || wifi_fb112) &&
+        pro112_wake_recipe(cmdline) && cmdline_has_token(cmdline,"srvros.pro112-interactive=full");
+#elif defined(SRVROS_AIR62_WIFI)
     const bool defer_radio = map62;
 #else
     const bool defer_radio = air61_wifi;
@@ -4171,7 +4481,9 @@ void kmain(void) {
 #elif defined(SRVROS_AIR_BCM4360)
     else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
 #endif
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_PRO112_WIFI
+    else if(defer_radio)console_write("pro112-wifi: network deferred to Home\n");
+#elif defined(SRVROS_AIR62_WIFI)
     else if(defer_radio)console_write("air62-wifi: network deferred to Home\n");
 #endif
     else if(air61_wifi)console_write("air61-wifi: network deferred to Home\n");
@@ -4521,6 +4833,116 @@ void kmain(void) {
      * proof path. Keep periodic logging paused during both PCI owners. */
     if(bcm_trial) {
         workspace_boot(cmdline);
+#ifdef SRVROS_AIR72_S3_HOME
+        const struct initramfs_file *survey=initramfs_find("/Air72-S3.readonly");
+        const struct initramfs_file *trial=initramfs_find("/Air72-S3.rehearse");
+        const struct initramfs_file *events=initramfs_find("/Air72-S3.events");
+        const struct initramfs_file *arm=initramfs_find("/Air72-S3.arm");
+        bool parking=arm || usb_sleep;
+        if((survey || trial || events || parking) && bcm_ordinary && !bcm_power) {
+            console_set_framebuffer_muted(false);
+            console_clear();
+            console_write("SrvrOS   |   Checking sleep resources. Keep AC and USB attached.\n");
+            console_sync();
+            bool prepared = !peer_trial || (storage_only && timer_running && workspace_active() &&
+                (!entry_trial || cmdline_has_token(cmdline, "srvros.storage=ram")) &&
+                s3_air72_prepare(rsdp_request.response ? rsdp_request.response->address : NULL,
+                                 memmap_request.response, entry_trial != NULL));
+            if (!prepared) console_write("air72-policy: preparation refused. USB will stay online.\n");
+            bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
+                workspace_log_quiesce(5000);
+            const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
+            if(logging && (!!survey + !!trial + !!events + !!arm + usb_markers)==1 && marker->size==1 && marker->data[0]=='1') {
+                console_write(lid_trial ? "Checking lid wake. Wait for the close prompt. Keep AC and USB attached.\n" :
+                    entry_trial && display_profile_is_air72_board() ? "S3 trial. Keep lid open. After 15 seconds of darkness tap power once unless the keyboard flashes or restart begins.\n" :
+                    return_trial ? "Testing CPU wake return. Keep lid open, AC and USB attached. No system sleep.\n" :
+                    controller_trial ? "Testing controller sleep preparation. Keep lid open, AC and USB attached. No system sleep.\n" :
+                    peer_trial ? "Testing PCI devices and wake sources. Keep lid open, AC and USB attached. No buttons or sleep request.\n" :
+                    wake_trial ? "Testing wake sources. Keep lid open, AC and USB attached. No buttons or sleep request.\n" :
+                    usb_reset ? "Testing USB controller reset. Keep lid open and drive attached. No sleep request.\n" :
+                    connect ? "Checking EC startup, lid wake, wake address and timer. Keep lid open. No sleep request.\n" :
+                    usb_state ? "Testing USB, wake address and timer. Keep lid open. No sleep request.\n" :
+                    usb_sleep ? "Testing USB halt and restart. Keep the lid open. No sleep request.\n" :
+                    arm ? "Testing lid wake settings twice. Keep the lid open. No sleep request.\n" :
+                    events ? "Checking ACPI mode and lid wake routing. Keep lid open. No sleep request.\n" :
+                    trial ? "Testing a temporary wake page. No sleep request.\n" :
+                    "Reading firmware tables and wake resources. No sleep request.\n");
+                console_sync();
+                if (!prepared) {
+                    if (workspace_log_stop() && workspace_unmount()) arch_reboot_unattended();
+                    console_write("Could not save refusal. Photograph the screen and restart manually.\n");
+                    console_sync();
+                    halt_forever();
+                }
+                if (entry_trial && display_profile_is_air72_board())
+                    air72_home_trial();
+                if (entry_trial && (!prepare_workspace_resume() || !workspace_log_s3_prepare(false))) {
+                    console_write("S3 startup log ownership check failed. Keeping USB online.\n");
+                    if (workspace_log_stop() && workspace_unmount()) arch_reboot_unattended();
+                    halt_forever();
+                }
+                uint64_t ticket=parking ? workspace_sleep_park() : 0;
+                __asm__ volatile("cli" ::: "memory");
+                bool revoked=parking && workspace_sleep_parked(ticket);
+                if(parking)console_printf("air72-s3-usb: revoked=%u generation=%u\n",(uint64_t)revoked,ticket);
+                if (peer_trial && revoked) s3_air72_progress(1);
+                if(usb_sleep) {
+                    enum xhci_sleep_mode mode=(usb_reset || lid_trial) ? XHCI_SLEEP_RESET : !usb_state ? XHCI_SLEEP_LINK :
+                        display_profile_is_air72_board() ? XHCI_SLEEP_AIR72 : XHCI_SLEEP_Q35;
+                    if(!storage_only || !revoked || !xhci_sleep_rehearse(
+                            block_parent(workspace_parked_device()),air72_arm_with_usb_halted,mode)) {
+                        if (peer_trial) s3_air72_complete();
+                        console_write("USB test incomplete. Photograph the screen and restart manually.\n");
+                        console_sync();
+                        halt_forever();
+                    }
+                } else if(!arm || revoked)
+                    s3_air72_preflight(memmap_request.response,
+                        arm ? AIR72_ARM : events ? AIR72_EVENTS : trial ? AIR72_REHEARSE : AIR72_INVENTORY);
+                if (entry_trial && s3_air72_resume_ticket()) {
+                    /* The sleeping call has returned. Keep the panel dark
+                     * until its own resume driver owns the display. */
+                    __asm__ volatile("sti" ::: "memory");
+                    xhci_set_trackpad_pointer(true);
+                    xhci_set_trackpad_gestures(true);
+                    bool input=xhci_resume_input();
+                    console_printf("air72-input: keyboard_trackpad=%u\n",(uint64_t)input);
+                    if (!input && workspace_sleep_parked(s3_air72_resume_ticket())) s3_air72_finish_session();
+                    if (!input || !finish_workspace_resume(ticket,s3_air72_resume_ticket())) halt_forever();
+                    console_write("air72-s3: kernel_resumed=1 scheduler=1 workspace=1\n");
+                    (void)workspace_log_stop();
+                    if (!workspace_unmount()) halt_forever();
+                    s3_air72_finish_session();
+                }
+                if (peer_trial) {
+                    s3_air72_progress(9);
+                    s3_air72_complete();
+                }
+                bool held=revoked && workspace_sleep_parked(ticket);
+                __asm__ volatile("sti" ::: "memory");
+                if(parking) {
+                    bool reopened=held && workspace_sleep_reopen(ticket);
+                    console_printf("air72-s3-usb: held=%u reopened=%u generation=%u\n",
+                        (uint64_t)held,(uint64_t)reopened,ticket);
+                    if(!reopened && !workspace_active()) {
+                        console_write("Workspace unavailable. Photograph the screen and restart manually.\n");
+                        console_sync();
+                        halt_forever();
+                    }
+                }
+                console_write("Saving the report.\n");
+                console_sync();
+                if(workspace_log_stop() && workspace_unmount()) {
+                    console_write("air72-s3: saved=1 unmounted=1\nReturning to Ubuntu.\n");
+                    console_sync();
+                    arch_reboot_unattended();
+                }
+            }
+            console_write("Sleep inventory incomplete. Photograph the screen and restart manually.\n");
+            console_sync();
+            halt_forever();
+        }
+#endif
         console_set_framebuffer_muted(false);
         console_clear();
         console_write(bcm_ordinary?"SrvrOS   |   Home\n":"SrvrOS   |   Internal Wi-Fi test. Leave the workspace attached.\n");
@@ -4661,12 +5083,18 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_LIVE
 #ifdef SRVROS_PRO112_INTERACTIVE
     /* The reaper owns another address space. Keep the Home client inside
-     * the existing pre-init lifetime and log only after display teardown. */
+     * the existing pre-init lifetime. Save the final log after teardown. */
     extern bool xhci_pro112_trial_input_ready(void);
     bool full112=cmdline_has_token(cmdline,"srvros.pro112-interactive=full");
     bool home112=pro112_wake_recipe(cmdline) &&
         (full112 || cmdline_has_token(cmdline,"srvros.pro112-interactive=home"));
     if (home112) {
+#ifdef SRVROS_PRO112_WIFI
+        if (!pro112_peers_rehearse()) {
+            console_write("Pro11,2 peer rehearsal failed\n");
+            halt_forever();
+        }
+#endif
         if (timer_running && !workspace_active()) {
             workspace_boot(cmdline);
             if (workspace_active()) home112_hold=workspace_mount_hold_acquire();
@@ -4678,14 +5106,42 @@ void kmain(void) {
             unified112=full112 && display_profile_is_pro112_board() && qualified112 &&
                 xhci_pro112_trial_input_ready() && workspace_mount_hold_valid(home112_hold);
             if (unified112) {
+                /* Preserve the release and device checks even on a hard
+                 * reset. Reuse this session at exit. Keep periodic USB
+                 * writes out of the live display and radio lifetime. */
+                home112_logged=workspace_log_start_pro112_home();
+                /* Existing gated, read-only package energy and CPU0 counters. */
+                power_init();
+#ifdef SRVROS_PRO112_WIFI
+                if (home112_logged && !wifi_fb112)
+                    pro112_cpu_arm();
+#endif
                 thermal_init();
                 smc_init();
                 audio_init_pro112_home();
                 gui_light_pro112();
             }
+#ifdef SRVROS_PRO112_WIFI
+            if (wifi_fb112 && defer_radio && xhci_pro112_trial_input_ready() &&
+                workspace_mount_hold_valid(home112_hold) && display_present_handoff_idle() &&
+                display_access_allowed() && !display_present_available()) {
+                console_write("pro112-wifi: using the boot framebuffer for Wi-Fi Settings\n");
+                console_sync();
+                if (!pro112_wifi_run(b112_launch_desktop)) halt_forever();
+            } else
+#endif
             live112_run();
             bool quiet112=true;
             if (unified112) {
+#ifdef SRVROS_PRO112_WIFI
+                pro112_cpu_report();
+                if (!pro112_peers_end()) {
+                    console_write("Unconfirmed peer retirement. Power off.\n");
+                    console_sync();
+                    halt_forever();
+                }
+#endif
+                sleep112_report();
                 struct gui_light_stats keys=gui_light_stop();
                 bool muted=audio_home_finish();
                 bool stopped=smc_quiesce();
