@@ -218,6 +218,10 @@ int display_present_brightness(uint64_t pid,unsigned percent) {
     if(percent) panel=(int)percent;
     return panel;
 }
+bool display_present_idle_begin(uint64_t pid) {
+    assert(pid==1 && pro112_board);
+    return true;
+}
 bool display_present_idle_dim(uint64_t pid,bool dim) {
     assert(pid==1 && dim==(dim_calls==0));
     ++dim_calls;
@@ -233,6 +237,7 @@ static void protocol_tests(void) {
     assert(gui_keyboard_mode(2)==-1 && gui_keyboard_mode(1)==0 && keyboard_events);
     assert(gui_keyboard_read(&key)==1);
     assert(gui_pointer_config(0,0)==0);
+    assert(gui_brightness(SRV_LIGHT_IDLE_BEGIN)==-1);
     assert(gui_brightness(SRV_LIGHT_IDLE_DIM)==0);
     current_pid=2;assert(gui_brightness(SRV_LIGHT_RESTORE)==-1);current_pid=1;
     assert(gui_brightness(SRV_LIGHT_RESTORE)==0 && dim_calls==2);
@@ -248,6 +253,7 @@ static void protocol_tests(void) {
     gui_light_pro112();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
     pro112_board=true;gui_light_pro112();
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_PRO112_KEYS);
+    assert(gui_brightness(SRV_LIGHT_IDLE_BEGIN)==0);
     assert(gui_brightness(50)==50 && gui_brightness(SRV_LIGHT_DIM)==45);
     assert(gui_brightness(SRV_LIGHT_RAISE)==50);
     assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32 && gui_brightness(SRV_LIGHT_KBD_DIM)==0);
