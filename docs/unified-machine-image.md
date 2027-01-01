@@ -1,6 +1,10 @@
 # One SrvrOS image for Intel Macs
 
-**Proposal · December 31, 2026.** Build one x86_64 UEFI image with one
+**Status · December 31, 2026.** The shared detector is ready for
+[per-device inventory and fixture work](unified-machine-bringup.md).
+The probe ISO is a VM test. Continue using the existing per-device releases.
+
+**Goal.** Build one x86_64 UEFI image with one
 kernel, one initramfs, one set of desktop apps and one default boot entry.
 Move the same USB drive between the seven tested Macs without rebuilding,
 editing a boot menu or picking a model. The machine being booted selects
@@ -32,9 +36,11 @@ Apps `cfd3576dd`, UI `85cc018b3` and Ports `718555fd0`.
 
 ## Machine catalog
 
-Use one versioned data file in SrvrOS to generate the kernel and EFI lookup
-tables. The host verifier reads the same data. Reject duplicate keys and
-unknown references at build time. Keep register layouts, firmware
+The kernel and Linux inventory tool share the [C catalog](../kernel/src/machine_profile.c).
+Tests check its completeness and compare every pair to the recorded units.
+When the EFI helper needs the same lookup, generate both tables from
+one versioned source and reject duplicate keys and unknown references
+at build time. Keep register layouts, firmware
 fingerprints and device-specific checks with the owning driver.
 The table below describes the initial test fixtures. Panel sizes and
 topcase IDs are checks on the recorded units, never substitutes for identity.
@@ -199,11 +205,11 @@ after each. Never infer suspend support from battery readout.
 
 ## First implementation review
 
-Start with step 1 only. Extend [the SMBIOS fixture](../tools/test_display_profile.c)
-and use [the QEMU Type 1 and 2 example](../tools/trackpad_capture_smoke.py)
-for the next rehearsal. Compare decisions against the existing machine
-records and run `make test-display-profile test-pro81-profile`. A new
-selection must have no effect on existing boot recipes in this change.
+Step 1 shares one [firmware walk](../kernel/src/machine_smbios.c) with
+the legacy display code. The [new tests](../tools/test_machine_profile.c)
+exercise the strict decision. Keep [legacy coverage](../tools/test_display_profile.c)
+green. The [QEMU rehearsal](../tools/machine_profile_smoke.py) also exercises
+the identification part of step 2. The recovery path and desktop remain open.
 
 The integration owner maintains the catalog, resolver, common build and
 test matrix. Unit owners supply sanitized fixtures and record acceptance
@@ -211,5 +217,4 @@ against the same manifest. Follow [coordination](agent-coordination.md)
 and the [bringup standard](device-bringup.md). Keep Ubuntu as the recovery
 default and preserve known-good images outside `build/`. If a candidate
 regresses, restore the previous release on the affected unit and replay the
-failure before promotion. No shared-image implementation or hardware trial
-is part of this proposal.
+failure before promotion.
