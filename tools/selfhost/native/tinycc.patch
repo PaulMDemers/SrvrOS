@@ -9,6 +9,14 @@
 +    struct gui2_button buttons[3]; buttons[0]=dialog->up; buttons[1]=dialog->primary; buttons[2]=dialog->cancel;
      gui2_layout_button_row(buttons, 3, x + (int64_t)pad,
          dialog->path_box.y + (int64_t)theme->control_h + (int64_t)gap,
+--- a/bootstrap/lib/posix_alloc.c
++++ b/bootstrap/lib/posix_alloc.c
+@@ -197,3 +197,4 @@
+ static unsigned size_bin(size_t size) {
+-    return (unsigned)(sizeof(unsigned long long)*CHAR_BIT-1-__builtin_clzll(size));
++    unsigned high = (unsigned)(size >> 32);
++    return high ? 63u - boot_clz(high) : 31u - boot_clz((unsigned)size);
+ }
 --- a/bootstrap/lib/posix_errno.c
 +++ b/bootstrap/lib/posix_errno.c
 @@ -4,5 +4,5 @@
