@@ -490,6 +490,10 @@ long srv_signal_consume(uint64_t mask, uint64_t *signal_out) {
     return srv_syscall2(SYS_SIGNAL_CONSUME, (long)mask, (long)signal_out);
 }
 
+long srv_user_memory_available(void) {
+    return srv_syscall0(SYS_USER_MEMORY_AVAILABLE);
+}
+
 long srv_meminfo(struct srv_meminfo *info) {
     if (info != 0) {
         info->abi_version = SRV_ABI_VERSION;

@@ -213,6 +213,8 @@ long srv_signal_pending(uint64_t *mask_out);
 long srv_signal_mask(uint64_t how, uint64_t set, uint64_t *oldset_out);
 long srv_signal_consume(uint64_t mask, uint64_t *signal_out);
 long srv_meminfo(struct srv_meminfo *info);
+/* Free bytes above the user-page floor. A negative result means unavailable. */
+long srv_user_memory_available(void);
 long srv_random(void *buffer, size_t length, uint64_t flags);
 long srv_utime(const char *path, uint64_t atime, uint64_t mtime);
 long srv_futime(int fd, uint64_t atime, uint64_t mtime);

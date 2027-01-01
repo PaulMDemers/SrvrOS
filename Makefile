@@ -4161,11 +4161,21 @@ test-process-mapping-storage: build/tests/process-mapping-storage-host$(HOST_EXE
 build/tests/process-mapping-storage-host$(HOST_EXE): tools/test_process_mapping_storage.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+# Test-only client, copied into a disposable guest disk by the smoke test.
+build/tests/runtime-pressure.elf: tools/runtime_pressure_guest.c $(USER_CRT0_OBJ) $(USER_LIB_A) $(USER_SYSROOT_HEADERS) userspace/app.ld
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -c $< -o $@.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $@.o $(USER_LIB_A) -o $@
+
+.PHONY: test-runtime-memory-pressure
+test-runtime-memory-pressure: all build/tests/runtime-pressure.elf
+	$(PYTHON) tools/desktop_toolkit_smoke.py --runtime-pressure
+
 .PHONY: test-memory-pressure
-test-memory-pressure: test-pmm test-heap test-vmm-file-pages test-process-loader test-process-output test-process-private-spawn test-process-spawn-failure build/tests/desktop-session-host$(HOST_EXE)
+test-memory-pressure: test-posix-heap test-syscall-io test-pmm test-heap test-vmm-file-pages test-process-loader test-process-output test-process-private-spawn test-process-spawn-failure build/tests/desktop-session-host$(HOST_EXE)
 	build/tests/desktop-session-host$(HOST_EXE)
 
-build/tests/desktop-session-host$(HOST_EXE): userspace/wayland/startup.h
+build/tests/desktop-session-host$(HOST_EXE): userspace/wayland/startup.h userspace/lib/include/srvros/memory_pressure.h
 build/tests/pmm-host$(HOST_EXE) build/tests/heap-host$(HOST_EXE) build/tests/vmm-file-pages-host$(HOST_EXE): kernel/src/memory/pressure.h
 build/tests/process-loader-host$(HOST_EXE) build/tests/process-output-host$(HOST_EXE) build/tests/file-stream-process-host$(HOST_EXE): kernel/src/memory/pressure.h kernel/src/process_pressure.inc kernel/src/process_cache.inc kernel/src/process_executable.inc
 
@@ -13197,9 +13207,9 @@ test-core: test-posix-heap
 test-posix-heap: build/tests/posix-heap-host$(HOST_EXE)
 	$<
 
-build/tests/posix-heap-host$(HOST_EXE): tools/test_posix_heap.c userspace/lib/src/posix_alloc.c
+build/tests/posix-heap-host$(HOST_EXE): tools/test_posix_heap.c userspace/lib/src/posix_alloc.c userspace/lib/include/srvros/memory_pressure.h
 	mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include $< -o $@
 include ports/srvros/tinycc/build.mk
 
 # Ship a source-only project next to the developer SDK's Hello example.

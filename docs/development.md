@@ -260,6 +260,33 @@ for a bundle's `Contents/bin/client` and 2 MiB for other executables under
 Other processes can consume the same frames later. Commands outside
 bundles have no launch margin so operators can still attempt recovery.
 
+### Memory pressure in running applications
+
+Call `srv_user_memory_available()` from `<srvros/sys.h>` to sample the
+free bytes eligible for user pages. The no-argument syscall reads the
+same 64 MiB floor count as `memstat`. It leaves the `srv_meminfo` ABI
+unchanged. A negative result means that the query is unavailable.
+A sample neither reserves memory nor guarantees a contiguous allocation.
+
+For optional caches use `srv_memory_pressure_update(previous, available)`
+from `<srvros/memory_pressure.h>`. Start with zero. The helper enters
+low-memory mode below 16 MiB and leaves it at 32 MiB. An unavailable
+query preserves normal caching behavior. Keep data that cannot be
+recreated, including current frames and work in progress.
+
+The desktop checks at most twice per second on its existing loop. It
+releases retained window buffers, stops retaining buffers on close and
+drops unused spares after half a second without client progress. Worker
+mappings remain charged until unmap completes. At normal pressure new
+buffers can be retained again.
+
+In the standard SDK allocator, free and shrink operations can return
+whole payload pages in spans of 8 KiB to under 256 KiB during pressure.
+The allocator samples roughly every 256 KiB of those spans under its
+existing lock. Larger spans already discard pages unconditionally.
+Small frees and live allocations are left alone. Statically linked
+applications need a relink for the allocator change.
+
 ## First-build troubleshooting
 
 If a download is interrupted, inspect the named staging/output directory before

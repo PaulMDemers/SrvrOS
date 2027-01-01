@@ -10,6 +10,7 @@
 #endif
 #include <srvros/filesystem.h>
 #include <srvros/ram_copy.h>
+#include "../../memory/pressure.h"
 #include <srvros/sync_timing.h>
 #include <srvros/arch.h>
 #include <srvros/syscall.h>
@@ -4399,7 +4400,7 @@ bool syscall_io_safe(const struct isr_frame *frame) {
     case SYS_GUI_KEYBOARD_READ: case SYS_GUI_KEYBOARD_MODE: case SYS_GUI_POINTER_CONFIG: case SYS_GUI_BRIGHTNESS: case SYS_AUDIO: case SYS_DEVICE_LIST: case SYS_THERMAL_STATUS: case SYS_BATTERY_STATUS: case SYS_BATTERY_CONTROL: case SYS_AUDIO_STREAM: case SYS_SMC_STATUS:
     case SYS_GUI_SURFACE_BLIT: case SYS_GUI_SURFACE_COPY:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
-    case SYS_GFX_BLIT_RECT: case SYS_GFX_BLIT_SCALED_RECT: case SYS_PROC_LIST: case SYS_MEMINFO: case SYS_SLEEP_TICKS:
+    case SYS_GFX_BLIT_RECT: case SYS_GFX_BLIT_SCALED_RECT: case SYS_PROC_LIST: case SYS_MEMINFO: case SYS_USER_MEMORY_AVAILABLE: case SYS_SLEEP_TICKS:
     case SYS_POINTER_WAIT: case SYS_SCHEDULER_STATUS: case SYS_SCHED_TRACE: case SYS_WIFI:
     case SYS_REALTIME_US:
     case SYS_MONOTONIC_US:
@@ -5076,6 +5077,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         break;
     case SYS_PIPE_PAIR:
         frame->rax = (uint64_t)syscall_pipe_flags((int32_t *)frame->rdi,0,true);
+        return;
+    case SYS_USER_MEMORY_AVAILABLE:
+        frame->rax = pmm_supply().user * PMM_FRAME_SIZE;
         return;
     case SYS_MEMINFO:
         frame->rax = (uint64_t)syscall_meminfo((struct srv_meminfo *)frame->rdi);

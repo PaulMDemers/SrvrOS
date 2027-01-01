@@ -163,6 +163,7 @@ void *aligned_alloc(size_t alignment, size_t size) {
 }
 
 #else
+#include <srvros/memory_pressure.h>
 #define DIRECT_MAP_THRESHOLD (8u << 20)
 
 struct block_header {
@@ -351,6 +352,22 @@ static struct block_header *find_heap_block(void *ptr, struct block_header **pre
     return NULL;
 }
 
+/* Called with the heap lock held. Charge only medium-size frees to the
+ * sampling interval. Tiny allocations stay off the syscall path and large
+ * ones already discard unconditionally. Never walk other bins under lock. */
+static int pressure_discard(size_t size) {
+    static size_t remaining;
+    static int low;
+    if (size < 8192) return 0;
+    if (size >= remaining) {
+        low = srv_memory_pressure_update(low, srv_user_memory_available());
+        remaining = 256u << 10;
+    } else {
+        remaining -= size;
+    }
+    return low;
+}
+
 /* Large free spans keep their place in the size bins but give whole
  * payload pages back to the kernel. Never discard a neighbouring header
  * or live allocation on the shared boundary pages. For calloc the same
@@ -359,7 +376,8 @@ static void release_payload(void *ptr, size_t size, int clear) {
     uintptr_t start=(uintptr_t)ptr;
     uintptr_t lo=(start+4095)&~(uintptr_t)4095;
     uintptr_t hi=(start+size)&~(uintptr_t)4095;
-    if (size >= (256u<<10) && srv_discard_pages((void *)lo,hi-lo)==0) {
+    int discard = size >= (256u<<10) || (!clear && pressure_discard(size));
+    if (discard && hi > lo && srv_discard_pages((void *)lo,hi-lo)==0) {
         if (clear) {
             memset(ptr,0,lo-start);
             memset((void *)hi,0,start+size-hi);
