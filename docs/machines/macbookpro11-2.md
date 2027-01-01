@@ -17,6 +17,28 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Integration status · 31 December 2026
+
+The standard Wi-Fi Home build keeps the connection up during battery
+idle. After a minute the panel dims to half the selection, subject to
+the existing 5% minimum. At two minutes the new step requests that minimum.
+Both use one saved brightness. The second step passed host tests and
+the earlier marked image passed both VM cases. Its power reduction and
+both restore paths still need confirmation on this Mac. The automatic
+radio comparison requires a separate diagnostic RAM marker.
+
+The integration with `e50f4cf7f` retains Air7,2 blanking and its
+connected sleep fixture. Host checks on `d31cd1654` covered display
+ownership, dim timers, exact brightness restore, CPU idle, sleep,
+Wi-Fi, battery and the Pro11,2 boot selection. Companion revisions
+are Apps `cfd3576dd`, UI `85cc018b3` and Ports `718555fd0`.
+
+The firmware experiments in #681 are retired. Built-in Wi-Fi and
+automatic reconnection shipped through #783 and #794. The paired
+three-adapter experiments in #590 and SrvrApps #20 are retired as well.
+Individual USB adapter results remain valid. Same-boot switching
+among all three adapters has no hardware result.
+
 ### Extended battery dim · 31 December 2026
 
 **Connected versus disconnected.** The marked trial `ea87a5d5e2ca63e4`
